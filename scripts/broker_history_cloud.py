@@ -103,23 +103,71 @@ def stamp_local(dbpath, dhan, upstox):
         db.execute("CHECKPOINT")
 
 
+def raw_children(drive, folder):
+    """Read-only inventory. Drive permits duplicate names in the live collector folder."""
+    token = None
+    while True:
+        page = (
+            drive.service.files()
+            .list(
+                q=f"'{folder}' in parents and trashed = false",
+                fields="nextPageToken,files(id,name,mimeType,size,md5Checksum)",
+                pageSize=1000,
+                pageToken=token,
+            )
+            .execute(num_retries=3)
+        )
+        yield from page.get("files", [])
+        token = page.get("nextPageToken")
+        if not token:
+            return
+
+
+def raw_versions(files):
+    by_name = defaultdict(dict)
+    for item in sorted(files, key=lambda f: f["id"]):
+        md5sum = item.get("md5Checksum")
+        if not re.fullmatch(r"[0-9a-f]{32}", md5sum or ""):
+            raise ValueError("Missing archive checksum: " + item["name"])
+        by_name[item["name"]].setdefault((md5sum, int(item["size"])), item)
+    for name, versions in sorted(by_name.items()):
+        for index, ((digest, _), item) in enumerate(sorted(versions.items())):
+            if index:
+                suffix = ".json.gz" if name.endswith(".json.gz") else ".zip"
+                item = {**item, "name": name.removesuffix(suffix) + "__" + digest + suffix}
+            yield item
+
+
 def remote_inputs(drive, live_id):
-    entries = drive._list_children(live_id)
     result = {}
     for name, item in drive.archive_files.items():
         if re.fullmatch(r"(NIFTY|BANKNIFTY)_\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d\.zip", name):
             result["rolling", name[:-4]] = [item]
-    for name, item in entries.items():
-        if re.fullmatch(r"\d{4}-\d\d-\d\d_snapshot_[^/]+\.json\.gz", name):
+    roots = list(raw_children(drive, live_id))
+    captures = [
+        f
+        for f in roots
+        if re.fullmatch(r"\d{4}-\d\d-\d\d_(?:snapshot|1minute_consolidated)_[\w.-]+\.json\.gz", f["name"])
+    ]
+    for item in raw_versions(captures):
+        name = item["name"]
+        if "_snapshot_" in name:
             result.setdefault(("quotes", name[:10]), []).append(item)
-        if re.fullmatch(r"\d{4}-\d\d-\d\d_1minute_consolidated_[^/]+\.json\.gz", name):
+        else:
             result["candles", name] = [item]
-    if "historical_candles" in entries:
-        for day, item in drive._list_children(entries["historical_candles"]["id"]).items():
-            if re.fullmatch(r"\d{4}-\d\d-\d\d", day) and item["mimeType"] == drive.FOLDER_MIME:
-                for name, child in drive._list_children(item["id"]).items():
-                    if name.endswith((".zip", ".json.gz")):
-                        result["candles", day + "_" + name] = [child]
+    groups = defaultdict(list)
+    for parent in roots:
+        if parent["name"] != "historical_candles" or parent["mimeType"] != drive.FOLDER_MIME:
+            continue
+        for day in raw_children(drive, parent["id"]):
+            if not re.fullmatch(r"\d{4}-\d\d-\d\d", day["name"]) or day["mimeType"] != drive.FOLDER_MIME:
+                continue
+            groups[day["name"]].extend(
+                f for f in raw_children(drive, day["id"]) if re.fullmatch(r"[\w.-]+(?:\.json\.gz|\.zip)", f["name"])
+            )
+    for day, files in groups.items():
+        for item in raw_versions(files):
+            result["candles", day + "_" + item["name"]] = [item]
     return result
 
 

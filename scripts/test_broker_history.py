@@ -12,7 +12,7 @@ from collections import Counter
 from broker_history_legacy import legacy_records
 from broker_history_year import copy_year, publish_years, year_plan
 from unittest.mock import Mock, patch
-from broker_history_cloud import bootstrap_years, FROZEN_CANDLES, FROZEN_LEGACY
+from broker_history_cloud import raw_versions, remote_inputs, bootstrap_years, FROZEN_CANDLES, FROZEN_LEGACY
 import json
 from broker_history_store import window_order
 
@@ -256,6 +256,27 @@ class BrokerHistoryTests(unittest.TestCase):
         self.db.execute("DELETE FROM link_build")
         resolve_expiries(self.db)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expiry_links").fetchone()[0], 0)
+
+    def test_drive_read_inventory_keeps_distinct_versions_of_same_capture(self):
+        name = "2026-11-20_snapshot_153000_complete.json.gz"
+
+        def item(key, digest):
+            return {"id": key, "name": name, "size": "16", "md5Checksum": digest * 32, "mimeType": "application/gzip"}
+
+        records = [
+            item("c", "b"),
+            item("b", "a"),
+            item("a", "a"),
+            {"name": "not/a/checkpoint", "id": "invalid", "mimeType": "text/plain"},
+        ]
+        drive = Mock()
+        drive.archive_files = {}
+        with patch("broker_history_cloud.raw_children", return_value=records):
+            found = remote_inputs(drive, "raw")
+        chosen = found["quotes", "2026-11-20"]
+        self.assertEqual([f["id"] for f in chosen], ["a", "c"])
+        self.assertEqual(chosen[0]["name"], name)
+        self.assertIn("b" * 32, chosen[1]["name"])
 
     def test_cloud_bootstrap_reports_earliest_gap_without_requesting_history(self):
         drive = Mock()
