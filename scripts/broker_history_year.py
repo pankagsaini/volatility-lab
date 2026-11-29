@@ -48,6 +48,7 @@ def extract(root, year, dest):
                     col = {
                         "candles": "minute",
                         "rolling": "minute",
+                        "chain_oi": "minute",
                         "dhan_spot": "minute",
                         "quotes": "captured_us",
                         "forwards": "received_us",
@@ -108,6 +109,7 @@ def copy_year(source, dest, year):
                 params.append(required)
             clock = {
                 "rolling": "minute",
+                "chain_oi": "minute",
                 "dhan_spot": "minute",
                 "candles": "minute",
                 "quotes": "captured_us",
@@ -204,14 +206,14 @@ def publish_years(drive, folder, current, work, baseline, previous, known, remot
         def relevant(kind, name):
             if kind in ("rolling", "dhan_spot", "dhan_coverage"):
                 return name in required
-            if kind in ("quotes", "forwards", "session_calendar") and not name.startswith("legacy_"):
+            if kind in ("quotes", "forwards", "session_calendar", "chain_oi") and not name.startswith("legacy_"):
                 return name.startswith(str(year) + "-")
             if kind == "candles" and name[:4].isdigit():
                 return name.startswith(str(year) + "-")
             return True
 
         fingerprint = revision(
-            ["annual-release-v1", year, sorted((k, n, s) for (k, n), s in inputs.items() if relevant(k, n))]
+            ["annual-release-v2", year, sorted((k, n, s) for (k, n), s in inputs.items() if relevant(k, n))]
         )
         name = f"broker_history_{year}.duckdb"
         report_name = f"{year}-coverage.json"

@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 from broker_history_store import COLUMNS, window_order
 
 SQL_TYPES = {"string": "VARCHAR", "double": "DOUBLE", "int64": "BIGINT", "bool": "BOOLEAN"}
-POLICY_VERSION = "3"
+POLICY_VERSION = "4"
 
 
 def init(db):
@@ -30,6 +30,9 @@ def init(db):
     db.execute("""CREATE TABLE IF NOT EXISTS expiry_links(symbol VARCHAR,cycle VARCHAR,ordinal BIGINT,
         session_day DATE,expiry VARCHAR,matched_minutes BIGINT,matched_strikes BIGINT,
         PRIMARY KEY(symbol,cycle,ordinal,session_day))""")
+    db.execute(
+        "ALTER TABLE expiry_links ADD COLUMN IF NOT EXISTS evidence_method VARCHAR DEFAULT 'calendar_and_traded_candles'"
+    )
     db.execute("""CREATE TABLE IF NOT EXISTS observed_contract_sessions AS SELECT DISTINCT symbol,expiry,strike,side,instrument,
         (captured_us // 1000000 + 19800) // 86400 session_id,shard FROM quotes""")
     db.execute("CREATE TABLE IF NOT EXISTS link_build(fingerprint VARCHAR)")
@@ -54,7 +57,7 @@ def load(db, root):
             db.begin()
             try:
                 db.execute(f"DELETE FROM {kind} WHERE shard=?", [path.name])
-                if kind in ("rolling", "candles", "expiries", "session_calendar"):
+                if kind in ("rolling", "candles", "expiries", "session_calendar", "chain_oi"):
                     db.execute("DELETE FROM expiry_links")
                     db.execute("DELETE FROM link_build")
                 db.execute(
@@ -87,7 +90,7 @@ def load(db, root):
 
 def resolve_expiries(db):
     evidence = db.execute(
-        "SELECT kind,shard,input_sha FROM imported_shards WHERE kind IN ('candles','rolling','expiries','session_calendar') ORDER BY ALL"
+        "SELECT kind,shard,input_sha FROM imported_shards WHERE kind IN ('candles','rolling','expiries','session_calendar','chain_oi') ORDER BY ALL"
     ).fetchall()
     signature = hashlib.sha256(json.dumps([POLICY_VERSION, evidence]).encode()).hexdigest()
     if db.execute("SELECT * FROM link_build").fetchone() == (signature,):
@@ -97,7 +100,7 @@ def resolve_expiries(db):
     db.begin()
     try:
         db.execute("DELETE FROM expiry_links")
-        query = """INSERT INTO expiry_links
+        query = """INSERT INTO expiry_links (symbol,cycle,ordinal,session_day,expiry,matched_minutes,matched_strikes)
         WITH cal AS (
           SELECT symbol,CAST(expiry AS DATE) e,weekly FROM expiries WHERE listed_in_expired_calendar
         ), ranked AS (
@@ -139,6 +142,14 @@ def resolve_expiries(db):
                     query, {"symbol": sym, "lo": day_start(first.isoformat()), "hi": day_start(following.isoformat())}
                 )
                 first = following
+        # For contemporaneous catalogues, corroborate an expiry with a changing contract-specific OI time series.
+        oi_query = Path(__file__).with_name("broker_history_oi_links.sql").read_text(encoding="utf-8")
+        days = db.execute("""SELECT DISTINCT c.symbol,c.session_day FROM session_calendar c JOIN
+            (SELECT symbol,min(minute) lo,max(minute) hi FROM rolling GROUP BY symbol) r USING(symbol)
+            WHERE date_diff('day',DATE '1970-01-01',CAST(c.session_day AS DATE)) BETWEEN (r.lo+19800)//86400 AND (r.hi+19800)//86400""").fetchall()
+        for symbol, day in days:
+            lo = day_start(day)
+            db.execute(oi_query, {"symbol": symbol, "day": day, "lo": lo, "hi": lo + 86400})
         db.execute("DELETE FROM link_build")
         db.execute("INSERT INTO link_build VALUES (?)", [signature])
         db.commit()

@@ -70,7 +70,7 @@ FROM latest GROUP BY symbol,expiry,strike,side,iv_minute
 HAVING count(DISTINCT (instrument,iv_pct,spot))=1;
 
 CREATE OR REPLACE VIEW dhan_contract_minutes AS
-SELECT d.*, m.expiry, CASE WHEN m.expiry IS NOT NULL THEN 'listed_calendar_and_corroborated_candles' END expiry_source
+SELECT d.*, m.expiry, m.evidence_method expiry_source
 FROM dhan_rolling_minutes d LEFT JOIN expiry_links m
 ON (d.symbol,d.cycle,d.ordinal,CAST(to_timestamp(d.minute) AT TIME ZONE 'Asia/Kolkata' AS DATE))
   =(m.symbol,m.cycle,m.ordinal,m.session_day);
