@@ -37,6 +37,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from time import sleep, monotonic, time as wall_time
 from zoneinfo import ZoneInfo
+import argparse
 import csv
 import errno
 import hashlib
@@ -44,6 +45,7 @@ import io
 import json
 import math
 import os
+import re
 import uuid
 import zipfile
 
@@ -63,6 +65,11 @@ class DhanHTTPError(RuntimeError):
     def __init__(self, path, status, code, message=""):
         self.status = status
         self.code = code
+        self.throttled = status == 429 or code in {"DH-904", "805"}
+        self.account_error = status in (401, 403) or code in {
+            "DH-901", "DH-902", "DH-903", "806", "807", "808", "809", "810"
+        }
+        self.temporary = status in (500, 502, 503, 504) or code in {"DH-908", "DH-909", "800"}
         super().__init__(f"Dhan {path} returned HTTP {status}, broker code {code}. {message}".strip())
 
 
@@ -197,12 +204,10 @@ def call_api(session, path, payload=None):
         try:
             return call_api_with_retries(session, path, payload)
         except DhanHTTPError as exc:
-            if exc.status == 429 or exc.code == "DH-904":
-                if exc.status != 429:
-                    request_pacer.throttle()
+            if exc.throttled:
                 delay = max(900, delay)
                 reason = "Dhan rate limit"
-            elif exc.status in (500, 502, 503, 504):
+            elif exc.temporary and not exc.account_error:
                 reason = "Dhan service unavailable"
             else:
                 raise
@@ -232,47 +237,40 @@ def call_api_with_retries(session, path, payload=None):
                 raise TemporaryConnectionError("Dhan connection interrupted.") from None
             sleep(2 ** attempt)
             continue
-        if path == "profile" and resp.status_code in (401, 403):
-            raise PermissionError("Dhan declined the current session token.")
-        if resp.status_code == 429:
-            request_pacer.throttle()
-        if resp.status_code in (429, 500, 502, 503, 504):
-            delay = retry_delay(resp.headers.get("Retry-After", ""), attempt)
-            if resp.status_code == 429 or resp.headers.get("Retry-After"):
-                request_pacer.cooldown(delay)
-            if attempt < 4:
-                if resp.status_code != 429 and not resp.headers.get("Retry-After"):
-                    sleep(delay)
-                continue
-        if resp.status_code != 200:
-            message = ""
-            try:
-                body = resp.json()
-                code = str(body.get("errorCode") or body.get("errorType") or "unreported")[:60]
-                message = str(body.get("errorMessage") or body.get("message") or "")
-                token = session.headers.get("access-token")
-                if token:
-                    message = message.replace(token, "[redacted]")
-                if session.headers.get("client-id"):
-                    message = message.replace(session.headers["client-id"], "[redacted]")
-                message = " ".join(message.split())[:250]
-            except (ValueError, AttributeError):
-                code = "unreported"
-            error = DhanHTTPError(path, resp.status_code, code, message)
-            if stops_all_requests(error) and error.code != "DH-904" and resp.status_code != 429:
-                request_pacer.halt(error)
-            raise error
         try:
             raw = resp.json()
         except ValueError:
-            raise ValueError("Dhan returned a non-JSON response.") from None
-        if isinstance(raw, dict) and raw.get("errorCode") == "DH-904":
-            error = DhanHTTPError(path, resp.status_code, "DH-904", "Dhan rate limit reached.")
+            raw = None
+        body = raw if isinstance(raw, dict) else {}
+        code = str(body.get("errorCode") or body.get("errorType") or "")[:60]
+        failure = str(body.get("status", "")).lower() in {"fail", "failed", "failure", "error"}
+        if resp.status_code == 200 and not code and not failure:
+            if not isinstance(raw, dict):
+                raise ValueError(f"Dhan {path} returned an invalid JSON object.")
+            request_pacer.success(generation)
+            return raw
+
+        message = str(body.get("errorMessage") or body.get("message") or "")
+        for header in ("access-token", "client-id"):
+            secret = session.headers.get(header)
+            if secret:
+                message = message.replace(secret, "[redacted]")
+                code = code.replace(secret, "[redacted]")
+        error = DhanHTTPError(path, resp.status_code, code or "unreported", " ".join(message.split())[:250])
+        if error.account_error and not error.throttled:
+            request_pacer.halt(error)
             raise error
-        if not isinstance(raw, dict) or raw.get("errorCode") or raw.get("status") == "failure":
-            raise ValueError(f"Dhan {path} did not return a success payload.")
-        request_pacer.success(generation)
-        return raw
+        if error.throttled:
+            request_pacer.throttle()
+        if error.throttled or error.temporary:
+            delay = retry_delay(resp.headers.get("Retry-After", ""), attempt)
+            if error.throttled or resp.headers.get("Retry-After"):
+                request_pacer.cooldown(delay)
+            if attempt < 4:
+                if not error.throttled and not resp.headers.get("Retry-After"):
+                    sleep(delay)
+                continue
+        raise error
 
 
 def windows(start, end):
@@ -452,7 +450,10 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
         if buffered:
             # Keep at most eight validated responses in memory between durable saves.
             batch = json.dumps(buffered, separators=(",", ":"), allow_nan=False).encode()
-            write_atomic(day_folder / (digest(batch) + ".batch"), batch)
+            path = day_folder / (digest(batch) + ".batch")
+            write_atomic(path, batch)
+            if DRIVE_MIRROR is not None:
+                DRIVE_MIRROR.checkpoint_receipt(path)
             buffered.clear()
 
     def get_span(first, last):
@@ -483,7 +484,7 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
         if repair and not single and (day_folder / "_daily_replay").exists():
             return
         consume(entry)
-        if single and (not repair or first in present):
+        if single:
             single_checked.add(first)
 
     saved = sorted((*day_folder.glob("*.json"), *day_folder.glob("*.batch")))
@@ -520,7 +521,7 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
             except DATA_ERRORS:
                 pass  # Try smaller date spans below.
             except DhanHTTPError as exc:
-                if (exc.status, exc.code) != (400, "DH-905"):
+                if exc.status not in (200, 400) or exc.code != "DH-905":
                     raise
                 attempt = dict(request=wire, status=exc.status, code=exc.code)
                 day_folder.mkdir(exist_ok=True)
@@ -537,7 +538,10 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
                 else:
                     if set(days) <= present:
                         return dict(response=response, wire_request=wire)
-                    save_json(day_folder / "_full_partial.json", entry)
+                    path = day_folder / "_full_partial.json"
+                    save_json(path, entry)
+                    if DRIVE_MIRROR is not None:
+                        DRIVE_MIRROR.checkpoint_receipt(path)
 
     if not days and attempt:
         raise UnresolvedOptionRequests([attempt])
@@ -575,7 +579,7 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
                         failures.append(dict(date=first, error=str(exc)))
                     continue
                 except DhanHTTPError as exc:
-                    if (exc.status, exc.code) != (400, "DH-905"):
+                    if exc.status not in (200, 400) or exc.code != "DH-905":
                         raise
                     if limit == 1:
                         end_date = str(date.fromisoformat(first) + timedelta(days=1))
@@ -587,8 +591,10 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
                     break
     finally:
         flush_batch()
-    failures.extend(dict(date=d, error="No option rows on a spot trading date")
-                    for d in sorted(set(days) - present - {f.get("date") for f in failures}))
+    # A successful validated one-day response with zero rows is a broker gap.
+    # Retain its raw arrays and let the coverage report identify the missing day.
+    failures.extend(dict(date=d, error="No validated option response on a spot trading date")
+                    for d in sorted(set(days) - present - single_checked - {f.get("date") for f in failures}))
     if failures:
         raise UnresolvedOptionRequests(failures)
     result = dict(response={"data": {side: merged}}, source_responses=originals)
@@ -719,6 +725,8 @@ def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False):
             archive.write(partial / (key + ".json"), key + ".json")
         try:
             pack(stage(scope[0]))
+            if DRIVE_MIRROR is not None and not pilot:
+                DRIVE_MIRROR.checkpoint_series(partial, "spot")
         except UnresolvedOptionRequests as exc:
             raise IncompleteOptionWindow({"spot": exc.requests_failed}) from exc
         except DATA_ERRORS as exc:
@@ -1061,11 +1069,13 @@ def assemble_index(root, symbol, periods, total_rows):
 
 
 def selector_error(exc):
-    return exc.status in (400, 404, 422) and not stops_all_requests(exc)
+    if stops_all_requests(exc) or exc.temporary:
+        return False
+    return exc.status in (400, 404, 422) or exc.code in {"DH-905", "DH-907", "811", "812", "813", "814"}
 
 
 def stops_all_requests(exc):
-    return isinstance(exc, DhanHTTPError) and (exc.status in (401, 403, 429) or exc.code in {"DH-901", "DH-902", "DH-903", "DH-904"})
+    return isinstance(exc, DhanHTTPError) and (exc.account_error or exc.throttled)
 
 
 def download_indices(root, session, start=START, end=END):
@@ -1118,7 +1128,8 @@ def download_options(root, session, *, pilot_only=False):
             continue
         jobs = {symbol: download_windows(root, session, pilot, symbol, repair=mode == "repair")
                 for symbol in SYMBOLS
-                if (pilot or report[symbol].get("pilot", {}).get("ready_for_history")
+                if not (pilot and report[symbol].get("pilot", {}).get("ready_for_history"))
+                and (pilot or report[symbol].get("pilot", {}).get("ready_for_history")
                     or report[symbol].get("pilot", {}).get("incomplete_windows"))
                 and (mode != "repair" or report[symbol].get("history", {}).get("incomplete_windows"))}
         while jobs:
@@ -1208,6 +1219,8 @@ def repair_member(item, spot, session, cache):
             entry = dict(request=one_day, response=response, retrieved_utc=datetime.now(timezone.utc).isoformat())
             payload = json.dumps(entry, separators=(",", ":"), allow_nan=False)
             save_json(path, dict(payload=payload, sha256=digest(payload.encode())))
+            if DRIVE_MIRROR is not None:
+                DRIVE_MIRROR.checkpoint_receipt(path)
         candles, _ = normalize_candles(entry["response"], endpoint, one_day)
         receipts.append(entry)
         for i, ts in enumerate(candles["timestamp"]):
@@ -1386,19 +1399,66 @@ def read_owner(docs, document_id):
     return record["revisionId"], text.removesuffix("\n")
 
 
+def finished_github_writer(owner):
+    """Only a completed run of this repository's backfill can relinquish an orphaned lock."""
+    match = re.fullmatch(r"github-([1-9][0-9]*)(?:-attempt-([1-9][0-9]*))?:[0-9a-f]{32}", owner)
+    if not match or os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        return False
+    run_id, attempt = match.groups()
+    url = f"https://api.github.com/repos/{repository}/actions/runs/{run_id}"
+    if attempt:
+        url += f"/attempts/{attempt}"
+    headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    if token := os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+    result = requests.get(url, headers=headers, timeout=(5, 20), allow_redirects=False)
+    if result.status_code == 404:
+        # Unknown ownership must never evict a live Colab or legacy writer.
+        return False
+    result.raise_for_status()
+    record = result.json()
+    return (result.status_code == 200 and str(record.get("id")) == run_id
+            and record.get("repository", {}).get("full_name", "").casefold() == repository.casefold()
+            and record.get("path") == ".github/workflows/dhan-options-backfill.yml"
+            and (not attempt or str(record.get("run_attempt")) == attempt)
+            and record.get("status") == "completed")
+
+
+def colab_handoff(owner):
+    if re.fullmatch(r"colab:[0-9a-f]{32}", owner):
+        return "stopped-" + digest(owner.encode())[:16]
+    return None
+
+
 @contextmanager
-def exclusive_writer(docs, document_id, runner):
+def exclusive_writer(docs, document_id, runner, *, stopped_colab=None):
     global WRITER_OWNER
     revision, current = read_owner(docs, document_id)
-    if current:
+    if stopped_colab and stopped_colab != colab_handoff(current):
+        raise RuntimeError("The disconnected Colab writer does not match the current lock. Run check-access again.")
+    if current and not stopped_colab and not finished_github_writer(current):
+        print("Writer lock occupied; archive collection deferred.", flush=True)
+        if handoff := colab_handoff(current):
+            print(f"Only after disconnecting that Colab runtime, the manual handoff value is {handoff}.", flush=True)
         yield False
         return
     owner = runner + ":" + uuid.uuid4().hex
-    def change(rev, request):
+
+    def change(rev, requests):
         return docs.batchUpdate(documentId=document_id, body=dict(writeControl={"requiredRevisionId": rev},
-                                requests=[request])).execute(num_retries=0)
+                                requests=requests)).execute(num_retries=0)
+
+    def delete(text):
+        return {"deleteContentRange": {"range": {"startIndex": 1, "endIndex": 1 + len(text)}}}
+
+    # Replace the proven orphan and claim ownership in a single document revision.
+    claim = [delete(current)] if current else []
+    claim.append({"insertText": {"location": {"index": 1}, "text": owner}})
     try:
-        change(revision, {"insertText": {"location": {"index": 1}, "text": owner}})
+        change(revision, claim)
     except Exception:
         # A lost response may still have committed. Only our exact UUID grants ownership.
         _, observed = read_owner(docs, document_id)
@@ -1414,7 +1474,7 @@ def exclusive_writer(docs, document_id, runner):
         WRITER_OWNER = None
         revision, current = read_owner(docs, document_id)
         if current == owner:
-            change(revision, {"deleteContentRange": {"range": {"startIndex": 1, "endIndex": 1 + len(owner)}}})
+            change(revision, [delete(owner)])
 
 
 def legacy_busy(root):
@@ -1467,7 +1527,7 @@ class DriveMirror:
         self.archive_files = {k: v for k, v in self._list_children(self.history_id).items()
                               if k.endswith(".zip") and int(v.get("size", 0)) > 0}
         self.remote_zips = set(self.archive_files)
-        self.partial_cache = {}
+        self.receipt_folders = {}
         print(f"Drive connected. Found {len(self.remote_zips)} completed archive ZIP(s) in {self.history_name}.", flush=True)
 
     def _list_children(self, parent_id: str):
@@ -1516,10 +1576,12 @@ class DriveMirror:
                 _, done = downloader.next_chunk(num_retries=3)
         os.replace(tmp, dest)
 
-    def _upload_file(self, parent_id: str, local_path: Path, mime_type: str = "application/octet-stream"):
+    def _upload_file(self, parent_id: str, local_path: Path, mime_type: str = "application/octet-stream",
+                     *, children=None):
         from googleapiclient.http import MediaFileUpload
 
-        children = self._list_children(parent_id)
+        if children is None:
+            children = self._list_children(parent_id)
         media = MediaFileUpload(str(local_path), mimetype=mime_type, resumable=True)
         if local_path.name in children:
             result = self.service.files().update(fileId=children[local_path.name]["id"], media_body=media,
@@ -1557,15 +1619,30 @@ class DriveMirror:
         self._upload_file(self.history_id, path, "application/json")
 
     def checkpoint_series(self, partial, key):
+        self.checkpoint_receipt(partial / (key + ".json"))
+
+    def checkpoint_receipt(self, path):
+        # A notebook pilot lives outside history. It must never seed a history window.
+        history = self.local_root / self.history_name
+        if not path.is_relative_to(history):
+            return
+        parts = path.parent.relative_to(history).parts
+        if not parts:
+            return
         with self.lock:
-            if partial.name not in self.partial_cache:
-                parent = self._ensure_folder(self.history_id, partial.name)
-                self.partial_cache[partial.name] = (parent, set(self._list_children(parent)))
-            parent, existing = self.partial_cache[partial.name]
-            path = partial / (key + ".json")
-            if path.name not in existing or any(partial.glob(path.name + ".*.rejected")):
-                self._upload_file(parent, path, "application/json")
-                existing.add(path.name)
+            parent = self.history_id
+            for i, name in enumerate(parts, start=1):
+                prefix = parts[:i]
+                if prefix not in self.receipt_folders:
+                    child = self._ensure_folder(parent, name)
+                    self.receipt_folders[prefix] = (child, self._list_children(child))
+                parent, existing = self.receipt_folders[prefix]
+            if path.name in existing:
+                with path.open("rb") as source:
+                    if existing[path.name].get("md5Checksum") == hashlib.file_digest(source, "md5").hexdigest():
+                        return
+            mime = "application/json" if path.suffix == ".json" else "application/octet-stream"
+            existing[path.name] = self._upload_file(parent, path, mime, children=existing)
 
     def has_remote_zip(self, zip_name: str) -> bool:
         return zip_name in self.remote_zips
@@ -1651,7 +1728,8 @@ class DriveMirror:
             if in_progress_name in history_children and not retain_partial:
                 self.service.files().update(fileId=history_children[in_progress_name]["id"],
                                             body={"trashed": True}).execute(num_retries=3)
-            self.partial_cache.pop(in_progress_name, None)
+            self.receipt_folders = {key: val for key, val in self.receipt_folders.items()
+                                    if key[0] != in_progress_name}
             print(f"Published {zip_name} to Google Drive.", flush=True)
 
 
@@ -1665,6 +1743,7 @@ def open_dhan_session_from_env() -> requests.Session:
 
 
 def drive_credentials():
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request as GoogleAuthRequest
     from google.oauth2.credentials import Credentials
 
@@ -1676,15 +1755,81 @@ def drive_credentials():
         client_secret=os.environ["DHAN_DRIVE_CLIENT_SECRET"].strip(),
         scopes=["https://www.googleapis.com/auth/drive"],
     )
-    creds.refresh(GoogleAuthRequest())
+    try:
+        creds.refresh(GoogleAuthRequest())
+    except RefreshError as exc:
+        error = next((part.get("error") for part in exc.args if isinstance(part, dict)), None)
+        if error in {"invalid_client", "unauthorized_client", "invalid_grant"}:
+            raise RuntimeError(
+                f"Google Drive OAuth failed ({error}). Reauthorize the staging-folder owner with the "
+                "same OAuth client, Drive scope and offline access. Update DHAN_DRIVE_REFRESH_TOKEN "
+                "in GitHub Actions secrets. Verify DHAN_DRIVE_CLIENT_ID and DHAN_DRIVE_CLIENT_SECRET "
+                "belong to that client, then rerun the Dhan backfill. Existing checkpoints stay in Drive."
+            ) from None
+        raise
     return creds
 
 
+def check_access(staging_id, credentials, docs, doc_id):
+    """Read-only preflight against the existing archive and the active broker account."""
+    from googleapiclient.discovery import build
+    drive = build("drive", "v3", credentials=credentials, cache_discovery=False).files()
+    history_name = f"history-v1_{START}_{END}"
+    response = drive.list(q=f"'{staging_id}' in parents and trashed=false and name='{history_name}' "
+                            "and mimeType='application/vnd.google-apps.folder'",
+                          fields="nextPageToken,files(id,capabilities(canAddChildren))",
+                          pageSize=2).execute(num_retries=3)
+    folders = response["files"]
+    if len(folders) != 1 or response.get("nextPageToken") or not folders[0]["capabilities"]["canAddChildren"]:
+        raise RuntimeError("Google authorization must see the existing writable Dhan history folder.")
+    history_id = folders[0]["id"]
+    expected = {f"{s}_{a}_{b}.zip" for s in SYMBOLS for a, b in windows(START, END)}
+    names = set()
+    cursor = None
+    while True:
+        listing = drive.list(q=f"'{history_id}' in parents and trashed=false",
+                             fields="nextPageToken,files(name,size)", pageToken=cursor,
+                             pageSize=1000).execute(num_retries=3)
+        names.update(f["name"] for f in listing["files"] if int(f.get("size", 0)) > 0)
+        cursor = listing.get("nextPageToken")
+        if not cursor:
+            break
+    saved = names & expected
+    if not saved:
+        raise RuntimeError("The known history ZIPs are invisible. Check the Google account and app grant.")
+    _, owner = read_owner(docs, doc_id)
+    print(f"Drive preflight: {len(saved)}/{len(expected)} planned ZIPs visible; "
+          f"writer lock {'occupied' if owner else 'available'}.", flush=True)
+    if handoff := colab_handoff(owner):
+        print(f"Only after disconnecting that Colab runtime, the manual handoff value is {handoff}.", flush=True)
+    with open_dhan_session_from_env() as session:
+        result = session.get(BASE + "profile", timeout=(10, 30), allow_redirects=False)
+        if result.status_code != 200:
+            raise RuntimeError(f"Dhan profile returned HTTP {result.status_code}. Check DHAN_ACCESS_TOKEN.")
+        profile = result.json()
+        if (not isinstance(profile, dict) or profile.get("errorCode") or
+                str(profile.get("dataPlan", "")).strip().lower() != "active"):
+            raise RuntimeError("Dhan profile did not confirm an active Data API subscription.")
+    print("Dhan profile and data entitlement verified. No historical data requested.", flush=True)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check-access", action="store_true", help="Verify existing Drive and Dhan access read-only.")
+    parser.add_argument("--stopped-colab", help="Exact handoff value for a Colab runtime the owner confirmed disconnected.")
+    args = parser.parse_args()
+    if args.check_access and args.stopped_colab:
+        parser.error("--check-access cannot take over a writer")
     staging_id = os.environ.get("DHAN_STAGING_FOLDER_ID", "1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy").strip()
     creds = drive_credentials()
     docs, doc_id = lock_document(creds, staging_id)
-    with exclusive_writer(docs, doc_id, "github-" + os.environ.get("GITHUB_RUN_ID", "local")) as acquired:
+    if args.check_access:
+        check_access(staging_id, creds, docs, doc_id)
+        return
+    runner = "local"
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        runner = f"github-{os.environ['GITHUB_RUN_ID']}-attempt-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    with exclusive_writer(docs, doc_id, runner, stopped_colab=args.stopped_colab) as acquired:
         if not acquired:
             print("Another downloader owns the writer lock; deferring.")
             return

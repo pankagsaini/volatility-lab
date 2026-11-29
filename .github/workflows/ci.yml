@@ -46,6 +46,7 @@ jobs:
 
       - name: Run Automated Remediation & Audit Tests
         run: |
+          python -m unittest discover -s scripts -p 'test_dhan*.py'
           python -m pytest -ra -W error --cov=volatility_lab --cov-branch --cov-report=term:skip-covered --cov-report=xml --cov-fail-under=35
 
       - name: Audit installed dependencies
