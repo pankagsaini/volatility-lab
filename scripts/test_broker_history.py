@@ -10,6 +10,8 @@ from broker_history_database import init, load, resolve_expiries
 from broker_history_store import COLUMNS, write_shard, quote_records
 from collections import Counter
 from broker_history_legacy import legacy_records
+from broker_history_year import copy_year, publish_years, year_plan
+from unittest.mock import Mock
 from broker_history_store import window_order
 
 DAY = "2026-11-24"
@@ -210,6 +212,51 @@ class BrokerHistoryTests(unittest.TestCase):
         self.assertEqual(parsed(), [])
         obj["provider"] = None
         self.assertEqual(parsed(), [])
+
+    def test_annual_release_waits_for_both_indices_and_clips_new_year(self):
+        _, _, required = year_plan(2021)
+        before = int(datetime.fromisoformat("2021-12-30T09:16:00+05:30").timestamp())
+        after = int(datetime.fromisoformat("2022-01-03T09:16:00+05:30").timestamp())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            baseline = root / "baseline.duckdb"
+            known = {}
+            with duckdb.connect(str(baseline)) as db:
+                init(db)
+                for n in required:
+                    for k in ("rolling", "dhan_spot", "dhan_coverage"):
+                        db.execute("INSERT INTO imported_shards VALUES (?,?,?,2,2,'{}')", [k, n, "digest"])
+                    sym = n.partition("_")[0]
+                    for t in (before, after):
+                        db.execute(
+                            "INSERT INTO rolling VALUES (?, 'MONTH',1,'ATM','CE',?,2,3,1,2,10,20,100,101,15,'raw',?,1)",
+                            [sym, t, n],
+                        )
+                    known["rolling", n[:-8]] = "md5"
+            drive = Mock()
+            drive._upload_file.return_value = {"md5Checksum": "bookhash"}
+            self.assertEqual(publish_years(drive, "folder", {}, root, baseline, {}, known, {}), ({}, True))
+            drive._upload_file.assert_not_called()
+            receipt, done = publish_years(drive, "folder", {}, root, baseline, {}, known, known)
+            self.assertFalse(done)
+            name = "broker_history_2021.duckdb"
+            self.assertEqual(set(receipt), {name})
+            self.assertEqual(
+                publish_years(
+                    drive,
+                    "folder",
+                    {name: {"md5Checksum": "bookhash"}, "2021-coverage.json": {"md5Checksum": "bookhash"}},
+                    root,
+                    baseline,
+                    receipt,
+                    known,
+                    known,
+                ),
+                (receipt, True),
+            )
+            self.assertEqual(drive._upload_file.call_count, 2)
+            with duckdb.connect(str(root / name), read_only=True) as db:
+                self.assertEqual(db.execute("SELECT count(*),max(minute) FROM rolling").fetchone(), (4, before))
 
     def test_provider_identity_and_missing_greeks(self):
         stats = Counter()

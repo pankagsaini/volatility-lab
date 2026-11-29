@@ -11,6 +11,7 @@ import tempfile
 
 import duckdb
 
+from broker_history_year import extract, publish_years, year_plan, year_report
 from broker_history_database import init, load, resolve_expiries
 from broker_history_store import build_dhan, build_extra, build_quotes, quote_revision, window_order
 from dhan_options_downloader import DriveMirror, drive_credentials
@@ -110,6 +111,36 @@ def fetch(drive, item, destination):
         raise ValueError("Drive file changed in transit: " + destination.name)
 
 
+def bootstrap_first_year(drive, folder, work):
+    # The audited frozen Upstox minute archives start in 2022. The 2021 slice is entirely Dhan.
+    year = 2021
+    _, _, required = year_plan(year)
+    name = f"broker_history_{year}.duckdb"
+    report_name = f"{year}-coverage.json"
+    current = drive._list_children(folder)
+    if name in current and report_name in current:
+        print("The first calendar year is available on Drive.")
+        return
+    sources = [n.removesuffix(".parquet") + ".zip" for n in required]
+    if any(n not in drive.archive_files for n in sources):
+        print("Waiting for the first calendar year's verified source windows.")
+        return
+    for n in sources:
+        path = work / n
+        fetch(drive, drive.archive_files[n], path)
+        build_dhan(path, work / "shards")
+    dest = work / name
+    extract(work / "shards", year, dest)
+    report = year_report(dest, year)
+    # A local initial import can finish syncing during this one-time build.
+    current = drive._list_children(folder)
+    if name in current and report_name in current:
+        return
+    drive._upload_file(folder, dest, children=current)
+    drive._upload_file(folder, report, "application/json", children=current)
+    print("Published the verified first calendar year directly from the private Drive archives.")
+
+
 def sync(work, limit):
     live_id = os.environ["PAPER_DRIVE_FOLDER_ID"]
     drive = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], work, drive_credentials())
@@ -121,6 +152,7 @@ def sync(work, limit):
     out_id = siblings[FOLDER]["id"]
     current = drive._list_children(out_id)
     if BOOK not in current:
+        bootstrap_first_year(drive, out_id, work)
         print("Waiting for the validated baseline database on Drive.")
         return
     target = work / BOOK
@@ -128,11 +160,23 @@ def sync(work, limit):
     signatures = {(k, n): signature(k, files) for (k, n), files in inputs.items()}
     pointer_name = "combined_history_sync.json"
     pointer = work / pointer_name
+    prior = {}
     if pointer_name in current:
         fetch(drive, current[pointer_name], pointer)
         prior = json.loads(pointer.read_bytes())
-        if prior.get("database_md5") == current[BOOK]["md5Checksum"] and prior.get("inputs") == sorted(
-            [k, n, s] for (k, n), s in signatures.items()
+        yearly_current = prior.get("years_checked") and all(
+            len(v) == 3
+            and current.get(n, {}).get("md5Checksum") == v[1]
+            and current.get(n.removeprefix("broker_history_").removesuffix(".duckdb") + "-coverage.json", {}).get(
+                "md5Checksum"
+            )
+            == v[2]
+            for n, v in prior.get("years", {}).items()
+        )
+        if (
+            yearly_current
+            and prior.get("database_md5") == current[BOOK]["md5Checksum"]
+            and prior.get("inputs") == sorted([k, n, s] for (k, n), s in signatures.items())
         ):
             print("Private database already reflects the current Drive revisions.")
             return
@@ -172,8 +216,18 @@ def sync(work, limit):
     if drive._list_children(out_id)[BOOK]["md5Checksum"] != current[BOOK]["md5Checksum"]:
         raise RuntimeError("Baseline changed during sync; retry from its new revision")
     book = drive._upload_file(out_id, target, children=current) if chosen else current[BOOK]
+    releases, years_checked = publish_years(
+        drive, out_id, current, work, target, prior.get("years", {}), known, signatures
+    )
     pointer.write_text(
-        json.dumps(dict(database_md5=book["md5Checksum"], inputs=sorted([k, n, s] for (k, n), s in known.items()))),
+        json.dumps(
+            dict(
+                database_md5=book["md5Checksum"],
+                years=releases,
+                years_checked=years_checked,
+                inputs=sorted([k, n, s] for (k, n), s in known.items()),
+            )
+        ),
         encoding="utf8",
     )
     drive._upload_file(out_id, pointer, "application/json", children=current)
