@@ -258,13 +258,19 @@ def broker_expiries(z, rows, out):
     write_shard(out, "expiries", "upstox", revision(records), lambda write, stats: write(zip(*records)))
 
 
-def build_candles(archive, queue, out, symbol_only=None):
+def build_candles(archive, queue, out, symbol_only=None, session_range=None):
     groups = defaultdict(list)
     with closing(sqlite3.connect(queue.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         for kind, file, raw, count in db.execute(
             "select kind,file,meta,rows from jobs where state='done' and kind in ('minute','expiries','contracts') order by file"
         ):
             meta = orjson.loads(raw)
+            if (
+                kind == "minute"
+                and session_range
+                and (meta["start"] >= session_range[1] or meta["end"] < session_range[0])
+            ):
+                continue
             group = (
                 "catalogue"
                 if kind != "minute"
@@ -279,6 +285,9 @@ def build_candles(archive, queue, out, symbol_only=None):
             fingerprint = revision(
                 [(name, z.getinfo(name).CRC, z.getinfo(name).file_size, n, meta) for _, name, meta, n in rows]
             )
+
+            if session_range:
+                fingerprint = revision([fingerprint, session_range])
 
             def produce(write, stats):
                 for _, name, meta, n in rows:
@@ -314,8 +323,12 @@ def build_candles(archive, queue, out, symbol_only=None):
                         key,
                         candles,
                         name,
-                        day_start(meta["start"]),
-                        day_start(meta["end"]) + 86400,
+                        max(day_start(meta["start"]), day_start(session_range[0]))
+                        if session_range
+                        else day_start(meta["start"]),
+                        min(day_start(meta["end"]) + 86400, day_start(session_range[1]))
+                        if session_range
+                        else day_start(meta["end"]) + 86400,
                     )
 
             write_shard(out, "candles", group, fingerprint, produce)

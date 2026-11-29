@@ -11,7 +11,9 @@ from broker_history_store import COLUMNS, write_shard, quote_records
 from collections import Counter
 from broker_history_legacy import legacy_records
 from broker_history_year import copy_year, publish_years, year_plan
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from broker_history_cloud import bootstrap_years, FROZEN_CANDLES, FROZEN_LEGACY
+import json
 from broker_history_store import window_order
 
 DAY = "2026-11-24"
@@ -237,6 +239,29 @@ class BrokerHistoryTests(unittest.TestCase):
         self.db.execute("DELETE FROM link_build")
         resolve_expiries(self.db)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expiry_links").fetchone()[0], 0)
+
+    def test_cloud_bootstrap_reports_earliest_gap_without_requesting_history(self):
+        drive = Mock()
+        drive.staging_id = "staging"
+        drive.service.files.return_value.get.return_value.execute.return_value = {"parents": ["archives"]}
+        files = {
+            "backtest_1minute_5year_archive.zip": {"md5Checksum": FROZEN_CANDLES[0]},
+            "queue.sqlite": {"md5Checksum": FROZEN_CANDLES[1]},
+            "quote_archive_complete.zip": {"md5Checksum": FROZEN_LEGACY},
+        }
+        drive._list_children.side_effect = lambda folder: files if folder == "archives" else {}
+        _, _, windows = year_plan(2021)
+        drive.archive_files = {windows[0].removesuffix(".parquet") + ".zip": {"md5Checksum": "saved"}}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("broker_history_cloud.remote_inputs", return_value={}),
+            patch("broker_history_cloud.fetch") as fetch,
+        ):
+            bootstrap_years(drive, "output", "live", Path(tmp))
+            fetch.assert_not_called()
+            result = json.loads((Path(tmp) / "annual_history_status.json").read_text())
+        self.assertEqual((result["next_year"], result["current_windows"], result["required_windows"]), (2021, 1, 4))
+        self.assertEqual(len(result["missing"]), 3)
 
     def test_annual_release_waits_for_both_indices_and_clips_new_year(self):
         _, _, required = year_plan(2021)

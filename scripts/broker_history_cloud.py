@@ -13,7 +13,16 @@ import duckdb
 
 from broker_history_year import extract, publish_years, year_plan, year_report
 from broker_history_database import init, load, resolve_expiries
-from broker_history_store import build_dhan, build_extra, build_quotes, quote_revision, window_order
+from broker_history_legacy import build_legacy
+from broker_history_store import (
+    build_candles,
+    build_dhan,
+    revision,
+    build_extra,
+    build_quotes,
+    quote_revision,
+    window_order,
+)
 from dhan_options_downloader import DriveMirror, drive_credentials
 
 SYNC_REVISION = "broker-history-oi-v1"
@@ -126,34 +135,125 @@ def fetch(drive, item, destination):
         raise ValueError("Drive file changed in transit: " + destination.name)
 
 
-def bootstrap_first_year(drive, folder, work):
-    # The audited frozen Upstox minute archives start in 2022. The 2021 slice is entirely Dhan.
-    year = 2021
-    _, _, required = year_plan(year)
-    name = f"broker_history_{year}.duckdb"
-    report_name = f"{year}-coverage.json"
+# Session bounds measured on the original private archive revisions. Changed files are scanned in full.
+FROZEN_CANDLES = ("00b6622d3d6f68d9d85a4519845f90b3", "1e0ee9a14f3be5209a0ee69e7e51867e")
+FROZEN_LEGACY = "24ff334752f5a464b68b07d5e99b32c5"
+
+
+def bootstrap_years(drive, folder, live_id, work):
+    archives_parent = (
+        drive.service.files().get(fileId=drive.staging_id, fields="parents").execute(num_retries=3)["parents"]
+    )
+    archives = drive._list_children(archives_parent[0])
+    candle_file = archives["backtest_1minute_5year_archive.zip"]
+    queue = archives["queue.sqlite"]
+    legacy = archives["quote_archive_complete.zip"]
     current = drive._list_children(folder)
-    if name in current and report_name in current:
-        print("The first calendar year is available on Drive.")
-        return
-    sources = [n.removesuffix(".parquet") + ".zip" for n in required]
-    if any(n not in drive.archive_files for n in sources):
-        print("Waiting for the first calendar year's verified source windows.")
-        return
-    for n in sources:
-        path = work / n
-        fetch(drive, drive.archive_files[n], path)
-        build_dhan(path, work / "shards")
-    dest = work / name
-    extract(work / "shards", year, dest)
-    report = year_report(dest, year)
-    # A local initial import can finish syncing during this one-time build.
-    current = drive._list_children(folder)
-    if name in current and report_name in current:
-        return
-    drive._upload_file(folder, dest, children=current)
-    drive._upload_file(folder, report, "application/json", children=current)
-    print("Published the verified first calendar year directly from the private Drive archives.")
+    dated = remote_inputs(drive, live_id)
+    status_name = "annual_history_status.json"
+    status_path = work / status_name
+    released = {}
+    if status_name in current:
+        fetch(drive, current[status_name], status_path)
+        released = json.loads(status_path.read_bytes()).get("releases", {})
+    status = {"releases": released}
+    for year in range(2021, 2027):
+        start, stop, required = year_plan(year)
+        sources = [n.removesuffix(".parquet") + ".zip" for n in required]
+        missing = [n for n in sources if n not in drive.archive_files]
+        if missing:
+            status.update(
+                next_year=year,
+                current_windows=len(sources) - len(missing),
+                required_windows=len(sources),
+                missing=missing,
+            )
+            print(
+                f"{year}: {len(sources) - len(missing)}/{len(sources)} overlapping archives. Waiting for {missing[0]}."
+            )
+            break
+        parts = [
+            (k, n, files)
+            for (k, n), files in sorted(dated.items())
+            if k != "rolling" and str(start) <= n[:10] < str(stop)
+        ]
+        with_candles = year >= 2022 or (candle_file["md5Checksum"], queue["md5Checksum"]) != FROZEN_CANDLES
+        with_legacy = year == 2026 or legacy["md5Checksum"] != FROZEN_LEGACY
+        fingerprint = revision(
+            [
+                "cloud-year-v1",
+                year,
+                [(n, drive.archive_files[n]["md5Checksum"]) for n in sources],
+                [candle_file["md5Checksum"], queue["md5Checksum"]] if with_candles else [],
+                legacy["md5Checksum"] if with_legacy else None,
+                [(k, n, signature(k, files)) for k, n, files in parts],
+            ]
+        )
+        name = f"broker_history_{year}.duckdb"
+        report_name = f"{year}-coverage.json"
+        if (
+            name in current
+            and report_name in current
+            and released.get(str(year))
+            == [fingerprint, current[name]["md5Checksum"], current[report_name]["md5Checksum"]]
+        ):
+            continue
+        shards = work / "parts"
+        for n in sources:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                path = Path(tmp) / n
+                fetch(drive, drive.archive_files[n], path)
+                build_dhan(path, shards)
+        if with_candles:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                tmp = Path(tmp)
+                for item in (candle_file, queue):
+                    fetch(drive, item, tmp / item["name"])
+                build_candles(
+                    tmp / candle_file["name"], tmp / queue["name"], shards, session_range=(str(start), str(stop))
+                )
+        if with_legacy:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                path = Path(tmp) / legacy["name"]
+                fetch(drive, legacy, path)
+                build_legacy(path, shards)
+        for kind, group, files in parts:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                paths = []
+                for item in files:
+                    path = Path(tmp) / group[:10] / item["name"]
+                    fetch(drive, item, path)
+                    paths.append(path)
+                if kind == "quotes":
+                    build_quotes(paths, group, shards)
+                else:
+                    build_extra(paths[0], shards)
+        dest = work / name
+        extract(shards, year, dest)
+        report = year_report(dest, year)
+        current = drive._list_children(folder)
+        book = drive._upload_file(folder, dest, children=current)
+        qa = drive._upload_file(folder, report, "application/json", children=current)
+        released[str(year)] = [fingerprint, book["md5Checksum"], qa["md5Checksum"]]
+        status.update(published_year=year)
+        print(f"Published the private {year} release from the original Drive windows and captures.")
+        # Record the next year's missing windows immediately after this release.
+        if year < 2026:
+            _, _, following = year_plan(year + 1)
+            remaining = [
+                n.removesuffix(".parquet") + ".zip"
+                for n in following
+                if n.removesuffix(".parquet") + ".zip" not in drive.archive_files
+            ]
+            status.update(
+                next_year=year + 1,
+                current_windows=len(following) - len(remaining),
+                required_windows=len(following),
+                missing=remaining,
+            )
+        break
+    status_path.write_text(json.dumps(status, indent=2), encoding="utf8")
+    drive._upload_file(folder, status_path, "application/json", children=current)
 
 
 def sync(work, limit):
@@ -167,8 +267,7 @@ def sync(work, limit):
     out_id = siblings[FOLDER]["id"]
     current = drive._list_children(out_id)
     if BOOK not in current:
-        bootstrap_first_year(drive, out_id, work)
-        print("Waiting for the validated baseline database on Drive.")
+        bootstrap_years(drive, out_id, live_id, work)
         return
     target = work / BOOK
     inputs = remote_inputs(drive, live_id)

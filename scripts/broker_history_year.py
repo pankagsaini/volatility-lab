@@ -69,6 +69,11 @@ def extract(root, year, dest):
                             if col:
                                 times = batch.column(col)
                                 batch = batch.filter(pc.and_(pc.greater_equal(times, low), pc.less(times, high)))
+                            if kind == "session_calendar":
+                                sessions = batch.column("session_day")
+                                batch = batch.filter(
+                                    pc.and_(pc.greater_equal(sessions, str(first)), pc.less(sessions, str(stop)))
+                                )
                             if batch.num_rows:
                                 write(batch.columns)
 
