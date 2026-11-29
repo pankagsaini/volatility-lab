@@ -11,7 +11,9 @@ from broker_history_store import COLUMNS, write_shard, quote_records
 from collections import Counter
 from broker_history_legacy import legacy_records
 from broker_history_year import copy_year, publish_years, year_plan
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from broker_history_cloud import bootstrap_years, FROZEN_CANDLES, FROZEN_LEGACY
+import json
 from broker_history_store import window_order
 
 DAY = "2026-11-24"
@@ -213,6 +215,23 @@ class BrokerHistoryTests(unittest.TestCase):
         obj["provider"] = None
         self.assertEqual(parsed(), [])
 
+    def test_one_canonical_strike_iv_prefers_native_upstox_then_dhan(self):
+        self.opt("CE", 110)
+        self.opt("PE", 110)
+        self.db.execute("INSERT INTO expiry_links VALUES ('NIFTY','MONTH',1,?,?,3,2,'fixture')", [DAY, EXP])
+        self.quote("CE", 110, 18)
+        self.quote("PE", 110, 20)
+
+        def selected():
+            return self.db.execute("SELECT provider,strike_iv_pct FROM historical_strike_iv").fetchall()
+
+        self.assertEqual(selected(), [("Upstox", 18)])
+        self.db.execute("UPDATE quotes SET captured_us=? ", [(T + 61) * 1000000])
+        self.assertEqual(selected(), [("Dhan", 15)])
+        self.db.execute("DELETE FROM expiry_links")
+        self.db.execute("UPDATE quotes SET captured_us=iv_time_us")
+        self.assertEqual(set(selected()), {("Dhan", 15), ("Upstox", 18)})
+
     def test_catalogue_and_changing_oi_can_corroborate_vendor_specific_bars(self):
         self.row("session_calendar", ["NIFTY", DAY, "MONTH", 1, EXP])
         for n in range(8):
@@ -237,6 +256,29 @@ class BrokerHistoryTests(unittest.TestCase):
         self.db.execute("DELETE FROM link_build")
         resolve_expiries(self.db)
         self.assertEqual(self.db.execute("SELECT count(*) FROM expiry_links").fetchone()[0], 0)
+
+    def test_cloud_bootstrap_reports_earliest_gap_without_requesting_history(self):
+        drive = Mock()
+        drive.staging_id = "staging"
+        drive.service.files.return_value.get.return_value.execute.return_value = {"parents": ["archives"]}
+        files = {
+            "backtest_1minute_5year_archive.zip": {"md5Checksum": FROZEN_CANDLES[0]},
+            "queue.sqlite": {"md5Checksum": FROZEN_CANDLES[1]},
+            "quote_archive_complete.zip": {"md5Checksum": FROZEN_LEGACY},
+        }
+        drive._list_children.side_effect = lambda folder: files if folder == "archives" else {}
+        _, _, windows = year_plan(2021)
+        drive.archive_files = {windows[0].removesuffix(".parquet") + ".zip": {"md5Checksum": "saved"}}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("broker_history_cloud.remote_inputs", return_value={}),
+            patch("broker_history_cloud.fetch") as fetch,
+        ):
+            bootstrap_years(drive, "output", "live", Path(tmp))
+            fetch.assert_not_called()
+            result = json.loads((Path(tmp) / "annual_history_status.json").read_text())
+        self.assertEqual((result["next_year"], result["current_windows"], result["required_windows"]), (2021, 1, 4))
+        self.assertEqual(len(result["missing"]), 3)
 
     def test_annual_release_waits_for_both_indices_and_clips_new_year(self):
         _, _, required = year_plan(2021)
