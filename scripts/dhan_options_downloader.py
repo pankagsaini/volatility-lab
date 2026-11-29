@@ -889,7 +889,7 @@ def coverage_totals(coverage):
                 series_windows_flagged=issues, missing_spot_minutes=missing_spot_minutes, off_spot_minutes=off_spot_minutes)
 
 
-def download_windows(root, session, pilot, symbol_only=None, repair=False):
+def download_windows(root, session, pilot, symbol_only=None, repair=False, *, announce=False):
     first, end = (date(2026, 11, 16), date(2026, 11, 24)) if pilot else (START, END)
     folder = root / ("pilot-v1" if pilot else f"history-v1_{first}_{end}")
     folder.mkdir(exist_ok=True)
@@ -903,19 +903,25 @@ def download_windows(root, session, pilot, symbol_only=None, repair=False):
 
     # Both symbol generators share this durable queue. Reload before each change.
     pilot_gaps = []
-    queued_names = set(read_pending())
+    queued = read_pending()
     for left, right in windows(first, end):
         for symbol in ([symbol_only] if symbol_only else SYMBOLS):
             zip_name = f"{symbol}_{left}_{right}.zip"
-            if not pilot and ((zip_name in queued_names) != repair):
+            earlier_gap = not pilot and zip_name in queued
+            if (repair and not earlier_gap) or (earlier_gap and not repair and
+                    (not announce or queued[zip_name].get("early_repair_attempted"))):
                 continue
+            repair_window = repair or earlier_gap
             if DRIVE_MIRROR is not None and not pilot and DRIVE_MIRROR.has_remote_zip(zip_name):
                 expected = [key for key, _, _ in series(symbol, left, right, False)]
-                if not repair and all((symbol, str(left), key) in coverage for key in expected):
+                if not repair_window and all((symbol, str(left), key) in coverage for key in expected):
                     continue
+            if announce:
+                yield dict(state="planned", symbol=symbol, start=str(left), end_exclusive=str(right))
+            if DRIVE_MIRROR is not None and not pilot and DRIVE_MIRROR.has_remote_zip(zip_name):
                 # Repair legacy ZIPs whose coverage CSV was never published.
                 DRIVE_MIRROR.restore_archive(zip_name, folder / zip_name)
-            if repair and read_pending().get(zip_name, {}).get("archive_error") and (folder / zip_name).exists():
+            if repair_window and read_pending().get(zip_name, {}).get("archive_error") and (folder / zip_name).exists():
                 quarantine(folder / zip_name)
             was_final = (folder / zip_name).is_file()
             if not was_final:
@@ -926,13 +932,15 @@ def download_windows(root, session, pilot, symbol_only=None, repair=False):
                                utc=datetime.now(timezone.utc).isoformat()))
             try:
                 def collect():
-                    return collect_bundle(folder, symbol, left, right, pilot, session, repair=repair)
+                    return collect_bundle(folder, symbol, left, right, pilot, session, repair=repair_window)
                 stats = retry_drive_io(collect)
             except IncompleteOptionWindow as exc:
                 pending = dict(symbol=symbol, start=str(left), end_exclusive=str(right),
                                unresolved_series=sorted(exc.gaps))
                 if not pilot:
                     queue = read_pending()
+                    if earlier_gap and (not repair or queued[zip_name].get("early_repair_attempted")):
+                        pending["early_repair_attempted"] = True
                     queue[zip_name] = pending
                     save_json(pending_path, queue)
                 else:
@@ -948,7 +956,7 @@ def download_windows(root, session, pilot, symbol_only=None, repair=False):
                 write_coverage(coverage_path, coverage)
             if DRIVE_MIRROR is not None and not pilot:
                 DRIVE_MIRROR.publish_window(folder, zip_name, coverage_path, f"{symbol}_{left}_{right}.in-progress")
-            if repair:
+            if repair_window:
                 queue = read_pending()
                 queue.pop(zip_name, None)
                 save_json(pending_path, queue)
@@ -1190,39 +1198,48 @@ def download_options(root, session, *, pilot_only=False):
         phase = "pilot" if pilot else "history"
         if pilot and all(report.get(s, {}).get("pilot", {}).get("ready_for_history") for s in SYMBOLS):
             continue
-        jobs = {symbol: download_windows(root, session, pilot, symbol, repair=mode == "repair")
+        jobs = {symbol: download_windows(root, session, pilot, symbol, repair=mode == "repair", announce=True)
                 for symbol in SYMBOLS
                 if not (pilot and report[symbol].get("pilot", {}).get("ready_for_history"))
                 and (pilot or report[symbol].get("pilot", {}).get("ready_for_history")
                     or report[symbol].get("pilot", {}).get("incomplete_windows"))
                 and (mode != "repair" or report[symbol].get("history", {}).get("incomplete_windows"))}
+        ready = {}
         while jobs:
-            for symbol, job in list(jobs.items()):
-                entry = report[symbol]
-                try:
-                    checkpoint = next(job)
-                except StopIteration as done:
-                    result = done.value
-                    entry[phase] = dict(passed=not (result["incomplete_windows"] or
-                                        result["series_windows_flagged"] or result["off_spot_minutes"]), **result)
-                    if pilot:
-                        entry[phase]["ready_for_history"] = not result["incomplete_windows"]
-                    del jobs[symbol]
-                except RunTimeBudgetReached:
+            # Look ahead to the next outstanding date for each index before calling either broker endpoint.
+            symbol = next((sym for sym in jobs if sym not in ready), None)
+            if symbol is None:
+                symbol = min(ready, key=lambda sym: (ready[sym], tuple(SYMBOLS).index(sym)))
+                del ready[symbol]
+            job = jobs[symbol]
+            entry = report[symbol]
+            try:
+                checkpoint = next(job)
+            except StopIteration as done:
+                result = done.value
+                entry[phase] = dict(passed=not (result["incomplete_windows"] or
+                                    result["series_windows_flagged"] or result["off_spot_minutes"]), **result)
+                if pilot:
+                    entry[phase]["ready_for_history"] = not result["incomplete_windows"]
+                del jobs[symbol]
+            except RunTimeBudgetReached:
+                save_json(status_path, report)
+                raise
+            except (RuntimeError, ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
+                entry[phase] = dict(passed=False, error=str(exc))
+                if stops_all_requests(exc):
                     save_json(status_path, report)
                     raise
-                except (RuntimeError, ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
-                    entry[phase] = dict(passed=False, error=str(exc))
-                    if stops_all_requests(exc):
-                        save_json(status_path, report)
-                        raise
-                    if isinstance(exc, OSError):
-                        raise
-                    del jobs[symbol]
-                else:
-                    entry[phase] = dict(passed=False, status="in_progress", last_window=checkpoint)
-                save_json(status_path, report)
-                print(symbol, phase, entry[phase], flush=True)
+                if isinstance(exc, OSError):
+                    raise
+                del jobs[symbol]
+            else:
+                if checkpoint["state"] == "planned":
+                    ready[symbol] = checkpoint["start"]
+                    continue
+                entry[phase] = dict(passed=False, status="in_progress", last_window=checkpoint)
+            save_json(status_path, report)
+            print(symbol, phase, entry[phase], flush=True)
     if not pilot_only:
         integrity_pass(root, session, report)
     return report

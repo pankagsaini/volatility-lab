@@ -103,6 +103,24 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "options-pending.json").read_text()), {})
             self.assertEqual(report["NIFTY"]["history"]["status"], "staged_pending_review")
 
+    def test_resumed_indices_pick_earliest_available_window(self):
+        visits = []
+        schedules = {"NIFTY": ["2023-01-21", "2024-01-16"], "BANKNIFTY": ["2022-06-25", "2023-01-21"]}
+        def windows(root, session, pilot, symbol, repair, announce):
+            self.assertTrue(announce)
+            for start in schedules[symbol]:
+                yield {"state": "planned", "start": start}
+                visits.append((start, symbol))
+                yield {"state": "archived", "start": start}
+            return dict(incomplete_windows=[], series_windows_flagged=0, off_spot_minutes=0)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "download_windows", windows), \
+                patch.object(worker, "integrity_pass"):
+            root = Path(tmp)
+            worker.save_json(root / "options-progress.json", {s: {"pilot": {"ready_for_history": True}} for s in schedules})
+            worker.download_options(root, None)
+        self.assertEqual(visits, [("2022-06-25","BANKNIFTY"),("2023-01-21","NIFTY"),
+                                  ("2023-01-21","BANKNIFTY"),("2024-01-16","NIFTY")])
+
     def test_rate_limit_slows_shared_pacer(self):
         with tempfile.TemporaryDirectory() as tmp:
             pacer = worker.DownloadPacer(Path(tmp) / "ledger.json")
