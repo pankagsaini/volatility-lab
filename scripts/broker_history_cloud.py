@@ -25,7 +25,7 @@ from broker_history_store import (
 )
 from dhan_options_downloader import DriveMirror, drive_credentials
 
-SYNC_REVISION = "broker-history-oi-v1"
+SYNC_REVISION = "broker-history-strike-v2"
 BOOK = "combined_history.duckdb"
 FOLDER = "Volatility Lab - combined broker history"
 
@@ -181,7 +181,7 @@ def bootstrap_years(drive, folder, live_id, work):
         with_legacy = year == 2026 or legacy["md5Checksum"] != FROZEN_LEGACY
         fingerprint = revision(
             [
-                "cloud-year-v1",
+                "cloud-year-v2",
                 year,
                 [(n, drive.archive_files[n]["md5Checksum"]) for n in sources],
                 [candle_file["md5Checksum"], queue["md5Checksum"]] if with_candles else [],

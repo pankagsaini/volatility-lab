@@ -215,6 +215,23 @@ class BrokerHistoryTests(unittest.TestCase):
         obj["provider"] = None
         self.assertEqual(parsed(), [])
 
+    def test_one_canonical_strike_iv_prefers_native_upstox_then_dhan(self):
+        self.opt("CE", 110)
+        self.opt("PE", 110)
+        self.db.execute("INSERT INTO expiry_links VALUES ('NIFTY','MONTH',1,?,?,3,2,'fixture')", [DAY, EXP])
+        self.quote("CE", 110, 18)
+        self.quote("PE", 110, 20)
+
+        def selected():
+            return self.db.execute("SELECT provider,strike_iv_pct FROM historical_strike_iv").fetchall()
+
+        self.assertEqual(selected(), [("Upstox", 18)])
+        self.db.execute("UPDATE quotes SET captured_us=? ", [(T + 61) * 1000000])
+        self.assertEqual(selected(), [("Dhan", 15)])
+        self.db.execute("DELETE FROM expiry_links")
+        self.db.execute("UPDATE quotes SET captured_us=iv_time_us")
+        self.assertEqual(set(selected()), {("Dhan", 15), ("Upstox", 18)})
+
     def test_catalogue_and_changing_oi_can_corroborate_vendor_specific_bars(self):
         self.row("session_calendar", ["NIFTY", DAY, "MONTH", 1, EXP])
         for n in range(8):

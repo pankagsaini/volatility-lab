@@ -122,12 +122,12 @@ FROM dhan_unique_contract_minutes d FULL JOIN upstox u USING(symbol,expiry,strik
 CREATE OR REPLACE VIEW strike_iv AS
 WITH legs AS (
     SELECT 'Dhan' AS provider,d.symbol,d.expiry,d.cycle,d.ordinal,d.strike,d.side,
-           d.minute*1000000 observed_us,d.spot,d.iv_pct FROM dhan_unique_contract_minutes d
+           d.minute*1000000 observed_us,(d.minute+60)*1000000 available_us,d.spot,d.iv_pct FROM dhan_unique_contract_minutes d
     UNION ALL
-    SELECT 'Upstox',symbol,expiry,NULL,NULL,strike,side,iv_time_us,spot,
+    SELECT 'Upstox',symbol,expiry,NULL,NULL,strike,side,iv_time_us,captured_us,spot,
            CASE WHEN iv_pct>0 THEN iv_pct END FROM upstox_chain_observations WHERE iv_time_us IS NOT NULL
 ), paired AS (
-    SELECT provider,symbol,expiry,cycle,ordinal,strike,observed_us,
+    SELECT provider,symbol,expiry,cycle,ordinal,strike,observed_us,max(available_us) available_us,
        CASE WHEN count(DISTINCT iv_pct) FILTER (WHERE side='CE')=1
             THEN max(iv_pct) FILTER (WHERE side='CE') END call_iv_pct,
        CASE WHEN count(DISTINCT iv_pct) FILTER (WHERE side='PE')=1
@@ -152,3 +152,20 @@ SELECT *,CASE WHEN strike>ref_high THEN call_iv_pct WHEN strike<ref_low THEN put
             WHEN strike=ref_low AND strike=ref_high AND call_iv_pct IS NOT NULL AND put_iv_pct IS NOT NULL
             THEN basis||'_atm_two_leg_mean' END strike_iv_method
 FROM reference;
+
+-- One broker-observed strike IV per fixed contract and minute, or per identifiable rolling series.
+-- A historical Dhan minute is eligible only at bar close. Native Upstox IV must have arrived by then.
+CREATE OR REPLACE VIEW historical_strike_iv AS
+WITH latest_by_provider AS (
+    SELECT *,observed_us // 60000000 * 60 AS minute
+    FROM strike_iv
+    WHERE available_us <= ((observed_us // 60000000)+1)*60000000
+    QUALIFY row_number() OVER (
+      PARTITION BY provider,symbol,expiry,cycle,ordinal,strike,minute ORDER BY observed_us DESC
+    )=1
+)
+SELECT * FROM latest_by_provider
+QUALIFY row_number() OVER (
+    PARTITION BY symbol,expiry,cycle,ordinal,strike,minute
+    ORDER BY (strike_iv_pct IS NULL), (provider<>'Upstox')
+)=1;

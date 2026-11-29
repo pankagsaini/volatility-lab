@@ -218,7 +218,7 @@ def publish_years(drive, folder, current, work, baseline, previous, known, remot
             return True
 
         fingerprint = revision(
-            ["annual-release-v2", year, sorted((k, n, s) for (k, n), s in inputs.items() if relevant(k, n))]
+            ["annual-release-v3", year, sorted((k, n, s) for (k, n), s in inputs.items() if relevant(k, n))]
         )
         name = f"broker_history_{year}.duckdb"
         report_name = f"{year}-coverage.json"
