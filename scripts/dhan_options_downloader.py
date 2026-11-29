@@ -1504,6 +1504,9 @@ def integrity_finished(report):
 class DriveMirror:
     """Syncs staging metadata, active .in-progress checkpoints, and completed ZIPs with Google Drive."""
 
+    ITEM_FIELDS = "id,name,parents,trashed,mimeType,md5Checksum,size"
+    FOLDER_MIME = "application/vnd.google-apps.folder"
+
     METADATA_FILES = (
         *RECOVERABLE_STATE,
         *(name + ".bak" for name in RECOVERABLE_STATE),
@@ -1519,6 +1522,7 @@ class DriveMirror:
         self.local_root = local_root
         self.history_name = f"history-v1_{START}_{END}"
         self.lock = Lock()
+        self.unused_file_ids = []
 
         from googleapiclient.discovery import build
         self.service = build("drive", "v3", credentials=creds, cache_discovery=False)
@@ -1553,14 +1557,65 @@ class DriveMirror:
     def _list_names(self, parent_id: str, suffix: str = ""):
         return {name for name in self._list_children(parent_id) if name.endswith(suffix)}
 
+    def _new_file_id(self):
+        if not self.unused_file_ids:
+            self.unused_file_ids = self.service.files().generateIds(count=100, space="drive").execute(
+                num_retries=3)["ids"]
+        return self.unused_file_ids.pop()
+
+    def _write_checked(self, file_id, parent_id, name, *, creating, request, matches):
+        from googleapiclient.errors import HttpError
+
+        def retryable(error):
+            if isinstance(error, HttpError):
+                return error.resp.status in (408, 429, 500, 502, 503, 504)
+            return isinstance(error, (TimeoutError, ConnectionError)) or error.errno in (
+                errno.ETIMEDOUT, errno.ECONNRESET, errno.ENETUNREACH)
+
+        def verified(item):
+            if (item["id"] != file_id or item["name"] != name or parent_id not in item["parents"]
+                    or item["trashed"]):
+                raise ValueError(f"Unexpected Google Drive item for {name}")
+            return matches(item)
+
+        for attempt in range(3):
+            try:
+                item = request().execute(num_retries=3)
+            except (OSError, HttpError) as error:
+                conflict = creating and isinstance(error, HttpError) and error.resp.status == 409
+                if not conflict and not retryable(error):
+                    raise
+                # A timed-out request may already have committed. Probe the very same ID.
+                try:
+                    item = self.service.files().get(fileId=file_id, fields=self.ITEM_FIELDS).execute(num_retries=3)
+                except (OSError, HttpError) as probe_error:
+                    missing = creating and isinstance(probe_error, HttpError) and probe_error.resp.status == 404
+                    if not missing and not retryable(probe_error):
+                        raise
+                else:
+                    if verified(item):
+                        return item
+                    if creating:
+                        raise OSError(errno.EIO, f"Google Drive created {name} with unexpected content") from error
+                if attempt == 2:
+                    raise
+                sleep(2 ** attempt)
+            else:
+                if not verified(item):
+                    raise OSError(errno.EIO, f"Google Drive upload checksum or size mismatch for {name}")
+                return item
+
     def _ensure_folder(self, parent_id: str, name: str) -> str:
         children = self._list_children(parent_id)
-        if name in children and children[name]["mimeType"] == "application/vnd.google-apps.folder":
+        if name in children:
+            if children[name]["mimeType"] != self.FOLDER_MIME:
+                raise ValueError(f"Expected a Drive folder for {name}")
             return children[name]["id"]
-        created = self.service.files().create(
-            body={"name": name, "mimeType": "application/vnd.google-apps.folder", "parents": [parent_id]},
-            fields="id",
-        ).execute(num_retries=3)
+        file_id = self._new_file_id()
+        body = {"id": file_id, "name": name, "mimeType": self.FOLDER_MIME, "parents": [parent_id]}
+        created = self._write_checked(file_id, parent_id, name, creating=True,
+            request=lambda: self.service.files().create(body=body, fields=self.ITEM_FIELDS),
+            matches=lambda item: item["mimeType"] == self.FOLDER_MIME)
         return created["id"]
 
     def _download_file(self, file_id: str, dest: Path):
@@ -1578,26 +1633,35 @@ class DriveMirror:
 
     def _upload_file(self, parent_id: str, local_path: Path, mime_type: str = "application/octet-stream",
                      *, children=None):
-        from googleapiclient.http import MediaFileUpload
+        from googleapiclient.http import MediaIoBaseUpload
 
         if children is None:
             children = self._list_children(parent_id)
-        media = MediaFileUpload(str(local_path), mimetype=mime_type, resumable=True)
-        if local_path.name in children:
-            result = self.service.files().update(fileId=children[local_path.name]["id"], media_body=media,
-                                                 fields="id,md5Checksum,size").execute(num_retries=3)
-        else:
-            result = self.service.files().create(
-                body={"name": local_path.name, "parents": [parent_id]},
-                media_body=media,
-                fields="id,md5Checksum,size",
-            ).execute(num_retries=3)
+        existing = children.get(local_path.name)
+        if existing and existing["mimeType"].startswith("application/vnd.google-apps."):
+            raise ValueError(f"Expected a binary Drive file for {local_path.name}")
+        # Retries must hash and upload the same version even if another worker replaces the local path.
         with local_path.open("rb") as source:
             expected = hashlib.file_digest(source, "md5").hexdigest()
-        if result.get("md5Checksum") != expected:
-            raise OSError(errno.EIO, "Google Drive upload checksum mismatch")
+            size = str(os.fstat(source.fileno()).st_size)
 
-        return result
+            def matches(item):
+                return item.get("md5Checksum") == expected and str(item.get("size")) == size
+
+            if existing and matches(existing):
+                return existing
+            file_id = existing["id"] if existing else self._new_file_id()
+
+            def request():
+                source.seek(0)
+                media = MediaIoBaseUpload(source, mimetype=mime_type, chunksize=8 * 1024 * 1024, resumable=True)
+                if existing:
+                    return self.service.files().update(fileId=file_id, media_body=media, fields=self.ITEM_FIELDS)
+                return self.service.files().create(body={"id": file_id, "name": local_path.name, "parents": [parent_id]},
+                                                   media_body=media, fields=self.ITEM_FIELDS)
+
+            return self._write_checked(file_id, parent_id, local_path.name, creating=existing is None,
+                                       request=request, matches=matches)
 
     def pull_startup_state(self):
         self.local_root.mkdir(parents=True, exist_ok=True)
@@ -1637,10 +1701,6 @@ class DriveMirror:
                     child = self._ensure_folder(parent, name)
                     self.receipt_folders[prefix] = (child, self._list_children(child))
                 parent, existing = self.receipt_folders[prefix]
-            if path.name in existing:
-                with path.open("rb") as source:
-                    if existing[path.name].get("md5Checksum") == hashlib.file_digest(source, "md5").hexdigest():
-                        return
             mime = "application/json" if path.suffix == ".json" else "application/octet-stream"
             existing[path.name] = self._upload_file(parent, path, mime, children=existing)
 
@@ -1687,8 +1747,6 @@ class DriveMirror:
                     print(f"Flushed in-progress checkpoints to Drive: {item.name}", flush=True)
 
     def _push_tree(self, local_dir: Path, remote_folder_id: str):
-        from googleapiclient.http import MediaFileUpload
-
         existing = self._list_children(remote_folder_id)
         for child in sorted(local_dir.iterdir()):
             if child.is_dir():
@@ -1700,14 +1758,9 @@ class DriveMirror:
                     else self._ensure_folder(remote_folder_id, child.name)
                 )
                 self._push_tree(child, sub_id)
-            elif child.is_file() and child.name not in existing:
+            elif child.is_file():
                 mime = "application/json" if child.suffix == ".json" else "application/octet-stream"
-                media = MediaFileUpload(str(child), mimetype=mime, resumable=True)
-                self.service.files().create(
-                    body={"name": child.name, "parents": [remote_folder_id]},
-                    media_body=media,
-                    fields="id",
-                ).execute(num_retries=3)
+                self._upload_file(remote_folder_id, child, mime, children=existing)
 
     def publish_window(self, history_local: Path, zip_name: str, coverage_path: Path, in_progress_name: str,
                        replace=False, retain_partial=False):
