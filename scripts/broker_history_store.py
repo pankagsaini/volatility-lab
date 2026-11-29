@@ -15,6 +15,7 @@ import re
 import sqlite3
 import tempfile
 import zipfile
+from urllib.parse import unquote
 
 import orjson
 import pyarrow as pa
@@ -277,6 +278,7 @@ def build_candles(archive, queue, out, symbol_only=None):
                         obj["provider"] != "Upstox"
                         or obj["meta"] != meta
                         or not re.search(r"/(?:1minute|minutes/1)/", obj["path"])
+                        or meta["key"] not in unquote(obj["path"]).split("/")
                     ):
                         raise ValueError("source disagrees with Upstox minute job: " + name)
                     c = meta.get("contract", {})
@@ -337,7 +339,10 @@ def build_dhan(path, out):
                 if obj["provider"] != "Dhan" or obj["endpoint"] != endpoint or obj["request"] != req:
                     raise ValueError("Dhan series identity mismatch: " + selector)
                 d, _ = dhan.normalize_candles(obj["response"], endpoint, req)
-                dhan.measure_candles(d, endpoint, req)
+                measured = dhan.measure_candles(d, endpoint, req)
+                declared = manifest["coverage"][selector]
+                if any(declared.get(k) != v for k, v in measured.items() if k in declared):
+                    raise ValueError("Dhan coverage disagrees with recorded data: " + selector)
                 if selector == "spot":
                     continue
                 side = "CE" if req["drvOptionType"] == "CALL" else "PE"

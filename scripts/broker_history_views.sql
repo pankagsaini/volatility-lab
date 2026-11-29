@@ -5,7 +5,7 @@ SELECT symbol, expiry, strike, side, minute, min(instrument) instrument,
        min(volume) volume, min(oi) oi, sum(copies) source_rows,
        bool_or(source_file LIKE 'candles_%' OR source_file LIKE 'Upstox_Friday_%') session_batch
 FROM candles GROUP BY symbol, expiry, strike, side, minute
-HAVING count(DISTINCT (open, high, low, close, volume, oi)) = 1;
+HAVING count(DISTINCT (split_part(instrument,'|',1),split_part(instrument,'|',2),open,high,low,close,volume,oi))=1;
 
 -- Token history can predate the actual listing. Require independent session identity for research.
 CREATE OR REPLACE VIEW upstox_candles AS
@@ -22,7 +22,7 @@ WHERE c.side='SPOT' OR session_batch OR w.instrument IS NOT NULL OR
      AND (c.minute+19800)//86400=date_diff('day', DATE '1970-01-01',try_cast(c.expiry AS DATE)));
 
 CREATE OR REPLACE VIEW candle_conflicts AS
-SELECT symbol, expiry, strike, side, minute, count(DISTINCT (open, high, low, close, volume, oi)) variants
+SELECT symbol, expiry, strike, side, minute, count(DISTINCT (split_part(instrument,'|',1),split_part(instrument,'|',2),open,high,low,close,volume,oi)) variants
 FROM candles GROUP BY symbol, expiry, strike, side, minute HAVING variants > 1;
 
 CREATE OR REPLACE VIEW dhan_rolling_minutes AS
