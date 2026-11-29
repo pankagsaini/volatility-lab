@@ -213,6 +213,31 @@ class BrokerHistoryTests(unittest.TestCase):
         obj["provider"] = None
         self.assertEqual(parsed(), [])
 
+    def test_catalogue_and_changing_oi_can_corroborate_vendor_specific_bars(self):
+        self.row("session_calendar", ["NIFTY", DAY, "MONTH", 1, EXP])
+        for n in range(8):
+            for k in (90, 110):
+                for side in ("CE", "PE"):
+                    minute = T + n * 60
+                    quantity = 1000 + n + (50 if side == "CE" else 0)
+                    self.row(
+                        "rolling",
+                        ["NIFTY", "MONTH", 1, "ATM", side, minute, 3, 5, 2, 4, 300, quantity, k, 100, 15, "dhan"],
+                    )
+                    self.row("chain_oi", ["NIFTY", EXP, k, side, minute, (minute + 5) * 1000000, quantity])
+        resolve_expiries(self.db)
+        self.assertEqual(
+            self.db.execute(
+                "SELECT expiry,evidence_method,matched_minutes,matched_strikes FROM expiry_links"
+            ).fetchone(),
+            (EXP, "dated_catalogue_and_changing_open_interest", 8, 2),
+        )
+        # If two expiries have the same trajectories the catalogue alone cannot prove identity.
+        self.db.execute("INSERT INTO chain_oi SELECT * REPLACE ('2026-12-28' AS expiry) FROM chain_oi")
+        self.db.execute("DELETE FROM link_build")
+        resolve_expiries(self.db)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM expiry_links").fetchone()[0], 0)
+
     def test_annual_release_waits_for_both_indices_and_clips_new_year(self):
         _, _, required = year_plan(2021)
         before = int(datetime.fromisoformat("2021-12-30T09:16:00+05:30").timestamp())

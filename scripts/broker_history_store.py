@@ -73,6 +73,15 @@ COLUMNS = {
         ("capture_status", TEXT),
         ("source_file", TEXT),
     ],
+    "chain_oi": [
+        ("symbol", TEXT),
+        ("expiry", TEXT),
+        ("strike", NUM),
+        ("side", TEXT),
+        ("minute", INT),
+        ("observed_us", INT),
+        ("oi", NUM),
+    ],
     "session_calendar": [("symbol", TEXT), ("session_day", TEXT), ("cycle", TEXT), ("ordinal", INT), ("expiry", TEXT)],
     "expiries": [
         ("symbol", TEXT),
@@ -522,6 +531,34 @@ def calendar_records(obj):
                 yield symbol, day, cycle, rank, e
 
 
+def chain_oi_records(obj):
+    if (
+        obj.get("mode") != "snapshot"
+        or obj.get("provider") != "Upstox"
+        or obj.get("status") not in ("complete", "partial")
+    ):
+        return
+    for rec in obj.get("records", []):
+        sym, _, expiry = rec.get("label", "").partition("|")
+        if sym not in SYMBOLS or not isinstance(rec.get("data"), list):
+            continue
+        at = stamp_us(rec.get("chain_retrieved_at") or rec["retrieved_at"])
+        if datetime.fromtimestamp(at / 1e6, IST).date().isoformat() != obj["day"] or expiry < obj["day"]:
+            continue
+        for row in rec["data"]:
+            strike = valid_number(row.get("strike_price"))
+            if row.get("underlying_key") != SYMBOLS[sym] or row.get("expiry") != expiry or not strike or strike <= 0:
+                continue
+            for side, label in (("CE", "call_options"), ("PE", "put_options")):
+                leg = row.get(label) or {}
+                if not str(leg.get("instrument_key", "")).startswith("NSE_FO|"):
+                    continue
+                market = leg.get("chain_market_data") or leg.get("market_data") or {}
+                oi = valid_number(market.get("oi"))
+                if oi and oi > 0:
+                    yield sym, expiry, strike, side, at // 60000000 * 60, at, oi
+
+
 def build_quotes(paths, day, out):
     # Fingerprint immutable source bytes. Keep empty/malformed captures visible in the coverage report.
     documents = [(p, sha(p)) for p in sorted(paths)]
@@ -541,7 +578,10 @@ def build_quotes(paths, day, out):
                 if kind == "session_calendar":
                     calendar.update(calendar_records(obj))
                     continue
-                rows = list(quote_records(obj, p.name, stats) if kind == "quotes" else forward_records(obj, p.name))
+                if kind == "chain_oi":
+                    rows = list(chain_oi_records(obj))
+                else:
+                    rows = list(quote_records(obj, p.name, stats) if kind == "quotes" else forward_records(obj, p.name))
             except (OSError, EOFError, ValueError, KeyError, TypeError, OverflowError):
                 stats["invalid_documents"] += 1
                 stats["invalid_file:" + p.name] += 1
@@ -554,7 +594,7 @@ def build_quotes(paths, day, out):
             write(zip(*sorted(calendar)))
 
     fingerprint = quote_revision([(p.name, d) for p, d in documents])
-    for kind in ("quotes", "forwards", "session_calendar"):
+    for kind in ("quotes", "forwards", "session_calendar", "chain_oi"):
         write_shard(out, kind, day, fingerprint, lambda write, stats: produce(write, stats, kind))
 
 

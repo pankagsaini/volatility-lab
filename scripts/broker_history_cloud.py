@@ -16,6 +16,7 @@ from broker_history_database import init, load, resolve_expiries
 from broker_history_store import build_dhan, build_extra, build_quotes, quote_revision, window_order
 from dhan_options_downloader import DriveMirror, drive_credentials
 
+SYNC_REVISION = "broker-history-oi-v1"
 BOOK = "combined_history.duckdb"
 FOLDER = "Volatility Lab - combined broker history"
 
@@ -38,6 +39,19 @@ def manifest(db):
     db.execute(
         "CREATE TABLE IF NOT EXISTS drive_inputs(kind VARCHAR,name VARCHAR,signature VARCHAR,PRIMARY KEY(kind,name))"
     )
+    # A previous database can predate additional fields extracted from unchanged source bytes.
+    for kind, companions in (
+        ("quotes", ("forwards", "session_calendar", "chain_oi")),
+        ("rolling", ("dhan_coverage", "dhan_spot")),
+    ):
+        for companion in companions:
+            db.execute(
+                """DELETE FROM drive_inputs d WHERE d.kind=? AND NOT EXISTS
+               (SELECT 1 FROM imported_shards main JOIN imported_shards extra
+                ON main.shard=extra.shard AND main.input_sha=extra.input_sha
+                WHERE main.kind=d.kind AND main.shard=d.name||'.parquet' AND extra.kind=?)""",
+                [kind, companion],
+            )
     return {(k, n): s for k, n, s in db.execute("SELECT * FROM drive_inputs").fetchall()}
 
 
@@ -54,7 +68,8 @@ def stamp_local(dbpath, dhan, upstox):
             local = quote_revision([(n, s) for n, m, s in sums]) if kind == "quotes" else sums[0][2]
             remote = quote_revision([(n, m) for n, m, s in sums]) if kind == "quotes" else sums[0][1]
             if kind == "quotes" and any(
-                shards.get((scope, name + ".parquet")) != local for scope in ("forwards", "session_calendar")
+                shards.get((scope, name + ".parquet")) != local
+                for scope in ("forwards", "session_calendar", "chain_oi")
             ):
                 return
             if kind == "rolling" and any(
@@ -164,14 +179,18 @@ def sync(work, limit):
     if pointer_name in current:
         fetch(drive, current[pointer_name], pointer)
         prior = json.loads(pointer.read_bytes())
-        yearly_current = prior.get("years_checked") and all(
-            len(v) == 3
-            and current.get(n, {}).get("md5Checksum") == v[1]
-            and current.get(n.removeprefix("broker_history_").removesuffix(".duckdb") + "-coverage.json", {}).get(
-                "md5Checksum"
+        yearly_current = (
+            prior.get("sync_revision") == SYNC_REVISION
+            and prior.get("years_checked")
+            and all(
+                len(v) == 3
+                and current.get(n, {}).get("md5Checksum") == v[1]
+                and current.get(n.removeprefix("broker_history_").removesuffix(".duckdb") + "-coverage.json", {}).get(
+                    "md5Checksum"
+                )
+                == v[2]
+                for n, v in prior.get("years", {}).items()
             )
-            == v[2]
-            for n, v in prior.get("years", {}).items()
         )
         if (
             yearly_current
@@ -222,6 +241,7 @@ def sync(work, limit):
     pointer.write_text(
         json.dumps(
             dict(
+                sync_revision=SYNC_REVISION,
                 database_md5=book["md5Checksum"],
                 years=releases,
                 years_checked=years_checked,
