@@ -1,0 +1,244 @@
+"""Regression tests for cross-broker identity, missing data and source-time alignment."""
+
+from datetime import datetime
+import tempfile
+from pathlib import Path
+import unittest
+
+import duckdb
+from broker_history_database import init, load, resolve_expiries
+from broker_history_store import COLUMNS, write_shard, quote_records
+from collections import Counter
+from broker_history_legacy import legacy_records
+from broker_history_store import window_order
+
+DAY = "2026-11-24"
+EXP = "2026-11-30"
+T = int(datetime.fromisoformat(DAY + "T09:15:00+05:30").timestamp())
+
+
+class BrokerHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.db = duckdb.connect()
+        init(self.db)
+        self.addCleanup(self.db.close)
+
+    def row(self, table, values):
+        self.assertEqual(len(values), len(COLUMNS[table]))
+        self.db.execute(
+            f"INSERT INTO {table} VALUES ({','.join('?' for _ in range(len(values) + 2))})", [*values, "fixture", 1]
+        )
+
+    def opt(self, side, k, t=T, expiry=EXP, close=4):
+        self.row("candles", ["NIFTY", expiry, k, side, side + str(k), t, 3, 6, 2, close, 300, 2000, "up-file"])
+        self.row(
+            "rolling",
+            [
+                "NIFTY",
+                "MONTH",
+                1,
+                side + str(k),
+                side,
+                t,
+                3,
+                6,
+                2,
+                close,
+                300,
+                2000,
+                k,
+                100,
+                15 if side == "CE" else 23,
+                "d-file",
+            ],
+        )
+
+    def quote(self, side, k, iv=16, when=T + 5, book=None, capture=None, bid=3, ask=4, expiry=EXP):
+        self.row(
+            "quotes",
+            [
+                "NIFTY",
+                expiry,
+                k,
+                side,
+                side + str(k),
+                when * 10**6,
+                (when if book is None else book) * 10**6,
+                (when if capture is None else capture) * 10**6,
+                book is None,
+                100,
+                iv,
+                bid,
+                ask,
+                10,
+                10,
+                "complete",
+                "up-live",
+            ],
+        )
+
+    def test_join_needs_listed_expiry_and_multi_strike_minute_evidence(self):
+        for e in ("2026-11-16", EXP, "2026-12-28"):
+            self.row("expiries", ["NIFTY", e, False, True])
+        for k in (90, 110):
+            for side in ("CE", "PE"):
+                for t in (T, T + 60, T + 120):
+                    self.opt(side, k, t)
+        self.quote("CE", 110, book=T + 4)
+        resolve_expiries(self.db)
+        self.assertEqual(
+            self.db.execute("SELECT expiry,matched_minutes,matched_strikes FROM expiry_links").fetchone(), (EXP, 3, 2)
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT providers,upstox_bid,dhan_leg_iv_pct FROM combined_option_minutes WHERE side='CE' AND strike=110 AND minute=?",
+                [T],
+            ).fetchone(),
+            ("both", 3, 15),
+        )
+        self.db.execute("DELETE FROM expiry_links")
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM combined_option_minutes WHERE providers='both'").fetchone()[0], 0
+        )
+        self.assertGreater(
+            self.db.execute(
+                "SELECT count(*) FROM combined_option_minutes WHERE expiry IS NULL AND upstox_bid IS NULL"
+            ).fetchone()[0],
+            0,
+        )
+
+    def test_otm_leg_and_atm_method_preserve_observations(self):
+        for k in (90, 100, 110):
+            self.quote("CE", k, 15)
+            self.quote("PE", k, 25)
+        self.quote("PE", 120, 30)
+        results = self.db.execute(
+            "SELECT strike,call_iv_pct,put_iv_pct,strike_iv_pct FROM strike_iv ORDER BY strike"
+        ).fetchall()
+        self.assertEqual(results, [(90, 15, 25, 25), (100, 15, 25, 20), (110, 15, 25, 15), (120, None, 30, None)])
+        self.row("forwards", ["NIFTY", EXP, "future", (T + 1) * 10**6, (T + 2) * 10**6, 111, 113, "future-source"])
+        self.assertEqual(
+            self.db.execute("SELECT strike_iv_pct,strike_iv_method FROM strike_iv WHERE strike=110").fetchone(),
+            (25, "listed_future_otm_put"),
+        )
+        self.db.execute("UPDATE forwards SET received_us=received_us+6000000")
+        self.assertEqual(
+            self.db.execute("SELECT strike_iv_method FROM strike_iv WHERE strike=110").fetchone()[0], "spot_otm_call"
+        )
+
+    def test_books_require_valid_spread_and_time_and_retain_capture_only(self):
+        self.quote("CE", 100, book=T + 1)
+        self.quote("CE", 110, book=T - 130)
+        self.quote("CE", 120, book=T + 1, capture=T + 65)
+        self.quote("CE", 130, book=T + 1, bid=5, ask=4)
+        self.quote("CE", 140)
+        self.assertEqual(self.db.execute("SELECT strike FROM upstox_minute_books").fetchall(), [(100,)])
+        self.assertEqual(self.db.execute("SELECT strike FROM upstox_capture_books").fetchall(), [(140,)])
+
+    def test_duplicate_shard_replay_and_replacement_are_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            vals = ["NIFTY", EXP, 100, "CE", "key", T, 3, 6, 2, 4, 300, 2000, "source"]
+            for rev, close in [("a", 4), ("b", 5)]:
+                vals[9] = close
+                write_shard(p, "candles", "source", rev, lambda write, stats: write(zip(vals, vals)))
+                load(self.db, p)
+                load(self.db, p)
+                self.assertEqual(self.db.execute("SELECT close,copies FROM candles").fetchall(), [(close, 2)])
+                self.assertEqual(
+                    self.db.execute("SELECT source_rows,stored_rows FROM imported_shards").fetchone(), (2, 1)
+                )
+            self.opt("CE", 100, close=3)
+            self.assertEqual(self.db.execute("SELECT variants FROM candle_conflicts").fetchone(), (2,))
+            self.assertFalse(self.db.execute("SELECT * FROM upstox_candles").fetchall())
+
+    def test_partition_order_sorts_both_indices_by_window(self):
+        paths = [
+            "BANKNIFTY_2023-01-21_2023-02-20.zip",
+            "NIFTY_2021-11-27_2021-12-27.zip",
+            "BANKNIFTY_2021-11-27_2021-12-27.zip",
+        ]
+        self.assertEqual(sorted(paths, key=window_order), [paths[1], paths[2], paths[0]])
+
+    def test_uncorroborated_token_history_is_only_a_reported_candle(self):
+        self.opt("CE", 110)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM upstox_reported_candles").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM upstox_candles").fetchone()[0], 0)
+        self.db.execute("UPDATE candles SET instrument='NSE_FO|9'")
+        self.db.execute(
+            "INSERT INTO observed_contract_sessions VALUES (?,?,?,?,?,?,?)",
+            ["NIFTY", EXP, 110, "CE", "NSE_FO|9", (T + 19800) // 86400, "capture"],
+        )
+        self.assertEqual(
+            self.db.execute("SELECT identity_basis FROM upstox_candles").fetchone()[0], "captured_contract_session"
+        )
+
+    def test_legacy_quote_needs_provider_and_stable_key(self):
+        stamp = DAY + "T09:15:02+05:30"
+        obj = {
+            "provider": "Upstox",
+            "contracts": [
+                {
+                    "provider": "Upstox",
+                    "name": "NIFTY",
+                    "expiry": EXP,
+                    "tradingsymbol": "call",
+                    "instrument_type": "CE",
+                    "instrument_key": "NSE_FO|1",
+                    "strike": 110,
+                }
+            ],
+            "quotes": {
+                "NFO:call": {
+                    "provider": "Upstox",
+                    "instrument_token": "NSE_FO|1",
+                    "timestamp": stamp,
+                    "retrieved_at": stamp,
+                    "depth": {"buy": [{"price": 2, "quantity": 5}], "sell": [{"price": 3, "quantity": 9}]},
+                }
+            },
+        }
+
+        def parsed():
+            return list(legacy_records(obj, "archived", "NIFTY", EXP, Counter(), "quotes"))
+
+        row = parsed()[0]
+        self.assertEqual(row[11:15], (2, 3, 5, 9))
+        self.assertIsNone(row[5])
+        self.assertIsNone(row[10])
+        obj["quotes"]["NFO:call"]["instrument_token"] = "NSE_FO|2"
+        self.assertEqual(parsed(), [])
+        obj["provider"] = None
+        self.assertEqual(parsed(), [])
+
+    def test_provider_identity_and_missing_greeks(self):
+        stats = Counter()
+        obj = {
+            "provider": "Upstox",
+            "mode": "snapshot",
+            "status": "partial",
+            "day": DAY,
+            "records": [
+                {
+                    "label": "NIFTY|" + EXP,
+                    "retrieved_at": DAY + "T09:15:01+05:30",
+                    "data": [
+                        {
+                            "strike_price": 100,
+                            "expiry": EXP,
+                            "underlying_key": "NSE_INDEX|Nifty 50",
+                            "underlying_spot_price": 100,
+                            "call_options": {
+                                "instrument_key": "NSE_FO|1",
+                                "market_data": {"bid_price": 3, "ask_price": 4},
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+        row = list(quote_records(obj, "example", stats))[0]
+        self.assertIsNone(row[10])
+        self.assertEqual(row[11:13], (3, 4))
+        obj["provider"] = "unlabelled"
+        self.assertEqual(list(quote_records(obj, "example", stats)), [])

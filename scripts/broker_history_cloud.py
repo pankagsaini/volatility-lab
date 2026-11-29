@@ -1,0 +1,198 @@
+"""Maintain the private combined database from new broker captures using Drive only."""
+
+import argparse
+from collections import defaultdict
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+
+import duckdb
+
+from broker_history_database import init, load, resolve_expiries
+from broker_history_store import build_dhan, build_extra, build_quotes, quote_revision, window_order
+from dhan_options_downloader import DriveMirror, drive_credentials
+
+BOOK = "combined_history.duckdb"
+FOLDER = "Volatility Lab - combined broker history"
+
+
+def md5(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "md5").hexdigest()
+
+
+def digest_pair(path):
+    a, b = hashlib.md5(), hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            a.update(block)
+            b.update(block)
+    return a.hexdigest(), b.hexdigest()
+
+
+def manifest(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS drive_inputs(kind VARCHAR,name VARCHAR,signature VARCHAR,PRIMARY KEY(kind,name))"
+    )
+    return {(k, n): s for k, n, s in db.execute("SELECT * FROM drive_inputs").fetchall()}
+
+
+def stamp_local(dbpath, dhan, upstox):
+    """Bind local input revisions to Drive's binary MD5, only for already imported exact bytes."""
+    with duckdb.connect(str(dbpath)) as db:
+        old = manifest(db)
+        shards = {(k, n): s for k, n, s in db.execute("SELECT kind,shard,input_sha FROM imported_shards").fetchall()}
+
+        def stamp(kind, name, files):
+            if (kind, name) in old or (kind, name + ".parquet") not in shards:
+                return
+            sums = [(f.name, *digest_pair(f)) for f in sorted(files)]
+            local = quote_revision([(n, s) for n, m, s in sums]) if kind == "quotes" else sums[0][2]
+            remote = quote_revision([(n, m) for n, m, s in sums]) if kind == "quotes" else sums[0][1]
+            if kind == "quotes" and any(
+                shards.get((scope, name + ".parquet")) != local for scope in ("forwards", "session_calendar")
+            ):
+                return
+            if kind == "rolling" and any(
+                shards.get((scope, name + ".parquet")) != local for scope in ("dhan_coverage", "dhan_spot")
+            ):
+                return
+            if local == shards[kind, name + ".parquet"]:
+                db.execute("INSERT INTO drive_inputs VALUES (?,?,?)", [kind, name, remote])
+
+        for f in sorted(dhan.glob("*_????-??-??_????-??-??.zip")):
+            stamp("rolling", f.stem, [f])
+        days = defaultdict(list)
+        for f in upstox.glob("????-??-??_snapshot_*.json.gz"):
+            days[f.name[:10]].append(f)
+        for day, files in days.items():
+            stamp("quotes", day, files)
+        for f in (upstox / "historical_candles").glob("*/*"):
+            if f.name.endswith((".zip", ".json.gz")):
+                stamp("candles", f.parent.name + "_" + f.name, [f])
+        for f in upstox.glob("????-??-??_1minute_consolidated_*.json.gz"):
+            stamp("candles", f.name, [f])
+        db.execute("CHECKPOINT")
+
+
+def remote_inputs(drive, live_id):
+    entries = drive._list_children(live_id)
+    result = {}
+    for name, item in drive.archive_files.items():
+        if re.fullmatch(r"(NIFTY|BANKNIFTY)_\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d\.zip", name):
+            result["rolling", name[:-4]] = [item]
+    for name, item in entries.items():
+        if re.fullmatch(r"\d{4}-\d\d-\d\d_snapshot_[^/]+\.json\.gz", name):
+            result.setdefault(("quotes", name[:10]), []).append(item)
+        if re.fullmatch(r"\d{4}-\d\d-\d\d_1minute_consolidated_[^/]+\.json\.gz", name):
+            result["candles", name] = [item]
+    if "historical_candles" in entries:
+        for day, item in drive._list_children(entries["historical_candles"]["id"]).items():
+            if re.fullmatch(r"\d{4}-\d\d-\d\d", day) and item["mimeType"] == drive.FOLDER_MIME:
+                for name, child in drive._list_children(item["id"]).items():
+                    if name.endswith((".zip", ".json.gz")):
+                        result["candles", day + "_" + name] = [child]
+    return result
+
+
+def signature(kind, files):
+    if kind == "quotes":
+        return quote_revision(sorted((f["name"], f["md5Checksum"]) for f in files))
+    return files[0]["md5Checksum"]
+
+
+def fetch(drive, item, destination):
+    drive._download_file(item["id"], destination)
+    if destination.stat().st_size != int(item["size"]) or md5(destination) != item["md5Checksum"]:
+        raise ValueError("Drive file changed in transit: " + destination.name)
+
+
+def sync(work, limit):
+    live_id = os.environ["PAPER_DRIVE_FOLDER_ID"]
+    drive = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], work, drive_credentials())
+    folder = drive.service.files().get(fileId=live_id, fields="id,parents").execute(num_retries=3)
+    siblings = drive._list_children(folder["parents"][0])
+    if FOLDER not in siblings:
+        print("Waiting for the validated baseline database on Drive.")
+        return
+    out_id = siblings[FOLDER]["id"]
+    current = drive._list_children(out_id)
+    if BOOK not in current:
+        print("Waiting for the validated baseline database on Drive.")
+        return
+    target = work / BOOK
+    inputs = remote_inputs(drive, live_id)
+    signatures = {(k, n): signature(k, files) for (k, n), files in inputs.items()}
+    pointer_name = "combined_history_sync.json"
+    pointer = work / pointer_name
+    if pointer_name in current:
+        fetch(drive, current[pointer_name], pointer)
+        prior = json.loads(pointer.read_bytes())
+        if prior.get("database_md5") == current[BOOK]["md5Checksum"] and prior.get("inputs") == sorted(
+            [k, n, s] for (k, n), s in signatures.items()
+        ):
+            print("Private database already reflects the current Drive revisions.")
+            return
+    fetch(drive, current[BOOK], target)
+    with duckdb.connect(str(target)) as db:
+        init(db)
+        known = manifest(db)
+        pending = [key for key in sorted(inputs) if known.get(key) != signatures[key]]
+        # Include both the ongoing Upstox stream and historical Dhan revisions each run.
+        quote_keys = [k for k in pending if k[0] == "quotes"]
+        history = sorted((k for k in pending if k[0] == "rolling"), key=lambda k: window_order(k[1]))
+        other_keys = history + [k for k in pending if k[0] not in ("quotes", "rolling")]
+        first_quotes = max(1, limit // 2)
+        chosen = (quote_keys[:first_quotes] + other_keys + quote_keys[first_quotes:])[:limit]
+        for kind, name in chosen:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                tmp = Path(tmp)
+                files = []
+                for item in inputs[kind, name]:
+                    dest = tmp / name[:10] / item["name"]
+                    fetch(drive, item, dest)
+                    files.append(dest)
+                shards = tmp / "shards"
+                if kind == "rolling":
+                    build_dhan(files[0], shards)
+                elif kind == "quotes":
+                    build_quotes(files, name, shards)
+                else:
+                    build_extra(files[0], shards)
+                load(db, shards)
+                db.execute("INSERT OR REPLACE INTO drive_inputs VALUES (?,?,?)", [kind, name, signatures[kind, name]])
+        if chosen:
+            resolve_expiries(db)
+        known = manifest(db)
+        db.execute("CHECKPOINT")
+    # No reader observes a half-built database. Publish only after close and checksum verification.
+    if drive._list_children(out_id)[BOOK]["md5Checksum"] != current[BOOK]["md5Checksum"]:
+        raise RuntimeError("Baseline changed during sync; retry from its new revision")
+    book = drive._upload_file(out_id, target, children=current) if chosen else current[BOOK]
+    pointer.write_text(
+        json.dumps(dict(database_md5=book["md5Checksum"], inputs=sorted([k, n, s] for (k, n), s in known.items()))),
+        encoding="utf8",
+    )
+    drive._upload_file(out_id, pointer, "application/json", children=current)
+    print("Committed source revisions:", len(chosen), "; pending at listing:", len(pending) - len(chosen))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--limit", type=int, default=16)
+    parser.add_argument("--stamp-db", type=Path)
+    parser.add_argument("--dhan", type=Path)
+    parser.add_argument("--upstox", type=Path)
+    args = parser.parse_args()
+    if args.stamp_db:
+        if not args.dhan or not args.upstox:
+            parser.error("--stamp-db requires both input directories")
+        stamp_local(args.stamp_db, args.dhan, args.upstox)
+    else:
+        if args.limit < 1:
+            parser.error("--limit must be positive")
+        with tempfile.TemporaryDirectory() as temp:
+            sync(Path(temp), args.limit)
