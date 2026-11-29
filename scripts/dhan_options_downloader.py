@@ -1506,6 +1506,7 @@ class DriveMirror:
 
     ITEM_FIELDS = "id,name,parents,trashed,mimeType,md5Checksum,size"
     FOLDER_MIME = "application/vnd.google-apps.folder"
+    SINGLE_REQUEST_UPLOAD_LIMIT = 5_000_000
 
     METADATA_FILES = (
         *RECOVERABLE_STATE,
@@ -1643,10 +1644,10 @@ class DriveMirror:
         # Retries must hash and upload the same version even if another worker replaces the local path.
         with local_path.open("rb") as source:
             expected = hashlib.file_digest(source, "md5").hexdigest()
-            size = str(os.fstat(source.fileno()).st_size)
+            size = os.fstat(source.fileno()).st_size
 
             def matches(item):
-                return item.get("md5Checksum") == expected and str(item.get("size")) == size
+                return item.get("md5Checksum") == expected and str(item.get("size")) == str(size)
 
             if existing and matches(existing):
                 return existing
@@ -1654,7 +1655,9 @@ class DriveMirror:
 
             def request():
                 source.seek(0)
-                media = MediaIoBaseUpload(source, mimetype=mime_type, chunksize=8 * 1024 * 1024, resumable=True)
+                # Small checkpoints fit in one verified Drive write. Larger files resume by chunk.
+                media = MediaIoBaseUpload(source, mimetype=mime_type, chunksize=8 * 1024 * 1024,
+                                          resumable=size > self.SINGLE_REQUEST_UPLOAD_LIMIT)
                 if existing:
                     return self.service.files().update(fileId=file_id, media_body=media, fields=self.ITEM_FIELDS)
                 return self.service.files().create(body={"id": file_id, "name": local_path.name, "parents": [parent_id]},

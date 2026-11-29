@@ -51,6 +51,15 @@ class DriveUploadRecoveryTests(unittest.TestCase):
         self.files.generateIds.assert_not_called()
         self.sleep.assert_not_called()
 
+    def test_upload_mode_at_small_file_limit(self):
+        media = sys.modules["googleapiclient.http"].MediaIoBaseUpload
+        for size, resumable in [(0, False), (5_000_000, False), (5_000_001, True)]:
+            with self.subTest(size=size):
+                self.path.write_bytes(b"x" * size)
+                self.files.update.return_value.execute.return_value = self.item()
+                self.assertEqual(self.update(), self.item())
+                self.assertEqual(media.call_args.kwargs["resumable"], resumable)
+
     def test_uncommitted_update_retries_same_id(self):
         self.files.update.return_value.execute.side_effect = [TimeoutError(), self.item()]
         self.files.get.return_value.execute.return_value = self.item(md5Checksum="old")
