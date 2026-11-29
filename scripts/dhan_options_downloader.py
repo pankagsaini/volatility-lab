@@ -101,9 +101,13 @@ class DownloadPacer:
         self.metering_start = float(json.loads(marker.read_text()))
         self.lock = Lock()
         self.cooldown_file = ledger.with_name("options-cooldown.json")
-        retry_at = json.loads(self.cooldown_file.read_text())["retry_at"] if self.cooldown_file.exists() else 0
+        saved = json.loads(self.cooldown_file.read_text()) if self.cooldown_file.exists() else {}
+        retry_at = saved.get("retry_at", 0)
+        legacy_pause = saved.get("reason") == "Dhan rate limit" and retry_at > wall_time()
+        self.probe_backoff = saved.get("probe_backoff", 60 if legacy_pause else 0)
+        self.probe_in_flight = False
         self.next_start = monotonic() + max(0, retry_at - wall_time())
-        self.interval = REQUEST_INTERVAL
+        self.interval = 2.0 if self.probe_backoff else REQUEST_INTERVAL
         self.hour = None
         self.remaining = 0
         self.fatal_error = None
@@ -131,7 +135,7 @@ class DownloadPacer:
         self.hour = hour
         return 0
 
-    def wait(self):
+    def wait(self, data_request=True):
         while True:
             if RUN_DEADLINE is not None and monotonic() >= RUN_DEADLINE:
                 raise RunTimeBudgetReached()
@@ -139,26 +143,76 @@ class DownloadPacer:
                 if self.fatal_error is not None:
                     raise self.fatal_error
                 delay = self.next_start - monotonic()
+                if self.probe_in_flight:
+                    delay = max(delay, self.interval)
                 if delay <= 0:
                     delay = self.reserve(wall_time())
                     if delay == 0:
                         self.remaining -= 1
                         self.next_start = monotonic() + self.interval
+                        self.probe_in_flight = bool(self.probe_backoff and data_request)
                         return self.generation
                     self.next_start = monotonic() + delay
             sleep(min(30, delay))
 
-    def throttle(self):
-        with self.lock:
-            self.generation += 1
-            self.clean_since = None
-            self.clean_responses = 0
-            self.interval = min(2.0, max(0.5, self.interval * 2))
-            self.next_start = max(self.next_start, monotonic() + self.interval)
+    @contextmanager
+    def request_slot(self, data_request):
+        generation = self.wait(data_request)
+        try:
+            yield generation
+        finally:
+            # A timeout, malformed response or selector error must also release the probe.
+            if data_request:
+                with self.lock:
+                    if generation == self.generation:
+                        self.probe_in_flight = False
 
-    def success(self, generation):
+    def _save_pause(self, reason, **details):
+        retry_at = wall_time() + max(0, self.next_start - monotonic())
+        save_json(self.cooldown_file, dict(retry_at=retry_at, reason=reason, probe_backoff=self.probe_backoff, **details))
+        print(reason, "— retry at", datetime.fromtimestamp(retry_at, IST).isoformat(timespec="seconds"), flush=True)
+
+    def throttle(self, generation=None, *, backoff=0, broker_wait=None, exhausted=False, http_status=None):
         with self.lock:
-            if generation != self.generation or self.interval <= REQUEST_INTERVAL:
+            current = generation is None or generation == self.generation
+            if current:
+                self.generation += 1
+                self.clean_since = None
+                self.clean_responses = 0
+                self.interval = min(2.0, max(0.5, self.interval * 2))
+                if self.probe_in_flight:
+                    self.probe_backoff = min(3600, 2 * self.probe_backoff)
+                self.probe_in_flight = False
+            starting = not self.probe_backoff and (exhausted or broker_wait is not None)
+            if starting:
+                # Invalidate older in-flight successes even when a delayed rejection opens the gate.
+                if not current:
+                    self.generation += 1
+                self.probe_backoff = 60
+            delay = max(self.interval, backoff, broker_wait or 0)
+            if self.probe_backoff and broker_wait is None and (current or starting):
+                delay = max(delay, self.probe_backoff)
+            deadline = monotonic() + delay
+            if not current and self.probe_in_flight and broker_wait is not None and deadline > self.next_start:
+                self.generation += 1
+                self.probe_in_flight = False
+            self.next_start = max(self.next_start, deadline)
+            if self.probe_backoff:
+                self._save_pause("Dhan rate limit", http_status=http_status, broker_retry_after_seconds=broker_wait)
+
+    def success(self, generation, data_request=True):
+        with self.lock:
+            if generation != self.generation:
+                return
+            if self.probe_backoff:
+                if not (data_request and self.probe_in_flight):
+                    return
+                self.probe_backoff = 0
+                self.probe_in_flight = False
+                self.generation += 1
+                save_json(self.cooldown_file, dict(retry_at=0, reason="Dhan data request succeeded", probe_backoff=0))
+                print("Dhan data request succeeded; resuming at the reduced rate.", flush=True)
+            if self.interval <= REQUEST_INTERVAL:
                 return
             if self.clean_since is None:
                 self.clean_since = monotonic()
@@ -168,26 +222,32 @@ class DownloadPacer:
                 self.clean_responses = 0
                 self.clean_since = monotonic()
 
-    def cooldown(self, delay):
+    def cooldown(self, delay, reason=None):
         with self.lock:
+            if self.probe_in_flight and reason:
+                self.generation += 1
+                self.probe_in_flight = False
             self.next_start = max(self.next_start, monotonic() + delay)
+            if reason:
+                self._save_pause(reason)
 
     def halt(self, error):
         with self.lock:
             self.fatal_error = error
 
 
-def retry_delay(header, attempt):
-    delay = 2 ** (attempt + 1)
-    if header:
+def broker_retry_after(header):
+    if isinstance(header, str) and header.strip():
         try:
-            delay = max(delay, float(header))
+            delay = float(header)
         except ValueError:
             try:
-                delay = max(delay, parsedate_to_datetime(header).timestamp() - wall_time())
-            except (ValueError, TypeError, OverflowError):
-                pass
-    return delay
+                delay = parsedate_to_datetime(header).timestamp() - wall_time()
+            except (ValueError, TypeError, OverflowError, OSError):
+                return None
+        if math.isfinite(delay):
+            return max(0, delay)
+    return None
 
 
 span_lock = Lock()
@@ -205,19 +265,14 @@ def call_api(session, path, payload=None):
             return call_api_with_retries(session, path, payload)
         except DhanHTTPError as exc:
             if exc.throttled:
-                delay = max(900, delay)
-                reason = "Dhan rate limit"
-            elif exc.temporary and not exc.account_error:
-                reason = "Dhan service unavailable"
-            else:
+                # The shared pacer has recorded the retry deadline and owns the recovery probe.
+                continue
+            if not exc.temporary or exc.account_error:
                 raise
+            reason = "Dhan service unavailable"
         except TemporaryConnectionError:
             reason = "Dhan connection interrupted"
-        wait_seconds = max(delay, request_pacer.next_start - monotonic())
-        retry_at = wall_time() + wait_seconds
-        save_json(request_pacer.cooldown_file, {"retry_at": retry_at, "reason": reason})
-        print(reason, "— retry at", datetime.fromtimestamp(retry_at, IST).isoformat(timespec="seconds"), flush=True)
-        request_pacer.cooldown(wait_seconds)
+        request_pacer.cooldown(delay, reason)
         delay = min(3600, delay * 2)
 
 
@@ -227,50 +282,59 @@ def call_api_with_retries(session, path, payload=None):
     wire_payload = payload
     if path == "charts/rollingoption" and payload is not None and session.headers.get("client-id"):
         wire_payload = dict(payload, dhanClientId=session.headers["client-id"])
+    data_request = path.startswith("charts/")
     for attempt in range(5):
-        generation = request_pacer.wait()
-        try:
-            resp = session.request("GET" if payload is None else "POST", BASE + path,
-                                   json=wire_payload, timeout=(15, 90), allow_redirects=False)
-        except (requests.Timeout, requests.ConnectionError):
-            if attempt == 4:
-                raise TemporaryConnectionError("Dhan connection interrupted.") from None
-            sleep(2 ** attempt)
-            continue
-        try:
-            raw = resp.json()
-        except ValueError:
-            raw = None
-        body = raw if isinstance(raw, dict) else {}
-        code = str(body.get("errorCode") or body.get("errorType") or "")[:60]
-        failure = str(body.get("status", "")).lower() in {"fail", "failed", "failure", "error"}
-        if resp.status_code == 200 and not code and not failure:
-            if not isinstance(raw, dict):
-                raise ValueError(f"Dhan {path} returned an invalid JSON object.")
-            request_pacer.success(generation)
-            return raw
-
-        message = str(body.get("errorMessage") or body.get("message") or "")
-        for header in ("access-token", "client-id"):
-            secret = session.headers.get(header)
-            if secret:
-                message = message.replace(secret, "[redacted]")
-                code = code.replace(secret, "[redacted]")
-        error = DhanHTTPError(path, resp.status_code, code or "unreported", " ".join(message.split())[:250])
-        if error.account_error and not error.throttled:
-            request_pacer.halt(error)
-            raise error
-        if error.throttled:
-            request_pacer.throttle()
-        if error.throttled or error.temporary:
-            delay = retry_delay(resp.headers.get("Retry-After", ""), attempt)
-            if error.throttled or resp.headers.get("Retry-After"):
-                request_pacer.cooldown(delay)
-            if attempt < 4:
-                if not error.throttled and not resp.headers.get("Retry-After"):
+        with request_pacer.request_slot(data_request) as generation:
+            try:
+                resp = session.request("GET" if payload is None else "POST", BASE + path,
+                                       json=wire_payload, timeout=(15, 90), allow_redirects=False)
+                raw = parse_dhan_response(resp, session, path)
+            except (requests.Timeout, requests.ConnectionError):
+                if attempt == 4:
+                    raise TemporaryConnectionError("Dhan connection interrupted.") from None
+                sleep(2 ** attempt)
+            except DhanHTTPError as error:
+                broker_wait = broker_retry_after(resp.headers.get("Retry-After"))
+                delay = 2 ** (attempt + 1)
+                if error.throttled:
+                    request_pacer.throttle(generation, backoff=delay, broker_wait=broker_wait,
+                                           exhausted=attempt == 4, http_status=error.status)
+                elif error.account_error:
+                    request_pacer.halt(error)
+                    raise
+                elif not error.temporary:
+                    raise
+                elif broker_wait is not None:
+                    request_pacer.cooldown(max(delay, broker_wait), "Dhan service unavailable")
+                elif attempt < 4:
                     sleep(delay)
-                continue
-        raise error
+                if attempt == 4:
+                    raise
+            else:
+                request_pacer.success(generation, data_request)
+                return raw
+
+
+def parse_dhan_response(resp, session, path):
+    try:
+        raw = resp.json()
+    except ValueError:
+        raw = None
+    body = raw if isinstance(raw, dict) else {}
+    code = str(body.get("errorCode") or body.get("errorType") or "")[:60]
+    failure = str(body.get("status", "")).lower() in {"fail", "failed", "failure", "error"}
+    if resp.status_code == 200 and not code and not failure:
+        if not isinstance(raw, dict):
+            raise ValueError(f"Dhan {path} returned an invalid JSON object.")
+        return raw
+
+    message = str(body.get("errorMessage") or body.get("message") or "")
+    for header in ("access-token", "client-id"):
+        secret = session.headers.get(header)
+        if secret:
+            message = message.replace(secret, "[redacted]")
+            code = code.replace(secret, "[redacted]")
+    raise DhanHTTPError(path, resp.status_code, code or "unreported", " ".join(message.split())[:250])
 
 
 def windows(start, end):
