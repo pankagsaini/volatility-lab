@@ -219,7 +219,9 @@ def bootstrap_years(drive, folder, live_id, work):
             print(
                 f"{year}: {len(sources) - len(missing)}/{len(sources)} overlapping archives. Waiting for {missing[0]}."
             )
-            break
+            if len(missing) == len(sources):
+                break
+            sources = [n for n in sources if n not in missing]
         parts = [
             (k, n, files)
             for (k, n), files in sorted(dated.items())
@@ -245,6 +247,8 @@ def bootstrap_years(drive, folder, live_id, work):
             and released.get(str(year))
             == [fingerprint, current[name]["md5Checksum"], current[report_name]["md5Checksum"]]
         ):
+            if missing:
+                break
             continue
         shards = work / "parts"
         for n in sources:
@@ -277,16 +281,16 @@ def bootstrap_years(drive, folder, live_id, work):
                 else:
                     build_extra(paths[0], shards)
         dest = work / name
-        extract(shards, year, dest)
+        extract(shards, year, dest, allow_partial=True)
         report = year_report(dest, year)
         current = drive._list_children(folder)
         book = drive._upload_file(folder, dest, children=current)
         qa = drive._upload_file(folder, report, "application/json", children=current)
         released[str(year)] = [fingerprint, book["md5Checksum"], qa["md5Checksum"]]
-        status.update(published_year=year)
+        status.update(published_year=year, year_status="partial" if missing else "complete")
         print(f"Published the private {year} release from the original Drive windows and captures.")
         # Record the next year's missing windows immediately after this release.
-        if year < 2026:
+        if not missing and year < 2026:
             _, _, following = year_plan(year + 1)
             remaining = [
                 n.removesuffix(".parquet") + ".zip"

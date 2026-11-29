@@ -289,7 +289,7 @@ class BrokerHistoryTests(unittest.TestCase):
         }
         drive._list_children.side_effect = lambda folder: files if folder == "archives" else {}
         _, _, windows = year_plan(2021)
-        drive.archive_files = {windows[0].removesuffix(".parquet") + ".zip": {"md5Checksum": "saved"}}
+        drive.archive_files = {}
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch("broker_history_cloud.remote_inputs", return_value={}),
@@ -298,8 +298,8 @@ class BrokerHistoryTests(unittest.TestCase):
             bootstrap_years(drive, "output", "live", Path(tmp))
             fetch.assert_not_called()
             result = json.loads((Path(tmp) / "annual_history_status.json").read_text())
-        self.assertEqual((result["next_year"], result["current_windows"], result["required_windows"]), (2021, 1, 4))
-        self.assertEqual(len(result["missing"]), 3)
+        self.assertEqual((result["next_year"], result["current_windows"], result["required_windows"]), (2021, 0, 4))
+        self.assertEqual(len(result["missing"]), 4)
 
     def test_annual_release_waits_for_both_indices_and_clips_new_year(self):
         _, _, required = year_plan(2021)
@@ -329,20 +329,26 @@ class BrokerHistoryTests(unittest.TestCase):
             self.assertFalse(done)
             name = "broker_history_2021.duckdb"
             self.assertEqual(set(receipt), {name})
-            self.assertEqual(
-                publish_years(
+            with tempfile.TemporaryDirectory() as next_run:
+                next_receipt, done = publish_years(
                     drive,
                     "folder",
                     {name: {"md5Checksum": "bookhash"}, "2021-coverage.json": {"md5Checksum": "bookhash"}},
-                    root,
+                    Path(next_run),
                     baseline,
                     receipt,
                     known,
                     known,
-                ),
-                (receipt, True),
-            )
-            self.assertEqual(drive._upload_file.call_count, 2)
+                )
+                self.assertIn("broker_history_2022.duckdb", next_receipt)
+                with duckdb.connect(str(Path(next_run) / "broker_history_2022.duckdb"), read_only=True) as partial:
+                    self.assertEqual(
+                        partial.execute(
+                            "SELECT status,verified_dhan_windows,required_dhan_windows FROM release_scope"
+                        ).fetchone(),
+                        ("partial", 2, 26),
+                    )
+            self.assertEqual(drive._upload_file.call_count, 4)
             with duckdb.connect(str(root / name), read_only=True) as db:
                 self.assertEqual(db.execute("SELECT count(*),max(minute) FROM rolling").fetchone(), (4, before))
 

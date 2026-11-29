@@ -26,12 +26,24 @@ def year_plan(year):
     return first, stop, required
 
 
-def extract(root, year, dest):
+def scope_table(db, year, present):
+    first, stop, required = year_plan(year)
+    missing = [n.removesuffix(".parquet") + ".zip" for n in required if n not in present]
+    db.execute(
+        """CREATE TABLE release_scope AS SELECT ?::INTEGER AS year,?::DATE AS first_ist,
+        ?::DATE AS end_exclusive_ist,? AS verified_dhan_windows,? AS required_dhan_windows,? AS status""",
+        [year, first, stop, len(present), len(required), "partial" if missing else "complete"],
+    )
+    db.execute("CREATE TABLE missing_dhan_windows AS SELECT unnest(?::VARCHAR[]) AS archive_name", [missing])
+
+
+def extract(root, year, dest, allow_partial=False):
     first, stop, required = year_plan(year)
     missing = [
         n for n in required if not all((root / k / n).is_file() for k in ("rolling", "dhan_coverage", "dhan_spot"))
     ]
-    if missing:
+    present = [n for n in required if n not in missing]
+    if not present or (missing and not allow_partial):
         raise ValueError("Waiting for verified windows: " + ", ".join(missing))
     dest.parent.mkdir(parents=True, exist_ok=True)
     lo, hi = day_start(str(first)), day_start(str(stop))
@@ -39,7 +51,7 @@ def extract(root, year, dest):
         tmp = Path(scratch)
         for kind in COLUMNS:
             for p in sorted((root / kind).glob("*.parquet")):
-                if kind in ("rolling", "dhan_coverage", "dhan_spot") and p.name not in required:
+                if kind in ("rolling", "dhan_coverage", "dhan_spot") and p.name not in present:
                     continue
                 reader = pq.ParquetFile(p)
                 try:
@@ -85,21 +97,18 @@ def extract(root, year, dest):
             init(db)
             load(db, tmp)
             resolve_expiries(db)
-            db.execute(
-                "CREATE TABLE release_scope(year INTEGER, first_ist DATE, end_exclusive_ist DATE, verified_dhan_windows INTEGER)"
-            )
-            db.execute("INSERT INTO release_scope VALUES (?,?,?,?)", [year, first, stop, len(required)])
+            scope_table(db, year, present)
             db.execute("CHECKPOINT")
         with duckdb.connect(str(book), read_only=True) as db:
             earliest, latest, syms = db.execute(
                 "SELECT min(minute),max(minute),count(distinct symbol) FROM rolling"
             ).fetchone()
-            if not (syms == 2 and lo <= earliest <= latest < hi):
+            if not (syms >= 1 and earliest is not None and lo <= earliest <= latest < hi):
                 raise ValueError("unexpected yearly release bounds")
         os.replace(book, dest)
 
 
-def copy_year(source, dest, year):
+def copy_year(source, dest, year, present):
     """Copy the year from a closed, validated baseline with the original source multiplicities."""
     first, stop, required = year_plan(year)
     lo, hi = day_start(str(first)), day_start(str(stop))
@@ -111,7 +120,7 @@ def copy_year(source, dest, year):
             conditions, params = [], []
             if kind in ("rolling", "dhan_spot", "dhan_coverage"):
                 conditions.append("shard IN (SELECT unnest(?))")
-                params.append(required)
+                params.append(present)
             clock = {
                 "rolling": "minute",
                 "chain_oi": "minute",
@@ -142,14 +151,11 @@ def copy_year(source, dest, year):
             "INSERT INTO expiry_links SELECT * FROM baseline.expiry_links WHERE session_day>=? AND session_day<?",
             [first, stop],
         )
-        db.execute(
-            "CREATE TABLE release_scope AS SELECT ?::INTEGER AS year,?::DATE AS first_ist,?::DATE AS end_exclusive_ist,? AS verified_dhan_windows",
-            [year, first, stop, len(required)],
-        )
+        scope_table(db, year, present)
         db.execute("CHECKPOINT")
     with duckdb.connect(str(dest), read_only=True) as db:
         n, min_t, max_t = db.execute("SELECT count(DISTINCT shard),min(minute),max(minute) FROM rolling").fetchone()
-        if n != len(required) or min_t is None or not lo <= min_t <= max_t < hi:
+        if n > len(present) or min_t is None or not lo <= min_t <= max_t < hi:
             raise ValueError("Incomplete yearly copy")
 
 
@@ -167,6 +173,12 @@ def year_report(book, year):
             "start_inclusive_ist": str(first),
             "end_exclusive_ist": str(stop),
             "overlapping_dhan_windows": len(required),
+            "validated_windows": db.execute("SELECT verified_dhan_windows FROM release_scope").fetchone()[0],
+            "status": db.execute("SELECT status FROM release_scope").fetchone()[0],
+            "missing_windows": [
+                r[0]
+                for r in db.execute("SELECT archive_name FROM missing_dhan_windows ORDER BY archive_name").fetchall()
+            ],
             "raw_by_symbol": rows(
                 "SELECT symbol,count(*) raw_option_records,count_if(iv>0) positive_leg_iv,count(DISTINCT (minute+19800)//86400) option_sessions FROM rolling GROUP BY symbol ORDER BY symbol"
             ),
@@ -198,19 +210,19 @@ def publish_years(drive, folder, current, work, baseline, previous, known, remot
         }
     for year in range(FIRST.year, END.year + 1):
         _, _, required = year_plan(year)
-        ready_count = sum(
-            all((kind, n) in inputs for kind in ("rolling", "dhan_spot", "dhan_coverage"))
+        present = [
+            n
+            for n in required
+            if all((kind, n) in inputs for kind in ("rolling", "dhan_spot", "dhan_coverage"))
             and ("rolling", n[:-8]) in remote
             and known.get(("rolling", n[:-8])) == remote["rolling", n[:-8]]
-            for n in required
-        )
-        if ready_count < len(required):
-            print(f"Next release {year}: {ready_count}/{len(required)} overlapping Dhan windows imported and current.")
+        ]
+        if not present:
             return releases, True
 
         def relevant(kind, name):
             if kind in ("rolling", "dhan_spot", "dhan_coverage"):
-                return name in required
+                return name in present
             if kind in ("quotes", "forwards", "session_calendar", "chain_oi") and not name.startswith("legacy_"):
                 return name.startswith(str(year) + "-")
             if kind == "candles" and name[:4].isdigit():
@@ -227,9 +239,11 @@ def publish_years(drive, folder, current, work, baseline, previous, known, remot
             and report_name in current
             and releases.get(name) == [fingerprint, current[name]["md5Checksum"], current[report_name]["md5Checksum"]]
         ):
+            if len(present) < len(required):
+                return releases, True
             continue
         dest = work / name
-        copy_year(baseline, dest, year)
+        copy_year(baseline, dest, year, present)
         item = drive._upload_file(folder, dest, children=current)
         report = drive._upload_file(folder, year_report(dest, year), "application/json", children=current)
         releases[name] = [fingerprint, item["md5Checksum"], report["md5Checksum"]]
@@ -243,5 +257,10 @@ if __name__ == "__main__":
     parser.add_argument("--shards", type=Path, required=True)
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--db", type=Path, required=True)
+    parser.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Include verified windows and list the remaining gaps in the file and its coverage report",
+    )
     args = parser.parse_args()
-    extract(args.shards, args.year, args.db)
+    extract(args.shards, args.year, args.db, args.allow_partial)
