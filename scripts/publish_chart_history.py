@@ -1,0 +1,145 @@
+"""Rebuild the desk's completed daily observations when assembling the Pages artifact."""
+
+import argparse
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts.build_paper_feed import drive_token
+from scripts.paper_risk_history import validate
+from scripts.publish_snapshot_history import SOURCE, average, pair, timestamp
+from volatility_lab.backtest.hosted_paper import Capture, DriveReader
+from volatility_lab.backtest.paper_worker import CAPTURE, _read_report
+from volatility_lab.core.market_calendar import IST, completed_session, session_window
+from volatility_lab.ingestion.snapshot_risk import prior_close_metrics
+
+SYMBOLS = ("NIFTY", "BANKNIFTY")
+HISTORY = re.compile(r"var REAL_HISTORICAL_1Y = (.*);")
+
+
+def captured_iv(report, symbol, name):
+    day = report["day"]
+    expiries = report["catalogue"]["indices"][symbol]["option_expiries"]
+    front = min((expiry for expiry in expiries if expiry > day), default=None)
+    record = next((r for r in report["records"] if r["label"] == f"{symbol}|{front}"), None)
+    if record is None:
+        return None
+    stamp = record.get("chain_retrieved_at") or record["retrieved_at"]
+    captured = timestamp(stamp)
+    age = (timestamp(report["retrieved_at"]) - captured).total_seconds()
+    window = session_window(day)
+    if not window or not window[0] <= captured.replace(second=0, microsecond=0) <= window[1] or not 0 <= age <= 120:
+        return None
+    chain = record["data"]
+    spot = float(chain[0]["underlying_spot_price"])
+    atm = min(chain, key=lambda row: (abs(float(row["strike_price"]) - spot), float(row["strike_price"])))
+    iv = average(pair(atm))
+    if iv is None:
+        return None
+    return dict(iv=iv, atm=float(atm["strike_price"]), expiry=front, snapshotId=stamp,
+                archiveFile=name, ivSource=SOURCE)
+
+
+def archive_marks(files, read, start, through):
+    by_day = defaultdict(dict)
+    for item in files:
+        name = item.name
+        if not CAPTURE.fullmatch(name) or not start <= name[:10] <= through or item.size == 0:
+            continue
+        day_files = by_day[name[:10]]
+        if name in day_files and day_files[name] != item:
+            raise ValueError(f"Ambiguous archive filename {name}")
+        day_files[name] = item
+
+    if not by_day:
+        raise ValueError("No completed captures found in the chart history archive")
+
+    for day, candidates in sorted(by_day.items()):
+        found = set()
+        for name in sorted(candidates, reverse=True):
+            report = read(candidates[name])
+            for symbol in SYMBOLS:
+                if symbol not in found:
+                    mark = captured_iv(report, symbol, name)
+                    if mark:
+                        yield day, symbol, mark
+                        found.add(symbol)
+            if len(found) == len(SYMBOLS):
+                break
+
+
+def publish(bundle_path, archive=None, root=ROOT):
+    html = (root / "index.html").read_text(encoding="utf-8")
+    history = json.loads(HISTORY.search(html)[1])
+    rows = {sym: {r["d"]: r for r in history[sym]} for sym in SYMBOLS}
+    # The checked-in series supplies the baseline. The build owns all subsequent sessions.
+    start = min(max(sym_rows) for sym_rows in rows.values())
+    through = completed_session(datetime.now(IST)).isoformat()
+    bundle = validate(json.loads(bundle_path.read_bytes()))
+
+    def row(symbol, day):
+        return rows[symbol].setdefault(day, {"d": day, "l": date.fromisoformat(day).strftime("%d %b"), "iv": None})
+
+    for symbol in SYMBOLS:
+        candles = pd.read_csv(StringIO(bundle["files"][symbol.lower() + "_one_year.csv"]["csv"]))
+        for day in candles.Date:
+            if start <= day <= through:
+                metrics = prior_close_metrics(candles, date.fromisoformat(day) + timedelta(days=1))
+                if metrics.get("as_of") == day:
+                    row(symbol, day).update(c=metrics["close"], h10=metrics["hv10"], h20=metrics["hv20"],
+                                            h30=metrics["hv30"], ew=metrics["ewma"], hvCloseDate=day)
+
+    with tempfile.TemporaryDirectory(prefix="vl-history-") as tmp:
+        if archive is None:
+            reader = DriveReader(os.environ["PAPER_DRIVE_FOLDER_ID"],
+                                 drive_token(json.loads(os.environ.pop("PAPER_DRIVE_READER_JSON")), Path(tmp)))
+            files = reader.list_captures(start)
+
+            def read(item):
+                path = Path(tmp) / item.name
+                reader.download(item, path)
+                try:
+                    return _read_report(path)[0]
+                finally:
+                    path.unlink()
+        else:
+            files = (Capture(path.name, "", path.stat().st_size) for path in archive.glob("*_complete.json.gz")
+                     if start <= path.name[:10] <= through)
+
+            def read(item):
+                return _read_report(archive / item.name)[0]
+
+        for day, symbol, mark in archive_marks(files, read, start, through):
+            existing = row(symbol, day)
+            if not existing.get("snapshotId") or timestamp(mark["snapshotId"]) >= timestamp(existing["snapshotId"]):
+                existing.update(mark)
+
+    for symbol in SYMBOLS:
+        history[symbol] = [r for _, r in sorted(rows[symbol].items())]
+        completed = [r for r in history[symbol] if start <= r["d"] <= through]
+        iv_days = [r["d"] for r in completed if r.get("iv") is not None]
+        close_days = [r["d"] for r in completed if r.get("hvCloseDate") == r["d"]]
+        print(symbol, "archived IV sessions:", ", ".join(iv_days), "closing HV sessions:", ", ".join(close_days))
+    encoded = json.dumps(history, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    html = HISTORY.sub(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
+    for target in (root / "index.html", root / "docs/index.html"):
+        target.write_text(html, encoding="utf-8", newline="\r\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candles", type=Path, default=ROOT / "docs/paper-risk-history.json")
+    parser.add_argument("--archive", type=Path, help="Read the local mirror of the private Drive archive")
+    args = parser.parse_args()
+    publish(args.candles, args.archive)

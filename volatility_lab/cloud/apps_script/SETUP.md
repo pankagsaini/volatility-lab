@@ -15,4 +15,4 @@ The default 85-minute rolling allowance funds one-minute Upstox captures. The sc
 
 At 386 scheduled slots, 85 minutes averages 13.2 seconds per slot before other overhead. A reserve gives the regular trigger an opportunity to collect a fresh book. Trigger delivery, broker availability, and time spent waiting on Drive can still affect coverage. Verify the exit and closing minutes against archived timestamps and leg quotes. A delayed capture keeps its actual timestamp.
 
-The Lab derives HV from dated daily closes and rebuilds chart history from saved captures with `scripts/publish_snapshot_history.py`. The Pages publisher fetches completed index candles directly from Upstox. `scripts/run_paper_service.py` consumes the private archive on the Lab host. Missing IV and missing books remain gaps.
+The Pages build runs `scripts/publish_chart_history.py` to rebuild daily ATM IV from completed sessions in the private Drive archive and HV from completed Upstox index candles. `scripts/run_paper_service.py` consumes the private archive on the Lab host. Missing IV and missing books remain gaps.

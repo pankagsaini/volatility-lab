@@ -631,6 +631,9 @@ async function main() {
   const historicalRow = {d:'2026-11-12',c:24999,iv:18.6,expiry:'2026-11-17',atm:25000,h10:13,
     snapshotId:'2026-11-12T09:00:00Z',archiveFile:'2026-11-12_snapshot_143000_complete.json.gz',ivSource:'Upstox option_greeks.iv'};
   assert.equal(web.combineDailyCaptures([], [historicalRow], '2026-11-13')[0].iv,18.6);
+  const finalized = {...historicalRow, hvCloseDate:historicalRow.d, h10:14.5};
+  assert.equal(web.combineDailyCaptures([finalized], [historicalRow], '2026-11-13')[0].h10,14.5,
+    'A legacy snapshot cannot replace HV computed from the completed close');
   assert.equal(web.combineDailyCaptures([], [{...historicalRow,expiry:'2026-11-12'},{...historicalRow,ivSource:'model'}], '2026-11-13').length,0);
   const lateJoin = clone(delayed);
   const rec = lateJoin.records.find(r => r.label.startsWith('NIFTY|'));
