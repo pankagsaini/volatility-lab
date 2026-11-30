@@ -1,5 +1,5 @@
 """Refresh completed broker candles and publish the daily EGARCH artifact."""
-from datetime import datetime, timedelta, time
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import shutil
@@ -15,27 +15,13 @@ sys.path.insert(0, str(ROOT))
 from scripts.publish_live_state import build, write_state  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
 from volatility_lab.core.market_data import IST, candles_to_frame  # noqa: E402
-from volatility_lab.core.market_calendar import expiry_close, session_window  # noqa: E402
+from volatility_lab.core.market_calendar import completed_session, expiry_close  # noqa: E402
 from volatility_lab.ingestion.google_archive_sync import validate_report  # noqa: E402
 from volatility_lab.core.vol_lib import validate_ohlc  # noqa: E402
 from volatility_lab.storage.references import text_digest  # noqa: E402
 from volatility_lab.forecasting.expiry_forecast import sessions  # noqa: E402
 
 KEYS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank'}
-
-
-def completed_session(now):
-    if now.tzinfo is None:
-        raise ValueError('Refresh requires a timezone-aware timestamp.')
-    now = now.astimezone(IST)
-    for offset in range(30):
-        day = now.date() - timedelta(days=offset)
-        window = session_window(day)
-        if window:
-            available = max(window[1] + timedelta(minutes=30), datetime.combine(day, time(16, 30), IST))
-            if now >= available:
-                return day
-    raise ValueError('No completed exchange session found.')
 
 
 def merge_candles(existing, candles, expected):

@@ -156,3 +156,17 @@ def check_horizon_warning(as_of_date: date | datetime | None = None) -> str | No
     if days_left <= 365:
         return f"WARNING: NSE calendar horizon expires in {days_left} days ({horizon_end}). Update per annual protocol."
     return None
+
+
+def completed_session(now):
+    if now.tzinfo is None:
+        raise ValueError('Refresh requires a timezone-aware timestamp.')
+    now = now.astimezone(IST)
+    for offset in range(30):
+        day = now.date() - timedelta(days=offset)
+        window = session_window(day)
+        if window:
+            available = max(window[1] + timedelta(minutes=30), datetime.combine(day, time(16, 30), IST))
+            if now >= available:
+                return day
+    raise ValueError('No completed exchange session found.')

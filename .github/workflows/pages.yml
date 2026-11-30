@@ -61,6 +61,11 @@ jobs:
           if [ ! -f docs/paper-risk-history.json ]; then
             python scripts/paper_risk_history.py --retain docs/paper-risk-history.json
           fi
+      - name: Publish completed volatility history from archived chains and closing candles
+        env:
+          PAPER_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
+          PAPER_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
+        run: python scripts/publish_chart_history.py
       - name: Verify refreshed publication
         run: |
           node scripts/test_frontend.cjs

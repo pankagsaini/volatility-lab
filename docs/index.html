@@ -1933,7 +1933,7 @@
                 borderWidth: 2.6,
                 pointRadius: totalLabels > 80 ? 2.5 : 3.5,
                 fill: false,
-                spanGaps: true,
+                spanGaps: false,
                 showLabels: false,
                 labelStep: labelStep,
                 labelSuffix: ' pp',
@@ -1948,7 +1948,7 @@
                 borderWidth: 2.1,
                 pointRadius: totalLabels > 80 ? 2 : 3,
                 fill: false,
-                spanGaps: true,
+                spanGaps: false,
                 showLabels: false,
                 tension: 0
               },
@@ -1978,7 +1978,7 @@
                 borderWidth: 2.8,
                 pointRadius: totalLabels > 80 ? 2.5 : 3.5,
                 fill: false,
-                spanGaps: true,
+                spanGaps: false,
                 showLabels: false,
                 labelStep: labelStep,
                 labelSuffix: '%',
@@ -1987,7 +1987,7 @@
               },
               {
                 label: 'HV10 (%)',
-                data: hv10Arr, spanGaps: true,
+                data: hv10Arr, spanGaps: false,
                 borderColor: '#a78bfa',
                 borderWidth: 2.3,
                 pointRadius: totalLabels > 80 ? 1 : 2.5,
@@ -1997,7 +1997,7 @@
               },
               {
                 label: 'HV30 (%)',
-                data: hv30Arr, spanGaps: true,
+                data: hv30Arr, spanGaps: false,
                 borderColor: '#10b981',
                 borderWidth: 2.4,
                 pointRadius: totalLabels > 80 ? 1 : 2.5,
@@ -4739,7 +4739,8 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           const l = new Date(row.d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',timeZone:'UTC'});
           days.set(row.d,{...prior,d:row.d,l,c:prior?.c ?? row.c,iv:row.iv,ivSource:row.ivSource,
             snapshotId:row.snapshotId,archiveFile:row.archiveFile,expiry:row.expiry,atm:row.atm,
-            h10:row.h10 ?? prior?.h10,h20:row.h20 ?? prior?.h20,h30:row.h30 ?? prior?.h30,ew:row.ew ?? prior?.ew});
+            ...(prior?.hvCloseDate === row.d ? {} : {h10:row.h10 ?? prior?.h10,h20:row.h20 ?? prior?.h20,
+              h30:row.h30 ?? prior?.h30,ew:row.ew ?? prior?.ew})});
         }
         return Array.from(days.values());
       }
@@ -4954,7 +4955,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           else {
             const prior = history[sym][index];
             if (prior.expiry > sessionDay && prior.ivSource && prior.snapshotId && prior.iv > 0 &&
-                (observation.iv === null || (observation.snapshotId === prior.snapshotId && observation.expiry === prior.expiry && observation.atm === prior.atm))) {
+                (observation.iv === null || Date.parse(prior.snapshotId) > Date.parse(observation.snapshotId) || (observation.snapshotId === prior.snapshotId && observation.expiry === prior.expiry && observation.atm === prior.atm))) {
               for (const field of ['iv','ivSource','snapshotId','expiry','atm','archiveFile']) observation[field] = prior[field];
             }
             if (prior.hvCloseDate === sessionDay) {
