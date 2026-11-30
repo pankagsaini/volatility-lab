@@ -87,7 +87,7 @@ class IncompleteOptionWindow(RuntimeError):
 
 WORKERS = 4
 REQUEST_INTERVAL = 0.25
-DAILY_BUDGET = 100_000
+DAILY_BUDGET = 99_000
 
 
 class DownloadPacer:

@@ -127,7 +127,7 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(pacer.interval, 0.25)
             pacer.throttle()
             self.assertGreaterEqual(pacer.interval, 0.5)
-            self.assertEqual(worker.DAILY_BUDGET, 100_000)
+            self.assertEqual(worker.DAILY_BUDGET, 99_000)
 
 
 class RecoveryTests(unittest.TestCase):
