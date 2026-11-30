@@ -311,7 +311,7 @@ assert.equal(cx.target,undefined,'Future profit is never an entry filter');
 // replication, no imputed P&L, and metadata that accounts for every row.
 const archive = JSON.parse(html.match(/var tradeArchive = (\[[\s\S]*?\]);/)[1]);
 const btMeta = JSON.parse(html.match(/var backtestMeta = (\{[\s\S]*?\});/)[1]);
-assert(archive.length >= 200,'Archive covers every replayable session');
+assert(archive.length >= 2*4*15,'Archive covers both indices and the supported structures');
 assert.equal(archive.length,btMeta.counts.structures,'Metadata accounts for every structure');
 assert.equal(new Set(archive.map(r=>r.date)).size,btMeta.counts.sessions);
 assert.equal(archive.filter(r=>r.rulePass).length,btMeta.counts.rulePass,'Rule-pass count matches metadata');
@@ -319,7 +319,7 @@ assert(btMeta.counts.sessions >= 15,'Recorded history is continuous, not a six-s
 assert.equal(archive.filter(r=>r.sym==='NIFTY').length,archive.filter(r=>r.sym==='BANKNIFTY').length,'Both indices replay the same sessions');
 const excludedDates = new Set(btMeta.excluded.map(e=>e.date));
 for(const sym of ['NIFTY','BANKNIFTY']) {
-  for(const strat of ['S1','S2','S3','S4','S5','S6'])
+  for(const strat of ['S1','S2','S4','S5'])
     assert(archive.some(r=>r.sym===sym&&r.strat===strat),sym+' '+strat+' is replayed');
 }
 assert.equal(new Set(archive.map(r=>r.date+'|'+r.sym+'|'+r.strat)).size,archive.length,'One row per session/index/structure');

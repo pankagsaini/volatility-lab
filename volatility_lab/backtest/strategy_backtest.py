@@ -10,6 +10,11 @@ from broker_charges import CHARGE_MODEL_VERSION, charge
 EXECUTION_ASSUMPTION_VERSION = 'minute-bar-uniform-bps-proxy-v2'
 MARGIN_ASSUMPTION_VERSION = 'scenario-margin-proxy-v2'
 
+RETIRED_SCENARIOS = {
+    'Scenario 3 · Post-Event Front-Week Crush (Iron Butterfly)',
+    'Scenario 6 · Synthetic Basis Skewed Condor (Call-Rich Parity)',
+}
+
 TEMPLATES = {
     'Short straddle': [
         {'Side': 'Sell', 'Type': 'CE', 'Offset': 0, 'Ratio': 1, 'kind': 'CE', 'side': -1, 'offset': 0, 'ratio': 1},
@@ -41,12 +46,6 @@ TEMPLATES = {
         {'Side': 'Buy', 'Type': 'CE', 'Offset': 0, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 0, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'PE', 'Offset': 0, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 0, 'ratio': 1},
     ],
-    'Scenario 3 · Post-Event Front-Week Crush (Iron Butterfly)': [
-        {'Side': 'Sell', 'Type': 'CE', 'Offset': 0, 'Ratio': 1, 'kind': 'CE', 'side': -1, 'offset': 0, 'ratio': 1},
-        {'Side': 'Sell', 'Type': 'PE', 'Offset': 0, 'Ratio': 1, 'kind': 'PE', 'side': -1, 'offset': 0, 'ratio': 1},
-        {'Side': 'Buy', 'Type': 'CE', 'Offset': 350, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 350, 'ratio': 1},
-        {'Side': 'Buy', 'Type': 'PE', 'Offset': 350, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 350, 'ratio': 1},
-    ],
     'Scenario 4 · Steep Put Skew Ratio Spread (RR25 ≥ +2.5 pp)': [
         {'Side': 'Sell', 'Type': 'PE', 'Offset': 150, 'Ratio': 2, 'kind': 'PE', 'side': -1, 'offset': 150, 'ratio': 2},
         {'Side': 'Buy', 'Type': 'PE', 'Offset': 450, 'Ratio': 2, 'kind': 'PE', 'side': 1, 'offset': 450, 'ratio': 2},
@@ -58,12 +57,6 @@ TEMPLATES = {
         {'Side': 'Sell', 'Type': 'PE', 'Offset': 0, 'Ratio': 1, 'kind': 'PE', 'side': -1, 'offset': 0, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'CE', 'Offset': 250, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 250, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'PE', 'Offset': 250, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 250, 'ratio': 1},
-    ],
-    'Scenario 6 · Synthetic Basis Skewed Condor (Call-Rich Parity)': [
-        {'Side': 'Sell', 'Type': 'CE', 'Offset': 150, 'Ratio': 2, 'kind': 'CE', 'side': -1, 'offset': 150, 'ratio': 2},
-        {'Side': 'Buy', 'Type': 'CE', 'Offset': 450, 'Ratio': 2, 'kind': 'CE', 'side': 1, 'offset': 450, 'ratio': 2},
-        {'Side': 'Sell', 'Type': 'PE', 'Offset': 250, 'Ratio': 1, 'kind': 'PE', 'side': -1, 'offset': 250, 'ratio': 1},
-        {'Side': 'Buy', 'Type': 'PE', 'Offset': 550, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 550, 'ratio': 1},
     ],
 }
 
@@ -92,18 +85,6 @@ SCENARIO_PRESETS = {
         'target': 5500.0,
         'filters': [('IV-RV Spread', -15.0, -1.5)],
     },
-    'Scenario 3 · Post-Event Front-Week Crush (Iron Butterfly)': {
-        'hypothesis': 'Capture rapid front-week IV mean-reversion when a scheduled macro/earnings catalyst inflates the nearest weekly expiry ≥ +3.0 pp above HV30 and Next-Week IV (backwardation kink).',
-        'signal_description': 'Term Structure & Calendars: Front IV > Next IV by +2.5 pp & IV - GARCH FRV ≥ +3.0 pp · Macro Event Calendar: Catalyst listed before front expiry',
-        'entry': '09:30',
-        'exit': '15:15',
-        'dte': (1, 5),
-        'expiry_rank': 'Nearest',
-        'bias': 'Neutral',
-        'stop': 3500.0,
-        'target': 5000.0,
-        'filters': [('IV-RV Spread', 3.0, 20.0)],
-    },
     'Scenario 4 · Steep Put Skew Ratio Spread (RR25 ≥ +2.5 pp)': {
         'hypothesis': 'Monetize overpriced 25-delta put protection when Smile & Skew shows RR25 risk reversal ≥ +2.50 pp (≥85th percentile) by selling 2x 25Δ puts against 1x near-ATM put and 1x tail-hedge wing.',
         'signal_description': 'Smile & Skew: RR25 risk reversal ≥ +2.50 pp · Vol Regime & Maturity Ranking: 25 Delta reversal ≥ 85%ile',
@@ -127,18 +108,6 @@ SCENARIO_PRESETS = {
         'stop': 2500.0,
         'target': 4000.0,
         'filters': [('IV-RV Spread', 1.0, 15.0)],
-    },
-    'Scenario 6 · Synthetic Basis Skewed Condor (Call-Rich Parity)': {
-        'hypothesis': 'Use Put-Call Parity Basis (Syn - Month Future LTP) as an execution gate and skew short call strikes closer (+150) and put strikes wider (-250) when call demand inflates IV alongside positive VRP.',
-        'signal_description': '◈ Volatility Radar: Parity Normal (Wait if ⚠️ Basis Dislocation > ±30 pts NIFTY / ±75 pts BANKNIFTY) · Term Structure: ATM synthetic future vs Month future LTP',
-        'entry': '09:25',
-        'exit': '15:15',
-        'dte': (2, 12),
-        'expiry_rank': 'Nearest',
-        'bias': 'Bearish',
-        'stop': 2800.0,
-        'target': 4200.0,
-        'filters': [('IV-RV Spread', 1.5, 15.0), ('25 Delta reversal', -6.0, 0.5)],
     },
 }
 
@@ -177,7 +146,7 @@ def template(name):
 
 
 def scenario_preset(name):
-    """Return scenario metadata + default filter/timing configuration when `name` is one of the 6 trade scenarios."""
+    """Return scenario metadata + default filter/timing configuration when `name` is a supported trade scenario."""
     return dict(SCENARIO_PRESETS[name]) if name in SCENARIO_PRESETS else None
 
 
@@ -225,10 +194,17 @@ def capital_settings(s: dict) -> float | None:
     return val
 
 
+def _check_retired_scenario(settings):
+    for key in ('template', 'name'):
+        if settings.get(key) in RETIRED_SCENARIOS:
+            raise ValueError(f"Retired scenario cannot be backtested: {settings[key]!r}")
+
+
 def validate(settings: dict) -> bool:
     """Validate options strategy builder settings before submitting to background job worker."""
     if not isinstance(settings, dict):
         raise ValueError('Settings must be a dictionary.')
+    _check_retired_scenario(settings)
     start = str(settings.get('start', ''))
     end = str(settings.get('end', ''))
     if not start or not end or start > end:
@@ -328,7 +304,9 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
     profit_target = s.get('target') if s.get('target') and float(s.get('target', 0)) > 0 else None
     use_upstox_fees = bool(s.get('use_upstox_fees', True))
     order_fee = _finite_nonnegative(s.get('order_fee', 20.0), 'Order fee')
-    raw_legs = s.get('legs') or template(s.get('template', s.get('name', 'Short straddle')) if s.get('template', s.get('name', 'Short straddle')) in TEMPLATES else 'Short straddle')
+    template_name = s.get('template', s.get('name', 'Short straddle'))
+    _check_retired_scenario(s)
+    raw_legs = s.get('legs') or template(template_name if template_name in TEMPLATES else 'Short straddle')
     legs_spec = [_normalize_leg(item) for item in raw_legs]
     dte_tuple = s.get('dte')
     min_dte = int(dte_tuple[0]) if isinstance(dte_tuple, (list, tuple)) and len(dte_tuple) == 2 else int(s.get('min_dte', 1))

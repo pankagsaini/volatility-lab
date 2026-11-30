@@ -49,7 +49,7 @@ assert.throws(()=>engine.sessionTrade({...session([]),hvAsOf:'2026-11-18'},'S2',
 const manifest={geometry:{NIFTY:{S2:geometry}}};
 assert.equal(engine.replay([session([point('09:20',100),point('15:15',120)])],manifest,{...config,weekday:'1'}).rows.length,0);
 
-// Audit every published file and exercise all real sessions with six structures.
+// Audit every published file and exercise all real sessions with the supported structures.
 const root=path.resolve(__dirname,'..'), folder=path.join(root,'docs/replay');
 const published=JSON.parse(fs.readFileSync(path.join(folder,'manifest.json')));
 const sessions=published.sessions.map(item=>{
@@ -66,7 +66,10 @@ const sessions=published.sessions.map(item=>{
 for(const symbol of ['NIFTY','BANKNIFTY']) {
   const result=engine.replay(sessions,published,{...config,symbol,structure:'ANY'});
   assert(result.rows.length>50,'Real capture paths produce usable trades');
-  assert.equal(result.rows.length+result.skips.length,published.sessions.filter(s=>s.symbol===symbol).length*6);
+  assert.deepEqual([...new Set([...result.rows,...result.skips].map(row=>row.strat))].sort(),['S1','S2','S4','S5']);
+  assert.equal(result.rows.length+result.skips.length,published.sessions.filter(s=>s.symbol===symbol).length*4);
+  for (const structure of ['S3','S6'])
+    assert.throws(()=>engine.replay(sessions,published,{...config,symbol,structure}),/Unsupported backtest structure/);
   assert(result.rows.every(r=>r.entryAt<r.exitAt&&Number.isFinite(r.net)&&r.capital>0));
 }
 assert.equal(fs.readFileSync(path.join(root,'scripts/backtest-replay.js'),'utf8'),fs.readFileSync(path.join(root,'docs/scripts/backtest-replay.js'),'utf8'));
