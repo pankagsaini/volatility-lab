@@ -55,8 +55,9 @@ def wings(chain, symbol, expiry, cap):
     if len(spots) != 1 or not legs:
         return {}
     spot = spots.pop()
+    # Use the observed strike grid. The adapter withholds ambiguous ATM ties.
     atm = min((strike for strike, _ in legs), key=lambda k: (abs(k - spot), k))
-    if abs(atm - spot) > step / 2:
+    if atm % step or abs(atm - spot) >= step / 2 - 1e-8:
         return {}
 
     def leg_iv(strike, side):
@@ -68,7 +69,8 @@ def wings(chain, symbol, expiry, cap):
     result = {"atm": (call + put) / 2}
     for name, width in (("full", None), ("capped", cap)):
         delta_wings = [interpolate([point for (strike, kind), point in legs.items()
-                                    if kind == side and (width is None or abs(strike - atm) <= width * step)])
+                                    if kind == side and (width is None or
+                                       (strike % step == 0 and abs(strike - atm) <= width * step))])
                        for side in ("PE", "CE")]
         if None not in delta_wings:
             result[name] = delta_wings[0] - delta_wings[1]
