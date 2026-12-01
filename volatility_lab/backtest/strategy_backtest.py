@@ -7,7 +7,7 @@ import pandas as pd
 from backtest_common import record_skip, dated_lot_size
 from broker_charges import CHARGE_MODEL_VERSION, charge
 
-EXECUTION_ASSUMPTION_VERSION = 'minute-bar-uniform-bps-proxy-v2'
+EXECUTION_ASSUMPTION_VERSION = 'completed-minute-close-proxy-v3'
 MARGIN_ASSUMPTION_VERSION = 'scenario-margin-proxy-v2'
 
 RETIRED_SCENARIOS = {
@@ -288,11 +288,16 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
     except Exception:
         days = sorted(captured_days)
     trades, skips = [], []
+    unresolved_since = None
+    first_seen = {key: min(bars) for key, bars in ticks.items() if bars}
 
     for idx_day, day in enumerate(days):
         if callback:
             callback(idx_day, len(days))
         if weekdays_allowed and pd.Timestamp(day).strftime('%a') not in weekdays_allowed:
+            continue
+        if unresolved_since is not None:
+            record_skip(skips, day, f'Open basket from {unresolved_since} awaits exit or settlement evidence')
             continue
         if day not in captured_days:
             record_skip(skips, day, 'No real captured intraday option data for session')
@@ -304,7 +309,9 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             continue
         spot_px = float(spot_bar[3])
 
-        eligible = [c for c in contracts if min_dte <= (pd.Timestamp(c['expiry']) - pd.Timestamp(day)).days <= max_dte]
+        entry_stamp = f'{day} {entry_time}'
+        eligible = [c for c in contracts if first_seen.get(c['instrument_key'], '9999') <= entry_stamp
+                    and min_dte <= (pd.Timestamp(c['expiry']) - pd.Timestamp(day)).days <= max_dte]
         if not eligible:
             record_skip(skips, day, 'No eligible expiry in catalogue')
             continue
@@ -333,8 +340,8 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
 
         active_legs = []
         skip_reason = None
-        entry_stamp = f'{day} {entry_time}'
         lots_mult = max(1, int(s.get('lots', 1)))
+        selected_keys = set()
         for spec in legs_spec:
             raw_off = float(spec.get('offset', 0.0))
             if symbol == 'BANKNIFTY' and raw_off % 100 != 0:
@@ -345,13 +352,17 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
                 skip_reason = 'Missing contract definitions'
                 break
             key = contract['instrument_key']
+            if key in selected_keys:
+                skip_reason = 'Sparse chain collapses distinct strategy legs'
+                break
+            selected_keys.add(key)
             eb = ticks.get(key, {}).get(entry_stamp)
             side = int(spec['side'])
             qty = int(contract.get('lot_size') or s.get('quantity') or dated_lot_size(symbol, exp)) * int(spec.get('ratio', 1)) * lots_mult
-            if not valid_price(eb, 0, fill=True, quantity=qty):
+            if not valid_price(eb, 3, fill=True, quantity=qty):
                 skip_reason = 'Missing exact entry minute or insufficient traded volume'
                 break
-            raw_entry = float(eb[0])
+            raw_entry = float(eb[3])
             fill_entry = raw_entry * (1.0 + side * slip_bps / 10000.0)
             active_legs.append({
                 'contract': contract.get('trading_symbol', key),
@@ -435,7 +446,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
         while fill_dt <= end_dt:
             fill_str = fill_dt.strftime('%Y-%m-%d %H:%M')
             if all(valid_price(
-                ticks.get(leg['key'], {}).get(fill_str), 0, fill=True, quantity=leg['quantity']
+                ticks.get(leg['key'], {}).get(fill_str), 3, fill=True, quantity=leg['quantity']
             ) for leg in active_legs):
                 break
             fill_dt += timedelta(minutes=1)
@@ -444,9 +455,11 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
                 leg['side'] * (leg['last_close'] - leg['raw_entry']) * leg['quantity']
                 for leg in active_legs
             )
+            unresolved_since = day
             skips.append({
                 'Date': day,
                 'Status': 'UNFILLED_EXIT',
+                'Open legs': json.dumps(active_legs, default=str),
                 'Reason': f'Position has no executable exit quote by {end_dt:%H:%M}; latest prices are marks only',
                 'Expiry': exp,
                 'Entry time': entry_time,
@@ -462,8 +475,8 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
         fills_out = []
         for leg in active_legs:
             xb = ticks.get(leg['key'], {}).get(fill_str)
-            if valid_price(xb, 0, fill=True):
-                raw_exit = float(xb[0])
+            if valid_price(xb, 3, fill=True):
+                raw_exit = float(xb[3])
             else:
                 raise RuntimeError('Exit selection did not produce a volume-qualified fill')
             side = leg['side']
@@ -506,7 +519,10 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             'Slippage': slippage,
             'Slippage bps': slip_bps,
             'Slippage model': slippage_model,
-            'Price evidence': 'Fixed-contract volume-qualified minute bars (slippage proxy)',
+            'Price evidence': 'Completed candle closes; hypothetical prices, execution unverified',
+            'Entry mark available': (datetime.fromisoformat(entry_stamp) + timedelta(minutes=1)).isoformat(),
+            'Exit mark available': (fill_dt + timedelta(minutes=1)).isoformat(),
+            'Eligible for live promotion': False,
             'Execution assumption version': EXECUTION_ASSUMPTION_VERSION,
             'Charge model version': CHARGE_MODEL_VERSION if use_upstox_fees else 'per-order-fee-proxy',
             'Charges': charges_total,
@@ -517,7 +533,10 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             **({'Signal evidence': json.dumps(signal_evidence, allow_nan=False)} if signal_evidence else {}),
             **cost_parts,
         })
-    return pd.DataFrame(trades), pd.DataFrame(skips)
+    results = pd.DataFrame(trades)
+    results.attrs['candle_marks_only'] = True
+    results.attrs['unresolved_positions'] = sum(row.get('Status') == 'UNFILLED_EXIT' for row in skips)
+    return results, pd.DataFrame(skips)
 
 
 
@@ -525,7 +544,19 @@ RISK_METRIC_VERSION = 'daily-capital-return-v2'
 
 
 def summarize_performance(trades: pd.DataFrame, annualization: float = 245.0) -> dict:
-    """Compute risk ratios from daily returns on summed committed capital."""
+    """Withhold full-path drawdown for hypothetical candle-mark histories."""
+    result = _closed_trade_statistics(trades, annualization)
+    if trades is not None and (trades.attrs.get('candle_marks_only') or 'Eligible for live promotion' in trades):
+        for unit in ('inr', 'pct'):
+            key = 'max_drawdown_' + unit
+            result['closed_only_drawdown_' + unit] = result[key]
+            result[key] = None
+        result['unresolved_positions'] = trades.attrs.get('unresolved_positions')
+    return result
+
+
+def _closed_trade_statistics(trades, annualization):
+    """Compute descriptive risk ratios on the observed closed daily equity."""
     if not np.isfinite(annualization) or annualization <= 0:
         raise ValueError('annualization must be finite and positive')
     if trades is None or trades.empty or 'Net' not in trades.columns:

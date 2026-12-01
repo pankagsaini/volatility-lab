@@ -97,3 +97,17 @@ def test_scorecard_uses_banknifty_unit_capital_and_sl_replay_passes_exit_day(mon
     sim = engine.simulate_forward_portfolio(ledger=ledger, symbol="NIFTY", expiry_scope="ALL", sl_rule="SL_25_CAP")
     assert len(sim["closed_trades"]) == 1
     assert seen_exit_days == ["2026-11-26", "2026-11-25"]
+
+
+def test_shared_top_of_book_can_only_close_one_basket_per_event():
+    deadline = DAY + "T15:15:00+05:30"
+    first = position(deadline)
+    second = dict(position(deadline), id=first["id"] + "-second")
+    state = dict(engine.CLEAN_SLATE_LEDGER, open_positions=[first, second])
+    closed_once = advance(state, DAY, "15:15:01", 100)
+    assert len(closed_once["closed_trades"]) == len(closed_once["open_positions"]) == 1
+    replayed = advance(closed_once, DAY, "15:15:01", 100)
+    assert len(replayed["closed_trades"]) == len(replayed["open_positions"]) == 1
+    fresh = advance(replayed, DAY, "15:15:03", 100)
+    assert len(fresh["closed_trades"]) == 2
+    assert not fresh["open_positions"]

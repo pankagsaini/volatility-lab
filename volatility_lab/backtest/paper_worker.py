@@ -152,14 +152,16 @@ def _apply(state, report, name, digest):
         "cohort_kind",
     ):
         processed[key] = state[key]
+    used_depth = {key: qty for key, qty in state.get("consumed_book_depth", {}).items()
+                  if engine._quote_timestamp_is_fresh(key.rsplit("|", 1)[-1], current)}
     for trade in processed["closed_trades"]:
         if trade.get("exit_at") == current.isoformat():
-            verify_execution_evidence(report, trade, "exit")
+            verify_execution_evidence(report, trade, "exit", used_depth=used_depth)
             trade["exit_capture"] = name
             trade["exit_capture_sha256"] = digest
     for pos in processed["open_positions"] + processed["closed_trades"]:
         if pos.get("triggerTime") == current.isoformat():
-            verify_execution_evidence(report, pos, "entry")
+            verify_execution_evidence(report, pos, "entry", used_depth=used_depth)
             pos["entry_capture"] = name
             pos["entry_capture_sha256"] = digest
     processed.update(worker_checkpoint=cp, last_capture_at=current.isoformat())

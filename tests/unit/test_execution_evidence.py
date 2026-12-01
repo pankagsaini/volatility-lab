@@ -79,3 +79,35 @@ def test_false_execution_blocks_publication(alter):
         chain["data"].append(dict(row))
     with pytest.raises(ExecutionEvidenceError):
         verify_execution_evidence(report, trade, "entry")
+
+
+def test_two_fresh_intervals_do_not_make_a_fresh_execution():
+    from datetime import datetime, timedelta
+    report, trade = execution("exit")
+    observed = datetime.fromisoformat(STAMP)
+    chain = report["records"][0]
+    chain["retrieved_at"] = (observed - timedelta(seconds=120)).isoformat()
+    for name, leg in zip(("call_options", "put_options"), trade["legs"]):
+        chain["data"][0][name]["market_data"]["quote_timestamp"] = leg["exitQuoteAt"] = (
+            observed - timedelta(seconds=240)).isoformat()
+    with pytest.raises(ExecutionEvidenceError):
+        verify_execution_evidence(report, trade, "exit")
+
+
+def test_async_basket_legs_cannot_share_an_execution():
+    report, trade = execution("entry")
+    early = "2026-11-19T09:25:37+05:30"
+    report["records"][0]["data"][0]["put_options"]["market_data"]["quote_timestamp"] = early
+    trade["legs"][1]["entryQuoteAt"] = early
+    with pytest.raises(ExecutionEvidenceError):
+        verify_execution_evidence(report, trade, "entry")
+
+
+def test_endpoint_verification_accounts_for_shared_depth_atomically():
+    report, first = execution("entry")
+    used = {}
+    verify_execution_evidence(report, first, "entry", used_depth=used)
+    after = used.copy()
+    with pytest.raises(ExecutionEvidenceError):
+        verify_execution_evidence(report, first, "entry", used_depth=used)
+    assert used == after

@@ -155,6 +155,11 @@ def test_strategy_records_prior_surface_but_requires_fixed_leg_bars():
     del ticks["key"][day + " 09:21"]
     trades, skips = simulate(settings, [contract], ticks, rows)
     assert trades.empty and skips.iloc[0]["Status"] == "UNFILLED_EXIT"
+    next_day = "2026-11-16"
+    ticks["NSE_INDEX|Nifty 50"][next_day + " 09:19"] = [25000,25000,25000,25000,0]
+    ticks["key"].update({next_day + " 09:20": [50,51,49,50,1], next_day + " 09:21": [54,55,53,54,1]})
+    trades, skips = simulate(dict(settings, end=next_day, filters=[]), [contract], ticks)
+    assert trades.empty and day in skips.iloc[-1]["Reason"]
 
 
 def test_chart_entry_point_publishes_identical_json_and_html(tmp_path, monkeypatch):

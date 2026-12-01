@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.alpha_research_calendar import front_next, session_before_or_on, units
+from scripts.alpha_research_calendar import contract_reference, front_next, session_before_or_on, units
 from scripts.rebuild_backtest_archive import GEOMETRY
 from volatility_lab.backtest.broker_charges import charge
 from volatility_lab.core.freeze_policy import RULES
@@ -74,6 +74,7 @@ class Tape:
             self.bars[r.day, r.minute][r.ordinal, r.side, r.strike] = r
         self.symbol = symbol
         self.sessions = {}
+        listed = set(contract_reference()[0].get(symbol, ()))
         features = features[features.symbol == symbol]
         for f in features.itertuples(index=False):
             if not f.as_of < f.day:
@@ -83,6 +84,7 @@ class Tape:
             for minute in (560, 565):
                 observed = self.bars.get((f.day, minute - 2), {})
                 context = self.context(f, minute, observed, day, ex, ex2)
+                context.update(front_listed=ex in listed, back_listed=ex2 in listed)
                 self.sessions[f.day, minute] = context
 
     def context(self, f, minute, rows, day, ex, ex2):
@@ -126,13 +128,15 @@ class Tape:
     def prices(self, day, minute, legs):
         bars = self.bars.get((day, minute), {})
         values = [bars.get((ordinal, side, k)) for ordinal, side, k, q in legs]
-        if any(r is None or r.volume <= 0 or not math.isfinite(r.open) or r.open <= 0 for r in values):
+        if any(r is None or r.volume <= 0 or not math.isfinite(r.close) or r.close <= 0 for r in values):
             return None
-        return np.array([r.open for r in values])
+        return np.array([r.close for r in values])
 
 
 def accepts(c, x):
     f, factor = c.family, c.factor
+    if not x["front_listed"] or (f == "calendar" and not x["back_listed"]):
+        return "unverified_expiry"
     if x["atm"] is None:
         return "missing_atm"
     if f in RULES:
@@ -221,7 +225,8 @@ def run(tape, candidate, split):
     start, end = SPLITS[split]
     minute = 565 if candidate.family in ("S2", "forecast-long") else 560
     busy = ""
-    for (day, m), x in tape.sessions.items():
+    pending_exit = None
+    for (day, m), x in sorted(tape.sessions.items()):
         if m != minute or not start <= day <= end:
             continue
         row = dict(
@@ -239,6 +244,9 @@ def run(tape, candidate, split):
         records.append(row)
         row["status"] = accepts(candidate, x)
         if row["status"] != "eligible":
+            continue
+        if pending_exit is not None:
+            row.update(status="prior_position_open", open_since=pending_exit)
             continue
         if day <= busy:
             row["status"] = "overlap"
@@ -271,6 +279,7 @@ def run(tape, candidate, split):
         if candidate.target:
             mid = tape.prices(day, 750, legs)
             if mid is None:
+                pending_exit = day
                 row["status"] = "unresolved_target_check"
                 continue
             if q @ (mid - p0) >= 0.25 * abs(q @ p0):
@@ -279,6 +288,7 @@ def run(tape, candidate, split):
         row.update(exit_day=busy, exit_minute=exit_min)
         p1 = tape.prices(busy, exit_min, legs)
         if p1 is None:
+            pending_exit = day
             row["status"] = "unresolved_exit"
             continue
         row.update(status="closed", gross=q @ (p1 - p0), exit_marks="|".join(map(str, p1)))

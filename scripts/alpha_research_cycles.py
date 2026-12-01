@@ -41,7 +41,9 @@ def metrics(frame, tick):
         net=total,
         expectancy=daily.mean(),
         pf=positive.sum() / -negative.sum() if len(negative) else np.nan,
-        drawdown=(peak - equity).max(),
+        closed_drawdown=(peak - equity).max(),
+        drawdown=np.nan,  # Candle-only research has no continuous executable liquidation path.
+        execution_evidence="candle_marks",
         worst=daily.min(),
         without_best=total - daily.max(),
     )
@@ -49,7 +51,9 @@ def metrics(frame, tick):
 
 def sufficient(row):
     return (
-        row["regime_identified_days"] >= 30
+        row.get("execution_evidence") == "timestamped_L1"
+        and row.get("unresolved") == 0 and row.get("unfillable") == 0
+        and row["regime_identified_days"] >= 30
         and row["known_regimes"] >= 2
         and row["without_best"] >= 0
         and row["net"] > 0
