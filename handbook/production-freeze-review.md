@@ -1,6 +1,22 @@
 # Volatility Lab | production freeze review
 20 November 2026 · independent engineering and quantitative review · NSE NIFTY / BANKNIFTY
 
+## 1 December capital decision
+
+**NO-GO. The live allocation is ₹0 across both indices.** Research-v1 closed to new entries after 1 December. The ledger at 15:40:44 IST had zero prospective opens and zero closes. Its 41 capture exceptions are archive diagnostics. They provide no denominator for a broker fill rate. Retain the old cutoff, original archive revisions, calibrated 15:15 scope and quarantined legacy records. Only a separately registered, dated prospective cohort can supply new evidence.
+
+At 09:00 IST reconcile both indices against the broker, including open orders, positions, funds, lot sizes, listed expiry, exchange hours, event calendar and prior-session risk inputs. Record day and week opening equity and the signed rupee caps. Test a read for both indices and verify the analytics token renewal date at Upstox. A late Actions job leaves the direct Upstox terminal available for verifying quotes. An absent required input closes that entry opportunity.
+
+The account risk checker runs locally with a private SQLite file. Provision once with `python -m volatility_lab.core.account_risk --state ACCOUNT.sqlite init ACCOUNT_ID DAILY_CAP_PAISE WEEKLY_CAP_PAISE`. Feed a reconciled broker observation to `python -m volatility_lab.core.account_risk --state ACCOUNT.sqlite check SNAPSHOT.json`. Add `--proposal BASKET.json --reserve-shadow` to reserve one paper basket for the session. Missing state requires reconciliation and recovery of the original checkpoint. Fields and an example for both inputs are in `tests/unit/test_account_risk.py`. Money is integer paise. Liquidation equity includes realized and executable open P&L. Supply unbooked costs separately to avoid double charging. Reconcile net deposits and withdrawals for each period.
+
+For a separately approved intraday pilot, one basket and one entry per session span both indices. Require event age of 0–5 seconds and at most two seconds between legs. Fund 125% of the largest incremental margin or debit across intermediate leg combinations and limit stressed loss including charges to 0.25% of day-opening equity. Confirm protective fills before placing shorts. Skip front expiry, material event sessions, unknown special hours and overnight carry. Reconcile the regular 15:15 exit, outstanding orders and final contract notes.
+
+At the first breach of 0.50% of day-opening equity, 1.00% of week-opening equity, or a smaller signed rupee cap, latch exit-only, cancel risk-increasing orders and manage exits at the broker. Retain the lock through restart. Missing marks block entries. The checker can grant only a shadow reservation. Upstox’s segment kill switch requires flat positions and has a 12-hour cooling period. Broker-channel enforcement while positions are open, including a witnessed partial-fill, disconnect and kill-switch drill, is a separate release gate. [Upstox kill-switch specification](https://upstox.com/developer/api-documentation/update-kill-switch/)
+
+Promotion also requires an untouched prospective cohort under the exact pilot rules. Reconcile skipped orders, unresolved positions, executable exits and full charges. Predeclare the horizon and require positive after-cost expectancy under five additional adverse ticks on each side and a positive daily-clustered lower confidence bound. Software tests, a flat ledger and historical candle scenarios cannot supply that evidence.
+
+## Historical review, 20 November
+
 **Verdict: NOT READY for an investor-performance or unattended-production sign-off.** The research policy can be locked for prospective paper observation. Positive expectancy, continuity across historical ledger stores, and uninterrupted autonomous capture have not been established. Source audited: default branch `master`, commit [13ff5a86f84d8579b9a7283eff46e5b105e17184](https://github.com/pankagsaini/volatility-lab/tree/13ff5a86f84d8579b9a7283eff46e5b105e17184). Baseline line citations in the appendices refer to this revision; implementation citations refer to the candidate patch.
 
 **21 November operating update.** Apps Script v21 captures and serves Upstox data. The Python worker now owns paper entries, marks and exits. Results and Apps Script source references below describe the dated audit. [Current worker and publication](freeze-paper.md#daily-processing-and-publication)
