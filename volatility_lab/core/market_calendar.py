@@ -105,6 +105,13 @@ def session_window(d):
     return tuple(datetime.combine(cur, t, tzinfo=IST) for t in times)
 
 
+def intraday_exit_deadline(window):
+    """Existing paper deadline shared with shadow reservations, in exchange time."""
+    opened, closed = window
+    return max(opened, min(datetime.combine(opened.date(), time(15, 15), tzinfo=IST),
+                           closed - timedelta(minutes=15)))
+
+
 def expiry_close(d):
     """Sourced close for expiring NSE index derivatives (ACT/365 valuation)."""
     cur = _coerce_date(d)
