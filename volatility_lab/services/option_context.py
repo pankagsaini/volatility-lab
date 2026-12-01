@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pandas as pd
 from pathlib import Path
 from history_policy import compatible
-from volatility_lab.core.market_calendar import last_trading_day_on_or_before
+from volatility_lab.core.market_calendar import is_trading_day
 from volatility_lab.pricing.pricing_policy import number
 from volatility_lab.research.surface_norms import history_norms as history_norms, prior_surface_context as prior_surface_context
 from volatility_lab.storage.snapshot_history import exclude_modeled_daily
@@ -43,6 +43,32 @@ def transition_context(path,symbol,config):
     return recorded_context(path,symbol,config)
 
 
+# Archived cash-index **close dates** used solely for historical realized volatility.
+# NSE Capital Market annual notices, including the Muhurat sessions (04-Nov-2021,
+# 24-Oct-2022) on which index closes were published despite the daytime closure.
+# https://archives.nseindia.com/content/circulars/CMTR46623.pdf
+# https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+_INDEX_CLOSE_HOLIDAYS = {
+    2021: {(1, 26), (3, 11), (3, 29), (4, 2), (4, 14), (4, 21), (5, 13),
+           (7, 21), (8, 19), (9, 10), (10, 15), (11, 5), (11, 19)},
+    2022: {(1, 26), (3, 1), (3, 18), (4, 14), (4, 15), (5, 3), (8, 9),
+           (8, 15), (8, 31), (10, 5), (10, 26), (11, 8)},
+}
+
+
+def _index_close_session(day):
+    if day.year in _INDEX_CLOSE_HOLIDAYS:
+        return day.weekday() < 5 and (day.month, day.day) not in _INDEX_CLOSE_HOLIDAYS[day.year]
+    return is_trading_day(day, include_special=True)
+
+
+def _previous_index_close(day):
+    prior = day - timedelta(days=1)
+    while not _index_close_session(prior):
+        prior -= timedelta(days=1)
+    return prior
+
+
 def enrich_daily_context(symbol, root, rows):
     """Attach IV minus prior HV30 (annualized percentage points) to each mark.
 
@@ -64,8 +90,8 @@ def enrich_daily_context(symbol, root, rows):
     consecutive = 0
     for day, value in zip(hv30.index.date, hv30):
         try:
-            expected = last_trading_day_on_or_before(day - timedelta(days=1), include_special=True)
-            if last_trading_day_on_or_before(day, include_special=True) != day:
+            expected = _previous_index_close(day)
+            if not _index_close_session(day):
                 raise ValueError('Unexpected index session')
         except ValueError:
             previous, consecutive = None, 0
@@ -80,8 +106,10 @@ def enrich_daily_context(symbol, root, rows):
         if row.get('symbol') != symbol:
             continue
         try:
-            previous = last_trading_day_on_or_before(date.fromisoformat(row['date']) - timedelta(days=1),
-                                                     include_special=True)
+            day = date.fromisoformat(row['date'])
+            if not _index_close_session(day):
+                continue
+            previous = _previous_index_close(day)
         except (KeyError, TypeError, ValueError):
             continue
         iv = number(row.get('atm_iv_pct'))

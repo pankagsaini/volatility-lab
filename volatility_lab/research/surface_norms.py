@@ -33,6 +33,10 @@ def _available(row, cutoff):
 
 
 def _dte(row):
+    if row.get('source') == 'dhan_historical' and row.get('expiry_source') not in (
+        'calendar_and_traded_candles', 'dated_catalogue_and_changing_open_interest'
+    ):
+        return None
     try:
         days = (date.fromisoformat(row['expiry']) - date.fromisoformat(row['date'])).days
         return days if days >= 0 else None
@@ -71,10 +75,19 @@ def _norm(metric, rows, current, start):
 
     values = [v for _, v in observations]
     n = len(values)
+    receipts = [timestamp(r.get('available_at')) for r, _ in observations]
+    receipts.append(timestamp(current.get('available_at')))
+    known = max((stamp for stamp in receipts if stamp is not None), default=None)
+    counts = Counter(r['source'] for r, _ in observations)
+    sources = set(counts)
+    if target is not None and current.get('source'):
+        sources.add(current['source'])
     result = {
         'value': target, 'rank': None, 'percentile': None, 'z_score': None, 'n': n,
+        'available_at': known.isoformat() if known else None,
         'start': observations[0][0]['date'] if n else None, 'end': observations[-1][0]['date'] if n else None,
-        'window_start': start, 'sources': dict(Counter(r['source'] for r, _ in observations)),
+        'window_start': start, 'sources': dict(counts),
+        'source': 'blended' if len(sources) > 1 else next(iter(sources), None),
         'calibration_ids': sorted({r['calibration_id'] for r, _ in observations if r.get('calibration_id')}),
         'status': 'unavailable' if target is None else 'insufficient_history' if n < MIN_SESSIONS else 'available',
     }
@@ -126,7 +139,8 @@ def close_forecast_norms(records, current, as_of):
             return None
         if not window or expiry <= day or not window[1] <= quote < window[1] + timedelta(minutes=1):
             return None
-        row = {'date': day.isoformat(), 'expiry': expiry.isoformat(), 'source': 'upstox_live'}
+        row = {'date': day.isoformat(), 'expiry': expiry.isoformat(), 'source': 'upstox_live',
+               'available_at': max(receipt, available).isoformat()}
         for model in ('GARCH', 'EGARCH'):
             prediction = number(record.get(f'{model} expiry RV'))
             origin = timestamp(record.get(f'{model} as of'))
@@ -134,7 +148,9 @@ def close_forecast_norms(records, current, as_of):
             if (prediction is not None and prediction > 0 and origin == quote and released
                     and quote <= released <= cutoff and record.get(f'{model} training through') == row['date']
                     and record.get(f'{model} expiry') == row['expiry']):
-                row[f'iv_minus_{model.lower()}_pp'] = iv - prediction
+                field = f'iv_minus_{model.lower()}_pp'
+                row[field] = iv - prediction
+                row[field + '_available_at'] = max(receipt, available, released).isoformat()
         return row
 
     target = comparable(current)
@@ -160,7 +176,9 @@ def close_forecast_norms(records, current, as_of):
                 days[key] = (priority, {**row, field: None})
     return {
         horizon: {
-            field: _norm(field, [r for (d, f), (_, r) in sorted(days.items()) if f == field and d >= start], target, start)
+            field: _norm(field, [dict(r, available_at=r.get(field + '_available_at')) for (d, f), (_, r)
+                                 in sorted(days.items()) if f == field and d >= start],
+                         dict(target, available_at=target.get(field + '_available_at')), start)
             for field in ('iv_minus_garch_pp', 'iv_minus_egarch_pp')
         } for horizon, start in _horizons(target['date'])
     }
@@ -208,6 +226,8 @@ def prior_surface_context(history_rows, as_of):
         return {}
     available = [r for r in history_rows if r.get('date') == prior.isoformat() and _available(r, cutoff)]
     if len({(r['symbol'], r['cycle']) for r in available}) != 1:
+        return {}
+    if not any(r['source'] == 'upstox_live' for r in available) and len({r['calibration_id'] for r in available}) > 1:
         return {}
     matches = _daily_rows(available)
     if not matches:

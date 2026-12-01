@@ -143,7 +143,7 @@ def decide(rows, expiry, day, entry, filters, *, evidence=None):
 
     # Prefer a same-day observation; otherwise allow only the prior session's EOD record.
     candidates = [
-        (t, r) for exp, t, r in rows
+        (t, r) for exp, t, r in (rows or ())
         if exp == exp_str and t <= at and (
             (t.date().isoformat() == day_str and 0 <= (at - t).total_seconds() <= 9600)
             or (previous_window is not None and t.date() == previous_session and t >= previous_window[1])
@@ -166,8 +166,10 @@ def decide(rows, expiry, day, entry, filters, *, evidence=None):
             norm = context.get('norms', {}).get(horizon, {}).get(field, {})
             v = norm.get(statistic) if field in METRICS else None
             details[metric] = {
-                **{key: context.get(key) for key in ('date', 'available_at', 'source', 'calibration_id')},
-                **{key: norm.get(key) for key in ('n', 'start', 'end', 'sources', 'calibration_ids', 'status')},
+                **{key: context.get(key) for key in ('date', 'calibration_id')},
+                'surface_source': context.get('source'),
+                'surface_available_at': context.get('available_at'),
+                **{key: norm.get(key) for key in ('available_at', 'n', 'start', 'end', 'source', 'sources', 'calibration_ids', 'status')},
                 'metric': field, 'horizon': horizon, 'statistic': statistic, 'value': v,
             }
         else:

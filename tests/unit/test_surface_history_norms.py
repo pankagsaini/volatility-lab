@@ -42,6 +42,7 @@ class SurfaceHistoryTest(unittest.TestCase):
         norms = history_norms(rows, current)
         self.assertEqual([norms[h]['atm_iv_pct']['n'] for h in ('1y', '3y', '5y')], [20, 21, 22])
         stat = norms['1y']['atm_iv_pct']
+        self.assertEqual(stat['source'], 'blended')
         self.assertEqual((stat['rank'], stat['percentile'], stat['sources']),
                          (0, 25, {'upstox_live': 19, 'dhan_historical': 1}))
         self.assertAlmostEqual(stat['z_score'], -math.sqrt(19 / 20))
@@ -52,6 +53,10 @@ class SurfaceHistoryTest(unittest.TestCase):
         self.assertFalse(history_norms(rows, current, as_of='2026-11-27T12:00:00+05:30'))
         extra = surface(date(2026, 11, 16), 20, source='dhan_historical', calibration_id='other')
         self.assertEqual(history_norms(rows + [extra], current)['1y']['atm_iv_pct']['sources'], {'upstox_live': 19})
+        rows[0]['expiry'] = str(days[0] + timedelta(days=6))
+        self.assertEqual(history_norms(rows, current)['1y']['dte_atm_iv_pct']['n'], 19)
+        rows[0]['expiry_source'] = 'calendar_and_traded_candles'
+        self.assertEqual(history_norms(rows, current)['1y']['dte_atm_iv_pct']['n'], 20)
 
     def test_flat_series_and_missing_sessions(self):
         now = date(2026, 11, 27)
@@ -78,6 +83,23 @@ class SurfaceHistoryTest(unittest.TestCase):
         self.assertFalse(decision('10:30', [('iv', 0, 150), (key, 100, 100)]))
         self.assertEqual(list(signals), [])
 
+    def test_statistic_receipt_includes_later_calibration_release(self):
+        history = [surface(d.date(), 16) for d in pd.bdate_range('2026-09-01', periods=20)]
+        release = '2026-11-30T10:30:00+05:30'
+        history[0].update(source='dhan_historical', calibration_id='review-2', available_at=release)
+        history.append(surface(date(2026, 11, 27), 17))
+        with tempfile.TemporaryDirectory() as folder:
+            rows = load_signals('NIFTY', Path(folder) / 'absent.sqlite', history_rows=history)
+        key = 'prior_atm_iv_pct_percentile_1y'
+        evidence = {}
+        def apply(at):
+            return decide(rows, '2026-12-01', '2026-11-30', at, [(key, 100, 100)], evidence=evidence)[0]
+        self.assertFalse(apply('10:29'))
+        self.assertTrue(apply('10:30'))
+        self.assertEqual(evidence[key]['available_at'], release)
+        self.assertEqual((evidence[key]['source'], evidence[key]['surface_source']), ('blended', 'upstox_live'))
+        self.assertEqual(evidence[key]['surface_available_at'], history[-1]['available_at'])
+
     def test_vrp_requires_consecutive_prior_closes_and_ignores_current_close(self):
         days = [d.date() for d in pd.date_range('2026-06-01', periods=80) if is_trading_day(d.date())]
         day = days[40]
@@ -95,6 +117,34 @@ class SurfaceHistoryTest(unittest.TestCase):
             self.assertEqual(enrich_daily_context('NIFTY', temp, [sample])[0]['vrp_pp'], one['vrp_pp'])
             frame.drop(index=20).to_csv(path, index=False)
             self.assertIsNone(enrich_daily_context('NIFTY', temp, [sample])[0]['vrp_pp'])
+
+    def test_archived_index_closes_include_muhurat_and_require_every_session(self):
+        from volatility_lab.core.market_calendar import CalendarHorizonError
+        from volatility_lab.services.option_context import _index_close_session
+
+        root = Path(__file__).resolve().parents[2] / 'volatility_lab/data'
+        targets = {
+            '2021-11-08': '2021-11-04', '2022-10-25': '2022-10-24',
+            '2022-10-27': '2022-10-25', '2023-01-02': '2022-12-30',
+        }
+        for symbol in ('NIFTY', 'BANKNIFTY'):
+            frame = pd.read_csv(root / f'{symbol.lower()}_one_year.csv')
+            for year in (2021, 2022):
+                days = pd.date_range(f'{year}-01-01', f'{year}-12-31').date
+                expected = {d.isoformat() for d in days if _index_close_session(d)}
+                observed = set(frame.loc[frame.Date.str.startswith(str(year)), 'Date'])
+                self.assertEqual(expected, observed)
+            rows = [surface(date.fromisoformat(day), 15, symbol=symbol) for day in targets]
+            actual = enrich_daily_context(symbol, root, rows)
+            self.assertEqual({r['date']: r['hv30_through'] for r in actual}, targets)
+            self.assertTrue(all(r['vrp_pp'] == 15 - r['hv30_pct'] for r in actual))
+        self.assertFalse(_index_close_session(date(2022, 10, 26)))
+        with self.assertRaises(CalendarHorizonError):
+            is_trading_day(date(2022, 10, 24))
+        with tempfile.TemporaryDirectory() as temp:
+            shortened = frame.loc[frame.Date.between('2022-08-01', '2022-10-25') & (frame.Date != '2022-10-24')]
+            shortened.to_csv(Path(temp) / 'banknifty_one_year.csv', index=False)
+            self.assertIsNone(enrich_daily_context('BANKNIFTY', temp, [rows[1]])[0]['hv30_pct'])
 
     def test_absent_optional_store_never_opens_network(self):
         from volatility_lab.services.option_context import load_daily_context
