@@ -183,3 +183,64 @@ def test_chart_entry_point_publishes_identical_json_and_html(tmp_path, monkeypat
     assert json.loads(embedded) == state
     assert [r[2] for r in state["surface_history"]["NIFTY"]["observations"]] == ["dhan_historical", "upstox_live"]
     assert "BANKNIFTY" not in state["surface_history"]
+
+def test_pinned_daily_seed_reaches_normal_analytics_and_signal_loader(tmp_path, monkeypatch):
+    from volatility_lab.backtest.backtest_signals import load_signals
+    from volatility_lab.services.option_context import load_daily_context
+    from volatility_lab.storage.unified_history import daily_surface, fixed_leg_iv
+
+    path = tmp_path / "daily.json"
+    row = dict(mark("2026-11-11", 12), available_at="2026-12-01T10:30:00+05:30")
+    data = {"schema": desk.SEED_SCHEMA, "rows": {"NIFTY": [row], "BANKNIFTY": []}}
+    path.write_text(json.dumps(data))
+    monkeypatch.delenv("VOLAB_BROKER_HISTORY_DB", raising=False)
+    monkeypatch.setenv("VOLAB_IV_SURFACE_SEED", str(path))
+    monkeypatch.setenv("UNIFIED_IV_SEED_SHA256", sha256(path.read_bytes()).hexdigest())
+    assert load_daily_context("NIFTY", tmp_path)[0]["atm_iv_pct"] == 12
+    signals = load_signals("NIFTY", path=tmp_path / "absent.sqlite")
+    assert signals.surface_history[0]["available_at"] == row["available_at"]
+    assert not signals.surface_history[0].get("skew_2_pp")
+    assert not daily_surface("NIFTY", end="2026-11-10")
+    assert not daily_surface("NIFTY", cycle="MONTH")
+    assert fixed_leg_iv("NIFTY", "2026-11-17", 25000, "PE", row["minute"], as_of=row["available_at"]) is None
+    monkeypatch.setenv("UNIFIED_IV_SEED_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="checksum"):
+        load_daily_context("NIFTY", tmp_path)
+
+
+def test_close_reconstruction_requires_same_minute_and_closed_training(tmp_path, monkeypatch):
+    import pandas as pd
+    from scripts import close_surface_history as close
+
+    day, expiry = "2026-11-12", "2026-11-17"
+    origin = datetime.fromisoformat(day + "T15:40:00+05:30")
+    receipt = (origin + timedelta(seconds=35)).isoformat()
+    later = (origin + timedelta(days=8)).isoformat()
+    quote = {"instrument_token": "NSE_INDEX|Nifty 50", "timestamp": receipt}
+    atm = {"expiry": expiry, "underlying_key": quote["instrument_token"], "underlying_spot_price": 25000,
+           "strike_price": 25000, "call_options": {"instrument_key":"NSE_FO|1","option_greeks":{"iv":12}},
+           "put_options":{"instrument_key":"NSE_FO|2","option_greeks":{"iv":16}}}
+    chain = {"label": "NIFTY|"+expiry, "data": [atm], "retrieved_at": receipt}
+    cap = dict(day=day, provider="Upstox", status="complete", mode="snapshot", retrieved_at=receipt,
+               catalogue={"day":day, "indices":{"NIFTY":{"option_expiries":[expiry]}}},
+               records=[{"label":"quotes","data":{"spot":quote},"retrieved_at":receipt}, chain])
+    eligible = close.close_observation(cap, "NIFTY", origin)
+    assert eligible["IV"] == 14
+    quote["timestamp"] = (origin - timedelta(seconds=1)).isoformat()
+    assert close.close_observation(cap, "NIFTY", origin) is None
+    quote["timestamp"] = receipt
+    chain["chain_retrieved_at"] = day + "T15:15:35+05:30"
+    assert close.close_observation(cap, "NIFTY", origin) is None
+    frame = pd.DataFrame({"Date":[day, "2026-11-13"], "Close":[25000, 27000]})
+    def fit(data, ex, anchor):
+        assert data.Date.tolist() == [day] and ex == expiry and anchor == origin
+        return {"Expiry":expiry, "As of":origin.isoformat(), "Training through":day, "Version":"test",
+                "GARCH expiry RV":13.5, "EGARCH expiry RV":12.0}
+    monkeypatch.setattr(close, "expiry_forecast", fit)
+    monkeypatch.setattr(close, "term_structure_forecast", fit)
+    out = close.reconstruct_close_history([("NIFTY", eligible)], {"NIFTY":frame}, clock=lambda:datetime.fromisoformat(later))
+    released = out["NIFTY"]
+    assert released["basis"] == "reconstructed_at_publication"
+    assert released["norms"]["1y"]["iv_minus_garch_pp"]["value"] == .5
+    assert released["norms"]["1y"]["iv_minus_egarch_pp"]["available_at"] == later
+    assert close.reconstruct_close_history([("NIFTY", eligible)], {"NIFTY":frame.iloc[1:]}) == {}

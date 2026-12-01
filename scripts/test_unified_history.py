@@ -165,6 +165,22 @@ class UnifiedHistoryTest(unittest.TestCase):
         self.review.write_text(json.dumps(doc))
         return doc
 
+    def test_approved_aggregate_and_native_release_share_one_daily_reader(self):
+        from hashlib import sha256
+
+        self.seed("2026-11-20")
+        self.db.close()
+        rows = []
+        for day in ("2026-11-19", "2026-11-20"):
+            minute = int(datetime.fromisoformat(day + "T15:15:00+05:30").timestamp())
+            rows.append(dict(symbol=self.symbol, cycle="WEEK", date=day, minute=minute, available_at="2026-12-01T14:00:00+05:30",
+                             source="dhan_historical", calibration_id="a" * 64, atm_iv_pct=17))
+        seed_file = self.folder / "approved.json"
+        seed_file.write_text(json.dumps({"schema":"dhan-calibrated-1515-v1", "rows":{self.symbol:rows, "BANKNIFTY":[]}}))
+        observed = daily_surface(self.symbol, db_path=self.path, seed_path=seed_file,
+                                 seed_sha256=sha256(seed_file.read_bytes()).hexdigest())
+        self.assertEqual([(r["source"], r["atm_iv_pct"]) for r in observed], [("dhan_historical",17), ("upstox_live",20)])
+
     def test_review_precedence_and_fixed_contract_identity(self):
         self.seed("2026-11-19")
         self.seed("2026-11-20")

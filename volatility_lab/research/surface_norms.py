@@ -86,7 +86,7 @@ def _norm(metric, rows, current, start):
         'value': target, 'rank': None, 'percentile': None, 'z_score': None, 'n': n,
         'available_at': known.isoformat() if known else None,
         'start': observations[0][0]['date'] if n else None, 'end': observations[-1][0]['date'] if n else None,
-        'window_start': start, 'sources': dict(counts),
+        'window_start': start, 'min_sessions': MIN_SESSIONS, 'sources': dict(counts),
         'source': 'blended' if len(sources) > 1 else next(iter(sources), None),
         'calibration_ids': sorted({r['calibration_id'] for r, _ in observations if r.get('calibration_id')}),
         'status': 'unavailable' if target is None else 'insufficient_history' if n < MIN_SESSIONS else 'available',

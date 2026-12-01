@@ -1,5 +1,4 @@
 """Read-only recorded contract IV and comparable daily spot-ATM surfaces."""
-import os
 import sqlite3
 import json
 from contextlib import closing
@@ -120,8 +119,6 @@ def enrich_daily_context(symbol, root, rows):
 
 def load_daily_context(symbol, root, *, cycle=None, db_path=None, calibration_path=None, start=None, end=None):
     """Load optional local broker history without any broker or Drive requests."""
-    if not db_path and not os.environ.get('VOLAB_BROKER_HISTORY_DB'):
-        return []
     from volatility_lab.storage.unified_history import daily_surface
 
     rows = daily_surface(symbol, cycle=cycle, db_path=db_path, calibration_path=calibration_path, start=start, end=end)

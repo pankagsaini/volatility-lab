@@ -21,7 +21,8 @@ from scripts.paper_risk_history import validate
 from scripts.publish_snapshot_history import SOURCE, average, pair, timestamp
 from scripts.publish_live_state import write_state
 from scripts.refresh_forecasts import attach_surface_references
-from scripts.surface_publication import archive_surfaces, export_seed, publication, read_seed
+from scripts.close_surface_history import reconstruct_close_history
+from scripts.surface_publication import archive_observations, archive_surfaces, export_seed, publication, read_seed
 from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface
 from volatility_lab.backtest.hosted_paper import Capture, DriveReader
 from volatility_lab.backtest.paper_worker import CAPTURE, _read_report
@@ -96,8 +97,10 @@ def publish(bundle_path, archive=None, root=ROOT):
     def row(symbol, day):
         return rows[symbol].setdefault(day, {"d": day, "l": date.fromisoformat(day).strftime("%d %b"), "iv": None})
 
+    frames = {}
     for symbol in SYMBOLS:
         candles = pd.read_csv(StringIO(bundle["files"][symbol.lower() + "_one_year.csv"]["csv"]))
+        frames[symbol] = candles
         for day in candles.Date:
             if start <= day <= through:
                 metrics = prior_close_metrics(candles, date.fromisoformat(day) + timedelta(days=1))
@@ -138,6 +141,10 @@ def publish(bundle_path, archive=None, root=ROOT):
             name = symbol.lower() + "_one_year.csv"
             (Path(tmp) / name).write_text(bundle["files"][name]["csv"], encoding="utf-8")
         surface = publication(seed, captures, Path(tmp), through, as_of)
+        close_marks = archive_observations(files, lambda item: read(item, historical=True), through, as_of, at_close=True)
+        close_history = reconstruct_close_history(close_marks, frames)
+        for symbol in surface.keys() & close_history.keys():
+            surface[symbol]["close_history"] = close_history[symbol]
 
     for symbol in SYMBOLS:
         history[symbol] = [r for _, r in sorted(rows[symbol].items())]
@@ -149,7 +156,7 @@ def publish(bundle_path, archive=None, root=ROOT):
     html = HISTORY.sub(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
     state = json.loads((root / "docs/live_state.json").read_bytes())
     state["surface_history"] = surface
-    state["surface_published_at"] = as_of.isoformat()
+    state["surface_published_at"] = datetime.now(IST).isoformat()
     attach_surface_references(state, surface)
     write_state(html, state, root=root)
 
