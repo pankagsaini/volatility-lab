@@ -65,6 +65,8 @@ jobs:
         env:
           PAPER_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
           PAPER_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
+          UNIFIED_IV_SEED_FILE_ID: ${{ vars.UNIFIED_IV_SEED_FILE_ID }}
+          UNIFIED_IV_SEED_SHA256: ${{ vars.UNIFIED_IV_SEED_SHA256 }}
         run: python scripts/publish_chart_history.py
       - name: Verify refreshed publication
         run: |

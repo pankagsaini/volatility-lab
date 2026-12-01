@@ -288,9 +288,10 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
   eligible=[r for r in contracts if min_dte<=(pd.Timestamp(r['expiry'])-pd.Timestamp(day)).days<=max_dte]
   if not eligible:record_skip(skips,day,'No eligible expiry in catalogue');continue
   exp=min(r['expiry'] for r in eligible)
+  signal_evidence = {}
   if filters:
    from backtest_signals import decide
-   allowed,reason=decide(signal_rows or [],exp,day,entry,filters)
+   allowed,reason=decide(signal_rows if signal_rows is not None else [],exp,day,entry,filters,evidence=signal_evidence)
    if not allowed:record_skip(skips,day,reason);continue
   chain=[r for r in eligible if r['expiry']==exp]
   def nearest(kind,target):
@@ -325,4 +326,6 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
   if reason:record_skip(skips,day,reason);continue
   charges=sum(cost_parts.values()) if use_upstox_fees else 2*len(legs)*order_fee+turnover*turnover_bps/10000
   trades.append({'Date':day,'Expiry':exp,'Spot signal':price,'Gross':gross,'Slippage':slippage,'Charges':charges,'Net':gross-slippage-charges,'Legs':json.dumps(fills),'Execution model':EXECUTION_MODEL_VERSION,'Fee model':'upstox_statutory' if use_upstox_fees else 'legacy_order_fee',**cost_parts})
+  if signal_evidence:
+   trades[-1]['Signal evidence'] = json.dumps(signal_evidence, allow_nan=False)
  return pd.DataFrame(trades),pd.DataFrame(skips)

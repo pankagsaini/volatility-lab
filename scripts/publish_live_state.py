@@ -86,15 +86,16 @@ def publish():
     write_state(html, state)
 
 
-def write_state(html, state):
-    page = ROOT / 'index.html'
+def write_state(html, state, *, root=None):
+    root = root or ROOT
+    page = root / 'index.html'
     compact = json.dumps(state, ensure_ascii=True, separators=(',', ':'), allow_nan=False).replace('<', '\\u003c')
     pattern = r'(<script type="application/json" id="deskPublicState">).*?(</script>)'
     html, count = re.subn(pattern, lambda m: m[1] + compact + m[2], html, flags=re.S)
     if count != 1:
         raise ValueError('Expected exactly one embedded desk state.')
-    (ROOT / 'docs' / 'live_state.json').write_text(compact + '\n', encoding='utf-8', newline='\n')
-    for target in [page, ROOT / 'docs' / 'index.html']:
+    (root / 'docs' / 'live_state.json').write_text(compact + '\n', encoding='utf-8', newline='\n')
+    for target in [page, root / 'docs' / 'index.html']:
         target.write_text(html, encoding='utf-8', newline='\r\n')
 
 

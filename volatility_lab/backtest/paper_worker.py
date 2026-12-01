@@ -84,14 +84,14 @@ def public_state(state):
     return result
 
 
-def _read_report(path):
+def _read_report(path, *, historical=False):
     if path.stat().st_size > 20_000_000:
         raise ValueError("Compressed capture exceeds the archive limit")
     with gzip.open(path, "rb") as fp:
         body = fp.read(40_000_001)
     if len(body) > 40_000_000:
         raise ValueError("Decompressed capture exceeds the archive limit")
-    report = validate_report(json.loads(body))
+    report = validate_report(json.loads(body), historical=historical)
     if report.get("mode") != "snapshot" or report.get("day") != path.name[:10]:
         raise ValueError("Capture identity mismatch")
     return report, hashlib.sha256(body).hexdigest()  # Hash of uncompressed JSON bytes.
