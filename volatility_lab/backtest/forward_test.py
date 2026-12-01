@@ -185,6 +185,34 @@ def _build_strike_quote_map(chain_rows: list[dict[str, Any]]) -> dict[int, dict[
     return strike_map
 
 
+def basket_depth_claims(symbol, expiry, legs, lot_units, quotes, exiting, decision, used):
+    """Return an atomic set of depth reservations for a single simulated basket."""
+    claims = {}
+    events = []
+    for leg in legs:
+        strike, kind = int(leg["strike"]), leg["type"]
+        prefix = "c" if kind == "CE" else "p"
+        node = quotes.get(strike, {})
+        event = _parse_aware_timestamp(node.get(prefix + "QuoteTimestamp"))
+        if not _quote_timestamp_is_fresh(event, decision):
+            return None
+        side = "Ask" if (leg["side"] > 0) != exiting else "Bid"
+        key = f"{symbol}|{expiry}|{strike}|{kind}|{side}|{event.isoformat()}"
+        quantity = claims.get(key, 0) + lot_units * int(leg.get("mult", 1))
+        if used.get(key, 0) + quantity > node.get(prefix + side + "Qty", 0):
+            return None
+        claims[key] = quantity
+        events.append(event)
+    if not events or (max(events) - min(events)).total_seconds() > 2:
+        return None
+    return claims
+
+
+def consume_depth(used, claims):
+    for key, quantity in claims.items():
+        used[key] = used.get(key, 0) + quantity
+
+
 def _executable_quote(
     node: dict[str, Any] | None,
     kind: str,
@@ -403,6 +431,7 @@ def sanitize_forward_ledger(raw_ledger: dict[str, Any] | None) -> dict[str, Any]
     base["open_positions"] = open_pos
     base["closed_trades"] = closed_tr
     base["intraday_mtm_series"] = mtm_series
+    base["consumed_book_depth"] = dict(raw_ledger.get("consumed_book_depth", {}))
     if "_ledger_revision" in raw_ledger:
         base["_ledger_revision"] = raw_ledger["_ledger_revision"]
     if any(p.get("integrity_status") == 'UNVERIFIED_RECORD' for p in open_pos + closed_tr):
@@ -864,11 +893,14 @@ def mark_open_positions_to_market(
     live_chain_timestamps: dict[str, datetime | str | None] | None = None,
     reference_timestamp: datetime | str | None = None,
     require_event_timestamps: bool = True,
+    consumed_depth: dict | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Mark positions from fresh executable books; defer automated exits when any leg is unpriced."""
     still_open: list[dict[str, Any]] = []
     newly_closed: list[dict[str, Any]] = []
 
+    used = {} if consumed_depth is None else consumed_depth
+    marked = used.copy()
     for pos in copy.deepcopy(open_positions):
         if not is_valid_forward_record(pos):
             if _forward_record_session_date(pos) is not None:
@@ -926,6 +958,13 @@ def mark_open_positions_to_market(
                     all_legs_fresh = False
                     break
                 exit_prices.append(px)
+        claims = {}
+        if all_legs_fresh and require_event_timestamps:
+            claims = basket_depth_claims(pos["sym"], pos["exp"], legs, lot_qty, strike_map,
+                                        True, reference_timestamp, marked)
+            all_legs_fresh = claims is not None
+            if all_legs_fresh:
+                consume_depth(marked, claims)
         if all_legs_fresh:
             for leg, px in zip(legs, exit_prices):
                 leg["curPx"] = round(px, 2)
@@ -988,6 +1027,7 @@ def mark_open_positions_to_market(
             close_reason = f"Target Hit ({position_tp})"
 
         if close_reason:
+            consume_depth(used, claims)
             for l in pos["legs"]:
                 l["exitPx"] = l.get("curPx", l["entryPx"])
                 if l.get("markQuoteAt"):
@@ -1178,6 +1218,9 @@ def process_live_upstox_snapshot(
     }
 
     reference_time = snap_dt
+    used_depth = {key: quantity for key, quantity in state.get("consumed_book_depth", {}).items()
+                  if _quote_timestamp_is_fresh(key.rsplit("|", 1)[-1], snap_dt)}
+    state["consumed_book_depth"] = used_depth
     if due:
         for lbl, chain_rows in live_chains.items():
             sym, exp = lbl.split("|", 1)
@@ -1242,6 +1285,7 @@ def process_live_upstox_snapshot(
                 require_event_timestamps=True,
                 decision_rows=rows,
             )
+            quote_map = _build_strike_quote_map(chain_rows)
             for setup in eval_setups:
                 s_key = f"{sym}|{exp}|{setup['strat']}"
                 row = rows.get(setup["strat"])
@@ -1254,6 +1298,13 @@ def process_live_upstox_snapshot(
                         if row is not None:
                             row.update(outcome="entry_ineligible", reason="exit_deadline_elapsed")
                         continue
+                    claims = basket_depth_claims(sym, exp, setup["legs"], LOT_SIZES[sym] * lots,
+                                                quote_map, False, snap_dt, used_depth)
+                    if claims is None:
+                        if row is not None:
+                            row.update(outcome="inputs_unavailable", reason="basket_depth_or_time")
+                        continue
+                    consume_depth(used_depth, claims)
                     setup.update(triggerTime=snap_dt.isoformat(), available_at=snap_dt.isoformat(),
                                  policy_version="research-v1", holding=holding, scheduled_exit_at=deadline.isoformat())
                     setup["provenance_status"] = "VALIDATED_EVENT_QUOTES"
@@ -1276,6 +1327,7 @@ def process_live_upstox_snapshot(
         live_chain_timestamps=live_chain_timestamps,
         reference_timestamp=snap_dt,
         require_event_timestamps=True,
+        consumed_depth=used_depth,
     )
     state["open_positions"] = still_open
     if newly_closed:
@@ -1337,7 +1389,8 @@ def process_live_upstox_snapshot(
     state["status"] = (
         "ACTIVE_LIVE_SESSION"
         if still_open
-        else ("SESSION_COMPLETED_1515_IST" if state["closed_trades"] else "ARMED_WAITING_FOR_NEXT_SESSION")
+        else ("ENTRIES_RETIRED" if all(snapshot_day > rule["last_entry_day"] for rule in RULES.values() if "last_entry_day" in rule)
+              else "SESSION_COMPLETED_1515_IST" if state["closed_trades"] else "ARMED_WAITING_FOR_NEXT_SESSION")
     )
     return state
 

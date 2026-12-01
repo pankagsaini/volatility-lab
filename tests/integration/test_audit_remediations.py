@@ -508,7 +508,7 @@ class TestTrack5SecondaryModulesAndClassicModernUI(unittest.TestCase):
                 }
                 trades, skips = sb.simulate(settings, contracts, series, signals)
                 self.assertTrue(trades.empty)
-                self.assertIn("Missing exact entry minute or insufficient traded volume", skips["Reason"].tolist())
+                self.assertIn("No eligible expiry in catalogue", skips["Reason"].tolist())
             finally:
                 be.DATA_DIR, be.ROOT, bs.PATH = orig_data_dir, orig_root, orig_sig_path
                 gc.collect()

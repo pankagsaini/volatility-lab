@@ -40,13 +40,32 @@ def test_missing_original_strike_cannot_roll_and_zero_volume_cannot_fill():
     tape = Tape.__new__(Tape)
     tape.bars = {
         ("2025-04-01", 915): {
-            (1, "CE", 101): SimpleNamespace(open=5, volume=100),
-            (2, "CE", 100): SimpleNamespace(open=8, volume=0),
+            (1, "CE", 101): SimpleNamespace(open=50, close=5, volume=100),
+            (2, "CE", 100): SimpleNamespace(open=80, close=8, volume=0),
         }
     }
     assert tape.prices("2025-04-01", 915, [(1, "CE", 100, -1)]) is None
     assert tape.prices("2025-04-01", 915, [(2, "CE", 100, 1)]) is None
     np.testing.assert_equal(tape.prices("2025-04-01", 915, [(1, "CE", 101, 1)]), [5])
+
+
+def test_unverified_expiry_and_pending_exit_block_new_replay_entries(monkeypatch):
+    from datetime import date
+    from scripts import alpha_research_replay as replay
+    candidate = replay.Candidate("calendar")
+    assert replay.accepts(candidate, dict(front_listed=True, back_listed=False)) == "unverified_expiry"
+    assert replay.accepts(candidate, dict(front_listed=False)) == "unverified_expiry"
+    sessions = {}
+    for day in ("2025-08-04","2025-08-05"):
+        sessions[day, 560] = dict(day=date.fromisoformat(day), atm=25000, front_listed=True, back_listed=True,
+                                  dte=3, iv=15, slope=3, forward=10, regime="Low", trend="flat",
+                                  expiry=date(2025,8,7), back=date(2025,8,14), rr=1, bf=1)
+    tape = SimpleNamespace(symbol="NIFTY", sessions=sessions,
+                           prices=lambda day, minute, legs: np.array([10,10]) if minute == 560 else None)
+    monkeypatch.setattr(replay, "units", lambda *args: 75)
+    result = replay.run(tape, candidate, "validation")
+    assert [r["status"] for r in result] == ["unresolved_exit", "prior_position_open"]
+    assert result[1]["open_since"] == result[0]["day"]
 
 
 def test_stress_applies_to_each_side_of_each_order():
@@ -72,3 +91,20 @@ def test_common_risk_day_and_regime_requirement():
     assert (summary["trades"], summary["days"], summary["regime_identified_days"]) == (3, 2, 1)
     assert summary["pf"] == pytest.approx(7 / 3)
     assert not sufficient(dict(summary, days=35, regime_identified_days=6, known_regimes=2, without_best=1))
+
+
+def test_candle_research_with_unresolved_entries_cannot_certify_drawdown():
+    frame = pd.DataFrame([dict(day="2025-08-01", exit_day="2025-08-01", status="closed", regime="Low",
+                               gross=12., net2=10., fees2=2., slip2=0.),
+                          dict(day="2025-08-04", status="unresolved_exit", regime="Low")])
+    row = metrics(frame, 2)
+    assert row['unresolved'] == 1 and np.isnan(row['drawdown'])
+    assert row['closed_drawdown'] == 0
+    assert not sufficient(dict(row, known_regimes=2, regime_identified_days=40, pf=2))
+
+
+def test_historical_option_sale_and_exercise_stt():
+    from volatility_lab.backtest.broker_charges import charge
+    assert charge("2022-01-03", "options", 100., 100, "sell")["STT"] == 5
+    assert charge("2023-04-03", "options", 100., 100, "sell")["STT"] == 6.25
+    assert charge("2026-04-02", "options", 100., 100, "exercise")["STT"] == 15

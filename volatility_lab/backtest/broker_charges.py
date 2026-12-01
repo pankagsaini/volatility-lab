@@ -11,7 +11,7 @@ STORE = runtime_data_dir() / 'charges' / 'upstox'
 # Dated against the NSE transaction-charge circular effective 2026-03-01 and
 # the STT change effective 2026-04-01.  Keep the version alongside reports so
 # historical simulations retain their original cost convention.
-CHARGE_MODEL_VERSION = 'upstox-nse-2026-03-v4'
+CHARGE_MODEL_VERSION = 'upstox-nse-2026-12-v5'
 
 # NSE/FA/73061, effective 1 March 2026. Upstox publishes bundled exchange
 # totals of ₹183/₹3553 per crore including the ₹0.01/crore IPFT.
@@ -50,6 +50,13 @@ def charge(day, segment, arg3, arg4, arg5='buy', brokerage=20.0):
         quantity = float(arg4)
         action = 'sell' if str(arg5).lower() in ('sell', '-1', 'short') else 'buy'
 
+    if arg5 == 'exercise':
+        if not str(segment).lower().startswith('opt'):
+            raise ValueError("Exercise STT applies to options only")
+        # Official intrinsic settlement has no exchange-side buy/sell execution.
+        return dict(Brokerage=0.0, STT=exercise_stt(day, price, quantity), Exchange=0.0,
+                    IPFT=0.0, SEBI=0.0, GST=0.0, **{'Stamp duty': 0.0})
+
     r = rates(day)
     turnover = abs(price * quantity)
     is_opt = str(segment).lower().startswith('opt')
@@ -74,6 +81,14 @@ def charge(day, segment, arg3, arg4, arg5='buy', brokerage=20.0):
         'GST': gst,
         'Stamp duty': stamp,
     }
+
+
+def exercise_stt(expiry_day, intrinsic, long_quantity):
+    """Purchaser STT on intrinsic cash settlement for the reviewed 2021+ option archive."""
+    day = date.fromisoformat(str(expiry_day)[:10])
+    if day < date(2021, 1, 1) or intrinsic < 0 or long_quantity < 0:
+        raise ValueError("Invalid exercise date, intrinsic value or long quantity")
+    return round(intrinsic * long_quantity * (0.0015 if day >= date(2026, 4, 1) else 0.00125), 2)
 
 
 def current():

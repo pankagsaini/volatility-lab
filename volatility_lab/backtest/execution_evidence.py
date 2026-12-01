@@ -36,7 +36,7 @@ def _book(row, kind):
     return *(_number(market[key]) for key in fields), _parse_aware_timestamp(quote_at)
 
 
-def verify_execution_evidence(report, trade, endpoint):
+def verify_execution_evidence(report, trade, endpoint, *, used_depth=None):
     """Verify a new entry or exit directly against its underlying, expiry, strike and option side."""
     if endpoint not in ("entry", "exit"):
         raise ValueError("Unknown execution endpoint")
@@ -55,6 +55,8 @@ def verify_execution_evidence(report, trade, endpoint):
         if not lots.is_integer() or lots <= 0 or not trade["legs"]:
             raise ExecutionEvidenceError("Paper execution lacks a valid lot count or legs")
         gross = 0.0
+        consumed = {}
+        quote_times = []
         for leg in trade["legs"]:
             matches = [row for row in chain["data"] if row.get("expiry") == expiry
                        and _number(row["strike_price"]) == _number(leg["strike"])]
@@ -68,15 +70,23 @@ def verify_execution_evidence(report, trade, endpoint):
                 raise ExecutionEvidenceError("Paper execution lacks an uncrossed two-sided archive book")
             price, size = (ask, ask_qty) if (side == 1) == (endpoint == "entry") else (bid, bid_qty)
             quantity = int(lots * LOT_SIZES[symbol] * mult)
-            if size < quantity:
+            if stamp is None:
+                raise ExecutionEvidenceError("Missing quote event time")
+            book_side = "Ask" if (side == 1) == (endpoint == "entry") else "Bid"
+            book_key = f"{symbol}|{expiry}|{int(leg['strike'])}|{leg['type']}|{book_side}|{stamp.isoformat()}"
+            consumed[book_key] = consumed.get(book_key, 0) + quantity
+            if size < consumed[book_key] + (used_depth or {}).get(book_key, 0):
                 raise ExecutionEvidenceError("Insufficient displayed quantity for recorded paper execution")
             if round(price, 2) != _number(leg[endpoint + "Px"]):
                 raise ExecutionEvidenceError("Paper execution price differs from the archived side of book")
-            if (not _quote_timestamp_is_fresh(stamp, chain_at)
+            if (not _quote_timestamp_is_fresh(stamp, observed) or not _quote_timestamp_is_fresh(stamp, chain_at)
                     or _parse_aware_timestamp(leg[endpoint + "QuoteAt"]) != stamp):
                 raise ExecutionEvidenceError("Paper execution quote time differs from its fresh archive book")
+            quote_times.append(stamp)
             if endpoint == "exit":
                 gross += side * quantity * (round(price, 2) - _number(leg["entryPx"]))
+        if (max(quote_times) - min(quote_times)).total_seconds() > 2:
+            raise ExecutionEvidenceError("Basket quote events exceed the allowed time difference")
         if endpoint == "exit":
             entry = _parse_aware_timestamp(trade["triggerTime"])
             if (entry is None or entry > observed or trade["session_date"] != entry.date().isoformat()
@@ -89,5 +99,8 @@ def verify_execution_evidence(report, trade, endpoint):
                 ("gross", gross), ("charges", fees), ("net", round(gross - fees, 2))
             )):
                 raise ExecutionEvidenceError("Paper close amounts differ from book prices, quantities or dated fees")
+        if used_depth is not None:
+            for key, quantity in consumed.items():
+                used_depth[key] = used_depth.get(key, 0) + quantity
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
         raise ExecutionEvidenceError("Incomplete archive evidence for paper execution") from exc

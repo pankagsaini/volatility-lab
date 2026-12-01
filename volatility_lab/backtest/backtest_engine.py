@@ -11,7 +11,7 @@ from backtest_common import record_skip
 
 ROOT = runtime_data_dir() / 'backtest_1minute'
 DATA_DIR = runtime_data_dir()
-EXECUTION_MODEL_VERSION = 'v3_prior_minute_required'
+EXECUTION_MODEL_VERSION = 'v4_completed_minute_close_proxy'
 _CACHE_LOCK = threading.RLock()
 _FILE_CACHE = OrderedDict()
 _MAX_CACHE_FILES = 128
@@ -275,6 +275,7 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
  trades=[];skips=[];spot=series.get(spotkey,{})
  captured_days={s[:10] for s in spot if str(start)<=s[:10]<=str(end)}
  days=_expected_trading_days(start,end,captured_days)
+ first_seen = {key: min(bars) for key, bars in series.items() if bars}
  for day in days:
   if day not in captured_days:
    record_skip(skips,day,'No real captured intraday option data for session');continue
@@ -285,7 +286,7 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
   except (IndexError, KeyError, TypeError, ValueError, OverflowError):
    price=math.nan
   if not math.isfinite(price) or price<=0:record_skip(skips,day,'Missing preceding spot minute');continue
-  eligible=[r for r in contracts if min_dte<=(pd.Timestamp(r['expiry'])-pd.Timestamp(day)).days<=max_dte]
+  eligible=[r for r in contracts if first_seen.get(r['instrument_key'],'9999') <= day+' '+entry and min_dte<=(pd.Timestamp(r['expiry'])-pd.Timestamp(day)).days<=max_dte]
   if not eligible:record_skip(skips,day,'No eligible expiry in catalogue');continue
   exp=min(r['expiry'] for r in eligible)
   signal_evidence = {}
@@ -309,7 +310,7 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
    data=series.get(r['instrument_key'],{});a=data.get(day+' '+entry);b=data.get(day+' '+exit)
    if a is None or b is None:reason='Missing exact entry/exit minute';break
    try:
-    raw_a=float(a[0]);raw_b=float(b[0]);volume_a=float(a[4]);volume_b=float(b[4])
+    raw_a=float(a[3]);raw_b=float(b[3]);volume_a=float(a[4]);volume_b=float(b[4])
     if not all(math.isfinite(x) and x>0 for x in (raw_a,raw_b)):raise ValueError()
     if not all(math.isfinite(x) and x>=quantity for x in (volume_a,volume_b)):
      reason='Insufficient traded minute volume';break
@@ -325,7 +326,7 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
    fills.append({'contract':r['trading_symbol'],'key':r['instrument_key'],'side':side,'entry':buy_a,'exit':sell_b,'quantity':quantity})
   if reason:record_skip(skips,day,reason);continue
   charges=sum(cost_parts.values()) if use_upstox_fees else 2*len(legs)*order_fee+turnover*turnover_bps/10000
-  trades.append({'Date':day,'Expiry':exp,'Spot signal':price,'Gross':gross,'Slippage':slippage,'Charges':charges,'Net':gross-slippage-charges,'Legs':json.dumps(fills),'Execution model':EXECUTION_MODEL_VERSION,'Fee model':'upstox_statutory' if use_upstox_fees else 'legacy_order_fee',**cost_parts})
+  trades.append({'Date':day,'Expiry':exp,'Spot signal':price,'Gross':gross,'Slippage':slippage,'Charges':charges,'Net':gross-slippage-charges,'Legs':json.dumps(fills),'Execution model':EXECUTION_MODEL_VERSION,'Eligible for live promotion':False,'Fee model':'upstox_statutory' if use_upstox_fees else 'legacy_order_fee',**cost_parts})
   if signal_evidence:
    trades[-1]['Signal evidence'] = json.dumps(signal_evidence, allow_nan=False)
  return pd.DataFrame(trades),pd.DataFrame(skips)
