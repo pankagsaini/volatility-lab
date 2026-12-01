@@ -384,13 +384,15 @@ def _daily(con, symbol, cycle, lo, hi, review):
     return daily
 
 
-def daily_surface(symbol, *, cycle=None, db_path=None, calibration_path=None, start=None, end=None):
+def daily_surface(symbol, *, cycle=None, db_path=None, calibration_path=None, start=None, end=None,
+                  seed_path=None, seed_sha256=None):
     """Read source-labelled daily rows for a symbol, bounded by inclusive IST dates."""
     cycle = _cycle(symbol, cycle)
     files = _database_files(db_path or os.getenv("VOLAB_BROKER_HISTORY_DB"))
-    if not files:
+    seed_path = seed_path or os.getenv("VOLAB_IV_SURFACE_SEED")
+    if not files and not seed_path:
         return []
-    review = _review(calibration_path or os.getenv("VOLAB_IV_CALIBRATION"), symbol)
+    review = _review(calibration_path or os.getenv("VOLAB_IV_CALIBRATION"), symbol) if files else None
     lo, hi = bounds(start, end)
     days = {}
     for f in files:
@@ -400,6 +402,18 @@ def daily_surface(symbol, *, cycle=None, db_path=None, calibration_path=None, st
         if days.keys() & batch.keys():
             raise ValueError("duplicate session in annual history files")
         days.update(batch)
+    if seed_path and cycle == SYMBOL_SPEC[symbol][0]:
+        from volatility_lab.storage.surface_seed import load_seed
+
+        rows = load_seed(seed_path, seed_sha256 or os.getenv("UNIFIED_IV_SEED_SHA256"))[symbol]
+        for row in rows:
+            if not lo <= row["minute"] < hi:
+                continue
+            # This pinned aggregate is the reviewed publication for its metrics.
+            # Never use a second Dhan review to populate its missing legs.
+            existing = days.get(row["date"])
+            if existing is None or existing["source"] == "dhan_historical":
+                days[row["date"]] = row
     return [days[day] for day in sorted(days)]
 
 

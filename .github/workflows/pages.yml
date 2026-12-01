@@ -20,6 +20,8 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      state_sha256: ${{ steps.state_digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v5
@@ -84,6 +86,9 @@ jobs:
           git fetch --no-tags --depth=1 origin refs/heads/paper-feed
           git show FETCH_HEAD:paper-ledger.json > "$RUNNER_TEMP/paper-ledger.json"
           node scripts/bundle_paper_book.cjs "$RUNNER_TEMP/paper-ledger.json" docs/paper-ledger.json
+      - name: Record published dashboard digest
+        id: state_digest
+        run: echo "sha256=$(sha256sum docs/live_state.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -101,3 +106,19 @@ jobs:
       - name: Deploy website
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify the dashboard data served by the custom domain
+        env:
+          STATE_SHA256: ${{ needs.build.outputs.state_sha256 }}
+        run: |
+          for attempt in {1..12}; do
+            if curl --silent --show-error --fail --max-time 15 \
+                -H "X-CI-Read-Token: $CI_READ_TOKEN" \
+                "https://volatilitylab.in/live_state.json?release=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/live_state.json" \
+                && echo "$STATE_SHA256  $RUNNER_TEMP/live_state.json" | sha256sum --check --status; then
+              jq -r '.surface_history | to_entries[] | "\(.key): \(.value.observations | length) daily dates through \(.value.through), \(.value.close_history.observations // 0) close dates"' "$RUNNER_TEMP/live_state.json"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The custom domain did not return the deployed dashboard digest."
+          exit 1

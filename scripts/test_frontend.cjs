@@ -106,6 +106,17 @@ assert.match(element('surfaceAsOf').textContent, /2026-11-12 · Upstox/);
 assert.equal(web.surfaceChart.data.datasets.length, 2);
 assert(web.surfaceChart.data.datasets.every(series => series.showLine === false && series.data.length === 1));
 assert.deepEqual(Array.from(web.surfaceChart.data.datasets, series => series.data[0].y), [12,10]);
+const dashboardSample = web.window.VL_PUBLIC_STATE.surface_history.NIFTY;
+dashboardSample.norms['1y'].atm_iv_pct = {n:1, start:'2026-11-11', end:'2026-11-11', status:'insufficient_history'};
+dashboardSample.close_history = {observed_at:'2026-11-12T15:40:07+05:30', calculated_at:'2026-12-01T12:00:00+05:30',
+  expiry:'2026-11-17', norms:{'1y':{iv_minus_egarch_pp:{n:2, value:1.75, status:'insufficient_history'}}}};
+web.renderSurfaceHistory();
+assert.match(element('surfaceAsOf').textContent, /1 prior ATM session/);
+assert.match(element('surfaceNorms').innerHTML, /1 \/ 20 sessions/);
+assert(!element('surfaceNorms').innerHTML.includes('GARCH'));
+assert.equal(element('closeForecastDetails').hidden, false);
+assert.match(element('closeForecastAsOf').textContent, /reconstructed/);
+assert.match(element('closeForecastNorms').innerHTML, /1.75 pp/);
 historyRows[1].closingEstimate = {asOf:'2026-11-11T15:30:00+05:30',iv:21,model:'BSM',expiry:'2026-11-17',atm:25000};
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,22]);
