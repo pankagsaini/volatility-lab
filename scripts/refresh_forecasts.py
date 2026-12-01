@@ -111,6 +111,22 @@ def retain_snapshot(output):
     print('Retained broker snapshot captured at', previous['retrieved_at'])
 
 
+def attach_surface_references(state, surface):
+    """Attach the observed front IV only to its dated forecast. Models still train on spot."""
+    for symbol, series in state['forecasts'].items():
+        context = surface.get(symbol)
+        for point in series['expiries']:
+            point.pop('observed_surface', None)
+            if (not context or context['through'] != point['training_through']
+                    or context['expiry'] != point['expiry'] or point.get('egarch') is None):
+                continue
+            if datetime.fromisoformat(context['available_at']) <= datetime.fromisoformat(point['as_of']):
+                point['observed_surface'] = {
+                    key: context[key] for key in ('through', 'available_at', 'expiry', 'expiry_source', 'source',
+                                                  'atm_iv_pct', 'calibration_id') if key in context
+                }
+
+
 def refresh(now=None, paper_history=None):
     now = now or datetime.now(IST)
     expected = completed_session(now)
@@ -141,6 +157,12 @@ def refresh(now=None, paper_history=None):
         catalogue = snapshot.get('catalogue', {}).get('indices', {})
         shutil.copyfile(ROOT / 'volatility_lab/data/forward_test_ledger.json', data / 'forward_test_ledger.json')
         state = build(html, data, as_of=now, catalogue=catalogue)
+        published = json.loads((ROOT / 'docs/live_state.json').read_bytes())
+        prior = published.get('surface_history')
+        if prior:
+            state['surface_history'] = prior
+            state['surface_published_at'] = published.get('surface_published_at')
+            attach_surface_references(state, prior)
         for series in state['forecasts'].values():
             if series['training_through'] != str(expected):
                 raise ValueError('Forecast training date does not match the latest completed session.')

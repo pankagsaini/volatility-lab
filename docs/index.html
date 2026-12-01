@@ -323,6 +323,27 @@
             </div>
           </div>
 
+          <section class="rounded-xl border border-[#24344d] bg-[#080d16] p-4">
+            <div class="flex flex-wrap justify-between items-center gap-2">
+              <h3 class="text-xs font-bold uppercase text-white">15:15 IST option surface</h3>
+              <label class="text-xs text-slate-300">Lookback
+                <select id="surfaceHorizon" class="ml-1 bg-[#111c2d] rounded px-2 py-1">
+                  <option value="1y">1 year</option><option value="3y">3 years</option><option value="5y" selected>5 years</option>
+                </select>
+              </label>
+            </div>
+            <p id="surfaceAsOf" class="text-xs text-slate-400 my-2"></p>
+            <div id="surfaceDetails" hidden>
+              <div class="relative" style="height:220px"><canvas id="surfaceChart" aria-label="Front ATM implied volatility by session and broker"></canvas></div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-right text-xs mono">
+                  <thead><tr class="text-slate-300"><th class="text-left">Metric</th><th>Latest</th><th>Rank</th><th>Percentile</th><th>Z-score</th><th>Dhan sessions</th><th>Upstox sessions</th></tr></thead>
+                  <tbody id="surfaceNorms"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           <!-- Companion Tables: Pure Quantitative Statistics -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div class="lg:col-span-7 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
@@ -1380,6 +1401,7 @@
       var activeScMode = 'intraday';
       var activeBtChartMode = 'equity';
       var regimeChart = null;
+      var surfaceChart = null;
       var termChart = null;
       var smileChart = null;
       var straddleChart = null;
@@ -1893,7 +1915,59 @@
           z: formatLiveNumber(sd && currentValue !== null ? (currentValue - mean) / sd : null, 2, 'σ')};
       }
 
+      function renderSurfaceHistory() {
+        const data = window.VL_PUBLIC_STATE?.surface_history?.[activeSymbol];
+        const details = document.getElementById('surfaceDetails');
+        details.hidden = !data;
+        const caption = document.getElementById('surfaceAsOf');
+        if (!data) {
+          caption.textContent = 'No comparable 15:15 IST observation has been published for this index.';
+          return;
+        }
+        const horizon = document.getElementById('surfaceHorizon').value || '5y';
+        const names = {upstox_live: 'Upstox', dhan_historical: 'Calibrated Dhan'};
+        caption.textContent = activeSymbol + (data.cycle === 'WEEK' ? ' weekly' : ' monthly') +
+          ' front ATM · ' + data.through + ' · ' + names[data.source] + ' · historical statistics use earlier sessions';
+        const cutoff = new Date(data.through + 'T00:00:00Z');
+        cutoff.setUTCFullYear(cutoff.getUTCFullYear() - Number.parseInt(horizon));
+        const observations = data.observations.filter(row => Date.parse(row[0]) >= cutoff.getTime());
+        const datasets = Object.entries(names).map(([source, label]) => ({
+          label, data: observations.filter(row => row[2] === source && Number.isFinite(row[1]))
+            .map(row => ({x: Date.parse(row[0]), y: row[1]})),
+          backgroundColor: source === 'upstox_live' ? '#38bdf8' : '#e8ac57', pointRadius: 2, showLine: false
+        })).filter(dataset => dataset.data.length);
+        const options = chartOpts('%', false);
+        options.scales.x.type = 'linear';
+        options.scales.x.ticks.callback = value => new Date(value).toISOString().slice(0,10);
+        options.interaction = {mode: 'nearest', intersect: true};
+        options.plugins.tooltip.callbacks.title = items => new Date(items[0].parsed.x).toISOString().slice(0,10);
+        surfaceChart = updateOrCreateChart(surfaceChart, document.getElementById('surfaceChart'), 'scatter', {datasets}, options);
+
+        const labels = {atm_iv_pct: 'Front ATM IV', dte_atm_iv_pct: 'ATM IV within 3 calendar DTE', vrp_pp: 'IV − prior HV30',
+          term_slope_pp: 'Next − front IV', iv_minus_garch_pp: 'IV − GARCH', iv_minus_egarch_pp: 'IV − EGARCH'};
+        for (const k of [2,3,5]) {
+          labels['skew_' + k + '_pp'] = 'ATM ±' + k + ' skew';
+          labels['butterfly_' + k + '_pp'] = 'ATM ±' + k + ' curvature';
+        }
+        const norms = data.norms[horizon] || {};
+        document.getElementById('surfaceNorms').innerHTML = Object.entries(labels).map(([metric, label]) => {
+          const stat = norms[metric] || {};
+          const cells = [formatLiveNumber(stat.value, 2, metric.endsWith('_pct') ? '%' : ' pp'),
+            formatLiveNumber(stat.rank, 1, '%'), formatLiveNumber(stat.percentile, 1, '%'),
+            formatLiveNumber(stat.z_score, 2), formatLiveNumber(stat.sources?.dhan_historical, 0),
+            formatLiveNumber(stat.sources?.upstox_live, 0)];
+          return '<tr class="border-t border-[#1a2639]"><th class="py-1 text-left">' + label + '</th>' +
+            cells.map(value => '<td class="px-1">' + value + '</td>').join('') + '</tr>';
+        }).join('');
+        const term = norms.term_slope_pp;
+        if (Number.isFinite(term?.backwardation_pct)) {
+          caption.textContent += ' · backwardation in ' + formatLiveNumber(term.backwardation_pct, 1, '%') +
+            ' of ' + term.n + ' prior term observations';
+        }
+      }
+
       function renderTab1Regime() {
+        renderSurfaceHistory();
         var r = currentRow();
         if (!r) return;
         var fullSeries = TradingSessions.history(REAL_HISTORICAL_1Y[activeSymbol] || []);
@@ -5108,9 +5182,21 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           const response = await fetch('live_state.json', {cache:'no-store', signal:AbortSignal.timeout(10000)});
           if (!response.ok) return {kind:'unavailable'};
           const state = await response.json();
+          const surfaceAt = Date.parse(state.surface_published_at);
+          const currentSurfaceAt = Date.parse(window.VL_PUBLIC_STATE.surface_published_at) || 0;
+          const surfaces = state.surface_history;
+          const surfaceUpdated = surfaceAt > currentSurfaceAt && surfaces && !Array.isArray(surfaces) &&
+            typeof surfaces === 'object' && Object.entries(surfaces).every(([symbol, row]) =>
+              ['NIFTY','BANKNIFTY'].includes(symbol) && Array.isArray(row?.observations) && row.norms &&
+              ['upstox_live','dhan_historical'].includes(row.source) && Number.isFinite(Date.parse(row.through)));
+          if (surfaceUpdated) {
+            window.VL_PUBLIC_STATE.surface_history = surfaces;
+            window.VL_PUBLIC_STATE.surface_published_at = state.surface_published_at;
+            renderActiveOptionsTab();
+          }
           const newer = Date.parse(state.forecast_update?.generated_at);
           const current = Date.parse(window.VL_PUBLIC_STATE?.forecast_update?.generated_at) || 0;
-          if (!Number.isFinite(newer) || newer <= current) return {kind:'unchanged'};
+          if (!Number.isFinite(newer) || newer <= current) return {kind:'unchanged', surfaceUpdated};
           for (const symbol of ['NIFTY','BANKNIFTY']) {
             const series = state.forecasts?.[symbol];
             if (!series || !/^\d{4}-\d{2}-\d{2}$/.test(series.training_through) || !Array.isArray(series.expiries)) return {kind:'unavailable'};
@@ -5120,7 +5206,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           window.VL_PUBLIC_STATE.forecast_update = state.forecast_update;
           window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
           renderActiveOptionsTab();
-          return {kind:'updated'};
+          return {kind:'updated', surfaceUpdated};
         } catch (_) { return {kind:'unavailable'}; }
       }
 
@@ -5148,6 +5234,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             : 'No newer market capture available.';
           if (!forecast || forecast.kind==='unavailable') message+=' Forecast refresh unavailable.';
           else if (forecast.kind==='updated') message+=' Forecasts updated.';
+          if (forecast.surfaceUpdated) message+=' Option surface history updated.';
           status.textContent='Checked '+clock+' · '+message;
         } finally {
           manualRefreshInFlight=false;button.disabled=false;button.setAttribute('aria-busy','false');label.textContent='Refresh';
@@ -5208,6 +5295,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           select.dispatchEvent(new Event('change'));
           document.querySelector('[data-tab="smile"]').click();
         });
+        document.getElementById('surfaceHorizon').addEventListener('change', renderSurfaceHistory);
         document.getElementById('smileRangeSelect').addEventListener('change', renderTab3Smile);
         populateExpiryDropdown();
         updateMarketClock();

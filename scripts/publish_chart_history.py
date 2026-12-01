@@ -19,6 +19,10 @@ sys.path.insert(0, str(ROOT))
 from scripts.build_paper_feed import drive_token
 from scripts.paper_risk_history import validate
 from scripts.publish_snapshot_history import SOURCE, average, pair, timestamp
+from scripts.publish_live_state import write_state
+from scripts.refresh_forecasts import attach_surface_references
+from scripts.surface_publication import archive_surfaces, export_seed, publication, read_seed
+from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface
 from volatility_lab.backtest.hosted_paper import Capture, DriveReader
 from volatility_lab.backtest.paper_worker import CAPTURE, _read_report
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
@@ -85,7 +89,8 @@ def publish(bundle_path, archive=None, root=ROOT):
     rows = {sym: {r["d"]: r for r in history[sym]} for sym in SYMBOLS}
     # The checked-in series supplies the baseline. The build owns all subsequent sessions.
     start = min(max(sym_rows) for sym_rows in rows.values())
-    through = completed_session(datetime.now(IST)).isoformat()
+    as_of = datetime.now(IST)
+    through = completed_session(as_of).isoformat()
     bundle = validate(json.loads(bundle_path.read_bytes()))
 
     def row(symbol, day):
@@ -104,26 +109,35 @@ def publish(bundle_path, archive=None, root=ROOT):
         if archive is None:
             reader = DriveReader(os.environ["PAPER_DRIVE_FOLDER_ID"],
                                  drive_token(json.loads(os.environ.pop("PAPER_DRIVE_READER_JSON")), Path(tmp)))
-            files = reader.list_captures(start)
+            seed = read_seed(reader, Path(tmp), os.environ.get("UNIFIED_IV_SEED_FILE_ID"),
+                             os.environ.get("UNIFIED_IV_SEED_SHA256"))
+            files = list(reader.list_captures(SEED_FIRST))
 
-            def read(item):
+            def read(item, historical=False):
                 path = Path(tmp) / item.name
                 reader.download(item, path)
                 try:
-                    return _read_report(path)[0]
+                    return _read_report(path, historical=historical)[0]
                 finally:
                     path.unlink()
         else:
-            files = (Capture(path.name, "", path.stat().st_size) for path in archive.glob("*_complete.json.gz")
-                     if start <= path.name[:10] <= through)
+            seed = {symbol: daily_surface(symbol, end=through) for symbol in SYMBOLS}
+            files = [Capture(path.name, "", path.stat().st_size) for path in archive.glob("*_complete.json.gz")
+                     if SEED_FIRST <= path.name[:10] <= through]
 
-            def read(item):
-                return _read_report(archive / item.name)[0]
+            def read(item, historical=False):
+                return _read_report(archive / item.name, historical=historical)[0]
 
         for day, symbol, mark in archive_marks(files, read, start, through):
             existing = row(symbol, day)
             if not existing.get("snapshotId") or timestamp(mark["snapshotId"]) >= timestamp(existing["snapshotId"]):
                 existing.update(mark)
+        captures = archive_surfaces(files, lambda item: read(item, historical=True), through, as_of)
+        # The verified bundle can be newer than the checkout on a retained-forecast build.
+        for symbol in SYMBOLS:
+            name = symbol.lower() + "_one_year.csv"
+            (Path(tmp) / name).write_text(bundle["files"][name]["csv"], encoding="utf-8")
+        surface = publication(seed, captures, Path(tmp), through, as_of)
 
     for symbol in SYMBOLS:
         history[symbol] = [r for _, r in sorted(rows[symbol].items())]
@@ -133,13 +147,20 @@ def publish(bundle_path, archive=None, root=ROOT):
         print(symbol, "archived IV sessions:", ", ".join(iv_days), "closing HV sessions:", ", ".join(close_days))
     encoded = json.dumps(history, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     html = HISTORY.sub(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
-    for target in (root / "index.html", root / "docs/index.html"):
-        target.write_text(html, encoding="utf-8", newline="\r\n")
+    state = json.loads((root / "docs/live_state.json").read_bytes())
+    state["surface_history"] = surface
+    state["surface_published_at"] = as_of.isoformat()
+    attach_surface_references(state, surface)
+    write_state(html, state, root=root)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candles", type=Path, default=ROOT / "docs/paper-risk-history.json")
     parser.add_argument("--archive", type=Path, help="Read the local mirror of the private Drive archive")
+    parser.add_argument("--export-seed", type=Path, help="Write calibrated daily seed rows from the private DB and print SHA-256")
     args = parser.parse_args()
-    publish(args.candles, args.archive)
+    if args.export_seed:
+        print(export_seed(args.export_seed))
+    else:
+        publish(args.candles, args.archive)

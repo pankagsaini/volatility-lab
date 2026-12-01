@@ -29,3 +29,11 @@ Follow [cloud setup](../volatility_lab/cloud/apps_script/SETUP.md). Tokens and t
 After a collector release, record the active script version, trigger owner, recent execution times and remaining runtime quota. Check front-chain quote coverage at 09:20, 09:25 and 15:15 IST and reconcile partial captures against their catalogue dates.
 
 ContentService responses use application status fields; an authorization failure is not necessarily HTTP 401. Public reads must remain separate from privileged collection/configuration actions.
+
+### Fixed-clock option history
+
+The Volatility tab shows the spot-nearest front ATM mark at 15:15 IST, NIFTY weekly and BANKNIFTY monthly. Each dot represents a recorded session. The comparison table reports the underlying broker counts per metric and lookback. Empty statistics indicate unavailable input or fewer than the required observations. The original last-capture chart retains its separate sampling rule.
+
+To enable historical Dhan comparisons, configure `VOLAB_BROKER_HISTORY_DB` and `VOLAB_IV_CALIBRATION` on the machine holding the frozen annual broker databases and reviewed calibration. Run `python scripts/publish_chart_history.py --export-seed PATH` with a private output path. Upload this aggregate JSON to private Drive where the Pages reader has access. Set repository Actions variables `UNIFIED_IV_SEED_FILE_ID` to the file ID and `UNIFIED_IV_SEED_SHA256` to the printed digest. Changes to the frozen aggregate require a new digest. With both variables unset, Pages builds the 15:15 history from archived Upstox captures alone.
+
+Each build reads the pinned aggregate, scans accepted captures and recomputes the statistics. A usable Upstox row takes precedence for its date, including any missing wings. Public history contains dated ATM observations, source metadata and aggregate statistics. The private DuckDB files, raw responses, calibrations and Drive credentials stay outside the Pages artifact. Eligible dated front-expiry forecasts can include their preceding observed ATM reference. Forecast training continues to use completed spot candles.
