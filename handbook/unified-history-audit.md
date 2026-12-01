@@ -28,6 +28,8 @@ These are selector-minute counts. Several offsets, sides, cycles and ordinals ca
 |95th percentile signed difference|+1.89381|+3.52587|
 |95th percentile absolute difference|3.32659|5.38821|
 |Median Dhan / Upstox raw ratio|0.99408|0.97731|
+|Median signed difference, calls / puts|−1.103 / +0.970|−2.124 / +1.857|
+|Range of the six session medians|−0.866 to +0.495|−1.322 to +1.226|
 
 Absolute differences above are in raw reported IV points on the identity scale. All 140 NIFTY and 70 BANKNIFTY selectors had comparisons. NIFTY near weekly ATM+10 puts had an absolute p95 of 18.52 points over 1,615 matches. BANKNIFTY near monthly ATM+10 puts reached 11.83 over 1,965. The narrower ATM-only pilot independently yielded 4,984 and 4,224 matches, with absolute p95 of 3.22 and 4.07 points respectively. The desk's exact 15:15 gate yielded a native daily surface on four of the six dates for each tested cycle. Minute overlap and daily publishability have different denominators.
 
