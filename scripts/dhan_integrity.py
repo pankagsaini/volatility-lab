@@ -117,6 +117,29 @@ def cached_day(cache, endpoint, request, day):
         return False
 
 
+def answered_days(item, req, endpoint, start, stop):
+    if "original_response" in item:
+        worker.measure(item["original_response"], endpoint, req)
+    done = set()
+    for entry in item.get("quality_responses", []):
+        wire = entry["request"]
+        day = wire["fromDate"][:10]
+        if not start <= day < stop or not worker.same_request(wire, worker.daily_request(req, day)) or day in done:
+            raise ValueError("Invalid embedded daily selector")
+        worker.measure(entry["response"], endpoint, wire)
+        done.add(day)
+    for entry in item.get("source_responses", []):
+        wire = entry["request"]
+        day = wire["fromDate"][:10]
+        expected = dict(req, fromDate=wire["fromDate"], toDate=wire["toDate"])
+        if not start <= day < stop or wire["toDate"][:10] > stop or not worker.same_request(wire, expected):
+            raise ValueError("Invalid source receipt selector")
+        worker.measure(entry["response"], endpoint, wire)
+        if worker.same_request(wire, worker.daily_request(req, day)):
+            done.add(day)
+    return done
+
+
 def audit_window(path):
     symbol, start, stop = path.stem.split("_")
     scope = list(worker.series(symbol, date.fromisoformat(start), date.fromisoformat(stop), False))
@@ -147,32 +170,6 @@ def audit_window(path):
                     raise ValueError("Selector or provider mismatch")
                 candles, _ = worker.normalize_candles(item["response"], endpoint, req)
                 stats = worker.measure_candles(candles, endpoint, req)
-                if any(manifest["coverage"][key].get(k) != v for k, v in stats.items()):
-                    raise ValueError("Manifest candle counts differ")
-                if "original_response" in item:
-                    worker.measure(item["original_response"], endpoint, req)
-                done = set()
-                for entry in item.get("quality_responses", []):
-                    day = entry["request"]["fromDate"][:10]
-                    if not start <= day < stop or entry["request"] != worker.daily_request(req, day) or day in done:
-                        raise ValueError("Invalid embedded daily selector")
-                    worker.measure(entry["response"], endpoint, entry["request"])
-                    done.add(day)
-                # The initial downloader sometimes already split a monthly call
-                # into dated receipts, including valid empty daily responses.
-                for entry in item.get("source_responses", []):
-                    wire = entry["request"]
-                    day = wire["fromDate"][:10]
-                    if (
-                        not start <= day < stop
-                        or wire["toDate"][:10] > stop
-                        or wire != dict(req, fromDate=wire["fromDate"], toDate=wire["toDate"])
-                    ):
-                        raise ValueError("Invalid source receipt selector")
-                    worker.measure(entry["response"], endpoint, wire)
-                    if wire == worker.daily_request(req, day):
-                        done.add(day)
-                embedded[key] = done
             except (*worker.DATA_ERRORS, EOFError, zlib.error) as exc:
                 if key == "spot":
                     dates = manifest["coverage"]["spot"]["dates"]
@@ -182,6 +179,12 @@ def audit_window(path):
                     spot = {(date.fromisoformat(d) - EPOCH).days: 0 for d in dates}
                 damaged[key] = type(exc).__name__
                 continue
+            if any(manifest["coverage"][key].get(k) != v for k, v in stats.items()):
+                raise ValueError(f"{path.name}/{key}: manifest counts differ from verified candles")
+            try:
+                embedded[key] = answered_days(item, req, endpoint, start, stop)
+            except worker.DATA_ERRORS as exc:
+                raise ValueError(f"{path.name}/{key}: inconsistent supplemental receipt: {exc}") from exc
             times = candles["timestamp"]
             source_rows += len(times)
             if key == "spot":
