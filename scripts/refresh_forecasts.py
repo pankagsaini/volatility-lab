@@ -122,7 +122,8 @@ def attach_surface_references(state, surface):
                 continue
             if datetime.fromisoformat(context['available_at']) <= datetime.fromisoformat(point['as_of']):
                 point['observed_surface'] = {
-                    key: context[key] for key in ('through', 'available_at', 'expiry', 'source', 'atm_iv_pct', 'calibration_id')
+                    key: context[key] for key in ('through', 'available_at', 'expiry', 'expiry_source', 'source',
+                                                  'atm_iv_pct', 'calibration_id') if key in context
                 }
 
 
@@ -156,9 +157,11 @@ def refresh(now=None, paper_history=None):
         catalogue = snapshot.get('catalogue', {}).get('indices', {})
         shutil.copyfile(ROOT / 'volatility_lab/data/forward_test_ledger.json', data / 'forward_test_ledger.json')
         state = build(html, data, as_of=now, catalogue=catalogue)
-        prior = json.loads((ROOT / 'docs/live_state.json').read_bytes()).get('surface_history')
+        published = json.loads((ROOT / 'docs/live_state.json').read_bytes())
+        prior = published.get('surface_history')
         if prior:
             state['surface_history'] = prior
+            state['surface_published_at'] = published.get('surface_published_at')
             attach_surface_references(state, prior)
         for series in state['forecasts'].values():
             if series['training_through'] != str(expected):

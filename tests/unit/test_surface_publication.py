@@ -66,6 +66,19 @@ def test_completed_as_of_and_upstox_precedence(tmp_path):
     assert all(point["egarch"] == 12 for point in points)
 
 
+def test_verified_and_unresolved_seed_expiries_preserve_dte_eligibility():
+    row = mark("2026-11-11", 10)
+    assert desk.seed_row("NIFTY", row)["expiry"] is None
+    attested = dict(row, expiry="2026-11-17", expiry_source="calendar_and_traded_candles",
+                    available_at="2026-11-12T00:00:00+05:30")
+    assert desk.seed_row("NIFTY", attested)["expiry_source"] == "calendar_and_traded_candles"
+    assert desk.seed_row("NIFTY", attested)["expiry"] == "2026-11-17"
+    for invalid in (dict(attested, expiry_source=None), dict(attested, expiry="2026-11-10"),
+                    dict(attested, available_at=row["available_at"]), dict(attested, expiry=None)):
+        with pytest.raises(ValueError, match="expiry evidence"):
+            desk.seed_row("NIFTY", invalid)
+
+
 def test_archive_candidate_uses_actual_chain_time_and_single_latest_capture():
     day = "2026-11-12"
     def report(stamp, iv):

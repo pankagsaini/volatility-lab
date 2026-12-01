@@ -5182,9 +5182,21 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           const response = await fetch('live_state.json', {cache:'no-store', signal:AbortSignal.timeout(10000)});
           if (!response.ok) return {kind:'unavailable'};
           const state = await response.json();
+          const surfaceAt = Date.parse(state.surface_published_at);
+          const currentSurfaceAt = Date.parse(window.VL_PUBLIC_STATE.surface_published_at) || 0;
+          const surfaces = state.surface_history;
+          const surfaceUpdated = surfaceAt > currentSurfaceAt && surfaces && !Array.isArray(surfaces) &&
+            typeof surfaces === 'object' && Object.entries(surfaces).every(([symbol, row]) =>
+              ['NIFTY','BANKNIFTY'].includes(symbol) && Array.isArray(row?.observations) && row.norms &&
+              ['upstox_live','dhan_historical'].includes(row.source) && Number.isFinite(Date.parse(row.through)));
+          if (surfaceUpdated) {
+            window.VL_PUBLIC_STATE.surface_history = surfaces;
+            window.VL_PUBLIC_STATE.surface_published_at = state.surface_published_at;
+            renderActiveOptionsTab();
+          }
           const newer = Date.parse(state.forecast_update?.generated_at);
           const current = Date.parse(window.VL_PUBLIC_STATE?.forecast_update?.generated_at) || 0;
-          if (!Number.isFinite(newer) || newer <= current) return {kind:'unchanged'};
+          if (!Number.isFinite(newer) || newer <= current) return {kind:'unchanged', surfaceUpdated};
           for (const symbol of ['NIFTY','BANKNIFTY']) {
             const series = state.forecasts?.[symbol];
             if (!series || !/^\d{4}-\d{2}-\d{2}$/.test(series.training_through) || !Array.isArray(series.expiries)) return {kind:'unavailable'};
@@ -5194,7 +5206,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           window.VL_PUBLIC_STATE.forecast_update = state.forecast_update;
           window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
           renderActiveOptionsTab();
-          return {kind:'updated'};
+          return {kind:'updated', surfaceUpdated};
         } catch (_) { return {kind:'unavailable'}; }
       }
 
@@ -5222,6 +5234,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             : 'No newer market capture available.';
           if (!forecast || forecast.kind==='unavailable') message+=' Forecast refresh unavailable.';
           else if (forecast.kind==='updated') message+=' Forecasts updated.';
+          if (forecast.surfaceUpdated) message+=' Option surface history updated.';
           status.textContent='Checked '+clock+' · '+message;
         } finally {
           manualRefreshInFlight=false;button.disabled=false;button.setAttribute('aria-busy','false');label.textContent='Refresh';

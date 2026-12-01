@@ -22,6 +22,24 @@ async function verify(kind,forecastKind,expected) {
  await verify('unavailable','unchanged',/Market refresh failed/);
  await verify('unchanged','unavailable',/Forecast refresh unavailable/);
  await verify('unchanged','updated',/Forecasts updated/);
+ // A retained forecast can coexist with a freshly published 15:15 history.
+ const original = {NIFTY:{source:'upstox_live',through:'2026-11-12',observations:[],norms:{}}};
+ const published = {surface_history:original,surface_published_at:'2026-11-12T18:00:00+05:30'};
+ const live = vm.createContext({window:{VL_PUBLIC_STATE:published},document:{hidden:false},Date,AbortSignal,
+   renderActiveOptionsTab:()=>{},fetch:async()=>({ok:true,json:async()=>incoming})});
+ const fn=html.indexOf('      async function refreshPublishedForecasts() {');
+ vm.runInContext(html.slice(fn,html.indexOf('\n      }',fn)+8),live);
+ let incoming={};
+ assert.equal((await live.refreshPublishedForecasts()).kind,'unchanged');
+ assert.equal(published.surface_history,original,'Missing optional publication retains the previous dated history');
+ const newer={surface_published_at:'2026-11-13T18:00:00+05:30',
+   surface_history:{NIFTY:{...original.NIFTY,through:'2026-11-13'}}};
+ incoming=newer;
+ assert.equal((await live.refreshPublishedForecasts()).surfaceUpdated,true);
+ assert.equal(published.surface_history.NIFTY.through,'2026-11-13');
+ incoming={surface_published_at:'2026-11-11T18:00:00+05:30',surface_history:original};
+ await live.refreshPublishedForecasts();
+ assert.equal(published.surface_history.NIFTY.through,'2026-11-13');
  let release,calls=0;
  context.syncLiveCloudSnapshot=()=>{calls++;return new Promise(resolve=>{release=resolve;});};
  const first=context.refreshDesk();

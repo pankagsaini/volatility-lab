@@ -1,7 +1,7 @@
 """Publish comparable 15:15 IST surfaces from a frozen, authenticated seed and accepted captures."""
 
 from collections import defaultdict
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 import json
 import math
@@ -18,6 +18,7 @@ CYCLES = {symbol: spec[0] for symbol, spec in SYMBOL_SPEC.items()}
 METRICS = ("atm_iv_pct", "next_iv_pct", "term_slope_pp",
            *(f"{metric}_{k}_pp" for k in (2, 3, 5) for metric in ("skew", "butterfly")))
 SEED_SCHEMA = "dhan-calibrated-1515-v1"
+EXPIRY_EVIDENCE = {"calendar_and_traded_candles", "dated_catalogue_and_changing_open_interest"}
 
 
 def seed_row(symbol, row):
@@ -25,14 +26,24 @@ def seed_row(symbol, row):
     day = date.fromisoformat(row["date"])
     minute = datetime.combine(day, time(15, 15), IST)
     available = datetime.fromisoformat(row["available_at"])
+    expiry, expiry_source = row.get("expiry"), row.get("expiry_source")
     if (row["source"] != "dhan_historical" or row.get("symbol") != symbol
-            or row["cycle"] != CYCLES[symbol] or row.get("expiry") is not None
+            or row["cycle"] != CYCLES[symbol]
             or not SEED_FIRST <= day.isoformat() <= SEED_END
             or row["minute"] != int(minute.timestamp()) or available.tzinfo is None or available < minute
             or not re.fullmatch("[0-9a-f]{64}", row["calibration_id"])):
         raise ValueError("Invalid calibrated seed observation")
+    if expiry is not None:
+        expiry_day = date.fromisoformat(expiry)
+        next_day = datetime.combine(day + timedelta(days=1), time.min, IST)
+        if (expiry != expiry_day.isoformat() or expiry_day < day or expiry_source not in EXPIRY_EVIDENCE
+                or available < next_day):
+            raise ValueError("Invalid dated expiry evidence in frozen seed")
+    elif expiry_source is not None:
+        raise ValueError("Unexpected expiry evidence for unresolved rolling series")
     out = dict(symbol=symbol, date=day.isoformat(), minute=row["minute"], available_at=available.isoformat(),
-               source=row["source"], calibration_id=row["calibration_id"], expiry=None, cycle=CYCLES[symbol])
+               source=row["source"], calibration_id=row["calibration_id"], expiry=expiry,
+               expiry_source=expiry_source, cycle=CYCLES[symbol])
     for key in METRICS:
         value = row.get(key)
         if value is not None and (type(value) not in (float, int) or not math.isfinite(value)
@@ -134,6 +145,7 @@ def publication(seed, captures, data, through, as_of):
         result[symbol] = {
             "cycle": current["cycle"], "through": current["date"], "source": current["source"],
             "available_at": current["available_at"], "expiry": current["expiry"],
+            "expiry_source": current.get("expiry_source"),
             "atm_iv_pct": current["atm_iv_pct"], "calibration_id": current["calibration_id"],
             "norms": norms,
             "observations": [[r["date"], r["atm_iv_pct"], r["source"], r["calibration_id"]] for r in rows],

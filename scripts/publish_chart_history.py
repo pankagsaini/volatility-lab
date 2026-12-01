@@ -149,6 +149,7 @@ def publish(bundle_path, archive=None, root=ROOT):
     html = HISTORY.sub(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
     state = json.loads((root / "docs/live_state.json").read_bytes())
     state["surface_history"] = surface
+    state["surface_published_at"] = as_of.isoformat()
     attach_surface_references(state, surface)
     write_state(html, state, root=root)
 
