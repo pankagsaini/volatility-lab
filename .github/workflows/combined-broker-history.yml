@@ -5,6 +5,9 @@ on:
       - 'scripts/broker_history*'
       - 'scripts/broker-history-requirements.txt'
       - 'scripts/test_broker_history.py'
+      - 'scripts/test_unified_history.py'
+      - 'volatility_lab/storage/iv_calibration.py'
+      - 'volatility_lab/storage/unified_history.py'
       - '.github/workflows/combined-broker-history.yml'
   workflow_dispatch:
   schedule:
@@ -31,7 +34,9 @@ jobs:
       - name: Install private database worker
         run: python -m pip install -r scripts/broker-history-requirements.txt
       - name: Check merge and provenance rules
-        run: python -m unittest discover -s scripts -p test_broker_history.py
+        run: |
+          python -m unittest discover -s scripts -p test_broker_history.py
+          python -m unittest discover -s scripts -p test_unified_history.py
       - name: Refresh verified private database
         if: github.event_name != 'pull_request'
         env:
