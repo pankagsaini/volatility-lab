@@ -81,7 +81,7 @@ def read_seed(reader, folder, file_id, checksum):
     return {symbol: [seed_row(symbol, row) for row in seed["rows"][symbol]] for symbol in CYCLES}
 
 
-def archive_surfaces(files, read, through):
+def archive_surfaces(files, read, through, as_of):
     """Filenames contain the serialized collector start. The adapter checks the actual chain minute."""
     candidates = defaultdict(dict)
     for item in files:
@@ -106,11 +106,15 @@ def archive_surfaces(files, read, through):
                 continue
             if datetime.fromisoformat(report["retrieved_at"]) < target:
                 break
+            if datetime.fromisoformat(report["retrieved_at"]) > as_of:
+                continue
             for symbol in CYCLES:
                 row = capture_surface(report, symbol)
                 if row is None:
                     continue
                 at = datetime.fromisoformat(row["available_at"])
+                if at > as_of:
+                    continue
                 if symbol not in latest or at > latest[symbol][0]:
                     latest[symbol] = (at, row)
                 elif at == latest[symbol][0] and row != latest[symbol][1]:
@@ -127,19 +131,20 @@ def publication(seed, captures, data, through, as_of):
             raise ValueError("Conflicting Dhan calibrations in one symbol's frozen surface seed")
         for row in rows:
             day = row["date"]
+            if day > through or datetime.fromisoformat(row["available_at"]) > as_of:
+                continue
             if day in by_symbol[symbol]:
                 raise ValueError("Duplicate frozen surface date " + day)
             by_symbol[symbol][day] = row
     for symbol, row in captures:
-        by_symbol[symbol][row["date"]] = row
+        if row["date"] <= through and datetime.fromisoformat(row["available_at"]) <= as_of:
+            by_symbol[symbol][row["date"]] = row
 
     result = {}
     for symbol, indexed in by_symbol.items():
-        eligible = [r for day, r in sorted(indexed.items()) if day <= through
-                    and datetime.fromisoformat(r["available_at"]) <= as_of]
-        if not eligible:
+        if not indexed:
             continue
-        rows = enrich_daily_context(symbol, data, eligible)
+        rows = enrich_daily_context(symbol, data, [indexed[day] for day in sorted(indexed)])
         current = rows[-1]
         norms = history_norms(rows, current, as_of=as_of)
         result[symbol] = {

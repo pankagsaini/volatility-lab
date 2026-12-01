@@ -56,6 +56,9 @@ def test_completed_as_of_and_upstox_precedence(tmp_path):
     stat = row["norms"]["5y"]["atm_iv_pct"]
     assert (stat["n"], stat["sources"], stat["percentile"]) == (1, {"dhan_historical": 1}, None)
     assert row["norms"]["5y"]["skew_2_pp"]["value"] is None
+    late_native = dict(native, available_at="2026-11-16T15:30:00+05:30")
+    fallback = desk.publication({"NIFTY": [private]}, [("NIFTY", late_native)], tmp_path, day, cutoff)
+    assert fallback["NIFTY"]["source"] == "dhan_historical"
 
     points = [dict(expiry=exp, training_through=day, as_of=stamp, egarch=12) for exp, stamp in (
         ("2026-11-17", day+"T15:30:00+05:30"), ("2026-11-24", day+"T15:30:00+05:30"),
@@ -94,9 +97,13 @@ def test_archive_candidate_uses_actual_chain_time_and_single_latest_capture():
     items = {desk.Capture(f"{day}_snapshot_{start}_complete.json.gz", ""): report(end, iv)
              for start,end,iv in (("151400","15:14:20",8), ("151452","15:15:10",12),
                                   ("151505","15:15:55",13), ("151605","15:16:20",11))}
-    marks = list(desk.archive_surfaces(items, items.__getitem__, day))
+    as_of = datetime.fromisoformat(day + "T15:30:00+05:30")
+    marks = list(desk.archive_surfaces(items, items.__getitem__, day, as_of))
     assert len(marks) == 1
     assert marks[0][0] == "NIFTY" and marks[0][1]["atm_iv_pct"] == 13
+    before_revision = datetime.fromisoformat(day + "T15:15:20+05:30")
+    marks = list(desk.archive_surfaces(items, items.__getitem__, day, before_revision))
+    assert marks[0][1]["atm_iv_pct"] == 12
 
 
 def test_strategy_records_prior_surface_but_requires_fixed_leg_bars():

@@ -132,7 +132,7 @@ def publish(bundle_path, archive=None, root=ROOT):
             existing = row(symbol, day)
             if not existing.get("snapshotId") or timestamp(mark["snapshotId"]) >= timestamp(existing["snapshotId"]):
                 existing.update(mark)
-        captures = archive_surfaces(files, lambda item: read(item, historical=True), through)
+        captures = archive_surfaces(files, lambda item: read(item, historical=True), through, as_of)
         # The verified bundle can be newer than the checkout on a retained-forecast build.
         for symbol in SYMBOLS:
             name = symbol.lower() + "_one_year.csv"
