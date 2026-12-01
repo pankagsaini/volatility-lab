@@ -1,13 +1,16 @@
 name: Dhan Historical Options Backfill
 
 on:
-  push:
-    branches: [master]
-    paths: [.github/workflows/dhan-options-backfill.yml, scripts/dhan_options_downloader.py]
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
+      repair_plan_sha256:
+        description: "SHA-256 of targeted-repair-plan.json in the private Dhan staging folder"
+        type: string
+        required: false
+      dry_run:
+        description: "Print the targeted request count without calling Dhan"
+        type: boolean
+        default: true
       check_access_only:
         description: "Test Drive, the shared writer lock and Dhan entitlement without starting the download"
         type: boolean
@@ -59,6 +62,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CHECK_ACCESS_ONLY: ${{ inputs.check_access_only || false }}
+          PLAN_SHA: ${{ inputs.repair_plan_sha256 }}
+          DRY_RUN: ${{ inputs.dry_run }}
           STOPPED_COLAB: ${{ inputs.stopped_colab }}
           DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
           DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
@@ -70,8 +75,14 @@ jobs:
           for key in DHAN_DRIVE_CLIENT_ID DHAN_DRIVE_CLIENT_SECRET DHAN_DRIVE_REFRESH_TOKEN; do
             if [[ -z "${!key}" ]]; then echo "::error::Missing repository secret $key"; exit 1; fi
           done
-          if [[ "$CHECK_ACCESS_ONLY" == "true" ]]; then
+          if [[ -n "$PLAN_SHA" ]]; then
+            args=(--drive-plan-sha256 "$PLAN_SHA")
+            if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
+            python -u scripts/dhan_options_downloader.py "${args[@]}"
+          elif [[ "$CHECK_ACCESS_ONLY" == "true" ]]; then
             python -u scripts/dhan_options_downloader.py --check-access
+          elif [[ "$DRY_RUN" == "true" ]]; then
+            echo "Supply the offline plan checksum for a targeted dry run."
           elif [[ -n "$STOPPED_COLAB" ]]; then
             python -u scripts/dhan_options_downloader.py --stopped-colab "$STOPPED_COLAB"
           else
