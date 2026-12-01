@@ -77,6 +77,17 @@ const server = http.createServer((request,response) => {
     assert(!/IV below|IV above/.test(await page.locator('#kpiGarchGapSub').textContent()));
     assert(await page.evaluate(()=>Chart.getChart('regimeMainCanvas').data.datasets.every(ds=>!ds.fill && !ds.label.includes('Estimated'))));
 
+    assert.equal(await page.locator('#surfaceNorms').count(),0);
+    await page.evaluate(()=>{
+      const end = window.VL_PUBLIC_STATE.dhan_chart_history || {};
+      window.VL_PUBLIC_STATE.dhan_chart_history = {...end, NIFTY:[['2022-11-14',16],['2026-11-09',21]]};
+    });
+    await page.locator('[data-range="5Y"]').click();
+    const plotted = await page.evaluate(()=>Chart.getChart('regimeMainCanvas').data.datasets
+      .find(ds=>ds.label.startsWith('Dhan rolling')).data.filter(Number.isFinite));
+    assert.deepEqual(plotted,[16,21]);
+    await page.locator('[data-range="1M"]').click();
+
     for (let cycle=0;cycle<2;cycle++) {
       for (const symbol of ['BANKNIFTY','NIFTY']) {
         await page.locator('[data-sym="'+symbol+'"]').click();

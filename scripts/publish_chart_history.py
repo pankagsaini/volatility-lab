@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from scripts.build_paper_feed import drive_token
+from scripts.dhan_chart_history import load_chart_seed
 from scripts.paper_risk_history import validate
 from scripts.publish_snapshot_history import SOURCE, average, pair, timestamp
 from scripts.publish_live_state import write_state
@@ -86,6 +87,18 @@ def archive_marks(files, read, start, through):
                 break
 
 
+def read_chart_history(reader, folder):
+    file_id = os.getenv("DHAN_CHART_FILE_ID")
+    checksum = os.getenv("DHAN_CHART_SHA256")
+    if not file_id and not checksum:
+        return {}
+    if not file_id or not re.fullmatch("[0-9a-f]{64}", checksum or ""):
+        raise ValueError("Set both Dhan chart file ID and SHA-256")
+    path = folder / "dhan-chart.json"
+    reader.download(Capture(path.name, file_id), path)
+    return load_chart_seed(path.read_bytes(), checksum)
+
+
 def publish(bundle_path, archive=None, root=ROOT):
     html = (root / "index.html").read_text(encoding="utf-8")
     history = json.loads(HISTORY.search(html)[1])
@@ -118,6 +131,7 @@ def publish(bundle_path, archive=None, root=ROOT):
                                  drive_token(json.loads(os.environ.pop("PAPER_DRIVE_READER_JSON")), Path(tmp)))
             seed = read_seed(reader, Path(tmp), os.environ.get("UNIFIED_IV_SEED_FILE_ID"),
                              os.environ.get("UNIFIED_IV_SEED_SHA256"))
+            chart_history = read_chart_history(reader, Path(tmp))
             files = list(reader.list_captures(SEED_FIRST))
 
             def read(item, historical=False):
@@ -128,6 +142,7 @@ def publish(bundle_path, archive=None, root=ROOT):
                 finally:
                     path.unlink()
         else:
+            chart_history = {}
             seed = {symbol: daily_surface(symbol, end=through) for symbol in SYMBOLS}
             files = [Capture(path.name, "", path.stat().st_size) for path in archive.glob("*_complete.json.gz")
                      if SEED_FIRST <= path.name[:10] <= through]
@@ -160,6 +175,7 @@ def publish(bundle_path, archive=None, root=ROOT):
     html = HISTORY.sub(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
     state = json.loads((root / "docs/live_state.json").read_bytes())
     state["surface_archive_status"] = "available"
+    state["dhan_chart_history"] = chart_history
     state["surface_history"] = surface
     state["surface_published_at"] = datetime.now(IST).isoformat()
     attach_surface_references(state, surface)
@@ -185,7 +201,8 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
             html, count = HISTORY.subn(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
             if count != 1:
                 raise ValueError("Missing chart history in dashboard template")
-            state.update(surface_history=saved["surface"], surface_published_at=saved["published"])
+            state.update(surface_history=saved["surface"], surface_published_at=saved["published"],
+                         dhan_chart_history=saved.get("dhan_chart_history", {}))
         # Without a saved build the pinned checkout still has its original observation dates.
         state["surface_archive_status"] = "retained" if state.get("surface_history") else "unavailable"
         attach_surface_references(state, {})
@@ -194,7 +211,7 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
     html = (root / "index.html").read_text(encoding="utf-8")
     state = json.loads((root / "docs/live_state.json").read_bytes())
     raw = json.dumps(dict(history=json.loads(HISTORY.search(html)[1]), surface=state["surface_history"],
-                          published=state["surface_published_at"]), separators=(",", ":"), allow_nan=False).encode()
+                          dhan_chart_history=state["dhan_chart_history"], published=state["surface_published_at"]), separators=(",", ":"), allow_nan=False).encode()
     folder.mkdir(parents=True, exist_ok=True)
     checkpoint.write_bytes(raw)
     checksum.write_text(sha256(raw).hexdigest(), encoding="ascii")

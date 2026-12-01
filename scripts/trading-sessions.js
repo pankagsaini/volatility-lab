@@ -44,13 +44,13 @@ const TradingSessions = (() => {
     }
     return null;
   }
-  function history(rows) {
+  function history(rows, includeObserved = false) {
     if (!rows.length) return [];
     const values = new Map(rows.map(row => [row.d,row]));
     const result = [];
     for (let ts = Date.parse(rows[0].d); ts <= Date.parse(rows.at(-1).d); ts += 86400000) {
       const date = new Date(ts), day = date.toISOString().slice(0,10);
-      if (session(day)) result.push(values.get(day) || {d:day, l:date.toLocaleDateString('en-GB',
+      if (session(day) || (includeObserved && values.has(day))) result.push(values.get(day) || {d:day, l:date.toLocaleDateString('en-GB',
         {day:'2-digit',month:'short',timeZone:'UTC'})});
     }
     return result;
