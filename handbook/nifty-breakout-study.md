@@ -13,3 +13,11 @@ Use chronological circular moving-block resampling of paired direction and retur
 ## Prospective options stage
 
 Only a passing historical screen advances to a fresh paper protocol. The intended expression is one long front-expiry NIFTY ATM call on positive signals or put on negative signals, with prior-close inputs available before entry, fixed strike and expiry, and timed intraday exit. The historical screen measures cash-index direction. It does not measure option premium decay, slippage, charges, fill rate or executable P&L. Freeze the exact option protocol, date range, session exclusions, sizing, entry and exit books, and missing-fill treatment before its first eligible capture. Historical results alone cannot authorize capital.
+
+## Recorded decision
+
+**Retire the candidate.** Across 1,981 sessions, the 605 long and 533 short signals produced a mean signed index return of +3.51 basis points per scheduled session. Its one-sided 95% lower bound was −0.49 bp. The drift-adjusted mean was +3.68 bp with a lower bound of −0.32 bp. Both bounds had to exceed zero. No options stage was opened. This interval is now used for this hypothesis.
+
+The raw Upstox receipt contains 2,000 daily bars, including 19 warm-up sessions. An independent NIFTY 50 date series corroborated 1,970 dates. NSE index-close reports or dated positive-volume exchange bhavcopies corroborated the other 30. The two-source check cannot rule out a date omitted by every source. Prices in the screen are Upstox cash-index OHLC. [Pre-registration](https://github.com/pankagsaini/volatility-lab/commit/ae668de) · [Results and input checksums](alpha-evidence/nifty-prior-range.json) · [Upstox daily candle specification](https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/)
+
+Reproduce with `python scripts/nifty_breakout_study.py --receipts PATH`. An empty directory fetches the original feeds. A populated directory reuses cached receipts. Compare the reported SHA-256 digests when checking a later download.
