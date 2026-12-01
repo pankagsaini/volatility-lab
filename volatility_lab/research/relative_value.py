@@ -154,18 +154,31 @@ def observe(quote, history_frame=None):
     return record
 
 
+def _prior_sessions(frame, decision):
+    stamps = pd.to_datetime(frame['As of'], format='ISO8601', utc=True, errors='coerce')
+    midnight = decision.tz_convert('Asia/Kolkata').normalize()
+    eligible = (stamps < midnight) & (stamps >= decision - pd.Timedelta(days=365))
+    fields = [key for key in ('AvailableAt', 'Available at', 'available_at', 'Retrieved at') if key in frame]
+    if fields:
+        eligible &= frame[fields].notna().any(axis=1)
+        for key in fields:
+            arrived = pd.to_datetime(frame[key], format='mixed', utc=True, errors='coerce')
+            eligible &= frame[key].isna() | (arrived <= decision)
+    return frame.loc[eligible].copy()
+
+
 def comparable_stats(history_df, current, dte_tol=3.0, min_obs=20):
     if history_df.empty or 'IV' not in history_df or 'DTE' not in history_df:
         return {'status': 'Insufficient history', 'percentile': np.nan, 'z_score': np.nan, 'count': 0}
-    cur_as_of = pd.Timestamp(current['As of'])
+    cur_as_of = pd.to_datetime(current.get('As of'), errors='coerce')
+    if pd.isna(cur_as_of) or cur_as_of.tzinfo is None or 'As of' not in history_df:
+        return {'status': 'Missing decision time', 'percentile': np.nan, 'z_score': np.nan, 'count': 0}
     cur_dte = float(current['DTE'])
     cur_iv = float(current['IV'])
-    df = history_df.copy()
-    df['ts'] = pd.to_datetime(df['As of'], format='ISO8601', utc=True)
+    df = _prior_sessions(history_df, cur_as_of)
     df['numeric_dte'] = pd.to_numeric(df['DTE'], errors='coerce')
     df['numeric_iv'] = pd.to_numeric(df['IV'], errors='coerce')
-    start = cur_as_of - pd.Timedelta(days=365)
-    prior = df[(df['ts'] < cur_as_of) & (df['ts'] >= start) & (df['numeric_dte'].sub(cur_dte).abs() <= dte_tol)]
+    prior = df[df['numeric_dte'].sub(cur_dte).abs() <= dte_tol]
     if 'Instrument' in prior and current.get('Instrument'):
         prior = prior[prior['Instrument'] == current['Instrument']]
     vals = prior.loc[np.isfinite(prior['numeric_iv']) & (prior['numeric_iv'] > 0), 'numeric_iv'].to_numpy()
@@ -212,9 +225,7 @@ def maturity_stats(history_df, current, bounds=(0, 7, 15, 35, 65, 120, 366), min
     stamp = pd.to_datetime(current.get('As of'), errors='coerce')
     if pd.isna(stamp) or stamp.tzinfo is None or 'As of' not in history_df or 'Expiry' not in history_df:
         return empty_res
-    data = history_df.copy()
-    times = pd.to_datetime(data['As of'], format='ISO8601', utc=True, errors='coerce')
-    data = data[(times < stamp) & (times >= stamp - pd.Timedelta(days=365))]
+    data = _prior_sessions(history_df, stamp)
     if 'Instrument' in data and current.get('Instrument'):
         data = data[data['Instrument'] == current['Instrument']]
     data['numeric_dte'] = pd.to_numeric(data['DTE'], errors='coerce')

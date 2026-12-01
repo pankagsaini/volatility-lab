@@ -59,8 +59,9 @@ def smile_points(chain, strikes, spot, forward=None, years=None, rate=None, use_
             if not valid.empty and ref_px is not None and np.isfinite(ref_px):
                 pairs = valid.groupby('strike').option_type.agg(lambda kinds: set(kinds))
                 paired = [float(strike) for strike, kinds in pairs.items() if kinds == {'CE', 'PE'}]
-                if paired:
-                    strike = min(paired, key=lambda k: (abs(k - ref_px), k))
+                listed = chain.loc[chain.strike.notna(), 'strike']
+                strike = min(listed, key=lambda k: (abs(k - ref_px), k)) if len(listed) else None
+                if strike in paired:
                     contributors = valid[valid.strike == strike]
                     if len(contributors) == 2:
                         value = float(contributors.iv.mean() * 100)

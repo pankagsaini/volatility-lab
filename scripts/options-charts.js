@@ -87,11 +87,16 @@ const OptionsCharts = (() => {
     let context = 'Timing unverified';
     if (!record) context = 'Unavailable';
     else if (hasGeneration && generated > captured) context = 'Generated after capture';
-    else if (available) context = 'Available at capture';
+    else if (available) {
+      const window = TradingSessions.session(day(captured));
+      const minute = Math.floor((captured - Date.parse(day(captured) + 'T00:00:00+05:30')) / 60000);
+      const expected = window && minute >= window.endMins ? day(captured) : TradingSessions.previous(day(captured));
+      context = record.training_through === expected ? 'Available at capture' : 'Stale training session';
+    }
     const iv = positive(row.brokerAtmIv) ? row.brokerAtmIv : null;
     const egarch = positive(record?.egarch) ? record.egarch : null;
     return {iv, egarch, context, training:record?.training_through || null,
-      egarchGap:available && iv !== null && egarch !== null ? iv - egarch : null};
+      egarchGap:null}; // Native broker IV annualization is unverified.
   }
   return {smile, straddleSeries, tooltipName, heatStyle, forecast, comparison, auditedTrade};
 })();

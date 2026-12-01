@@ -1303,6 +1303,7 @@
 
       // --- In-Place Chart Updater (Zero Top-to-Bottom Sweep / Zero Canvas Flash) ---
       function updateOrCreateChart(currentInst, ctx, type, dataObj, optsObj) {
+        if (!window.Chart) return null;
         if (currentInst && currentInst.config && currentInst.config.type === type && currentInst.data.datasets.length === dataObj.datasets.length) {
           currentInst.data = dataObj;
           currentInst.options = optsObj;
@@ -1367,7 +1368,8 @@
         var txt = document.getElementById('marketClockText');
         if (!pill || !txt) return st;
         var age = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - Date.parse(lastSyncedRetrievedAt)) / 1000;
-        var fresh = st.isOpen && liveSnapshotAccepted && age >= -30 && age <= 120;
+        var fresh = st.isOpen && liveSnapshotAccepted && age >= 0 && age <= 120;
+        if (!fresh && document.getElementById('tradeIdTableBody')?.textContent?.includes('QUALIFIED')) renderTab5TradeIdentification();
         txt.textContent = st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
         const asOf = document.getElementById('snapshotAsOf');
         if (asOf) asOf.textContent = snapshotSource === 'archive' && ['idle', 'loading'].includes(lastCloudRefresh?.kind)
@@ -1613,7 +1615,7 @@
         if (!(T > 0) || !Number.isFinite(result.rate)) return result;
         const atm = (item.chain || []).find(n => n.k === item.atm);
         const spotAge = liveTimestamp(item.snapshotId)-liveTimestamp(item.spotQuoteAt);
-        const spotFresh = item.spot > 0 && Number.isFinite(spotAge) && spotAge >= -30000 && spotAge <= 120000;
+        const spotFresh = item.spot > 0 && Number.isFinite(spotAge) && spotAge >= 0 && spotAge <= 120000;
         const cSpread = relativeBookSpread(atm,'c',item.snapshotId), pSpread = relativeBookSpread(atm,'p',item.snapshotId);
         result.spread = Number.isFinite(cSpread) && Number.isFinite(pSpread) ? Math.max(cSpread,pSpread) : NaN;
         const paired = atm && Math.abs(liveTimestamp(atm.cQuoteAt)-liveTimestamp(atm.pQuoteAt)) <= 5000;
@@ -1914,7 +1916,7 @@
         const mean = observedMean(sorted);
         const median = n === 0 ? null : n % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
         const sd = n > 1 ? Math.sqrt(sorted.reduce((sum, x) => sum + (x - mean) ** 2, 0) / (n - 1)) : 0;
-        const rank = n && currentValue !== null ? 100 * sorted.filter(x => x <= currentValue).length / n : null;
+        const rank = n && currentValue !== null ? 100 * (sorted.filter(x => x < currentValue).length + 0.5 * sorted.filter(x => x === currentValue).length) / n : null;
         return {count: n, c: formatLiveNumber(currentValue, 2, unit), med: formatLiveNumber(median, 2, unit),
           mean: formatLiveNumber(mean, 2, unit), p: formatLiveNumber(rank, 0, '%'),
           z: formatLiveNumber(sd && currentValue !== null ? (currentValue - mean) / sd : null, 2, 'σ')};
@@ -1926,12 +1928,14 @@
         details.hidden = !data;
         const caption = document.getElementById('surfaceAsOf');
         if (!data) {
-          caption.textContent = 'No comparable 15:15 IST observation has been published for this index.';
+          caption.textContent = window.VL_PUBLIC_STATE?.surface_archive_status === 'unavailable'
+            ? 'Private archive unavailable · no verified history for this index.'
+            : 'No comparable 15:15 IST observation has been published for this index.';
           return;
         }
         const horizon = document.getElementById('surfaceHorizon').value || '5y';
         const names = {upstox_live: 'Upstox', dhan_historical: 'Calibrated Dhan'};
-        caption.textContent = activeSymbol + (data.cycle === 'WEEK' ? ' weekly' : ' monthly') +
+        caption.textContent = (window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'STALE · retained history · ' : '') + activeSymbol + (data.cycle === 'WEEK' ? ' weekly' : ' monthly') +
           ' front ATM · ' + data.through + ' · ' + names[data.source] + ' · historical statistics use earlier sessions';
         const cutoff = new Date(data.through + 'T00:00:00Z');
         cutoff.setUTCFullYear(cutoff.getUTCFullYear() - Number.parseInt(horizon));
@@ -2118,7 +2122,7 @@
         var allH30 = fullSeries.map(pt => chartNumber(pt.h30));
         const latestIv = fullSeries.filter(pt=>observedIv(pt)!==null).at(-1);
         const latestPair = fullSeries.filter(pt=>observedIv(pt)!==null && chartNumber(pt.h30)!==null).at(-1);
-        var stIv = distribution(fullSeries.map(observedIv), latestIv ? observedIv(latestIv) : null, '%');
+        var stIv = distribution(fullSeries.filter(pt => latestIv && pt.d < latestIv.d).map(observedIv), latestIv ? observedIv(latestIv) : null, '%');
         var stH10 = distribution(fullSeries.map(pt => chartNumber(pt.h10)), hv10, '%');
         var stH30 = distribution(allH30, hv30, '%');
         var stVrp = distribution(fullSeries.map(pt => observedSpread(observedIv(pt), pt.h30)), latestPair ? observedSpread(observedIv(latestPair),latestPair.h30) : null, ' pp');
@@ -2590,8 +2594,7 @@
 
       function brokerIvPercent(value) {
         const iv = liveNumber(value);
-        if (!(iv > 0 && iv <= 500) || (iv > 1 && iv < 5)) return NaN;
-        return iv <= 1 ? iv * 100 : iv;
+        return iv > 0 && iv <= 500 ? iv : NaN;
       }
 
       function brokerWingIv_(strikes, prefix, at) {
@@ -2631,8 +2634,8 @@
         const stamp=new Date(receipt+19800000);
         const minute=stamp.getUTCHours()*60+stamp.getUTCMinutes();
         const current=Number.isFinite(receipt) && Date.now()-receipt>=0 && Date.now()-receipt<=120000;
-        const front=current && (marketCatalog[sym] || []).filter(r=>r.dte>0).sort((a,b)=>a.dte-b.dte)[0]===item;
-        const priorRisk=item.riskAsOf && item.riskAsOf<item.sessionDate;
+        const front=current && liveSnapshotAccepted && (marketCatalog[sym] || []).filter(r=>r.dte>0).sort((a,b)=>a.dte-b.dte)[0]===item;
+        const priorRisk=!!item.riskAsOf && item.riskAsOf===TradingSessions.previous(item.sessionDate);
         const signals=Object.keys(FREEZE_RULES).map(code=>!!(front && priorRisk && freezeEntryAllowed(code,minute,{
           sessionDay:item.sessionDate,dte:item.dte,vrp:Number(vrp30.toFixed(2)),hv30:item.hv30,rr25:rev25
         })));
@@ -3921,7 +3924,10 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         const stamp = Date.parse(forwardLedger.last_capture_at);
         if (!Number.isFinite(stamp)) return 'Awaiting the first dated batch';
         const asOf = new Date(stamp).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'});
-        return 'Captures processed through ' + asOf + ' IST';
+        const lastEntry = Object.values(FREEZE_RULES).map(rule => rule.last_entry_day || '').sort().at(-1);
+        const today = new Date(Date.now() + 19800000).toISOString().slice(0,10);
+        const label = lastEntry && today > lastEntry ? 'Entries retired · ' : '';
+        return label + 'Captures processed through ' + asOf + ' IST';
       }
 
       function paperCoverageLag(book, now) {
@@ -4763,7 +4769,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             || payload.mode !== 'snapshot' || payload.status !== 'complete'
             || payload.nfo_session_validated !== true || !Array.isArray(payload.records) || !payload.records.length) return false;
         const time = Date.parse(payload.retrieved_at);
-        return Number.isFinite(time) && time <= Date.now()+30000;
+        return Number.isFinite(time) && time <= Date.now();
       }
 
       function isFreshValidatedCloudSnapshot(payload) {
@@ -4774,7 +4780,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         var browserAge = (Date.now() - capturedAt) / 1000;
         return isFinite(age) && age >= 0 && age <= 120
           && isFinite(capturedAt) && isFinite(browserAge)
-          && browserAge >= -30 && browserAge <= 120;
+          && browserAge >= 0 && browserAge <= 120;
         // snapshot_gap describes missing history, not the validity of this capture.
       }
 
@@ -4882,7 +4888,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         var quotes = Object.values(quotesRec && quotesRec.data || {});
         var findQuote = function(key) { return quotes.find(function(q) {
           var age = captured - liveTimestamp(q.timestamp);
-          return q.instrument_token === key && isFinite(age) && age >= -30000 && age <= 120000;
+          return q.instrument_token === key && isFinite(age) && age >= 0 && age <= 120000;
         }); };
         var seen = {};
         payload.records.forEach(function(rec) {
@@ -4892,9 +4898,9 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           if (seen[rec.label] || !Array.isArray(rec.data) || !rec.data.length) throw new Error('Invalid or duplicate chain');
           seen[rec.label] = true;
           var recordAge = captured - liveTimestamp(rec.retrieved_at);
-          if (!isFinite(recordAge) || recordAge < -30000 || recordAge > 120000) throw new Error('Stale chain');
+          if (!isFinite(recordAge) || recordAge < 0 || recordAge > 120000) throw new Error('Stale chain');
           var greeksAge = captured - liveTimestamp(rec.chain_retrieved_at || rec.retrieved_at);
-          if (!isFinite(greeksAge) || greeksAge < -30000 || greeksAge > 120000) throw new Error('Stale chain Greeks');
+          if (!isFinite(greeksAge) || greeksAge < 0 || greeksAge > 120000) throw new Error('Stale chain Greeks');
           var dte = (TradingSessions.expiryMillis(expiry) - captured) / 86400000;
           if (!(dte > 0)) return;
           var spotQuote = findQuote(sym === 'NIFTY' ? 'NSE_INDEX|Nifty 50' : 'NSE_INDEX|Nifty Bank');
@@ -4927,9 +4933,11 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           }).sort(function(a, b) { return a.k - b.k; });
           var atm = chain.reduce(function(a, b) { return Math.abs(a.k - spot) <= Math.abs(b.k - spot) ? a : b; });
           var risk = payload.risk_metrics && payload.risk_metrics[sym];
+          const fromCapture = !!risk;
           if (!risk) risk = window.VL_PUBLIC_STATE?.forecasts?.[sym]?.closing_risk;
-          var riskAge = risk ? (Date.parse(sessionDay) - Date.parse(risk.as_of)) / 86400000 : NaN;
-          var validRisk = risk && risk.units === 'annualized_percent' && riskAge > 0 && riskAge <= 5;
+          const arrived = fromCapture ? captured : window.VL_PUBLIC_STATE?.forecastObservedAt;
+          var validRisk = risk && risk.units === 'annualized_percent' && risk.as_of === TradingSessions.previous(sessionDay)
+            && arrived <= captured && ['available_at', 'retrieved_at'].every(k => !risk[k] || Date.parse(risk[k]) <= captured);
           var metadata = payload.catalogue && payload.catalogue.indices && payload.catalogue.indices[sym];
           var future = metadata && (metadata.futures || []).find(function(f) { return String(f.expiry).slice(0, 10) === expiry; });
           var futureQuote = future && findQuote(future.instrument_key);
@@ -4947,7 +4955,9 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             riskAsOf: validRisk ? risk.as_of : null, riskSource: validRisk ? risk.source : null,
             iv: (atm.cIv + atm.pIv) / 2, cIv: atm.cIv, pIv: atm.pIv,
             upstoxCallIv: atm.cIv, upstoxPutIv: atm.pIv, upstoxAtmIv: (atm.cIv + atm.pIv) / 2,
-            strad: atm.cLtp > 0 && atm.pLtp > 0 ? atm.cLtp + atm.pLtp : NaN,
+            strad: ['c','p'].every(k => liveBookValid(atm, k, asOf)
+              && Math.min(atm[k+'BidQty'], atm[k+'AskQty']) >= (sym === 'NIFTY' ? 65 : 30))
+              ? (atm.cBid + atm.cAsk + atm.pBid + atm.pAsk) / 2 : NaN,
             hv10: validRisk ? liveNumber(risk.hv10) : NaN, hv20: validRisk ? liveNumber(risk.hv20) : NaN,
             hv30: validRisk ? liveNumber(risk.hv30) : NaN, ewma: validRisk ? liveNumber(risk.ewma) : NaN,
             ivPct: NaN, rev25: NaN, bfly25: NaN, syn: NaN,
@@ -4980,7 +4990,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             if (!Number.isSafeInteger(markTime) || markTime > captured || Math.abs(markTime-captured) > 86400000) continue;
             const local = new Date(markTime+19800000).toISOString();
             if (local.slice(0,10) !== sessionDay) continue;
-            const freshAtMark = time => Number.isSafeInteger(time) && markTime-time >= -30000 && markTime-time <= 120000;
+            const freshAtMark = time => Number.isSafeInteger(time) && markTime-time >= 0 && markTime-time <= 120000;
             const validMid = Number.isFinite(mid) && mid > 0 && freshAtMark(callTime) && freshAtMark(putTime)
               && Math.abs(callTime-putTime) <= 30000;
             marks.set(markTime,{t:local.slice(11,16),atm:item.straddleStrike,expiry,
@@ -5128,7 +5138,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         if (!forceFetch && !st.isOpen) return Promise.resolve(false);
         if (liveSnapshotRequest) return liveSnapshotRequest;
         lastCloudRefresh = {kind:'loading'};
-        const since = loadedCloudCapture ? '&since=' + encodeURIComponent(lastSyncedRetrievedAt) : '';
+        const since = loadedCloudCapture && liveSnapshotAccepted ? '&since=' + encodeURIComponent(lastSyncedRetrievedAt) : '';
         liveSnapshotRequest = fetch(CLOUD_EXEC_URL + '?_cb=' + Date.now() + since, {cache:'no-store',
           signal:typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(35000) : undefined})
           .then(function(resp) { if (!resp.ok) throw new Error('Cloud HTTP error'); return resp.json(); })
@@ -5138,17 +5148,18 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             const stamp = liveTimestamp(payload.retrieved_at), previous = liveTimestamp(lastSyncedRetrievedAt);
             if (payload.unchanged === true && loadedCloudCapture && stamp === previous) {
               const age = (Date.now() - stamp)/1000;
-              liveSnapshotAccepted = age >= -30 && age <= 120 && Number.isFinite(integrity?.age_seconds)
+              liveSnapshotAccepted = liveSnapshotAccepted && age >= 0 && age <= 120 && Number.isFinite(integrity?.age_seconds)
                 && integrity.age_seconds >= 0 && integrity.age_seconds <= 120;
               showCaptureState(integrity, updateMarketClock().isOpen, liveSnapshotAccepted);
               return false;
             }
             if (!validCloudCapture(payload)) throw new Error('Incomplete capture');
-            if (stamp < previous) { lastCloudRefresh = {kind:'older'}; return false; }
+            if (stamp < previous) { liveSnapshotAccepted = false; updateMarketClock(); lastCloudRefresh = {kind:'older'}; return false; }
             const fresh = isFreshValidatedCloudSnapshot(payload);
             if (stamp === previous && loadedCloudCapture) {
-              liveSnapshotAccepted = fresh;
-              showCaptureState(integrity, updateMarketClock().isOpen, fresh);
+              // A failed refresh requires a newer complete capture to re-arm a decision.
+              liveSnapshotAccepted = liveSnapshotAccepted && fresh;
+              showCaptureState(integrity, updateMarketClock().isOpen, liveSnapshotAccepted);
               return false;
             }
             applyMarketSnapshot(payload);
@@ -5159,7 +5170,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             liveSnapshotAccepted = fresh;
             populateExpiryDropdown();
             updateMarketClock();
-            renderActiveOptionsTab();
+            if (typeof Chart !== 'undefined') renderActiveOptionsTab();
             renderForwardWorkspace();
             showCaptureState(integrity, updateMarketClock().isOpen, fresh);
             return true;
@@ -5213,6 +5224,11 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             typeof surfaces === 'object' && Object.entries(surfaces).every(([symbol, row]) =>
               ['NIFTY','BANKNIFTY'].includes(symbol) && Array.isArray(row?.observations) && row.norms &&
               ['upstox_live','dhan_historical'].includes(row.source) && Number.isFinite(Date.parse(row.through)));
+          if (['available','retained','unavailable'].includes(state.surface_archive_status)
+              && (surfaceUpdated || surfaceAt === currentSurfaceAt)) {
+            window.VL_PUBLIC_STATE.surface_archive_status = state.surface_archive_status;
+            renderSurfaceHistory();
+          }
           if (surfaceUpdated) {
             window.VL_PUBLIC_STATE.surface_history = surfaces;
             window.VL_PUBLIC_STATE.surface_published_at = state.surface_published_at;
@@ -5324,9 +5340,6 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         populateExpiryDropdown();
         updateMarketClock();
         initForwardTest();
-        renderActiveOptionsTab();
-        renderBacktestWorkspace();
-        renderForwardWorkspace();
         refreshPublishedForecasts();
         setInterval(refreshPublishedForecasts, 300000);
         setInterval(() => {
@@ -5339,6 +5352,10 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           updateMarketClock();
         }, 15000);
         setInterval(pollMarketDesk, 30000);
+        if (typeof Chart !== 'undefined') renderActiveOptionsTab();
+        else setLiveCaptureIntegrity('Chart library unavailable · verify the current broker book');
+        renderBacktestWorkspace();
+        renderForwardWorkspace();
       }
 
       if (document.readyState === 'loading') {

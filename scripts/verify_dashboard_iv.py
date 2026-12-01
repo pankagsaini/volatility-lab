@@ -45,7 +45,7 @@ def verify(archive_dir):
             books = [atm[s]["market_data"] for s in ("call_options","put_options")]
             times = [b.get("quote_timestamp") for b in books]
             assert times == [point["cQuoteAt"],point["pQuoteAt"]]
-            valid = all(t and -30 <= (datetime.fromisoformat(retrieved) - datetime.fromisoformat(t)).total_seconds() <= 120
+            valid = all(t and 0 <= (datetime.fromisoformat(retrieved) - datetime.fromisoformat(t)).total_seconds() <= 120
                         and b["ask_price"] >= b["bid_price"] > 0 and min(b["bid_qty"], b["ask_qty"]) > 0
                         for t,b in zip(times,books))
             if valid and abs((datetime.fromisoformat(times[0])-datetime.fromisoformat(times[1])).total_seconds()) <= 30:

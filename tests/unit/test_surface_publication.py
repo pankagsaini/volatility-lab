@@ -241,6 +241,36 @@ def test_close_reconstruction_requires_same_minute_and_closed_training(tmp_path,
     out = close.reconstruct_close_history([("NIFTY", eligible)], {"NIFTY":frame}, clock=lambda:datetime.fromisoformat(later))
     released = out["NIFTY"]
     assert released["basis"] == "reconstructed_at_publication"
-    assert released["norms"]["1y"]["iv_minus_garch_pp"]["value"] == .5
-    assert released["norms"]["1y"]["iv_minus_egarch_pp"]["available_at"] == later
+    assert released["norms"] == {}
+    assert released["history"][0]["models"]["GARCH"]["forecast_pct"] == 13.5
     assert close.reconstruct_close_history([("NIFTY", eligible)], {"NIFTY":frame.iloc[1:]}) == {}
+
+
+def test_drive_outage_reuses_pinned_aggregates_without_advancing_dates(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from scripts import publish_chart_history as publisher
+    (tmp_path / 'docs').mkdir()
+    html = 'var REAL_HISTORICAL_1Y = {};\n<script type="application/json" id="deskPublicState">{}</script>'
+    (tmp_path / 'index.html').write_text(html)
+    (tmp_path / 'docs/live_state.json').write_text('{"forecasts":{}}')
+    cache = tmp_path / 'cache'
+    cache.mkdir()
+    old = '2026-11-30T16:01:00+05:30'
+    raw = json.dumps(dict(history={'NIFTY':[], 'BANKNIFTY':[]}, surface={'NIFTY':{'through':'2026-11-30'}},
+                          published=old)).encode()
+    (cache / 'history.json').write_bytes(raw)
+    (cache / 'history.sha256').write_text(sha256(raw).hexdigest())
+    def offline(*args):
+        raise publisher.DriveUnavailable('404')
+    monkeypatch.setattr(publisher, 'publish', offline)
+    assert not publisher.publish_with_checkpoint(None, cache, root=tmp_path)
+    state = json.loads((tmp_path / 'docs/live_state.json').read_bytes())
+    assert state['surface_archive_status'] == 'retained' and state['surface_published_at'] == old
+    (cache / 'history.json').write_bytes(raw + b' ')
+    with pytest.raises(ValueError, match='SHA-256'):
+        publisher.publish_with_checkpoint(None, cache, root=tmp_path)
+    def corrupt(*args):
+        raise ValueError('seed checksum mismatch')
+    monkeypatch.setattr(publisher, 'publish', corrupt)
+    with pytest.raises(ValueError, match='seed checksum'):
+        publisher.publish_with_checkpoint(None, cache, root=tmp_path)

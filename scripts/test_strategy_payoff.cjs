@@ -19,6 +19,7 @@ for (const name of ['formatLiveNumber', 'liveNumber', 'liveTimestamp', 'liveBook
   assert(start >= 0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }', start) + 8), web);
 }
+for (const pct of [0.8, 1.0, 1.01, 5.0]) assert.equal(web.brokerIvPercent(pct), pct);
 const plain = value => JSON.parse(JSON.stringify(value));
 for (const {sym, spot, lots, rows, setups} of JSON.parse(fs.readFileSync(0, 'utf8'))) {
   const chain = rows.map(row => ({...row, k: row.strike, cQuoteAt: now, pQuoteAt: now,

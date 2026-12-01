@@ -21,7 +21,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     outputs:
-      state_sha256: ${{ steps.state_digest.outputs.sha256 }}
+      manifest_sha256: ${{ steps.state_digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v5
@@ -63,17 +63,30 @@ jobs:
           if [ ! -f docs/paper-risk-history.json ]; then
             python scripts/paper_risk_history.py --retain docs/paper-risk-history.json
           fi
+      - name: Restore dated aggregate history from trusted master builds
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/surface-checkpoint
+          key: surface-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: surface-history-v1-
       - name: Publish completed volatility history from archived chains and closing candles
+        id: history
         env:
           PAPER_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
           PAPER_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
           UNIFIED_IV_SEED_FILE_ID: ${{ vars.UNIFIED_IV_SEED_FILE_ID }}
           UNIFIED_IV_SEED_SHA256: ${{ vars.UNIFIED_IV_SEED_SHA256 }}
-        run: python scripts/publish_chart_history.py
+        run: python scripts/publish_chart_history.py --checkpoint "$RUNNER_TEMP/surface-checkpoint"
       - name: Verify refreshed publication
         run: |
           node scripts/test_frontend.cjs
           cmp index.html docs/index.html
+      - name: Save validated aggregate history
+        if: steps.history.outputs.updated == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/surface-checkpoint
+          key: surface-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Refresh RBI and NSE inputs in the deployment artifact
         id: pricing
         continue-on-error: true
@@ -88,7 +101,10 @@ jobs:
           node scripts/bundle_paper_book.cjs "$RUNNER_TEMP/paper-ledger.json" docs/paper-ledger.json
       - name: Record published dashboard digest
         id: state_digest
-        run: echo "sha256=$(sha256sum docs/live_state.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        working-directory: docs
+        run: |
+          sha256sum live_state.json latest-snapshot.json paper-ledger.json paper-risk-history.json pricing-inputs.json > release.sha256
+          echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -108,15 +124,20 @@ jobs:
         uses: actions/deploy-pages@v4
       - name: Verify the dashboard data served by the custom domain
         env:
-          STATE_SHA256: ${{ needs.build.outputs.state_sha256 }}
+          MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
         run: |
+          cd "$RUNNER_TEMP"
+          fetch_release() {
+            curl --silent --show-error --fail --max-time 15 -H "X-CI-Read-Token: $CI_READ_TOKEN" \
+              "https://volatilitylab.in/$1?release=$GITHUB_RUN_ID" -o "$1"
+          }
           for attempt in {1..12}; do
-            if curl --silent --show-error --fail --max-time 15 \
-                -H "X-CI-Read-Token: $CI_READ_TOKEN" \
-                "https://volatilitylab.in/live_state.json?release=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/live_state.json" \
-                && echo "$STATE_SHA256  $RUNNER_TEMP/live_state.json" | sha256sum --check --status; then
-              jq -r '.surface_history | to_entries[] | "\(.key): \(.value.observations | length) daily dates through \(.value.through), \(.value.close_history.observations // 0) close dates"' "$RUNNER_TEMP/live_state.json"
-              exit 0
+            if fetch_release release.sha256 && echo "$MANIFEST_SHA256  release.sha256" | sha256sum --check --status; then
+              ok=true
+              while read -r digest file; do
+                fetch_release "$file" || { ok=false; break; }
+              done < release.sha256
+              if [[ "$ok" == true ]] && sha256sum --check release.sha256; then exit 0; fi
             fi
             sleep 10
           done

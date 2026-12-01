@@ -28,6 +28,10 @@ DRIVE_ID = re.compile(r"[A-Za-z0-9_-]+")
 MAX_ARCHIVE_BYTES = 20_000_000
 
 
+class DriveUnavailable(RuntimeError):
+    """A transport or authorization failure before capture integrity can be assessed."""
+
+
 @dataclass(frozen=True)
 class Capture:
     name: str
@@ -80,10 +84,10 @@ class DriveReader:
                 stream=True, timeout=(10, 45), allow_redirects=False,
             ) as response:
                 if response.status_code != 200:
-                    raise RuntimeError(f"Drive read failed (HTTP {response.status_code})")
+                    raise DriveUnavailable(f"Drive read failed (HTTP {response.status_code})")
                 yield response
         except requests.RequestException:
-            raise RuntimeError("Drive read interrupted") from None
+            raise DriveUnavailable("Drive read interrupted") from None
 
     def _metadata(self, file_id, params):
         body = io.BytesIO()

@@ -73,7 +73,8 @@ def drive_token(credential, private):
         "assertion": (unsigned + b"." + base64url(signature)).decode("ascii"),
     }, timeout=(10, 30), allow_redirects=False) as response:
         if response.status_code != 200:
-            raise RuntimeError("Drive reader authentication failed")
+            from volatility_lab.backtest.hosted_paper import DriveUnavailable
+            raise DriveUnavailable("Drive reader authentication failed")
         return response.json()["access_token"]
 
 

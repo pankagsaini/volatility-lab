@@ -146,6 +146,17 @@ def test_relative_value_ranks_only_strictly_prior_same_index():
     assert fallback['Percentile'] == 100
 
 
+def test_iv_rank_excludes_today_and_late_or_missing_receipts():
+    current = {'As of': '2026-11-13T09:25:00+05:30', 'DTE': 4, 'IV': 12}
+    times = ['2026-11-12T15:00:00+05:30', '2026-11-13T09:15:00+05:30',
+             '2026-11-11T15:00:00+05:30', '2026-11-10T15:00:00+05:30']
+    history = pd.DataFrame({'As of': times, 'available_at': [times[0], times[1], None, '2026-11-14T00:00:00Z'],
+                            'DTE': [4]*4, 'IV': [12, 8, 10, 11], 'Expiry': ['2026-11-17']*4})
+    for stats in (relative_value.comparable_stats(history, current, min_obs=2),
+                  relative_value.maturity_stats(history, current, min_expiries=1)):
+        assert stats['count'] == 1
+
+
 def test_hv_alignment_cannot_fall_forward_to_future_close():
     frame = ohlc()
     result = market_table.aligned_spread(20, '2025-11-13T10:00:00+05:30', 'Upstox', frame)

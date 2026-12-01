@@ -30,7 +30,7 @@ def timestamp(value):
 
 def fresh(value, as_of, max_age=120):
     observed, reference = timestamp(value), timestamp(as_of)
-    return observed is not None and reference is not None and -30 <= (reference-observed).total_seconds() <= max_age
+    return observed is not None and reference is not None and 0 <= (reference-observed).total_seconds() <= max_age
 
 
 def book(quote, as_of, max_age=120):

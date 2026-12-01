@@ -393,6 +393,30 @@ const server = http.createServer((request,response) => {
     await page.locator('#panel-smile summary').click();
     assert(await page.locator('#smileMainTableBody').isVisible());
     assert.deepEqual(errors,[]);
+    // Walk a full Upstox-shaped capture through the shipped refresh handler.
+    const signals = await browser.newPage();
+    try {
+      const stamp = '2026-11-19T09:25:44+05:30';
+      await signals.clock.install({time:new Date(stamp)});
+      const leg = {option_greeks:{iv:12},market_data:{ltp:100,bid_price:99,ask_price:100,
+        bid_qty:65,ask_qty:65,quote_timestamp:stamp}};
+      const records = ['NIFTY','BANKNIFTY'].map((sym,i) => ({label:sym+'|2026-11-23',retrieved_at:stamp,
+        data:[{strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:leg,put_options:leg}]}));
+      const payload = {provider:'Upstox',schema:1,mode:'snapshot',status:'complete',day:'2026-11-19',
+        retrieved_at:stamp,nfo_session_validated:true,records,capture_integrity:{age_seconds:1},
+        risk_metrics:{NIFTY:{as_of:'2026-11-18',units:'annualized_percent',hv10:15,hv30:15}}};
+      let connected = true;
+      await signals.route('https://script.google.com/**', route=>connected ? route.fulfill({json:payload}) : route.abort());
+      await signals.goto('http://127.0.0.1:'+server.address().port);
+      await signals.waitForFunction(()=>document.getElementById('marketClockText').textContent === 'Live quotes');
+      await signals.locator('[data-tab="trades"]').click();
+      const qualified=signals.locator('#tradeIdTableBody').getByText('QUALIFIED',{exact:false});
+      assert.equal(await qualified.count(),1);
+      connected=false;
+      await signals.clock.fastForward(185000);
+      await signals.evaluate(()=>window.syncLiveCloudSnapshot(true));
+      assert.equal(await qualified.count(),0);
+    } finally { await signals.close(); }
     for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
       const client = await browser.newContext({viewport, isMobile:viewport.width < 500});
       try {

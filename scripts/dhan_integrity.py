@@ -14,6 +14,9 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 import zipfile
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dhan_options_downloader as worker
 
 BLOCK_MINUTES = 15
@@ -211,6 +214,20 @@ def audit_window(path):
                 invalid_iv=stats["rows"] - stats["positive_iv"],
             )
     targets, summary = classify(spot, members)
+    # Absence from both feeds cannot generate a targeted series repair.
+    from volatility_lab.core.market_calendar import CalendarHorizonError, session_window
+    observed = set(spot).union(*(row["present"] for row in members.values()))
+    absent, unknown = [], []
+    day = date.fromisoformat(start)
+    while day < date.fromisoformat(stop):
+        if (day - EPOCH).days not in observed:
+            try:
+                if session_window(day):
+                    absent.append(day.isoformat())
+            except CalendarHorizonError:
+                unknown.append(day.isoformat())
+        day += timedelta(days=1)
+    summary.update(absent_sessions=absent, unverified_calendar_dates=unknown)
     targets.update({key: [str(EPOCH + timedelta(days=d)) for d in sorted(spot)] for key in damaged})
     entries = {}
     attempted = cached = outstanding = 0

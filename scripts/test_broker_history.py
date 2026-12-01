@@ -227,10 +227,12 @@ class BrokerHistoryTests(unittest.TestCase):
 
         self.assertEqual(selected(), [("Upstox", 18)])
         self.db.execute("UPDATE quotes SET captured_us=? ", [(T + 61) * 1000000])
-        self.assertEqual(selected(), [("Dhan", 15)])
+        self.assertEqual(selected(), [])
+        self.assertEqual(self.db.execute("SELECT provider,strike_iv_pct FROM raw_historical_strike_iv").fetchall(),
+                         [("Dhan", 15)])
         self.db.execute("DELETE FROM expiry_links")
         self.db.execute("UPDATE quotes SET captured_us=iv_time_us")
-        self.assertEqual(set(selected()), {("Dhan", 15), ("Upstox", 18)})
+        self.assertEqual(selected(), [("Upstox", 18)])
 
     def test_catalogue_and_changing_oi_can_corroborate_vendor_specific_bars(self):
         self.row("session_calendar", ["NIFTY", DAY, "MONTH", 1, EXP])

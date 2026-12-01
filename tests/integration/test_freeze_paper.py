@@ -228,3 +228,8 @@ def test_publication_retries_without_changing_published_closes(tmp_path, monkeyp
     artifact.write_text(json.dumps(dict(new, closed_trades=[dict(trade, net=999)])))
     with pytest.raises(ValueError, match="published closes"):
         service.publish("gh", artifact, receipt)
+
+
+def test_broker_percent_is_preserved_at_low_iv():
+    for pct in (0.8, 1.0, 1.01, 5.0):
+        assert engine._iv_percent(pct) == pct

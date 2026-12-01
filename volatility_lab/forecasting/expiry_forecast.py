@@ -115,11 +115,8 @@ def expiry_forecast(frame, expiry, as_of, iv=None):
         result['GARCH expiry RV'] = float(100.0 * np.sqrt(mean_session_var * 245.0))
 
     for model in ('GARCH', 'EWMA'):
-        result[f'IV - {model}'] = (
-            float(iv - result[f'{model} expiry RV'])
-            if iv is not None and np.isfinite(iv) and np.isfinite(result[f'{model} expiry RV'])
-            else np.nan
-        )
+        # Native broker IV has no attested variance clock.
+        result[f'IV - {model}'] = np.nan
     return result
 
 

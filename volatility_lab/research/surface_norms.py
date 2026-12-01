@@ -121,6 +121,8 @@ def close_forecast_norms(records, current, as_of):
         return {}
 
     def comparable(record):
+        if record.get('IV variance clock') != '245-session':
+            return None
         if not broker_sourced(record) or any(record.get(key) != current.get(key) for key in ('Instrument', 'Config', 'Source')):
             return None
         quote = timestamp(record.get('As of'))

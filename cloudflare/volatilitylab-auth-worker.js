@@ -334,7 +334,7 @@ export default {
     const allowedUsers = parseUsers(env);
 
     // 0. Allow authenticated GitHub Actions CI reads for retained JSON artifacts only
-    const CI_PATHS = ['/live_state.json', '/latest-snapshot.json', '/pricing-inputs.json', '/paper-risk-history.json'];
+    const CI_PATHS = ['/live_state.json', '/latest-snapshot.json', '/pricing-inputs.json', '/paper-risk-history.json', '/paper-ledger.json', '/release.sha256'];
     if (
       request.method === 'GET' &&
       CI_PATHS.includes(path) &&
