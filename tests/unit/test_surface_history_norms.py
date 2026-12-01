@@ -118,6 +118,34 @@ class SurfaceHistoryTest(unittest.TestCase):
             frame.drop(index=20).to_csv(path, index=False)
             self.assertIsNone(enrich_daily_context('NIFTY', temp, [sample])[0]['vrp_pp'])
 
+    def test_archived_index_closes_include_muhurat_and_require_every_session(self):
+        from volatility_lab.core.market_calendar import CalendarHorizonError
+        from volatility_lab.services.option_context import _index_close_session
+
+        root = Path(__file__).resolve().parents[2] / 'volatility_lab/data'
+        targets = {
+            '2021-11-08': '2021-11-04', '2022-10-25': '2022-10-24',
+            '2022-10-27': '2022-10-25', '2023-01-02': '2022-12-30',
+        }
+        for symbol in ('NIFTY', 'BANKNIFTY'):
+            frame = pd.read_csv(root / f'{symbol.lower()}_one_year.csv')
+            for year in (2021, 2022):
+                days = pd.date_range(f'{year}-01-01', f'{year}-12-31').date
+                expected = {d.isoformat() for d in days if _index_close_session(d)}
+                observed = set(frame.loc[frame.Date.str.startswith(str(year)), 'Date'])
+                self.assertEqual(expected, observed)
+            rows = [surface(date.fromisoformat(day), 15, symbol=symbol) for day in targets]
+            actual = enrich_daily_context(symbol, root, rows)
+            self.assertEqual({r['date']: r['hv30_through'] for r in actual}, targets)
+            self.assertTrue(all(r['vrp_pp'] == 15 - r['hv30_pct'] for r in actual))
+        self.assertFalse(_index_close_session(date(2022, 10, 26)))
+        with self.assertRaises(CalendarHorizonError):
+            is_trading_day(date(2022, 10, 24))
+        with tempfile.TemporaryDirectory() as temp:
+            shortened = frame.loc[frame.Date.between('2022-08-01', '2022-10-25') & (frame.Date != '2022-10-24')]
+            shortened.to_csv(Path(temp) / 'banknifty_one_year.csv', index=False)
+            self.assertIsNone(enrich_daily_context('BANKNIFTY', temp, [rows[1]])[0]['hv30_pct'])
+
     def test_absent_optional_store_never_opens_network(self):
         from volatility_lab.services.option_context import load_daily_context
 
