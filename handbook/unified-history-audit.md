@@ -59,9 +59,11 @@ Line references below are relative to the audited master. A horizon is the reque
 
 The historical cash-market calendar is scoped to prior-close HV30. Both checked-in index histories match all 248 dated sessions in each of 2021 and 2022, including Muhurat trading. This extends observable RV inputs without changing trading hours or filling any option gap. [NSE 2021 cash-market circular](https://archives.nseindia.com/content/circulars/CMTR46623.pdf) · [NSE 2022 cash-market circular](https://archives.nseindia.com/content/circulars/CMTR50560.pdf)
 
+In the same six-session mirror, two reports contained positive ATM call/put IV in the segment close minute (15:40 IST for those November dates). They covered 13 NIFTY and five BANKNIFTY date/expiry combinations on 19 and 23 November. That is an upper bound on possible underlying quote matches. A qualifying IV-minus-FRV observation additionally needs a same-session model origin, a validated completed index bar and an actual release timestamp. No five-year FRV release series was verified.
+
 ## ATM±k methodology scorecard
 
-The reach diagnostic sampled deterministic runs of consecutive minutes each hour (00–04 and 15–19) from the six comparison dates. It used each dated catalogue, the latest eligible chain in the minute, positive side IV and sign-valid reported delta. A two-sided 25D point required an exact match or interpolation within the observed delta range. Each near selector covered ±10 and later selectors ±3. Stability below is the median absolute change in put-minus-call skew between adjacent minutes of the same expiry. It measures short-term variation, not strategy performance.
+The reach diagnostic sampled files starting at minutes 00–04 and 15–19 of each hour on the six comparison dates and accepted actual chain times between 09:15 and 15:29 IST. It used each dated catalogue, the latest eligible chain in the minute, positive side IV and sign-valid reported delta. A two-sided 25D point required an exact match or interpolation within the observed delta range. Each near selector covered ±10 and later selectors ±3. Stability below is the median absolute change in put-minus-call skew between adjacent minutes of the same expiry. It measures short-term variation, not strategy performance.
 
 |Scope|Usable ATM / sampled|Full-chain / bounded 25D pairs|k=2 / 3 / 5 pairs|Full 25D / k=2 median change (pp)|
 |---|---:|---:|---:|---:|
