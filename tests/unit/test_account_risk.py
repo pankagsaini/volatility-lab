@@ -92,6 +92,31 @@ def test_concurrent_indices_get_only_one_shadow_reservation(account):
     assert sum(x.startswith('BLOCKED') for x in outcomes) == 1
 
 
+def test_credit_spread_must_fund_buys_before_receiving_short_premium(account):
+    proposal = basket(peak_incremental_margin=100, debit=0)
+    proposal['legs'][1].update(right='CE', side='sell', strike_paise=2_499_900, bid=104, ask=105)
+    # The hedge costs 65 x 102 paise. Its buffered cash floor is 8287.5 paise.
+    assert 'insufficient buffered' in assess(account, snapshot(free_liquid_funds=8287), proposal, now=NOW, reserve=True)
+    assert assess(account, snapshot(free_liquid_funds=8288), proposal, now=NOW, reserve=True) == 'SHADOW_ONLY'
+
+
+@pytest.mark.parametrize('expiry', ['unknown', '2026-02-30', '20261208', '2026-12-06', '2026-12-02'])
+def test_invalid_expiry_blocks_shadow_reservation(account, expiry):
+    proposal = basket()
+    for leg in proposal['legs']:
+        leg['expiry'] = expiry
+    assert 'contract identity' in assess(account, snapshot(), proposal, now=NOW, reserve=True)
+
+
+@pytest.mark.parametrize('minute,expected', [(14, 'SHADOW_ONLY'), (15, 'BLOCKED'), (20, 'BLOCKED')])
+def test_exit_deadline_precedes_exchange_close(account, minute, expected):
+    now = NOW.replace(hour=15, minute=minute)
+    proposal = basket(broker_margin_at=now.isoformat())
+    for leg in proposal['legs']:
+        leg['quote_at'] = now.isoformat()
+    assert assess(account, snapshot(now), proposal, now=now, reserve=True).startswith(expected)
+
+
 def test_naked_or_undercosted_baskets_cannot_reserve(account):
     naked = basket()
     naked['legs'][0]['side'] = 'sell'

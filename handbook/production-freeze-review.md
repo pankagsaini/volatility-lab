@@ -1,6 +1,12 @@
 # Volatility Lab | production freeze review
 20 November 2026 · independent engineering and quantitative review · NSE NIFTY / BANKNIFTY
 
+## 2 December decision
+
+**NO-GO. Allocation remains ₹0 for NIFTY and BANKNIFTY.** The prospective ledger had zero opens and zero closes at its latest capture, 15:40:44 IST on 1 December. A newly registered NIFTY prior-range breakout failed its 2008–2015 cash-index screen. Both predeclared lower bounds were negative. A qualifying prospective options sample and a witnessed broker-channel exit-only drill with an open position are still required. [Registered research and results](nifty-breakout-study.md) · [Dated paper ledger](https://github.com/pankagsaini/volatility-lab/blob/71afc9472215ae7ac4d0ddfa6b2aabb9805681cc/paper-ledger.json)
+
+The final Pages release carried NIFTY and BANKNIFTY forecasts and verified daily histories through 1 December. A subsequent historical fetch omitted that session and the intraday endpoint was empty. Retention preserved the latest completed session for both series. [Deployment](https://github.com/pankagsaini/volatility-lab/actions/runs/46714904614)
+
 ## 1 December capital decision
 
 **NO-GO. The live allocation is ₹0 across both indices.** Research-v1 closed to new entries after 1 December. The ledger at 15:40:44 IST had zero prospective opens and zero closes. Its 41 capture exceptions are archive diagnostics. They provide no denominator for a broker fill rate. Retain the old cutoff, original archive revisions, calibrated 15:15 scope and quarantined legacy records. Only a separately registered, dated prospective cohort can supply new evidence.

@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from collector_support import atomic_json, data_lock
-from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, last_trading_day_on_or_before, session_window
+from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, intraday_exit_deadline, last_trading_day_on_or_before, session_window
 
 try:
     import broker_charges
@@ -850,8 +850,7 @@ def scheduled_exit_at(session_day: str, expiry: str, holding: str) -> datetime:
     window = session_window(day)
     if not window:
         raise ValueError(f"No sourced trading hours for {day}")
-    return max(window[0], min(datetime.combine(day, datetime.min.time(), tzinfo=IST_TZ)
-                              + timedelta(hours=15, minutes=15), window[1] - timedelta(minutes=15)))
+    return intraday_exit_deadline(window)
 
 
 def _is_due(position, reference, legacy_close):

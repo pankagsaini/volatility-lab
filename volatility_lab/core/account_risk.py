@@ -1,12 +1,12 @@
 """Account-wide shadow risk gate. Money is integer paise. No order routing."""
 import argparse
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
 
-from volatility_lab.core.market_calendar import IST, session_window
+from volatility_lab.core.market_calendar import IST, intraday_exit_deadline, session_window
 
 
 def amount(row, name, minimum=None):
@@ -89,6 +89,8 @@ def check_basket(db, snapshot, proposal, now, reserve):
     session = session_window(now.date())
     if not session or not session[0] <= now < session[1]:
         return 'BLOCKED: outside exchange session'
+    if now >= intraday_exit_deadline(session):
+        return 'BLOCKED: intraday exit deadline reached'
     if (amount(snapshot, 'open_baskets', 0) or amount(snapshot, 'working_orders', 0)
             or db.execute('SELECT basket FROM entries WHERE day=?', (day,)).fetchone()):
         return 'BLOCKED: existing exposure, working order or daily entry reservation'
@@ -101,8 +103,8 @@ def check_basket(db, snapshot, proposal, now, reserve):
         return 'BLOCKED: stale margin or contract evidence'
     required = max(amount(proposal, 'peak_incremental_margin', 0), amount(proposal, 'debit', 0))
     loss = amount(proposal, 'stressed_loss_with_costs', 1)
-    if not required or 4 * amount(snapshot, 'free_liquid_funds', 0) < 5 * required:
-        return 'BLOCKED: insufficient buffered funds'
+    if not required:
+        return 'BLOCKED: missing margin or debit requirement'
     if 400 * loss > snapshot['day_opening_equity']:
         return 'BLOCKED: one lot exceeds stressed basket loss budget'
     # Remaining headroom includes losses and funding already observed this period.
@@ -118,7 +120,12 @@ def check_basket(db, snapshot, proposal, now, reserve):
     seen = set()
     for leg in legs:
         key = leg['instrument_key']
-        if not key or key in seen or leg.get('expiry', '') <= day or leg.get('symbol') != proposal['symbol']:
+        try:
+            expiry = date.fromisoformat(leg['expiry'])
+            valid_expiry = expiry.isoformat() == leg['expiry'] and expiry > now.date() and session_window(expiry)
+        except (KeyError, ValueError, TypeError):
+            valid_expiry = False
+        if not valid_expiry or not key or key in seen or leg.get('symbol') != proposal['symbol']:
             return 'BLOCKED: contract identity'
         seen.add(key)
         lot = amount(leg, 'listed_lot', 1)
@@ -140,7 +147,10 @@ def check_basket(db, snapshot, proposal, now, reserve):
         if sum(q for q, leg in zip(signed, legs) if leg['right'] == right) < 0:
             return 'BLOCKED: unhedged short quantity'
     strikes = [amount(leg, 'strike_paise', 1) for leg in legs]
-    debit = sum(q * (leg['ask'] if q > 0 else leg['bid']) for q, leg in zip(signed, legs))
+    hedge_debit = sum(q * leg['ask'] for q, leg in zip(signed, legs) if q > 0)
+    if 4 * amount(snapshot, 'free_liquid_funds', 0) < 5 * max(required, hedge_debit):
+        return 'BLOCKED: insufficient buffered funds for hedge-first execution'
+    debit = hedge_debit + sum(q * leg['bid'] for q, leg in zip(signed, legs) if q < 0)
     worst = 0
     for settlement in [0, *strikes]:
         payout = sum(q * max(0, (settlement - strike) * (1 if leg['right'] == 'CE' else -1))

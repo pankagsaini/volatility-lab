@@ -1,0 +1,185 @@
+{
+  "sessions": 1981,
+  "signals": 1138,
+  "longs": 605,
+  "shorts": 533,
+  "mean_bps_per_session": 3.513785763698613,
+  "lower_95_bps": -0.48530624364533365,
+  "drift_adjusted_bps": 3.6768834271746456,
+  "adjusted_lower_95_bps": -0.3249902508442103,
+  "screen": "FAIL",
+  "first": "2008-01-01",
+  "last": "2015-12-31",
+  "upstox_sha256": "b92d6714a317839d026a881d49a1ee6a432648286f83f68044a047e48a4f7a27",
+  "independent_calendar_sha256": "2db7cbf802054c905ca4f00091465cf4fb8ed005e2c1de646145e8867d5b4bba",
+  "additional_nse_session_receipts": {
+    "2008-10-28": {
+      "path": "historical/EQUITIES/2008/OCT/cm28OCT2008bhav.csv.zip",
+      "sha256": "a8d0608ad3c65ea4182cef8ad1bd375a974c91aa7a2dca90fad4d13ce178ab02"
+    },
+    "2009-01-01": {
+      "path": "historical/EQUITIES/2009/JAN/cm01JAN2009bhav.csv.zip",
+      "sha256": "ad5608c832475d14bb5ac443a9a7324afc54d394c19bfeb70ab7118040bf896d"
+    },
+    "2009-10-17": {
+      "path": "historical/EQUITIES/2009/OCT/cm17OCT2009bhav.csv.zip",
+      "sha256": "25cec9691f51b4db2d7e2d93438990b22fc4a4d0c3d549f86bb153772054e383"
+    },
+    "2010-02-06": {
+      "path": "historical/EQUITIES/2010/FEB/cm06FEB2010bhav.csv.zip",
+      "sha256": "9fe0dbb1a28e9cea488e11156e91bda97a2f8dc7844b6d2684333c262579e7fe"
+    },
+    "2010-11-05": {
+      "path": "historical/EQUITIES/2010/NOV/cm05NOV2010bhav.csv.zip",
+      "sha256": "1d2123730673f18dd4b25ed7963bc4a51e8a514332637d29ee5258187763bea6"
+    },
+    "2011-05-31": {
+      "path": "historical/EQUITIES/2011/MAY/cm31MAY2011bhav.csv.zip",
+      "sha256": "7957afdc58a8279e2bb8f1dd44d595ad5006feb6e734581d72c16c97dae83d13"
+    },
+    "2011-07-14": {
+      "path": "historical/EQUITIES/2011/JUL/cm14JUL2011bhav.csv.zip",
+      "sha256": "64ac7bd3a2e27ed902eca41473a49b8ab9c3c3ff175627edbced7adf69e2852f"
+    },
+    "2011-10-26": {
+      "path": "historical/EQUITIES/2011/OCT/cm26OCT2011bhav.csv.zip",
+      "sha256": "dc1ae892370aef1f0b851d0bd9768ced4323e54b58fd2d211c3c0f391adc7fc2"
+    },
+    "2011-11-24": {
+      "path": "historical/EQUITIES/2011/NOV/cm24NOV2011bhav.csv.zip",
+      "sha256": "7b568b229d91c4f0a9ce90ae56ba5af298a0067c7d171e411b20ee30eb71b665"
+    },
+    "2011-12-26": {
+      "path": "historical/EQUITIES/2011/DEC/cm26DEC2011bhav.csv.zip",
+      "sha256": "b6ba86b55bb0f743159638d9900304ef7fc11d59bf2ac27421bffa5236631e99"
+    },
+    "2012-01-02": {
+      "path": "historical/EQUITIES/2012/JAN/cm02JAN2012bhav.csv.zip",
+      "sha256": "32f1779fc6529270ac99b3ccef5f8abeab6f07bb557e7bd2d64a44448b527754"
+    },
+    "2012-01-07": {
+      "path": "historical/EQUITIES/2012/JAN/cm07JAN2012bhav.csv.zip",
+      "sha256": "362f4b7f085270a98c9e2866630546e4e7f3a7fa847b32d91f246b93f5a4655d"
+    },
+    "2012-03-03": {
+      "path": "indices/ind_close_all_03032012.csv",
+      "sha256": "4c18673c6e41afc152ff2ab7ea615f71ccad0461bc760fa47aff663cf95da490"
+    },
+    "2012-04-28": {
+      "path": "indices/ind_close_all_28042012.csv",
+      "sha256": "a8c4c8f85b97e3fb0a7767929e1890088ffbf90df59067ba177b6a0e12e8fddc"
+    },
+    "2012-05-21": {
+      "path": "indices/ind_close_all_21052012.csv",
+      "sha256": "e9ce49d1e5ae841b14d8bc724af58356ef89bce8e402cbc8f9544c5de1045afd"
+    },
+    "2012-08-28": {
+      "path": "indices/ind_close_all_28082012.csv",
+      "sha256": "bbc11a534cb73b073a022d4ca97cf0fe4eec24b27583562c1246415d5ff71a56"
+    },
+    "2012-09-08": {
+      "path": "indices/ind_close_all_08092012.csv",
+      "sha256": "cced61d9279fcc913a341106f2a114d693994c3ac2e700912a8793bed99e8765"
+    },
+    "2012-10-26": {
+      "path": "indices/ind_close_all_26102012.csv",
+      "sha256": "b640970621afad238b9602a74b4b9aeca22587ae841fe0952f018a213c98ebf7"
+    },
+    "2012-11-13": {
+      "path": "indices/ind_close_all_13112012.csv",
+      "sha256": "751eae51d829edf050b0cfb775ac76365b63d5d72dc7b2fadb6e6674123d3d18"
+    },
+    "2013-01-01": {
+      "path": "indices/ind_close_all_01012013.csv",
+      "sha256": "f61e06229fef482b50752fae4c553ce82fb5bb17482ea065b42f43f6ff35c6ca"
+    },
+    "2013-05-11": {
+      "path": "indices/ind_close_all_11052013.csv",
+      "sha256": "487b828767c88db14d7926f6405fde4958f1316402e19fe30a8b82b53a1088a1"
+    },
+    "2013-11-03": {
+      "path": "indices/ind_close_all_03112013.csv",
+      "sha256": "c5ab5a966bd8396da16391e03c65becb47a2d8742b8b03e3f7fd4c1041c9238d"
+    },
+    "2014-01-01": {
+      "path": "indices/ind_close_all_01012014.csv",
+      "sha256": "511793b2a216b8aa8019aeb6cc0d226aac116a9784bfd15cdc38bd3bd9314b15"
+    },
+    "2014-02-17": {
+      "path": "indices/ind_close_all_17022014.csv",
+      "sha256": "d7826ccc0dc07a750d5473408cbb6632d14b0ea2e31e645509dc119f4e6007e1"
+    },
+    "2014-03-22": {
+      "path": "indices/ind_close_all_22032014.csv",
+      "sha256": "80af9a0546535c9f440329a9ea5e96ce4c4aedd3163548f2e1f253a7f68f8c6d"
+    },
+    "2014-10-23": {
+      "path": "indices/ind_close_all_23102014.csv",
+      "sha256": "8d21149427652c71fb8aeebeb47a8984cca7166278faf769e16d9dfe8e3b6d80"
+    },
+    "2015-01-01": {
+      "path": "indices/ind_close_all_01012015.csv",
+      "sha256": "071dfec43d234f072c2b9cb5d744ec81d29dbe76955d8b2e98058763e6284ae8"
+    },
+    "2015-02-28": {
+      "path": "indices/ind_close_all_28022015.csv",
+      "sha256": "ce3a92c7b12c0b5a30bc87a10f224674ab5bd85f414b3a878f761f0b8d6fd45d"
+    },
+    "2015-04-15": {
+      "path": "historical/EQUITIES/2015/APR/cm15APR2015bhav.csv.zip",
+      "sha256": "519d33c44c0fca3525e2c52212f5f9512a632089b6e031314bf145e0af115d8f"
+    },
+    "2015-11-11": {
+      "path": "indices/ind_close_all_11112015.csv",
+      "sha256": "79b024d0a7ad9a633d79a4e5fae82c506ca542a0164ccf387548a5b26958132d"
+    }
+  },
+  "year": {
+    "2008": {
+      "sessions": 246,
+      "signed_mean_bps": 10.71292825853262
+    },
+    "2009": {
+      "sessions": 243,
+      "signed_mean_bps": 3.2649475829961085
+    },
+    "2010": {
+      "sessions": 252,
+      "signed_mean_bps": -1.9281471266821741
+    },
+    "2011": {
+      "sessions": 247,
+      "signed_mean_bps": 7.091784249559132
+    },
+    "2012": {
+      "sessions": 251,
+      "signed_mean_bps": -1.4021165005440923
+    },
+    "2013": {
+      "sessions": 250,
+      "signed_mean_bps": 5.169142001219896
+    },
+    "2014": {
+      "sessions": 244,
+      "signed_mean_bps": 2.0516068364111297
+    },
+    "2015": {
+      "sessions": 248,
+      "signed_mean_bps": 3.3279154159272344
+    }
+  },
+  "side": {
+    "-1": {
+      "sessions": 533,
+      "signed_mean_bps": 9.900207990333369
+    },
+    "0": {
+      "sessions": 843,
+      "signed_mean_bps": 0.0
+    },
+    "1": {
+      "sessions": 605,
+      "signed_mean_bps": 2.7834689901475484
+    }
+  }
+}
