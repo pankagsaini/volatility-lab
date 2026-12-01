@@ -23,7 +23,6 @@ class DownloadTests(unittest.TestCase):
             with patch.dict(worker.os.environ, {"LOCAL_STAGING_DIR": directory, "DHAN_ACCESS_TOKEN": ""}), \
                     patch.object(worker, "DRIVE_MIRROR", None), patch.object(worker, "RUN_DEADLINE", None), \
                     patch.object(worker, "DriveMirror", return_value=mirror), \
-                    patch.object(worker, "integrity_finished", return_value=True), \
                     patch.object(worker, "START", left), patch.object(worker, "END", right), \
                     patch.object(worker, "SYMBOLS", ["NIFTY"]), patch.object(worker, "open_dhan_session_from_env") as session:
                 worker.run_headless("folder", None)
@@ -130,8 +129,7 @@ class DownloadTests(unittest.TestCase):
                 visits.append((start, symbol))
                 yield {"state": "archived", "start": start}
             return dict(incomplete_windows=[], series_windows_flagged=0, off_spot_minutes=0)
-        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "download_windows", windows), \
-                patch.object(worker, "integrity_pass"):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "download_windows", windows):
             root = Path(tmp)
             worker.save_json(root / "options-progress.json", {s: {"pilot": {"ready_for_history": True}} for s in schedules})
             worker.download_options(root, None)
@@ -191,24 +189,26 @@ class RecoveryTests(unittest.TestCase):
             history.mkdir()
             with patch.object(worker, "call_api", side_effect=original):
                 worker.collect_bundle(history, "NIFTY", self.left, self.right, False, Mock(headers={}))
-            with patch.object(worker, "call_api", side_effect=daily):
+            with patch.object(worker, "call_api", side_effect=AssertionError("unplanned broker request")):
                 report = worker.download_options(root, Mock(headers={}))
-            self.assertCountEqual(calls, [("CALL", str(self.left)), ("PUT", str(self.left))])
-            self.assertTrue(worker.integrity_finished(report))
-            audit = report["NIFTY"]["integrity"]
-            self.assertEqual((audit["missing_spot_minutes"],audit["invalid_iv"],audit["retry_windows"]), (1,1,0))
-            self.assertFalse(report["NIFTY"]["history"]["passed"])
-            with ZipFile(next(history.glob("*.zip"))) as archive:
+            self.assertEqual(report["NIFTY"]["history"]["status"], "staged_pending_review")
+            self.assertEqual(calls, [])
+            path = next(history.glob("*.zip"))
+            selected = scope("NIFTY", self.left, self.right, False)
+            key, _, req = selected[1]
+            with patch.object(worker, "call_api", side_effect=daily):
+                stats, errors = worker.audit_archive(path, selected, None, history/"cache",
+                    {key: {"days":[str(self.left)]}}, "reviewed-plan")
+            self.assertEqual((calls, errors), ([("CALL", str(self.left))], {}))
+            self.assertEqual(stats[key]["missing_spot_minutes"], 0)
+            with ZipFile(path) as archive:
                 manifest = json.loads(archive.read("manifest.json"))
-                for key, sha in manifest["sha256"].items():
-                    self.assertEqual(worker.digest(archive.read(key+".json")), sha)
-                key, _, req = scope("NIFTY", self.left, self.right, False)[1]
+                for name, sha in manifest["sha256"].items():
+                    self.assertEqual(worker.digest(archive.read(name+".json")), sha)
                 item = json.loads(archive.read(key+".json"))
                 self.assertEqual(item["original_response"], original(None, "option", req))
-                self.assertEqual(item["response"]["data"]["ce"]["iv"], [12,11,9])
+                self.assertEqual(item["response"]["data"]["ce"]["iv"], [None,11,9])
                 self.assertEqual(len(item["quality_responses"]), 1)
-            with patch.object(worker, "call_api", side_effect=AssertionError("replayed completed window")):
-                self.assertTrue(worker.integrity_finished(worker.download_options(root, Mock(headers={}))))
 
     def test_daily_failure_can_resume_without_redoing_successful_day(self):
         ts = self.first
@@ -222,10 +222,10 @@ class RecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)
             with patch.object(worker, "call_api", side_effect=daily):
-                _, errors = worker.repair_member(item, spot, None, cache)
+                _, errors = worker.repair_member(item, spot, None, cache, ["2022-01-03","2022-01-04"])
             self.assertEqual(list(errors), ["2022-01-04"])
             with patch.object(worker, "call_api", return_value=self.candles([ts+86400], req)) as api:
-                stats, errors = worker.repair_member(item, spot, None, cache)
+                stats, errors = worker.repair_member(item, spot, None, cache, ["2022-01-03","2022-01-04"])
             self.assertEqual((api.call_count, errors, stats["missing_spot_minutes"]), (1, {}, 0))
 
     def test_one_400_allows_next_window_and_other_selectors(self):

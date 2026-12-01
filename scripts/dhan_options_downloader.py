@@ -1240,28 +1240,31 @@ def download_options(root, session, *, pilot_only=False):
                 entry[phase] = dict(passed=False, status="in_progress", last_window=checkpoint)
             save_json(status_path, report)
             print(symbol, phase, entry[phase], flush=True)
-    if not pilot_only:
-        integrity_pass(root, session, report)
     return report
 
 
-def quality_days(data, spot):
-    missing = spot.difference(data["timestamp"])
-    invalid = {ts for ts, iv in zip(data["timestamp"], data["iv"]) if iv is None or iv <= 0}
-    return sorted({datetime.fromtimestamp(ts, IST).date() for ts in missing | invalid})
+def daily_request(request, day):
+    if request["instrument"] == "INDEX":
+        return dict(request, fromDate=day + " 00:00:00", toDate=day + " 23:59:59")
+    return dict(request, fromDate=day, toDate=str(date.fromisoformat(day) + timedelta(days=1)))
 
 
-def repair_member(item, spot, session, cache):
+def repair_member(item, spot, session, cache, days, *, cached_days=(), rebuild=False):
     endpoint, request = item["endpoint"], item["request"]
     data, _ = normalize_candles(item["response"], endpoint, request)
-    measure_candles(data, endpoint, request)
-    rows = {ts: [data[k][i] for k in OPTION_FIELDS] for i, ts in enumerate(data["timestamp"])}
-    iv_col, strike_col = OPTION_FIELDS.index("iv"), OPTION_FIELDS.index("strike")
+    stats = measure_candles(data, endpoint, request)
+    if not days:
+        actual = set(data["timestamp"])
+        stats.update(missing_spot_minutes=len(spot - actual), off_spot_minutes=len(actual - spot))
+        return stats, {}
+    fields = SPOT_FIELDS if endpoint == "charts/intraday" else OPTION_FIELDS
+    rows = {ts: [data[k][i] for k in fields] for i, ts in enumerate(data["timestamp"])}
     changed = False
     receipts, errors = [], {}
-    previous = {r["request"]["fromDate"]: r for r in item.get("quality_responses", [])}
-    for day in quality_days(data, spot):
-        one_day = dict(request, fromDate=str(day), toDate=str(day + timedelta(days=1)))
+    previous = {r["request"]["fromDate"][:10]: r for r in item.get("quality_responses", [])}
+    for day_text in days:
+        day = date.fromisoformat(day_text)
+        one_day = daily_request(request, day_text)
         fingerprint = digest(json.dumps(one_day, sort_keys=True).encode())
         cache.mkdir(exist_ok=True)
         path = cache / (fingerprint + ".json")
@@ -1285,6 +1288,8 @@ def repair_member(item, spot, session, cache):
             except DATA_ERRORS:
                 quarantine(path)
                 entry = None
+        if entry is None and day_text in cached_days:
+            raise ValueError("Planned cached receipt is missing or corrupt; rerun the offline audit")
         if entry is None:
             try:
                 response = call_api(session, endpoint, one_day)
@@ -1306,35 +1311,33 @@ def repair_member(item, spot, session, cache):
         receipts.append(entry)
         for i, ts in enumerate(candles["timestamp"]):
             row = rows.get(ts)
-            if row is None and ts in spot:
-                rows[ts] = [candles[k][i] for k in OPTION_FIELDS]
+            if row is None and (rebuild or ts in spot):
+                rows[ts] = [candles[k][i] for k in fields]
                 changed = True
-            elif row is not None and (row[iv_col] is None or row[iv_col] <= 0):
-                incoming = candles["iv"][i]
-                if (incoming is not None and incoming > 0 and row[strike_col] is not None
-                        and row[strike_col] > 0 and row[strike_col] == candles["strike"][i]):
-                    row[iv_col] = incoming
-                    changed = True
     if changed:
-        if "original_response" not in item:
+        if not rebuild and "original_response" not in item:
             item["original_response"] = item["response"]
         ordered = sorted(rows)
-        data = {field: [rows[ts][i] for ts in ordered] for i, field in enumerate(OPTION_FIELDS)}
+        data = {field: [rows[ts][i] for ts in ordered] for i, field in enumerate(fields)}
         data["timestamp"] = ordered
-        side = "ce" if request["drvOptionType"] == "CALL" else "pe"
-        item["response"] = {"data": {side: data}}
+        if endpoint == "charts/intraday":
+            item["response"] = data
+        else:
+            side = "ce" if request["drvOptionType"] == "CALL" else "pe"
+            item["response"] = {"data": {side: data}}
         item.pop("time_index", None)
     if receipts:
         # Keep raw daily evidence, including successful but empty provider replies.
-        previous.update({r["request"]["fromDate"]: r for r in receipts})
+        previous.update({r["request"]["fromDate"][:10]: r for r in receipts})
         item["quality_responses"] = list(previous.values())
     stats = measure_candles(data, endpoint, request)
     actual = set(data["timestamp"])
-    stats.update(missing_spot_minutes=len(spot - actual), off_spot_minutes=len(actual - spot))
+    if spot is not None:
+        stats.update(missing_spot_minutes=len(spot - actual), off_spot_minutes=len(actual - spot))
     return stats, errors
 
 
-def audit_archive(path, scope, session, cache):
+def audit_archive(path, scope, session, cache, targets, plan_sha):
     expected = digest(json.dumps([VERSION, scope], sort_keys=True).encode())
     tmp = path.with_suffix(".integrity.part")
     cache.mkdir(exist_ok=True)
@@ -1342,33 +1345,56 @@ def audit_archive(path, scope, session, cache):
     try:
         with zipfile.ZipFile(path) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as out:
             manifest = json.loads(src.read("manifest.json"))
-            if (manifest["plan_hash"] != expected or len(src.namelist()) != len(scope) + 1
-                    or set(src.namelist()) != {"manifest.json", *(k + ".json" for k, _, _ in scope)}):
+            absent = {k + ".json" for k, t in targets.items() if t.get("rebuild_member")}
+            names = set(src.namelist())
+            expected_names = {"manifest.json", *(k + ".json" for k, _, _ in scope)}
+            if (manifest["plan_hash"] != expected or len(names) != len(src.namelist())
+                    or names - expected_names or (expected_names - names) - absent):
                 raise ValueError("Unrecognized archive plan or membership")
             for key, endpoint, request in scope:
                 if RUN_DEADLINE is not None and monotonic() >= RUN_DEADLINE:
                     raise RunTimeBudgetReached()
                 name = key + ".json"
-                raw = src.read(name)
-                if digest(raw) != manifest["sha256"][key]:
-                    raise ValueError("Stored archive member checksum differs")
-                item = json.loads(raw)
+                target = targets.get(key, {})
+                if target.get("rebuild_member"):
+                    if key == "spot":
+                        response = {f: [] for f in ("timestamp", *SPOT_FIELDS)}
+                    else:
+                        side = "ce" if request["drvOptionType"] == "CALL" else "pe"
+                        response = {"data": {side: {f: [] for f in ("timestamp", *OPTION_FIELDS)}}}
+                    item = dict(schema=VERSION, provider="Dhan", endpoint=endpoint, request=request,
+                                response=response, rebuilt_from_daily_receipts=True)
+                else:
+                    raw = src.read(name)
+                    if digest(raw) != manifest["sha256"][key]:
+                        raise ValueError("Stored archive member checksum differs")
+                    item = json.loads(raw)
                 if (item["endpoint"], item["request"]) != (endpoint, request):
                     raise ValueError("Stored archive selector differs")
                 if key == "spot":
+                    if target:
+                        _, failed = repair_member(item, None, session, cache, target["days"],
+                            cached_days=target.get("cached_days", ()), rebuild=True)
+                        if failed:
+                            raise ValueError("Spot recovery failed; receipts retained")
+                        raw = json.dumps(item, separators=(",", ":"), allow_nan=False).encode()
                     data, _ = normalize_candles(item["response"], endpoint, request)
                     stats[key] = measure_candles(data, endpoint, request)
                     spot = set(data["timestamp"])
                     if not spot:
                         raise ValueError("Archive has no reference spot candles")
                 else:
-                    stats[key], failed = repair_member(item, spot, session, cache)
+                    stats[key], failed = repair_member(item, spot, session, cache, target.get("days", ()),
+                        cached_days=target.get("cached_days", ()), rebuild=target.get("rebuild_member", False))
                     if failed:
                         errors[key] = failed
-                    raw = json.dumps(item, separators=(",", ":"), allow_nan=False).encode()
+                    if target:
+                        raw = json.dumps(item, separators=(",", ":"), allow_nan=False).encode()
                 out.writestr(name, raw)
                 hashes[key] = digest(raw)
-            manifest.update(coverage=stats, sha256=hashes, quality_pass=1, repair_errors=errors)
+            if errors:
+                raise ValueError(f"Targeted requests failed; verified daily receipts retained: {errors}")
+            manifest.update(coverage=stats, sha256=hashes, targeted_repair_sha256=plan_sha)
             out.writestr("manifest.json", json.dumps(manifest))
         with zipfile.ZipFile(tmp) as check:
             for key, sha in hashes.items():
@@ -1378,87 +1404,6 @@ def audit_archive(path, scope, session, cache):
     finally:
         tmp.unlink(missing_ok=True)
     return stats, errors
-
-
-def integrity_pass(root, session, report):
-    history = root / f"history-v1_{START}_{END}"
-    state_path = root / "options-integrity.json"
-    state = load_state(state_path)
-    for symbol in SYMBOLS:
-        if not report[symbol].get("history"):
-            continue
-        coverage_path = history / (symbol + "_coverage.csv")
-        coverage = read_coverage(coverage_path)
-        available = set()
-        for left, right in windows(START, END):
-            filename = f"{symbol}_{left}_{right}.zip"
-            path = history / filename
-            if DRIVE_MIRROR is not None:
-                remote = DRIVE_MIRROR.archive_files.get(filename)
-                if not remote:
-                    continue
-                signature = remote.get("md5Checksum")
-            else:
-                if not path.is_file():
-                    continue
-                signature = f"{path.stat().st_size}:{path.stat().st_mtime_ns}"
-            available.add(filename)
-            row = state.get(filename, {})
-            if signature and row.get("signature") == signature and not row.get("retry"):
-                continue
-            cache = history / (path.stem + ".integrity.in-progress")
-            if DRIVE_MIRROR is not None:
-                DRIVE_MIRROR.restore_archive(filename, path)
-                DRIVE_MIRROR.pull_in_progress(history, cache.name)
-            save_json(root / "options-run-status.json", dict(state="integrity", symbol=symbol, start=str(left),
-                      end_exclusive=str(right), utc=datetime.now(timezone.utc).isoformat()))
-            try:
-                stats, errors = audit_archive(path, list(series(symbol, left, right, False)), session, cache)
-            except DATA_ERRORS as exc:
-                pending_path = root / "options-pending.json"
-                pending = load_state(pending_path)
-                pending[filename] = dict(symbol=symbol, start=str(left), end_exclusive=str(right),
-                                         unresolved_series=["archive"], archive_error=str(exc))
-                save_json(pending_path, pending)
-                state[filename] = dict(retry=True, remaining={}, archive_error=str(exc))
-                save_json(state_path, state)
-                continue
-            update_coverage(coverage, symbol, left, right, stats)
-            write_coverage(coverage_path, coverage)
-            if DRIVE_MIRROR is not None:
-                DRIVE_MIRROR.publish_window(history, filename, coverage_path, cache.name, replace=True,
-                                            retain_partial=bool(errors))
-                signature = DRIVE_MIRROR.archive_files[filename]["md5Checksum"]
-            else:
-                signature = f"{path.stat().st_size}:{path.stat().st_mtime_ns}"
-            remaining = {k: dict(missing_minutes=v["missing_spot_minutes"], invalid_iv=v["rows"]-v["positive_iv"])
-                         for k, v in stats.items() if k != "spot" and
-                         (v["missing_spot_minutes"] or v["rows"] != v["positive_iv"])}
-            state[filename] = dict(signature=signature, remaining=remaining, retry=bool(errors), request_errors=errors)
-            save_json(state_path, state)
-            if not errors:
-                for receipt in cache.glob("*.json"):
-                    receipt.unlink()
-                if cache.exists() and not any(cache.iterdir()):
-                    cache.rmdir()
-        expected = [f"{symbol}_{left}_{right}.zip" for left, right in windows(START, END)]
-        audited = [state[name] for name in expected if name in available and name in state]
-        report[symbol]["integrity"] = dict(windows=len(audited), expected=len(expected),
-            retry_windows=sum(r["retry"] for r in audited),
-            windows_with_remaining_gaps=sum(bool(r["remaining"]) for r in audited),
-            missing_spot_minutes=sum(v["missing_minutes"] for r in audited for v in r["remaining"].values()),
-            invalid_iv=sum(v["invalid_iv"] for r in audited for v in r["remaining"].values()))
-        history_summary = report[symbol].get("history", {})
-        if "series_windows" in history_summary:
-            history_summary.update(coverage_totals(coverage))
-            history_summary["passed"] = not (history_summary["incomplete_windows"] or
-                    history_summary["series_windows_flagged"] or history_summary["off_spot_minutes"]
-                    or report[symbol]["integrity"]["retry_windows"] or len(audited) != len(expected))
-            summary_path = history / (symbol + "_summary.json")
-            save_json(summary_path, history_summary)
-            if DRIVE_MIRROR is not None:
-                DRIVE_MIRROR.upload_summary(summary_path)
-        save_json(root / "options-progress.json", report)
 
 
 def lock_document(credentials, staging_id):
@@ -1569,17 +1514,6 @@ def legacy_busy(root):
     handoff = root / "options-legacy-handoff.json"
     return not (status.get("utc") and handoff.is_file() and
                 json.loads(handoff.read_bytes()).get("stopped_status_utc") == status["utc"])
-
-
-def integrity_finished(report):
-    for symbol in SYMBOLS:
-        entry = report.get(symbol, {})
-        audit = entry.get("integrity", {})
-        if (not entry.get("pilot", {}).get("ready_for_history") or
-                entry.get("history", {}).get("status") != "staged_pending_review" or
-                audit.get("windows") != len(list(windows(START, END))) or audit.get("retry_windows") != 0):
-            return False
-    return True
 
 
 class DriveMirror:
@@ -1954,7 +1888,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check-access", action="store_true", help="Verify existing Drive and Dhan access read-only.")
     parser.add_argument("--stopped-colab", help="Exact handoff value for a Colab runtime the owner confirmed disconnected.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--offline-audit", type=Path, metavar="ARCHIVE_DIR", help="Verify all local ZIPs without broker calls.")
+    modes.add_argument("--repair-plan", type=Path, metavar="FILE", help="Apply a specific private plan with the hosted writer.")
+    modes.add_argument("--drive-plan-sha256", metavar="SHA256", help="Use the checksum-pinned plan from private Drive staging.")
+    parser.add_argument("--output", type=Path, default=Path("targeted-repair-plan.json"))
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--dry-run", action="store_true", help="Report planned daily requests without opening a Dhan session.")
     args = parser.parse_args()
+    if args.offline_audit or args.repair_plan or args.drive_plan_sha256:
+        if args.check_access or args.stopped_colab or (args.offline_audit and args.dry_run):
+            parser.error("Incompatible audit, repair or access-check options")
+        from dhan_integrity import run as run_integrity
+        run_integrity(args)
+        return
+    if args.dry_run:
+        parser.error("--dry-run requires a repair plan")
     if args.check_access and args.stopped_colab:
         parser.error("--check-access cannot take over a writer")
     staging_id = os.environ.get("DHAN_STAGING_FOLDER_ID", "1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy").strip()
@@ -1989,16 +1938,10 @@ def run_headless(staging_folder_id, creds):
     if legacy_busy(local_root):
         print("Legacy downloader has no confirmed stop. Deferring this run.", flush=True)
         return
-    status_file = local_root / "options-run-status.json"
-    if status_file.is_file() and json.loads(status_file.read_bytes()).get("state") == "archived_pending_review":
-        prior = load_state(local_root / "options-progress.json")
-        checked = load_state(local_root / "options-integrity.json")
-        names = {f"{s}_{a}_{b}.zip" for s in SYMBOLS for a, b in windows(START, END)}
-        if integrity_finished(prior) and all(name in checked and not checked[name]["retry"]
-                and name in DRIVE_MIRROR.archive_files and checked[name].get("signature")
-                == DRIVE_MIRROR.archive_files[name].get("md5Checksum") for name in names):
-            print("All scheduled archive revisions received the final integrity pass.")
-            return
+    names = {f"{s}_{a}_{b}.zip" for s in SYMBOLS for a, b in windows(START, END)}
+    if names <= DRIVE_MIRROR.archive_files.keys():
+        print("All archive windows are staged. Use --offline-audit to plan targeted repairs.")
+        return
     session = open_dhan_session_from_env()
     request_pacer = DownloadPacer(local_root / "options-request-budget.json")
 
@@ -2034,8 +1977,9 @@ def run_headless(staging_folder_id, creds):
         record_run_state("failed", exception_type=type(exc).__name__)
         raise
     else:
-        all_archived = integrity_finished(option_result)
-        record_run_state("archived_pending_review" if all_archived else "incomplete")
+        all_archived = names <= DRIVE_MIRROR.archive_files.keys() and all(
+            not entry.get("history", {}).get("incomplete_windows") for entry in option_result.values())
+        record_run_state("staged_pending_offline_audit" if all_archived else "incomplete")
         if not all_archived:
             DRIVE_MIRROR.push_in_progress_all()
             raise RuntimeError("Incomplete history; see options-progress.json in Drive")
