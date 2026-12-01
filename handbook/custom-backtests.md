@@ -1,10 +1,29 @@
 # Custom backtests
 
-In **Backtest archive**, select **Custom entry & exit rules**, choose one of the six existing structures (or evaluate all six separately), set the session range and IST clocks, then **Run backtest**. Editing any rule invalidates the displayed custom result until it is run again. The preset archive remains a separate fixed-entry/fixed-exit baseline.
+In **Backtest archive**, select **Custom entry & exit rules**, choose one of the four supported structures (S1, S2, S4 or S5), or evaluate all four separately. Set the session range and IST clocks, then **Run backtest**. Editing any rule invalidates the displayed custom result until it is run again. The preset archive remains a separate fixed-entry/fixed-exit baseline.
 
 Entry conditions include weekday, calendar DTE, captured ATM IV, prior-close HV10/HV30, IV–HV spreads, IV/HV30, captured 25-delta risk reversal/butterfly, spot change from the previous close, absolute structure delta, minimum leg OI and maximum leg bid/ask spread. Enabled numeric conditions can use AND or OR. Missing metrics fail their condition; a spread requires a timestamped fresh book.
 
-Exit conditions include a mandatory clock exit and optional stop loss, profit target, trailing stop, maximum holding time, absolute spot move and ATM IV change. Monetary limits are rupees per strategy lot and use net liquidation P&L after estimated charges and slippage. All six structures retain their existing fixed strike offsets and ratios; there is no custom leg builder.
+Exit conditions include a mandatory clock exit and optional stop loss, profit target, trailing stop, maximum holding time, absolute spot move and ATM IV change. Monetary limits are rupees per strategy lot and use net liquidation P&L after estimated charges and slippage. All four structures retain their existing fixed strike offsets and ratios; there is no custom leg builder.
+
+## What the broker archives support
+
+On 30 November 2026 the Dhan staging folder held 39 of the planned 61 option ZIPs for each index. Those counts describe packaged windows. In the published 2021 and partial 2022 coverage reports, both years have zero verified expiry links and no order books. Their observed IVs can support rolling-series studies. A fixed-contract trade also needs the listed expiry, entry strike and prices for that contract through exit.
+
+| Strategy | Decision | Evidence required for the research rule |
+|---|---|---|
+| S1 · VRP condor | Keep on covered Upstox sessions | Prior-close HV30, ATM IV and observed deltas for the short 25Δ and long 10Δ legs on both sides. Positional exits require the same four contracts across sessions. The dashboard preset uses fixed offsets. |
+| S2 · Cheap-IV ATM straddle | Keep | Both ATM leg IVs, prior-close HV30, a verified front expiry in the DTE band and both original legs through exit. One NIFTY entry on 19 November had sized books for the 15:15 control. A missing 09:47 observation left the stop/target variant unresolved. |
+| S3 · Post-event crush | Remove | The broker files inspected do not establish which catalyst had occurred and was known at entry. An IV spike alone cannot identify the event. |
+| S4 · Skew put vertical | Keep on covered Upstox sessions | Both sides of the observed IV/delta surface for the 25Δ skew signal, prior-close HV30, and books on the 25Δ and 10Δ puts. The dashboard's historical four-leg ratio structure has a different payoff. |
+| S5 · Intraday iron butterfly | Keep as a historical comparison | The frozen VRP/DTE rule needs ATM IV, prior-close HV30 and four fixed option legs. The older archive recorded 11 filter matches. The rule remains outside the Step 1 candidate families. |
+| S6 · Synthetic basis | Remove | The published option basket omits the futures hedge. A basis replay requires a specified futures contract, direction, size and exit, with contemporaneous expiry-matched books. A futures reference price alone cannot price the trade. |
+
+The historical Dhan option responses inspected for both indices contain minute OHLC, volume, OI, strike, spot and IV. They provide a rolling expiry selector and no broker delta or sized bid/ask. In the Dhan pilot on 19 November, NIFTY's weekly ATM selector returned 25,150 at 09:25 IST and 25,500 at 15:15. Following that selector to the close would price a different straddle. Use completed bars only after minute end. If expiry identity, an original leg or a required exit observation is missing, record the gap.
+
+In the private Upstox archive, the 09:20 captures inspected through 30 November contained 11 openings per index where the center S1 and S4 baskets could be selected at observed deltas with sufficient entry-side size. This count applies before the entry filters and exit checks. The Step 1 replay through 23 November had zero verified holdout closes under the three candidates' own rules. Dhan's additional dates extend executable coverage only where fixed contracts and timestamped, sized books can also be verified. The browser replay uses exported Upstox captures.
+
+The private `Historical Data` Drive folder contains the annual `2021-coverage.json` and `2022-coverage.json` in the combined broker history folder, the Dhan staging folder's November pilot CSV and first monthly window ZIPs for both indices, and the private Upstox snapshots at 09:20 on 13 November and 09:25 on 19 November.
 
 ## Replay conventions
 
@@ -25,6 +44,6 @@ python scripts/build_replay_data.py --archive "PATH_TO_CAPTURE_ARCHIVE"
 node scripts/test_frontend.cjs
 ```
 
-The exporter writes compact per-index/day JSON and a SHA-256 manifest to `docs/replay/`, and mirrors them to `replay/` for root previews. Only strikes needed by the six structures across observed ATMs are retained. Browser loading is lazy, limited to the requested index/date/weekday, and refuses partial or hash-mismatched downloads. New days require re-export and publication; the public site has no credentials or direct access to private Drive files.
+The exporter writes compact per-index/day JSON and a SHA-256 manifest to `docs/replay/`, and mirrors them to `replay/` for root previews. Only strikes needed by the supported structures across observed ATMs are retained. Browser loading is lazy, limited to the requested index/date/weekday, and refuses partial or hash-mismatched downloads. New days require re-export and publication; the public site has no credentials or direct access to private Drive files.
 
 Review and commit both data directories with the normal website PR. No collector, Apps Script deployment, or broker credentials are changed by a replay publication. Tests cover exit ordering, missing marks, fixed strikes, costs, prior-close inputs, data hashes and browser interactions.

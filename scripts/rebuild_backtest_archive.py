@@ -3,7 +3,7 @@
 
 The dashboard must never show a backtest row that was not marked by a real
 captured quote.  This generator reads the private snapshot archive, replays the
-six published structures for every session that has a complete 09:20-09:25
+supported structures for every session that has a complete 09:20-09:25
 entry capture and a complete 15:15 exit capture, and writes the result into
 ``index.html`` (and its ``docs/`` mirror).
 
@@ -60,14 +60,10 @@ PRESETS = {
            'filters': [('vrp', 2.0, 15.0), ('hv30', 8.0, 16.0)]},
     'S2': {'name': 'Gamma Expansion Long Straddle', 'entry': '09:25', 'dte': (3, 7),
            'filters': [('vrp', -15.0, -1.5)]},
-    'S3': {'name': 'Post-Event Front-Week Crush', 'entry': '09:30', 'dte': (1, 5),
-           'filters': [('vrp', 3.0, 20.0)]},
     'S4': {'name': 'Steep Put Skew Ratio Spread', 'entry': '09:20', 'dte': (3, 14),
            'filters': [('rr25', 2.5, 12.0), ('vrp', 1.0, 15.0)]},
     'S5': {'name': 'Intraday Theta Decay Iron Butterfly', 'entry': '09:20', 'dte': (1, 6),
            'filters': [('vrp', 1.0, 15.0)]},
-    'S6': {'name': 'Synthetic Basis Skewed Condor', 'entry': '09:25', 'dte': (2, 12),
-           'filters': [('vrp', 1.5, 15.0), ('rr25', -6.0, 0.5)]},
 }
 
 # Leg geometry in index points, mirrored from buildStrategyLegs_() in index.html.
@@ -75,18 +71,14 @@ GEOMETRY = {
     'NIFTY': {
         'S1': [(-1, 'CE', 200, 1), (-1, 'PE', -200, 1), (1, 'CE', 500, 1), (1, 'PE', -500, 1)],
         'S2': [(1, 'CE', 0, 1), (1, 'PE', 0, 1)],
-        'S3': [(-1, 'CE', 0, 1), (-1, 'PE', 0, 1), (1, 'CE', 350, 1), (1, 'PE', -350, 1)],
         'S4': [(-1, 'PE', -150, 2), (1, 'PE', -450, 2), (-1, 'CE', 250, 1), (1, 'CE', 550, 1)],
         'S5': [(-1, 'CE', 0, 1), (-1, 'PE', 0, 1), (1, 'CE', 250, 1), (1, 'PE', -250, 1)],
-        'S6': [(-1, 'CE', 150, 2), (1, 'CE', 450, 2), (-1, 'PE', -250, 1), (1, 'PE', -550, 1)],
     },
     'BANKNIFTY': {
         'S1': [(-1, 'CE', 400, 1), (-1, 'PE', -400, 1), (1, 'CE', 1000, 1), (1, 'PE', -1000, 1)],
         'S2': [(1, 'CE', 0, 1), (1, 'PE', 0, 1)],
-        'S3': [(-1, 'CE', 0, 1), (-1, 'PE', 0, 1), (1, 'CE', 700, 1), (1, 'PE', -700, 1)],
         'S4': [(-1, 'PE', -300, 2), (1, 'PE', -900, 2), (-1, 'CE', 500, 1), (1, 'CE', 1100, 1)],
         'S5': [(-1, 'CE', 0, 1), (-1, 'PE', 0, 1), (1, 'CE', 500, 1), (1, 'PE', -500, 1)],
-        'S6': [(-1, 'CE', 300, 2), (1, 'CE', 900, 2), (-1, 'PE', -500, 1), (1, 'PE', -1100, 1)],
     },
 }
 
@@ -280,9 +272,6 @@ def fmt_signal(row):
     if row['strat'] in ('S4',):
         if row.get('rr25') is not None:
             bits.append(f"RR25 {row['rr25']:+.2f} pp")
-    if row['strat'] in ('S6',):
-        if row.get('bf25') is not None:
-            bits.append(f"BF25 {row['bf25']:+.2f} pp")
     bits.append(f"IV {row['iv']:.2f}%" if row.get('iv') is not None else 'IV not recorded')
     bits.append(f"HV30 {row['hv30']:.2f}%" if row.get('hv30') is not None else 'HV30 not recorded')
     bits.append(f"VRP {row['vrp']:+.2f} pp" if row.get('vrp') is not None else 'VRP not recorded')

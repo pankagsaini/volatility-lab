@@ -5,7 +5,9 @@
   const round = x => Math.round(x * 100) / 100;
   const minute = at => Number(at.slice(11,13))*60 + Number(at.slice(14,16)) + Number(at.slice(17,19))/60;
   const clock = v => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? Number(v.slice(0,2))*60+Number(v.slice(3,5)) : NaN;
+  const structures = Object.freeze(['S1','S2','S4','S5']);
   function validate(c) {
+    if (c.structure !== 'ANY' && !structures.includes(c.structure)) throw new Error('Unsupported backtest structure.');
     if (!finite(clock(c.start)) || !finite(clock(c.end)) || !finite(clock(c.exit)) ||
         clock(c.start)>clock(c.end) || clock(c.end)>=clock(c.exit) || clock(c.exit)>1439)
       throw new Error('Use a valid entry window ending before the time exit.');
@@ -75,6 +77,7 @@
     return {gross:round(gross),cost:round(cost),net:round(gross-cost)};
   }
   function sessionTrade(s,code,geometry,c) {
+    if (!structures.includes(code)) throw new Error('Unsupported backtest structure.');
     if (s.hvAsOf && s.hvAsOf>=s.date) throw new Error('Historical volatility must precede the entry session.');
     const points=s.points.slice().sort((a,b)=>a.at.localeCompare(b.at));
     let entry=null;
@@ -130,7 +133,7 @@
       if (s.symbol!==c.symbol || (c.from&&s.date<c.from)||(c.to&&s.date>c.to)) continue;
       const day=new Date(s.date+'T12:00:00Z').getUTCDay();
       if (c.weekday!=='ALL'&&day!==Number(c.weekday)) continue;
-      const codes=c.structure==='ANY'?Object.keys(manifest.geometry[s.symbol]):[c.structure];
+      const codes=c.structure==='ANY'?Object.keys(manifest.geometry[s.symbol]).filter(code=>structures.includes(code)):[c.structure];
       for (const code of codes) {
         const g=manifest.geometry[s.symbol]?.[code];if(!g) throw new Error('Unknown structure');
         const out=sessionTrade(s,code,g,c);
@@ -140,6 +143,6 @@
     rows.sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)||a.strat.localeCompare(b.strat));
     return {rows,skips};
   }
-  root.RecordedReplay={replay,sessionTrade,validate,fees,capital};
+  root.RecordedReplay={structures,replay,sessionTrade,validate,fees,capital};
   if (typeof module!=='undefined') module.exports=root.RecordedReplay;
 })(typeof globalThis!=='undefined'?globalThis:this);

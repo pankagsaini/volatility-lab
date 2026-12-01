@@ -419,9 +419,9 @@ class TestTrack5SecondaryModulesAndClassicModernUI(unittest.TestCase):
         self.assertEqual(s1, s2)
 
 
-    def test_v5_six_trade_scenario_presets_and_signal_filters(self):
+    def test_v5_supported_trade_scenario_presets_and_signal_filters(self):
         import strategy_backtest as sb
-        self.assertEqual(len(sb.SCENARIO_PRESETS), 6)
+        self.assertEqual({name.split()[1] for name in sb.SCENARIO_PRESETS}, {"1", "2", "4", "5"})
         for scen_name, meta in sb.SCENARIO_PRESETS.items():
             self.assertIn(scen_name, sb.TEMPLATES)
             legs = sb.template(scen_name)
@@ -586,9 +586,9 @@ VL_Sub = PATCH_DIR
 class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
     """Track 9: v9.0 5-Subagent Master Audit & 6-Strategy Empirical Backtest Verification."""
 
-    def test_v9_all_6_scenarios_empirical_backtest_and_summarize(self):
+    def test_v9_supported_scenarios_empirical_backtest_and_summarize(self):
         import strategy_backtest
-        self.assertEqual(len(strategy_backtest.SCENARIO_PRESETS), 6)
+        self.assertEqual(len(strategy_backtest.SCENARIO_PRESETS), 4)
         day = "2026-11-05"
         exp = "2026-11-12"
         contracts = []
@@ -628,7 +628,7 @@ class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
                 "IV": 15.0,
                 "HV30": 12.0,
                 "IV-RV Spread": 3.5,
-                "25 Delta reversal": 3.0 if "Scenario 4" in name else (0.0 if "Scenario 6" in name else 1.5),
+                "25 Delta reversal": 3.0 if "Scenario 4" in name else 1.5,
             }
             if "Scenario 2" in name:
                 sig_payload["IV-RV Spread"] = -3.0

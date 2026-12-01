@@ -89,7 +89,7 @@ def build(archive, output):
         for sym, points in snapshots.items():
             if not points:
                 continue
-            # Preserve every strike needed by any of the six structures at any
+            # Preserve every strike needed by any supported structure at any
             # observed entry. Missing later leg marks remain missing.
             strikes = {p['atm'] + offset for p in points for legs in GEOMETRY[sym].values()
                        for _, _, offset, _ in legs}
