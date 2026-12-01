@@ -78,11 +78,16 @@ def _norm(metric, rows, current, start):
     receipts = [timestamp(r.get('available_at')) for r, _ in observations]
     receipts.append(timestamp(current.get('available_at')))
     known = max((stamp for stamp in receipts if stamp is not None), default=None)
+    counts = Counter(r['source'] for r, _ in observations)
+    sources = set(counts)
+    if target is not None and current.get('source'):
+        sources.add(current['source'])
     result = {
         'value': target, 'rank': None, 'percentile': None, 'z_score': None, 'n': n,
         'available_at': known.isoformat() if known else None,
         'start': observations[0][0]['date'] if n else None, 'end': observations[-1][0]['date'] if n else None,
-        'window_start': start, 'sources': dict(Counter(r['source'] for r, _ in observations)),
+        'window_start': start, 'sources': dict(counts),
+        'source': 'blended' if len(sources) > 1 else next(iter(sources), None),
         'calibration_ids': sorted({r['calibration_id'] for r, _ in observations if r.get('calibration_id')}),
         'status': 'unavailable' if target is None else 'insufficient_history' if n < MIN_SESSIONS else 'available',
     }

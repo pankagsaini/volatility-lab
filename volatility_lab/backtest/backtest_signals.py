@@ -166,9 +166,10 @@ def decide(rows, expiry, day, entry, filters, *, evidence=None):
             norm = context.get('norms', {}).get(horizon, {}).get(field, {})
             v = norm.get(statistic) if field in METRICS else None
             details[metric] = {
-                **{key: context.get(key) for key in ('date', 'source', 'calibration_id')},
+                **{key: context.get(key) for key in ('date', 'calibration_id')},
+                'surface_source': context.get('source'),
                 'surface_available_at': context.get('available_at'),
-                **{key: norm.get(key) for key in ('available_at', 'n', 'start', 'end', 'sources', 'calibration_ids', 'status')},
+                **{key: norm.get(key) for key in ('available_at', 'n', 'start', 'end', 'source', 'sources', 'calibration_ids', 'status')},
                 'metric': field, 'horizon': horizon, 'statistic': statistic, 'value': v,
             }
         else:

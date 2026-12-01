@@ -42,6 +42,7 @@ class SurfaceHistoryTest(unittest.TestCase):
         norms = history_norms(rows, current)
         self.assertEqual([norms[h]['atm_iv_pct']['n'] for h in ('1y', '3y', '5y')], [20, 21, 22])
         stat = norms['1y']['atm_iv_pct']
+        self.assertEqual(stat['source'], 'blended')
         self.assertEqual((stat['rank'], stat['percentile'], stat['sources']),
                          (0, 25, {'upstox_live': 19, 'dhan_historical': 1}))
         self.assertAlmostEqual(stat['z_score'], -math.sqrt(19 / 20))
@@ -96,6 +97,7 @@ class SurfaceHistoryTest(unittest.TestCase):
         self.assertFalse(apply('10:29'))
         self.assertTrue(apply('10:30'))
         self.assertEqual(evidence[key]['available_at'], release)
+        self.assertEqual((evidence[key]['source'], evidence[key]['surface_source']), ('blended', 'upstox_live'))
         self.assertEqual(evidence[key]['surface_available_at'], history[-1]['available_at'])
 
     def test_vrp_requires_consecutive_prior_closes_and_ignores_current_close(self):
