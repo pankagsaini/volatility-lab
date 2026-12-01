@@ -105,6 +105,31 @@ def test_archive_candidate_uses_actual_chain_time_and_single_latest_capture():
     marks = list(desk.archive_surfaces(items, items.__getitem__, day, before_revision))
     assert marks[0][1]["atm_iv_pct"] == 12
 
+    # The old collector serialized its start time and measured the full fetch.
+    # Two starts in adjacent minutes can both produce valid 15:15 chains.
+    def legacy(start, end, iv, duration, **extra):
+        return dict(report(end, iv), retrieved_at=f"{day}T{start}+05:30",
+                    schema=1, fetch_seconds=duration, **extra)
+
+    early = desk.Capture(f"{day}_snapshot_151458_complete.json.gz", "")
+    late = desk.Capture(f"{day}_snapshot_151502_complete.json.gz", "")
+    archived = {early: legacy("15:14:58", "15:15:01", 14, 4),
+                late: legacy("15:15:02", "15:15:04", 15, 3)}
+    tomorrow = datetime.fromisoformat("2026-11-13T00:00:00+05:30")
+    def recovered():
+        return list(desk.archive_surfaces(archived, archived.__getitem__, day, tomorrow))
+
+    assert list(desk.archive_surfaces(archived, archived.__getitem__, day, as_of)) == []
+    assert [(r["atm_iv_pct"], r["available_at"]) for _, r in recovered()] == [(15, tomorrow.isoformat())]
+    archived.pop(late)
+    assert recovered()[0][1]["atm_iv_pct"] == 14
+    original = archived[early]
+    for changes in ({"fetch_seconds": 2}, {"nfo_session_validated": True},
+                    {"source": "manual_historical_download"}, {"available_at": f"{day}T15:15:01+05:30"}):
+        archived[early] = dict(original, **changes)
+        assert recovered() == []
+    assert original["retrieved_at"] == f"{day}T15:14:58+05:30"
+
 
 def test_strategy_records_prior_surface_but_requires_fixed_leg_bars():
     day = "2026-11-13"

@@ -12,6 +12,8 @@ ATM is the nearest 50-point NIFTY or 100-point BANKNIFTY strike to the reported 
 
 The database defaults to `VOLAB_BROKER_HISTORY_DB`, a file or directory of annual `broker_history_YYYY.duckdb` releases. An absent database returns an empty series and requires no DuckDB installation. If multiple versions of a year exist, choose the intended file explicitly. A native front ATM has priority for the whole daily observation. Absent wings or later expiries stay null, preserving the broker and clock of each spread. A Dhan rolling row carries the verified front expiry and its `expiry_source` when the session has a unique, independent calendar/candle or dated-catalogue/changing-open-interest link. Unresolved rows leave both fields null. For an identified trade, use `fixed_leg_iv(symbol, expiry, strike, side, minute, as_of=...)`. It preserves the listed identity, requires a closed minute, and accepts historical Dhan only for an independently corroborated expiry. The return value contains side IV and provenance. Execution prices require the separate quote-evidence path.
 
+The archived collector reports from 20 October through 13 November 2026 can carry the collection start in `retrieved_at`. For these reports the historical dashboard publisher checks the start against the filename and every receipt against the recorded fetch duration. It uses the actual chain minute and makes the recovered surface available from the following IST midnight or a later explicit availability timestamp. The original report and receipt timestamps stay in the private archive.
+
 ## Calibration review
 
 Install the pinned private worker requirements for offline analysis. Run this against a database that includes both verified Dhan contract minutes and native Upstox chain IVs.
