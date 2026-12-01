@@ -129,25 +129,47 @@ def load_daily_context(symbol, root, *, cycle=None, db_path=None, calibration_pa
 
 
 def recorded_forecast_context(root, current, as_of):
-    """Compare a completed-close, exact-expiry forecast observation to prior closes."""
+    """Read the latest released close comparison for the requested contract."""
     from volatility_lab.research.surface_norms import close_forecast_norms
+    from volatility_lab.pricing.pricing_policy import timestamp
 
-    # An ordinary intraday quote has no contemporaneous expiry-model forecast.
-    if not close_forecast_norms((), current, as_of):
+    cutoff = timestamp(as_of)
+    mark = timestamp(current.get('As of'))
+    if not cutoff or not mark or not current.get('Instrument') or not current.get('Expiry'):
         return {}
-    records = []
+    records = [current]
     path = Path(root) / 'monitor.sqlite'
     if path.is_file():
-        start = (pd.Timestamp(current['As of']) - pd.DateOffset(years=5)).date().isoformat()
         with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=15)) as con:
-            if con.execute("SELECT 1 FROM sqlite_master WHERE name='intraday_observations'").fetchone():
-                observations = con.execute('SELECT payload FROM intraday_observations WHERE symbol=? AND as_of>=?',
-                                           (current['Instrument'], start))
-                for (payload,) in observations:
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='close_forecasts'").fetchone():
+                rows = con.execute('SELECT payload FROM close_forecasts WHERE symbol=? ORDER BY origin DESC',
+                                   (current['Instrument'],))
+                records.extend(json.loads(payload) for (payload,) in rows)
+            if close_forecast_norms((), current, cutoff) and con.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='intraday_observations'"
+            ).fetchone():
+                rows = con.execute("SELECT payload FROM intraday_observations WHERE symbol=? AND payload LIKE ?",
+                                   (current['Instrument'], '%GARCH available at%'))
+                for (payload,) in rows:
                     try:
                         row = json.loads(payload)
                     except (TypeError, ValueError):
                         continue
                     if isinstance(row, dict):
                         records.append(row)
-    return {'as_of': pd.Timestamp(as_of).isoformat(), 'norms': close_forecast_norms(records, current, as_of)}
+    # Models can be released independently for the same observed chain.
+    by_quote = {}
+    for record in records:
+        if record.get('Expiry') != current['Expiry'] or record.get('Config') != current.get('Config'):
+            continue
+        observed = timestamp(record.get('As of'))
+        if not observed or observed > mark:
+            continue
+        key = (observed, record.get('Retrieved at'), record.get('Source'), record.get('IV'))
+        by_quote.setdefault(key, {}).update(record)
+    for key in sorted(by_quote, key=lambda k: k[0], reverse=True):
+        row = by_quote[key]
+        if close_forecast_norms((), row, cutoff):
+            return {'as_of': cutoff.isoformat(), 'quote_as_of': row['As of'], 'quote_received_at': row['Retrieved at'],
+                    'expiry': row['Expiry'], 'source': 'upstox_live', 'norms': close_forecast_norms(records, row, cutoff)}
+    return {}
