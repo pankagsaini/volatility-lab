@@ -12,6 +12,23 @@ import dhan_options_downloader as worker
 
 
 class DownloadTests(unittest.TestCase):
+    def test_verified_archive_returns_before_opening_broker_session(self):
+        left, right = date(2022, 1, 1), date(2022, 1, 31)
+        name = f"NIFTY_{left}_{right}.zip"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            worker.save_json(root / "options-run-status.json", {"state": "archived_pending_review"})
+            worker.save_json(root / "options-integrity.json", {name: {"retry": False, "remaining": {}, "signature": "abc"}})
+            mirror = Mock(archive_files={name: {"md5Checksum": "abc"}})
+            with patch.dict(worker.os.environ, {"LOCAL_STAGING_DIR": directory, "DHAN_ACCESS_TOKEN": ""}), \
+                    patch.object(worker, "DRIVE_MIRROR", None), patch.object(worker, "RUN_DEADLINE", None), \
+                    patch.object(worker, "DriveMirror", return_value=mirror), \
+                    patch.object(worker, "integrity_finished", return_value=True), \
+                    patch.object(worker, "START", left), patch.object(worker, "END", right), \
+                    patch.object(worker, "SYMBOLS", ["NIFTY"]), patch.object(worker, "open_dhan_session_from_env") as session:
+                worker.run_headless("folder", None)
+                session.assert_not_called()
+
     def test_universe_and_dates(self):
         periods = list(worker.windows(worker.START, worker.END))
         self.assertEqual(len(periods), 61)
