@@ -137,7 +137,8 @@ def close_forecast_norms(records, current, as_of):
             expiry = date.fromisoformat(record['Expiry'])
         except (ValueError, TypeError, KeyError):
             return None
-        if not window or expiry <= day or not window[1] <= quote < window[1] + timedelta(minutes=1):
+        if (not window or expiry <= day or not window[1] <= quote < window[1] + timedelta(minutes=1)
+                or not window[1] <= receipt < window[1] + timedelta(minutes=1)):
             return None
         row = {'date': day.isoformat(), 'expiry': expiry.isoformat(), 'source': 'upstox_live',
                'available_at': max(receipt, available).isoformat()}
@@ -145,8 +146,8 @@ def close_forecast_norms(records, current, as_of):
             prediction = number(record.get(f'{model} expiry RV'))
             origin = timestamp(record.get(f'{model} as of'))
             released = timestamp(record.get(f'{model} available at'))
-            if (prediction is not None and prediction > 0 and origin == quote and released
-                    and quote <= released <= cutoff and record.get(f'{model} training through') == row['date']
+            if (prediction is not None and prediction > 0 and origin == window[1] and released
+                    and origin <= released <= cutoff and record.get(f'{model} training through') == row['date']
                     and record.get(f'{model} expiry') == row['expiry']):
                 field = f'iv_minus_{model.lower()}_pp'
                 row[field] = iv - prediction

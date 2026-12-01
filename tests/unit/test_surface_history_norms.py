@@ -1,7 +1,10 @@
 from datetime import date, datetime, time, timedelta
 import math
+import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -11,6 +14,9 @@ from volatility_lab.backtest.backtest_signals import decide, load_signals
 from volatility_lab.core.market_calendar import IST, is_trading_day
 from volatility_lab.research.surface_norms import close_forecast_norms
 from volatility_lab.services.option_context import enrich_daily_context, history_norms, prior_surface_context
+from volatility_lab.services.option_context import recorded_forecast_context
+from volatility_lab.storage.close_forecasts import record_close_forecasts
+from volatility_lab.storage.snapshot_history import save
 
 
 def surface(day, iv, **changes):
@@ -173,3 +179,41 @@ class SurfaceHistoryTest(unittest.TestCase):
         self.assertEqual(stats['iv_minus_egarch_pp']['n'], 19)
         self.assertFalse(close_forecast_norms(rows, dict(current, **{'As of': '2026-11-27T15:15:00+05:30'}),
                                              current['As of']))
+
+    def test_eod_release_reaches_saved_radar_without_replaying_or_overwriting(self):
+        day = date(2026, 11, 23)
+        expiry = '2026-12-01'
+        origin = datetime.combine(day, time(15, 40), IST)
+        received = origin + timedelta(seconds=12)
+        published = origin + timedelta(minutes=65)
+        frame = pd.DataFrame({'Date': [str(day)], 'Close': [24500.0]})
+        def model(name):
+            return mock.Mock(return_value={'Expiry': expiry, 'As of': origin.isoformat(), 'Training through': str(day),
+                                          name + ' expiry RV': 14 if name == 'GARCH' else 15, 'Version': 'test'})
+        fits = [(name, model(name)) for name in ('GARCH', 'EGARCH')]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'monitor.sqlite'
+            row = {'Instrument': 'NIFTY', 'Expiry': expiry, 'Source': 'Upstox supplied Greeks', 'IV': 18,
+                   'Capture source': 'Google Drive', 'As of': (received - timedelta(seconds=1)).isoformat(),
+                   'Retrieved at': received.isoformat()}
+            save(path, 'same', row)
+            save(path, 'same', {**row, 'Expiry': '2026-11-30', 'Retrieved at': (origin - timedelta(minutes=10)).isoformat()})
+            def run(now):
+                record_close_forecasts(path, 'NIFTY', frame, day, (origin + timedelta(minutes=20)).isoformat(),
+                                       clock=lambda: now, models=fits)
+            run(published + timedelta(days=1))
+            run(published)
+            run(published + timedelta(minutes=2))
+            self.assertTrue(all(fit.call_count == 1 for _, fit in fits))
+            # An ordinary re-import replaces the raw row. The model releases remain immutable.
+            save(path, 'same', row)
+            with closing(sqlite3.connect(path)) as db:
+                payloads = [json.loads(rec[0]) for rec in db.execute('SELECT payload FROM close_forecasts')]
+            self.assertEqual(len(payloads), 2)
+            target = {**row, 'As of': (published + timedelta(days=1)).isoformat(), 'Config': 'same'}
+            self.assertFalse(recorded_forecast_context(folder, target, published - timedelta(seconds=1)))
+            context = recorded_forecast_context(folder, target, published)
+            self.assertEqual(context['quote_as_of'], row['As of'])
+            self.assertEqual(context['quote_received_at'], row['Retrieved at'])
+            self.assertEqual(context['norms']['1y']['iv_minus_garch_pp']['value'], 4)
+            self.assertEqual(context['norms']['1y']['iv_minus_egarch_pp']['value'], 3)

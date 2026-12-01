@@ -552,7 +552,7 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
         'straddle_be_high': round(atm_strike_r + straddle_ltp, 1) if straddle_ltp is not None else None,
         'as_of': captured.isoformat(),
         'prior_surface_context': prior_surface_context(load_daily_context(symbol, DATA, end=str(captured.date())), captured),
-        'close_forecast_context': recorded_forecast_context(DATA, row, datetime.now(IST)),
+        'close_forecast_context': recorded_forecast_context(DATA, {**row, 'Config': snap.get('config')}, datetime.now(IST)),
         'expected_move_pts': round(move_pts, 1),
         'expected_move_pct': round(move_pct, 2),
         'expected_range_low': round(spot - move_pts, 1),
