@@ -19,6 +19,17 @@ def test_entry_cutoff_preserves_historical_decisions():
     assert entry_decision("S2", **values)[0] == "rule_rejected"
 
 
+@pytest.mark.parametrize("code", ["S1", "S2", "S3", "S4", "S5", "S6"])
+def test_first_post_retirement_session_has_no_paper_entries(code):
+    minute = 565 if code == "S2" else 560
+    vrp = -2 if code == "S2" else 3
+    outcome, reason = entry_decision(code, minute=minute, dte=4, vrp=vrp, hv30=14, rr25=3, session_day="2026-12-02")
+    if code in ("S3", "S6"):
+        assert (outcome, reason) == ("not_scheduled", "outside_entry_schedule")
+    else:
+        assert (outcome, reason) == ("rule_rejected", "paper_entry_retired")
+
+
 def test_contract_size_changes_apply_to_expiry():
     assert lot("BANKNIFTY", "2025-06-26") == 30
     assert lot("BANKNIFTY", "2025-07-31") == 35

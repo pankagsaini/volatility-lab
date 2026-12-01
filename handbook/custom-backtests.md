@@ -4,9 +4,9 @@ In **Backtest archive**, select **Custom entry & exit rules**, choose S1 or S2, 
 
 Entry conditions include weekday, calendar DTE, captured ATM IV, prior-close HV10/HV30, IV–HV spreads, IV/HV30, captured 25-delta risk reversal/butterfly, spot change from the previous close, absolute structure delta, minimum leg OI and maximum leg bid/ask spread. Enabled numeric conditions can use AND or OR. Missing metrics fail their condition; a spread requires a timestamped fresh book.
 
-Exit conditions include a mandatory clock exit and optional stop loss, profit target, trailing stop, maximum holding time, absolute spot move and ATM IV change. Monetary limits are rupees per strategy lot and use net liquidation P&L after estimated charges and slippage. All four structures retain their existing fixed strike offsets and ratios; there is no custom leg builder.
+Exit conditions include a mandatory clock exit and optional stop loss, profit target, trailing stop, maximum holding time, absolute spot move and ATM IV change. Monetary limits are rupees per strategy lot and use net liquidation P&L after estimated charges and slippage. Both research presets use their existing fixed strike offsets and ratios.
 
-## What the broker archives support
+## Broker coverage before the five-cycle audit
 
 On 30 November 2026 the Dhan staging folder held 39 of the planned 61 option ZIPs for each index. Those counts describe packaged windows. In the published 2021 and partial 2022 coverage reports, both years have zero verified expiry links and no order books. Their observed IVs can support rolling-series studies. A fixed-contract trade also needs the listed expiry, entry strike and prices for that contract through exit.
 
