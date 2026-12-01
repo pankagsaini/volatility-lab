@@ -6,11 +6,13 @@ from pathlib import Path
 RULES = json.loads((Path(__file__).parents[1] / "data" / "freeze_policy.json").read_text(encoding="utf-8"))
 
 
-def entry_decision(strategy, *, minute, dte, vrp, hv30, rr25):
+def entry_decision(strategy, *, minute, dte, vrp, hv30, rr25, session_day=None):
     """Return the frozen entry-rule decision and the first applicable reason."""
     rule = RULES.get(strategy, {})
     if rule.get("minute") != minute or rule.get("holding") not in ("intraday", "positional"):
         return "not_scheduled", "outside_entry_schedule"
+    if rule.get("last_entry_day") and (not session_day or str(session_day) > rule["last_entry_day"]):
+        return "rule_rejected", "paper_entry_retired"
     if not isinstance(dte, (int, float)) or not math.isfinite(dte):
         return "inputs_unavailable", "dte_unavailable"
     if not rule["dte"][0] <= dte <= rule["dte"][1]:
@@ -25,5 +27,5 @@ def entry_decision(strategy, *, minute, dte, vrp, hv30, rr25):
     return "qualified", "entry_rule_passed"
 
 
-def entry_allowed(strategy, *, minute, dte, vrp, hv30, rr25):
-    return entry_decision(strategy, minute=minute, dte=dte, vrp=vrp, hv30=hv30, rr25=rr25)[0] == "qualified"
+def entry_allowed(strategy, *, minute, dte, vrp, hv30, rr25, session_day=None):
+    return entry_decision(strategy, minute=minute, dte=dte, vrp=vrp, hv30=hv30, rr25=rr25, session_day=session_day)[0] == "qualified"

@@ -5,7 +5,7 @@
   const round = x => Math.round(x * 100) / 100;
   const minute = at => Number(at.slice(11,13))*60 + Number(at.slice(14,16)) + Number(at.slice(17,19))/60;
   const clock = v => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? Number(v.slice(0,2))*60+Number(v.slice(3,5)) : NaN;
-  const structures = Object.freeze(['S1','S2','S4','S5']);
+  const structures = Object.freeze(['S1','S2']);
   function validate(c) {
     if (c.structure !== 'ANY' && !structures.includes(c.structure)) throw new Error('Unsupported backtest structure.');
     if (!finite(clock(c.start)) || !finite(clock(c.end)) || !finite(clock(c.exit)) ||

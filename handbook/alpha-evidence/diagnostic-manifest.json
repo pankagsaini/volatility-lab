@@ -1,0 +1,30 @@
+[
+  {
+    "family": "calendar",
+    "horizon": "day",
+    "geometry": "original",
+    "target": false,
+    "factor": 1.0
+  },
+  {
+    "family": "calendar",
+    "horizon": "day",
+    "geometry": "original",
+    "target": true,
+    "factor": 1.0
+  },
+  {
+    "family": "calendar",
+    "horizon": "day",
+    "geometry": "alternative",
+    "target": false,
+    "factor": 1.0
+  },
+  {
+    "family": "calendar",
+    "horizon": "day",
+    "geometry": "alternative",
+    "target": true,
+    "factor": 1.0
+  }
+]

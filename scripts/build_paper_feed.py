@@ -116,7 +116,11 @@ def feed_head(feed):
         raise ValueError("Data history does not descend from the prospective inception commit")
     if hashlib.sha256(git("show", f"{ARMED_COMMIT}:{PUBLIC}")).hexdigest() != INCEPTION_EXPORT_SHA256:
         raise ValueError("Prospective inception export differs from the frozen book")
-    if hashlib.sha256(compact(RULES)).hexdigest() != ENTRY_RULES_SHA256:
+    inception_rules = {code: {k: v for k, v in rule.items() if k != "last_entry_day"}
+                       for code, rule in RULES.items()}
+    cutoffs = {code: rule["last_entry_day"] for code, rule in RULES.items() if "last_entry_day" in rule}
+    if (hashlib.sha256(compact(inception_rules)).hexdigest() != ENTRY_RULES_SHA256
+            or cutoffs != dict.fromkeys(("S1", "S2", "S4", "S5"), "2026-12-01")):
         raise ValueError("Active entry rules differ from the frozen prospective policy")
     expected = {PUBLIC} if head == ARMED_COMMIT else {PUBLIC, SEALED}
     entries = git("ls-tree", "HEAD").decode().splitlines()
@@ -143,7 +147,10 @@ def verify_trade_lineage(state):
             if not identity or not trade_id.startswith(prefix) or identity in seen:
                 raise ValueError("Duplicate or foreign prospective position identity")
             seen.add(identity)
-            holding = RULES.get(trade.get("strat"), {}).get("holding")
+            rule = RULES.get(trade.get("strat"), {})
+            holding = rule.get("holding")
+            if rule.get("last_entry_day") and (trade.get("session_date") or "") > rule["last_entry_day"]:
+                raise ValueError("Trade entry follows the prospective cohort cutoff")
             if (trade.get("policy_version") != "research-v1" or holding not in ("intraday", "positional")
                     or trade.get("holding") != holding):
                 raise ValueError("Trade does not belong to the frozen prospective policy")

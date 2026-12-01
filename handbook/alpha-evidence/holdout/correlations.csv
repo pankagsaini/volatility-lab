@@ -1,0 +1,5 @@
+strategy,factor,split,shared_days,active_days,shared_correlation,active_correlation
+calendar-day-original-clock,1.0,holdout,0,8,,0.007993177242550695
+calendar-day-original-target,1.0,holdout,0,8,,0.007993177242550695
+calendar-day-alternative-clock,1.0,holdout,0,6,,-0.15548921050673903
+calendar-day-alternative-target,1.0,holdout,0,7,,-0.22571886797924057

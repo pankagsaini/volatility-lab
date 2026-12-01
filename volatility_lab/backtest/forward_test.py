@@ -724,7 +724,7 @@ def evaluate_strategies_for_chain(
         receipt = (decision_rows or {}).get(s_code)
         if decision_minute is not None:
             outcome, reason = entry_decision(s_code, minute=decision_minute, dte=calendar_dte, vrp=vrp30,
-                                             hv30=hv30_value, rr25=rev25_value)
+                                             hv30=hv30_value, rr25=rev25_value, session_day=date_str)
             is_trig = outcome == "qualified"
             if receipt is not None:
                 receipt.update(outcome=outcome, reason=reason)
