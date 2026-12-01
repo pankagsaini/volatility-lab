@@ -81,6 +81,32 @@ def read_seed(reader, folder, file_id, checksum):
     return {symbol: [seed_row(symbol, row) for row in seed["rows"][symbol]] for symbol in CYCLES}
 
 
+def _archived_surface_report(report, name):
+    """Interpret the first collector's start stamp only for historical surface publication."""
+    if (report.get("schema") != 1 or report.get("status") != "complete"
+            or report.get("source") or "nfo_session_validated" in report
+            or not "2026-10-20" <= report["day"] <= "2026-11-13"):
+        return report
+    start = datetime.fromisoformat(report["retrieved_at"]).astimezone(IST)
+    duration = report.get("fetch_seconds")
+    if (name != start.strftime("%Y-%m-%d_snapshot_%H%M%S_complete.json.gz")
+            or type(duration) not in (float, int) or not math.isfinite(duration) or not 0 < duration <= 600):
+        return report
+    # The legacy collector recorded fetch_seconds after all requests returned.
+    finish = start + timedelta(seconds=duration)
+    receipts = [datetime.fromisoformat(r["retrieved_at"]) for r in report["records"]]
+    if not receipts or max(receipts) <= start:
+        return report
+    if min(receipts) < start or max(receipts) > finish:
+        raise ValueError("Legacy receipt falls outside the recorded fetch")
+    available = datetime.fromisoformat(report.get("available_at", finish.isoformat()))
+    if available.tzinfo is None or available < finish:
+        raise ValueError("Legacy capture availability precedes the completed fetch")
+    # The writer did not record when it had finished assembling the archive.
+    next_day = datetime.combine(start.date() + timedelta(days=1), time.min, IST)
+    return {**report, "retrieved_at": finish.isoformat(), "available_at": max(available, next_day).isoformat()}
+
+
 def archive_surfaces(files, read, through, as_of):
     """Filenames contain the serialized collector start. The adapter checks the actual chain minute."""
     candidates = defaultdict(dict)
@@ -100,13 +126,15 @@ def archive_surfaces(files, read, through, as_of):
             if CAPTURE.fullmatch(name)[2] > "151559":
                 continue
             try:
-                report = read(item)
+                original = read(item)
+                report = _archived_surface_report(original, name)
             except ValueError:
                 print("No accepted daily comparison from", item.name)
                 continue
-            if datetime.fromisoformat(report["retrieved_at"]) < target:
+            completed = datetime.fromisoformat(report["retrieved_at"])
+            if completed < target:
                 break
-            if datetime.fromisoformat(report["retrieved_at"]) > as_of:
+            if completed > as_of:
                 continue
             for symbol in CYCLES:
                 row = capture_surface(report, symbol)
@@ -115,9 +143,10 @@ def archive_surfaces(files, read, through, as_of):
                 at = datetime.fromisoformat(row["available_at"])
                 if at > as_of:
                     continue
-                if symbol not in latest or at > latest[symbol][0]:
-                    latest[symbol] = (at, row)
-                elif at == latest[symbol][0] and row != latest[symbol][1]:
+                order = (at, completed if report is not original else at)
+                if symbol not in latest or order > latest[symbol][0]:
+                    latest[symbol] = (order, row)
+                elif order == latest[symbol][0] and row != latest[symbol][1]:
                     raise ValueError(f"Conflicting same-time {symbol} surfaces on {day}")
         for symbol, (_, row) in latest.items():
             yield symbol, row
