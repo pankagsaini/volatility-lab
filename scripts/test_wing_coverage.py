@@ -21,6 +21,9 @@ class WingCoverageTests(unittest.TestCase):
         self.assertEqual(observed["k3"], 2)
         self.assertNotIn("k2", observed)
         self.assertNotIn("k5", observed)
+        tied = row(0)
+        tied["underlying_spot_price"] = 25025
+        self.assertFalse(wings([tied], "NIFTY", "2026-11-23", 10))
 
     def test_change_pairs_require_contiguous_minutes_and_same_expiry(self):
         rows = [(101, "A", {"atm": 10}), (102, "A", {"atm": 12}),
