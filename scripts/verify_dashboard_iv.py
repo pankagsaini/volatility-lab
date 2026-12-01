@@ -14,7 +14,7 @@ import re
 
 
 def verify(archive_dir):
-    html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+    html = (Path(__file__).resolve().parents[1] / "docs/index.html").read_text(encoding="utf-8")
     history = json.loads(re.search(r"var REAL_HISTORICAL_1Y = (.*);", html)[1])
     catalog = json.loads(re.search(r"var marketCatalog = (.*);", html)[1])
     paths = {p.name: p for p in archive_dir.rglob("*_complete.json.gz")}

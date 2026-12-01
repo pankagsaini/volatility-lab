@@ -5,7 +5,7 @@ The dashboard must never show a backtest row that was not marked by a real
 captured quote.  This generator reads the private snapshot archive, replays the
 supported structures for every session that has a complete 09:20-09:25
 entry capture and a complete 15:15 exit capture, and writes the result into
-``index.html`` (and its ``docs/`` mirror).
+``docs/index.html``.
 
 What it derives, and from where:
 
@@ -43,8 +43,7 @@ import statistics
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INDEX = os.path.join(ROOT, 'index.html')
-DOCS = os.path.join(ROOT, 'docs', 'index.html')
+INDEX = os.path.join(ROOT, 'docs', 'index.html')
 DATA = os.path.join(ROOT, 'volatility_lab', 'data')
 DEFAULT_ARCHIVE = r'G:\My Drive\Historical Data\Volatility Lab - private Upstox archive'
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
@@ -586,10 +585,7 @@ def main():
         updated = updated.replace(payload, payload + meta_payload, 1)
     with open(INDEX, 'w', encoding='utf-8', newline='') as handle:
         handle.write(updated)
-    with open(DOCS, 'w', encoding='utf-8', newline='') as handle:
-        handle.write(updated)
     print('updated', INDEX)
-    print('updated', DOCS)
 
 
 if __name__ == '__main__':

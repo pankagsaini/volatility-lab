@@ -74,7 +74,7 @@ def retain(now=None):
     if rank > local_rank:
         state.update(forecasts=forecasts, forecast_update=update)
         state["sources"].update(sources)
-        html = (root / "index.html").read_text(encoding="utf-8")
+        html = (root / "docs/index.html").read_text(encoding="utf-8")
         publish_live_state.write_state(html, state)
     print("Retained dated EGARCH forecasts trained through", state["forecast_update"]["completed_session"])
 

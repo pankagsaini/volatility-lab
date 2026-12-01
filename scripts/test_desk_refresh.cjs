@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
 const start=html.indexOf('      async function refreshDesk() {');
 assert(start>=0);
 const elements=new Map();
@@ -67,7 +67,5 @@ async function verify(kind,forecastKind,expected) {
  poll.getMarketSessionState=()=>({isOpen:false,day:'2026-11-19',mins:940});hiddenPanel=true;poll.pollMarketDesk();assert.equal(closingCalls,0);
  hiddenPanel=false;poll.pollMarketDesk(true);poll.pollMarketDesk();assert.equal(closingCalls,1);
  now+=120000;poll.document.hidden=true;poll.pollMarketDesk();assert.equal(closingCalls,1);
- const css=fs.readFileSync(path.join(root,'scripts/desk-presentation.css'),'utf8');
- assert.equal(css,fs.readFileSync(path.join(root,'docs/scripts/desk-presentation.css'),'utf8'));
  console.log('Refresh UI passed: updated, unchanged, failure, timeout, forecast status and concurrent clicks.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

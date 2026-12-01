@@ -1,6 +1,6 @@
 """Fetch official model inputs for the website; never fabricate fallback inputs.
 
-Default: write pricing-inputs.json at the repository root and under docs/.
+Default: write pricing-inputs.json under docs/.
 --output: write only to a deployment artifact directory or another explicit path.
 --retain --output FILE: recover a verified dated publication after an official-source outage.
 """
@@ -81,8 +81,7 @@ if __name__ == '__main__':
         retain(args.output)
         sys.exit(0)
     inputs = fetch_official_inputs()
-    for path in ([args.output] if args.output else [ROOT / 'pricing-inputs.json', ROOT / 'docs/pricing-inputs.json']):
-        atomic_json(path, inputs)
+    atomic_json(args.output or ROOT / 'docs/pricing-inputs.json', inputs)
     if args.update_python_cache:
         from volatility_lab.runtime.settings import data_dir
         atomic_json(data_dir() / 'risk_free_rate.json', inputs['rate'])

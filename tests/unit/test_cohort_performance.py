@@ -23,7 +23,7 @@ def close(key, day="2026-11-23", gross=150, fees=50, **changes):
 
 
 def test_inception_has_no_performance_estimate():
-    original = json.loads((Path(__file__).resolve().parents[2] / "paper-ledger.json").read_text())
+    original = json.loads((Path(__file__).resolve().parents[2] / "docs/paper-ledger.json").read_text())
     # Keep valid if the public file bundled alongside the site advances beyond inception.
     report = prospective_outcomes(dict(original, closed_trades=[], open_positions=[]))
     assert report["totals"]["closes"] == report["totals"]["exit_sessions"] == 0

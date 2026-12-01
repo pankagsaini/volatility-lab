@@ -170,17 +170,17 @@ def main():
     write_csv(args.output/"freeze-stress.csv",report)
     write_csv(args.output/"freeze-source-hashes.csv",[dict(filename=k,sha256=v) for k,v in sorted(inputs.items())])
     if args.restate_html:
-        for path in [ROOT/"index.html", ROOT/"docs/index.html"]:
-            data = path.read_bytes().decode()
-            meta_pattern = r"var backtestMeta = (.*?);\r?\n"
-            meta=json.loads(re.search(meta_pattern,data).group(1))
-            meta.update(schema=2,lotRestatement={"sourceCommit":COHORT_SHA,"units":{"NIFTY":65,"BANKNIFTY":30},
-                        "source":"NSE FO contract masters 2026-10-21 and 2026-11-18; raw Upstox endpoints"})
-            for name,obj in [("tradeArchive",archive),("backtestMeta",meta)]:
-                data,count = re.subn("var "+name+r" = [^\n]*?;(?=\r?\n)",
-                    lambda _: "var "+name+" = "+json.dumps(obj,ensure_ascii=False,separators=(",",":"))+";",data)
-                assert count == 1
-            path.write_bytes(data.encode())
+        path = ROOT / "docs/index.html"
+        data = path.read_bytes().decode()
+        meta_pattern = r"var backtestMeta = (.*?);\r?\n"
+        meta=json.loads(re.search(meta_pattern,data).group(1))
+        meta.update(schema=2,lotRestatement={"sourceCommit":COHORT_SHA,"units":{"NIFTY":65,"BANKNIFTY":30},
+                    "source":"NSE FO contract masters 2026-10-21 and 2026-11-18; raw Upstox endpoints"})
+        for name,obj in [("tradeArchive",archive),("backtestMeta",meta)]:
+            data,count = re.subn("var "+name+r" = [^\n]*?;(?=\r?\n)",
+                lambda _: "var "+name+" = "+json.dumps(obj,ensure_ascii=False,separators=(",",":"))+";",data)
+            assert count == 1
+        path.write_bytes(data.encode())
     print(f"Reconciled {len(archive)} round trips to {len(inputs)} compressed source captures.")
 
 

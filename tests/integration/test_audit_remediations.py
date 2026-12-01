@@ -971,39 +971,38 @@ class TestV19AutomatedForwardTesting(unittest.TestCase):
     """Verify v19.1 Clean-Slate Automated Forward Testing Engine (First Trade Tomorrow 2026-11-11 Onwards)."""
 
     def test_32_website_forward_test_workspace_and_controls(self):
-        for rel in ("docs/index.html", "index.html"):
-            p = HERE_DIR / rel
-            html = _read_html_audit_range(p)
-            self.assertIn('id="workspaceForwardTest"', html)
-            for ctrl_id in (
-                "fwdAutoModeLabel",
-                "fwdPolicyFilter",
-                "fwdIndexFilter",
-                "fwdExpiryScope",
-                "fwdStrategyFilter",
-                "fwdScanNowBtn",
-                "fwdExportCsvBtn",
-                "fwdKpiOpenCount",
-                "fwdKpiOpenMtm",
-                "fwdKpiClosedNet",
-                "fwdKpiCapital",
-                "fwdKpiRoc",
-                "fwdKpiWinPf",
-                "fwdOpenPositionsBody",
-                "fwdClosedLedgerBody",
-                "fwdScorecardBody",
-                "fwdIntradayMtmCanvas",
-                "fwdStrategyBarCanvas",
-            ):
-                self.assertIn(f'id="{ctrl_id}"', html, f"Missing {ctrl_id} in {rel}")
-            self.assertNotIn('id="fwdResetSeedBtn"', html)
-            self.assertNotIn('id="fwdAutoModeToggle"', html)
-            self.assertIn("Prospective paper book", html)
-            self.assertIn("liveCaptureIntegrity", html)
-            self.assertIn("Refresh paper book", html)
-            self.assertNotIn("action=forward_ledger", html)
-            self.assertIn("NIFTY 50 (Lot 65)", html)
-            self.assertIn("Captures processed through", html)
+        p = HERE_DIR / "docs/index.html"
+        html = _read_html_audit_range(p)
+        self.assertIn('id="workspaceForwardTest"', html)
+        for ctrl_id in (
+            "fwdAutoModeLabel",
+            "fwdPolicyFilter",
+            "fwdIndexFilter",
+            "fwdExpiryScope",
+            "fwdStrategyFilter",
+            "fwdScanNowBtn",
+            "fwdExportCsvBtn",
+            "fwdKpiOpenCount",
+            "fwdKpiOpenMtm",
+            "fwdKpiClosedNet",
+            "fwdKpiCapital",
+            "fwdKpiRoc",
+            "fwdKpiWinPf",
+            "fwdOpenPositionsBody",
+            "fwdClosedLedgerBody",
+            "fwdScorecardBody",
+            "fwdIntradayMtmCanvas",
+            "fwdStrategyBarCanvas",
+        ):
+            self.assertIn(f'id="{ctrl_id}"', html, f"Missing {ctrl_id} in {p.name}")
+        self.assertNotIn('id="fwdResetSeedBtn"', html)
+        self.assertNotIn('id="fwdAutoModeToggle"', html)
+        self.assertIn("Prospective paper book", html)
+        self.assertIn("liveCaptureIntegrity", html)
+        self.assertIn("Refresh paper book", html)
+        self.assertNotIn("action=forward_ledger", html)
+        self.assertIn("NIFTY 50 (Lot 65)", html)
+        self.assertIn("Captures processed through", html)
 
     def test_33_python_forward_test_clean_slate_and_2026_11_11_simulation(self):
         import copy
@@ -1540,23 +1539,19 @@ class TestV20Black76AndQuotaOptimizations(unittest.TestCase):
         self.assertNotIn("reconcilePriorSession()", code_gs)
         self.assertIn("minute_snapshots_only", code_gs)
 
-        repo_root = HERE_DIR
-        for rel in ("docs/index.html", "index.html"):
-            p = repo_root / rel
-            if not p.exists():
-                continue
-            html = _read_html_audit_range(p)
-            self.assertIn("window.black76Price", html)
-            self.assertIn("window.black76Greeks", html)
-            self.assertIn("window.black76Iv", html)
-            self.assertIn("window.computeBlack76ParityForward", html)
-            self.assertIn("selectOptionPricing", html)
-            self.assertIn("liveBookValid(node,prefix,item.snapshotId)", html)
-            self.assertIn("VALIDATED_EVENT_TIME_TWO_SIDED_BOOK", html)
-            self.assertIn("if (!(T > 0)", html)
-            self.assertIn("const sigma = !valid ? NaN", html)
-            self.assertNotIn(": 0.16", html)
-            self.assertNotIn("Number(item.syn || item.spot)", html)
+        p = HERE_DIR / "docs/index.html"
+        html = _read_html_audit_range(p)
+        self.assertIn("window.black76Price", html)
+        self.assertIn("window.black76Greeks", html)
+        self.assertIn("window.black76Iv", html)
+        self.assertIn("window.computeBlack76ParityForward", html)
+        self.assertIn("selectOptionPricing", html)
+        self.assertIn("liveBookValid(node,prefix,item.snapshotId)", html)
+        self.assertIn("VALIDATED_EVENT_TIME_TWO_SIDED_BOOK", html)
+        self.assertIn("if (!(T > 0)", html)
+        self.assertIn("const sigma = !valid ? NaN", html)
+        self.assertNotIn(": 0.16", html)
+        self.assertNotIn("Number(item.syn || item.spot)", html)
 
 
 

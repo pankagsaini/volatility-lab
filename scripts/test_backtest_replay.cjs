@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
 const context = {module:{exports:{}}};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'backtest-replay.js'),'utf8'),context);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/backtest-replay.js'),'utf8'),context);
 const engine = context.module.exports;
 const rates = {opt_exch:0,opt_stt:0,ipft_opt:0,sebi:0,opt_stamp:0};
 const point = (time, price, extras={}) => ({at:'2026-11-18T'+time+':00+05:30',spot:100,atm:100,
@@ -55,7 +55,6 @@ const published=JSON.parse(fs.readFileSync(path.join(folder,'manifest.json')));
 const sessions=published.sessions.map(item=>{
   const raw=fs.readFileSync(path.join(folder,item.file));
   assert.equal(crypto.createHash('sha256').update(raw).digest('hex'),item.sha256);
-  assert(raw.equals(fs.readFileSync(path.join(root,'replay',item.file))),'Root/public replay parity');
   const s=JSON.parse(raw);
   assert.equal(s.symbol,item.symbol);assert.equal(s.date,item.date);assert.equal(s.points.length,item.points);
   assert(!s.hvAsOf||s.hvAsOf<s.date);
@@ -72,5 +71,4 @@ for(const symbol of ['NIFTY','BANKNIFTY']) {
     assert.throws(()=>engine.replay(sessions,published,{...config,symbol,structure}),/Unsupported backtest structure/);
   assert(result.rows.every(r=>r.entryAt<r.exitAt&&Number.isFinite(r.net)&&r.capital>0));
 }
-assert.equal(fs.readFileSync(path.join(root,'scripts/backtest-replay.js'),'utf8'),fs.readFileSync(path.join(root,'docs/scripts/backtest-replay.js'),'utf8'));
 console.log('Chronological replay, costs, missing marks and published archive checks passed.');

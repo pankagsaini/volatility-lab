@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {
   if (!elements.has(id)) elements.set(id, {value:'', textContent:'', innerHTML:''});
@@ -13,10 +13,9 @@ const web = vm.createContext({console, window:{innerWidth:390}, document:{getEle
   activeSymbol:'NIFTY', activeExpiryIdx:0, activeScMode:'payoff', activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
   straddleChart:null, regimeChart:null, surfaceChart:null, termChart:null});
-const optionsAsset = fs.readFileSync(path.join(__dirname, 'options-charts.js'), 'utf8');
-assert.equal(optionsAsset, fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8'));
+const optionsAsset = fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'trading-sessions.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
   'renderSurfaceHistory','regimePlotRows','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
@@ -302,7 +301,6 @@ const verified = {provenance_status:'VALIDATED_EVENT_TIME_TWO_SIDED_BOOK',decisi
 assert.equal(charts.auditedTrade(verified),true);
 assert.equal(charts.auditedTrade({...verified,available_at:'2026-11-11T15:40:00+05:30'}),false,'Same-day EOD cannot become a morning entry signal');
 const sessions = vm.runInContext('TradingSessions',web);
-assert.equal(fs.readFileSync(path.join(__dirname,'trading-sessions.js'),'utf8'),fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'));
 assert.deepEqual(Array.from(sessions.history([{d:'2026-11-06'},{d:'2026-11-12'}]),r=>r.d),
   ['2026-11-06','2026-11-08','2026-11-09','2026-11-11','2026-11-12']);
 assert.equal(sessions.session('2026-11-13').endMins,940);

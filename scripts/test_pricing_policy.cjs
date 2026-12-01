@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const html = fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+const html = fs.readFileSync(path.join(__dirname,'../docs/index.html'),'utf8');
 const now = Date.parse('2026-11-13T04:30:00Z');
 class Clock extends Date {static now(){return now;}}
 const web = vm.createContext({Date:Clock,console, B76_RISK_FREE_RATE:NaN,B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI)});

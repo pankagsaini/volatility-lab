@@ -68,7 +68,7 @@ assert.deepEqual(JSON.parse(status.last_snapshot),{status:'complete'});
 assert.throws(() => cloud.capture_('eod'), /Unsupported capture mode/);
 // The expiry desk accepts only paired two-sided books at the fixed anchor and
 // the nearest listed strike to spot; no LTP fallback and no distance synthesis.
-vm.runInContext(fs.readFileSync(path.join(__dirname,'snapshot-metrics.js'),'utf8'),cloud);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-metrics.js'),'utf8'),cloud);
 const quoteAt = new Date().toISOString();
 const leg = (bid, ask) => ({market_data: {quote_source: 'Upstox /v2/market-quote/quotes', quote_timestamp: quoteAt,
   bid_price: bid, ask_price: ask, bid_qty: 75, ask_qty: 75}, option_greeks: {iv: 24}});

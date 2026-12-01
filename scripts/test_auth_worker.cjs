@@ -73,7 +73,7 @@ function cookieFrom(response) {
 
   // The landing page and the desk page must advertise the same snippet, or
   // Google would see one wording from the gate and another after login.
-  const siteHtml = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  const siteHtml = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
   const siteTitle = siteHtml.match(/<title>([^<]+)<\/title>/)[1];
   const siteDescription = siteHtml.match(/<meta name="description" content="([^"]+)"/)[1];
   assert.ok(html.includes(`<title>${siteTitle}</title>`), 'landing title must match index.html');

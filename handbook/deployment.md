@@ -10,11 +10,11 @@ Broker tokens are optional for saved research. Direct collection requires an Ups
 
 For the optional local HTTP API, install `python -m pip install ".[web]"` and run `python -m volatility_lab.web_server`. The checkout serves the desk from `docs/`. The installed wheel exposes API documentation at `http://127.0.0.1:8000/docs`.
 
-Pages uses **GitHub Actions**, not legacy branch deployment. `.github/workflows/pages.yml` checks browser tests/parity, fetches RBI/NSE inputs into the deployment artifact, uploads `docs/` and deploys with scoped Pages/OIDC permissions.
+Pages uses **GitHub Actions**, not legacy branch deployment. `.github/workflows/pages.yml` runs the browser tests, fetches RBI/NSE inputs into the deployment artifact, uploads `docs/` and deploys with scoped Pages/OIDC permissions.
 
 It runs on master pushes, manual dispatch and daily at 03:00, 12:00 and 15:00 UTC (08:30, 17:30 and 20:30 IST). These are scheduled starts. The publication run records the actual deployment time. Source failure retains dated committed inputs. The browser withholds model calculations after seven days without a verified rate check or after a factsheet ages beyond 62 days. Broker observations remain separate.
 
-`CNAME` and `docs/CNAME` preserve volatilitylab.in. See the [domain guide](../README_DEPLOY_GODADDY.md) for DNS details; use this page for the current deployment route.
+The Pages custom domain is `volatilitylab.in`, recorded in `docs/CNAME`. In GitHub Pages settings select **GitHub Actions** as the source and enable **Enforce HTTPS**. Manage DNS at the authoritative DNS provider for the domain registered with GoDaddy. The Pages origin for `www` is `pankagsaini.github.io`. Preserve the Cloudflare proxy and Worker route when changing DNS.
 
 Pages publishes the dashboard assets. Cloudflare deploys the invite and landing-page logic separately. For an edge release, record the Worker version and custom-domain route in the operator's deployment record, then open the homepage in a signed-out browser and compare it with the intended landing page. Verify the invited desk in a separate signed-in session.
 

@@ -388,7 +388,7 @@ class TestExecutionSafetyFixes(unittest.TestCase):
             end = html.rfind("\n", start, next_function)
             return html[start:end]
 
-        all_html = (ROOT / "index.html").read_text(encoding="utf-8")
+        all_html = (ROOT / "docs/index.html").read_text(encoding="utf-8")
         def live_helper(name):
             start = all_html.index("      function " + name + "(")
             end = all_html.index("\n      }", start) + 8

@@ -24,7 +24,7 @@ def test_encrypted_restart_and_missing_checkpoint(tmp_path, monkeypatch):
     repo = tmp_path / "feed"
     repo.mkdir()
     git(repo, "init")
-    seed = Path(__file__).resolve().parents[2] / feed.PUBLIC
+    seed = Path(__file__).resolve().parents[2] / "docs" / feed.PUBLIC
     shutil.copyfile(seed, repo / feed.PUBLIC)
     git(repo, "add", feed.PUBLIC)
     git(repo, "commit", "-m", "Armed test cohort")
@@ -91,7 +91,7 @@ def test_encrypted_restart_and_missing_checkpoint(tmp_path, monkeypatch):
 
 
 def test_inception_export_policy_and_history_must_match(tmp_path, monkeypatch):
-    seed = Path(__file__).resolve().parents[2] / feed.PUBLIC
+    seed = Path(__file__).resolve().parents[2] / "docs" / feed.PUBLIC
     repo = tmp_path / "feed"
     repo.mkdir()
     git(repo, "init")
@@ -134,7 +134,7 @@ def test_open_to_closed_preserves_entry_and_quarantines_foreign_rows():
                triggerTime=entered, available_at=entered, holding="intraday", policy_version="research-v1", lots=1,
                capital=50000, legs=[leg("CE"), leg("PE")], entry_capture=first, entry_capture_sha256="1" * 64,
                scheduled_exit_at=day + "T15:15:00+05:30", provenance_status="GAP_AFFECTED", path_status="INCOMPLETE_CAPTURE_PATH")
-    original = json.loads((Path(__file__).resolve().parents[2] / feed.PUBLIC).read_bytes())
+    original = json.loads((Path(__file__).resolve().parents[2] / "docs" / feed.PUBLIC).read_bytes())
     original.update(open_positions=[pos], worker_checkpoint={"cursor": first})
     feed.verify_trade_lineage(original)
     book = {"strike": 25000}

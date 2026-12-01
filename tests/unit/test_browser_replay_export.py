@@ -58,7 +58,7 @@ def test_browser_charges_match_dated_python_model():
              for price in [12.5, 320] for quantity in [65, 130] for buy in [True, False]]
     script = """
 const fs=require('fs'), vm=require('vm'), ctx={};
-vm.runInNewContext(fs.readFileSync('scripts/backtest-replay.js','utf8'),ctx);
+vm.runInNewContext(fs.readFileSync('docs/scripts/backtest-replay.js','utf8'),ctx);
 const cases=JSON.parse(fs.readFileSync(0,'utf8'));
 console.log(JSON.stringify(cases.map(c=>ctx.RecordedReplay.fees(c.price,c.quantity,c.buy,c.rates))));
 """

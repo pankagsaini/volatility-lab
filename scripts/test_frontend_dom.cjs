@@ -6,7 +6,6 @@ const http = require('node:http');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname,'..');
 const html = fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
-assert.equal(html,fs.readFileSync(path.join(root,'index.html'),'utf8'));
 assert(!/#(?:d4af37|eab308)/i.test(html));
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
 assert.equal(ids.length,new Set(ids).size,'Duplicate HTML IDs');
