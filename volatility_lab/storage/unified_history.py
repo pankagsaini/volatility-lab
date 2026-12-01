@@ -12,11 +12,11 @@ import os
 from pathlib import Path
 import re
 
-from volatility_lab.storage.iv_calibration import IST, bounds, fingerprint
+from volatility_lab.storage.iv_calibration import IST, STRIKE_STEP, bounds, fingerprint, read_release
 
 SYMBOL_SPEC = {
-    "NIFTY": ("WEEK", 50, "NSE_INDEX|Nifty 50"),
-    "BANKNIFTY": ("MONTH", 100, "NSE_INDEX|Nifty Bank"),
+    "NIFTY": ("WEEK", STRIKE_STEP["NIFTY"], "NSE_INDEX|Nifty 50"),
+    "BANKNIFTY": ("MONTH", STRIKE_STEP["BANKNIFTY"], "NSE_INDEX|Nifty Bank"),
 }
 ANCHOR = time(15, 15)
 SEED_FIRST, SEED_END = "2021-11-27", "2026-11-26"
@@ -50,11 +50,19 @@ def _review(path, symbol):
     with Path(path).open(encoding="utf-8-sig") as stream:
         doc = json.load(stream)
     report = doc["report"]
-    if report.get("schema") != 1 or fingerprint(report) != doc.get("report_sha256"):
+    if report.get("schema") != 2 or fingerprint(report) != doc.get("report_sha256"):
         raise ValueError("unsupported or changed calibration report")
     approval = doc.get("approvals", {}).get(symbol)
     if approval is None:
         return None
+    releases = report.get("release_db_sha256")
+    if (
+        not re.fullmatch("[a-f0-9]{64}", report.get("calibration_db_sha256", ""))
+        or not isinstance(releases, list)
+        or not releases
+        or any(not isinstance(sha, str) or not re.fullmatch("[a-f0-9]{64}", sha) for sha in releases)
+    ):
+        raise ValueError("calibration approval requires exact frozen release checksums")
     stats = report["symbols"][symbol]
     limit = approval.get("max_p95_residual_pp")
     if not (
@@ -93,6 +101,7 @@ def _review(path, symbol):
         "first": max(SEED_FIRST, first),
         "last": min(SEED_END, last),
         "eligible": eligible,
+        "releases": frozenset(releases),
     }
 
 
@@ -115,7 +124,7 @@ def _cycle(symbol, cycle):
     raise ValueError("unsupported expiry cycle")
 
 
-def _surface(symbol, cycle, day, minute, source, captured_at, legs, expiry, review=None):
+def _surface(symbol, cycle, day, minute, source, captured_at, legs, expiry, review=None, expiry_source=None):
     """Each leg is (ordinal, returned strike, side, spot, raw IV, Dhan selector or None)."""
     step = SYMBOL_SPEC[symbol][1]
     sides = defaultdict(set)
@@ -155,6 +164,7 @@ def _surface(symbol, cycle, day, minute, source, captured_at, legs, expiry, revi
         available_at=captured_at.isoformat(),
         cycle=cycle,
         expiry=expiry,
+        expiry_source="upstox_dated_catalogue" if source == "upstox_live" else expiry_source,
         source=source,
         calibration_id=review["id"] if review else None,
         atm_iv_pct=front,
@@ -200,6 +210,13 @@ def capture_surface(capture, symbol, *, cycle=None):
     anchor = _anchor(day)
     if anchor is None:
         return None
+    try:
+        completed_at = stamp(capture["retrieved_at"])
+        available = stamp(capture.get("available_at", capture["retrieved_at"]))
+    except (KeyError, ValueError):
+        return None
+    if available < completed_at:
+        return None
     end = anchor + timedelta(minutes=1)
     scope = catalogue.get("indices", {}).get(symbol, {})
     expiries = scope.get("option_expiries") or []
@@ -220,6 +237,8 @@ def capture_surface(capture, symbol, *, cycle=None):
             continue
         if not anchor <= observed <= received < end:
             continue
+        if received > completed_at:
+            return None
         ordinal = expiries.index(expiry) + 1
         for item in rec["data"]:
             if item.get("expiry") != expiry or item.get("underlying_key") != instrument:
@@ -246,9 +265,7 @@ def capture_surface(capture, symbol, *, cycle=None):
     for _, _, (ordinal, strike, side, *_), key in latest:
         identities[ordinal, strike, side].add(key)
     legs = [leg for _, _, leg, _ in latest if len(identities[leg[:3]]) == 1]
-    return _surface(
-        symbol, cycle, day, int(anchor.timestamp()), "upstox_live", max(r[1] for r in latest), legs, expiries[0]
-    )
+    return _surface(symbol, cycle, day, int(anchor.timestamp()), "upstox_live", available, legs, expiries[0])
 
 
 def _database_files(path):
@@ -337,6 +354,19 @@ def _daily(con, symbol, cycle, lo, hi, review):
     params.update(lo=max(lo, left), hi=min(hi, right))
     if params["lo"] >= params["hi"]:
         return daily
+    front_expiries = dict()
+    for session, expiry, method in con.execute(
+        """
+            SELECT session_day::VARCHAR, min(expiry), min(evidence_method) FROM expiry_links
+            WHERE symbol=$symbol AND cycle=$cycle AND ordinal=1
+              AND session_day BETWEEN CAST(to_timestamp($lo) AT TIME ZONE 'Asia/Kolkata' AS DATE)
+                                  AND CAST(to_timestamp($hi-1) AT TIME ZONE 'Asia/Kolkata' AS DATE)
+            GROUP BY session_day HAVING count(*)=1 AND try_cast(min(expiry) AS DATE)>=session_day
+              AND min(evidence_method) IN ('calendar_and_traded_candles','dated_catalogue_and_changing_open_interest')
+            """,
+        params,
+    ).fetchall():
+        front_expiries[session] = (expiry, method)
     dhan = defaultdict(list)
     for minute, *leg in con.execute(_DHAN, params).fetchall():
         dhan[minute].append(leg)
@@ -345,7 +375,10 @@ def _daily(con, symbol, cycle, lo, hi, review):
         if day in daily or _anchor(day) is None:
             continue
         available = max(datetime.fromtimestamp(minute + 60, IST), review["reviewed"])
-        row = _surface(symbol, cycle, day, minute, "dhan_historical", available, legs, None, review)
+        expiry, method = front_expiries.get(day, (None, None))
+        if expiry:
+            available = max(available, datetime.combine(date.fromisoformat(day) + timedelta(days=1), time.min, IST))
+        row = _surface(symbol, cycle, day, minute, "dhan_historical", available, legs, expiry, review, method)
         if row:
             daily[day] = row
     return daily
@@ -357,14 +390,13 @@ def daily_surface(symbol, *, cycle=None, db_path=None, calibration_path=None, st
     files = _database_files(db_path or os.getenv("VOLAB_BROKER_HISTORY_DB"))
     if not files:
         return []
-    import duckdb
-
     review = _review(calibration_path or os.getenv("VOLAB_IV_CALIBRATION"), symbol)
     lo, hi = bounds(start, end)
     days = {}
     for f in files:
-        with duckdb.connect(str(f), read_only=True) as con:
-            batch = _daily(con, symbol, cycle, lo, hi, review)
+        with read_release(f, attest=bool(review)) as (con, digest):
+            verified = review if review and digest in review["releases"] else None
+            batch = _daily(con, symbol, cycle, lo, hi, verified)
         if days.keys() & batch.keys():
             raise ValueError("duplicate session in annual history files")
         days.update(batch)
@@ -391,14 +423,12 @@ def fixed_leg_iv(symbol, expiry, strike, side, minute, *, as_of, db_path=None, c
     files = _database_files(db_path or os.getenv("VOLAB_BROKER_HISTORY_DB"))
     if not files:
         return None
-    import duckdb
-
     review = _review(calibration_path or os.getenv("VOLAB_IV_CALIBRATION"), symbol)
     params = dict(symbol=symbol, expiry=expiry, strike=strike, side=side, minute=minute)
     where = "symbol=$symbol AND expiry=$expiry AND strike=$strike AND side=$side AND minute=$minute"
     native, historical = set(), set()
     for f in files:
-        with duckdb.connect(str(f), read_only=True) as con:
+        with read_release(f, attest=bool(review)) as (con, digest):
             native.update(
                 v
                 for (v,) in con.execute(f"SELECT iv_pct FROM upstox_minute_ivs WHERE {where}", params).fetchall()
@@ -409,6 +439,7 @@ def fixed_leg_iv(symbol, expiry, strike, side, minute, *, as_of, db_path=None, c
                 not review
                 or cutoff < max(review["reviewed"], end_of_day)
                 or not review["first"] <= day.isoformat() <= review["last"]
+                or digest not in review["releases"]
             ):
                 continue
             # Contract view resolves expiry, canonical fixed-key view rejects
