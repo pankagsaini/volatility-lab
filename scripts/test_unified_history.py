@@ -10,7 +10,7 @@ import duckdb
 
 from broker_history_database import init
 from broker_history_store import COLUMNS
-from volatility_lab.storage.iv_calibration import fingerprint, overlap_report
+from volatility_lab.storage.iv_calibration import file_sha256, fingerprint, overlap_report
 from volatility_lab.storage.unified_history import IST, capture_surface, daily_surface, fixed_leg_iv, vrp_points
 
 
@@ -68,6 +68,7 @@ class UnifiedHistoryTest(unittest.TestCase):
             "mode": "snapshot",
             "status": "complete",
             "day": day,
+            "retrieved_at": (at + timedelta(seconds=delay)).isoformat(),
             "catalogue": {
                 "day": day,
                 "indices": {
@@ -142,6 +143,9 @@ class UnifiedHistoryTest(unittest.TestCase):
         return minute
 
     def approve(self, report):
+        self.db.close()
+        revision = file_sha256(self.path)
+        report.update(calibration_db_sha256=revision, release_db_sha256=[revision])
         doc = {
             "report": report,
             "report_sha256": fingerprint(report),
@@ -182,6 +186,8 @@ class UnifiedHistoryTest(unittest.TestCase):
             self.assertEqual(row["skew_2_pp"], 0.5)
             self.assertEqual(row["term_slope_pp"], 1)
         self.assertIsNone(rows[0]["expiry"])
+        self.assertIsNone(rows[0]["expiry_source"])
+        self.assertEqual((rows[1]["expiry"], rows[1]["expiry_source"]), (self.expiry, "calendar_and_traded_candles"))
         self.assertEqual(rows[0]["available_at"], doc["approvals"]["NIFTY"]["reviewed_at"])
         self.assertEqual(rows[-1]["expiry"], self.expiry)
         self.assertEqual(rows[-1]["call_2_iv_pct"], 20.5)
@@ -195,6 +201,12 @@ class UnifiedHistoryTest(unittest.TestCase):
         self.assertIsNone(fixed_leg_iv(self.symbol, self.expiry, 24000, "PE", minute - 86400, as_of=later, **kw))
         self.assertEqual(daily_surface(self.symbol, db_path=self.folder / "absent"), [])
         self.assertFalse((self.folder / "absent").exists())
+        # Revised input must not reuse the old review or its availability, even
+        # when the archive filename and contract identity remain the same.
+        with duckdb.connect(str(self.path)) as changed:
+            changed.execute("UPDATE rolling SET iv=100*iv WHERE minute=?", [minute])
+        self.assertIsNone(fixed_leg_iv(*req, as_of=later, **kw))
+        self.assertEqual([r["source"] for r in daily_surface(self.symbol, **kw)], ["upstox_live"] * 2)
         doc["report"]["scale"] = 1
         self.review.write_text(json.dumps(doc))
         with self.assertRaisesRegex(ValueError, "changed"):
@@ -215,6 +227,75 @@ class UnifiedHistoryTest(unittest.TestCase):
             item["underlying_spot_price"] = 24025
         self.assertIsNone(capture_surface(cap, self.symbol))
         self.assertIsNone(capture_surface(self.capture("2026-11-21"), self.symbol))
+
+    def test_completed_capture_and_explicit_arrival(self):
+        cap = self.capture("2026-11-20")
+        cap["retrieved_at"] = "2026-11-20T15:16:07+05:30"
+        self.assertEqual(capture_surface(cap, self.symbol)["available_at"], cap["retrieved_at"])
+        cap["available_at"] = "2026-11-20T15:19:03+05:30"
+        self.assertEqual(capture_surface(cap, self.symbol)["available_at"], cap["available_at"])
+        cap["available_at"] = "2026-11-20T15:16:06+05:30"
+        self.assertIsNone(capture_surface(cap, self.symbol))
+        del cap["available_at"]
+        cap["retrieved_at"] = "2026-11-20T15:15:01+05:30"
+        self.assertIsNone(capture_surface(cap, self.symbol))
+        del cap["retrieved_at"]
+        self.assertIsNone(capture_surface(cap, self.symbol))
+
+    def test_calibration_filters_mislabeled_geometry_and_ties(self):
+        self.seed("2026-11-19")
+        minute = self.seed("2026-11-20")
+        self.db.execute("UPDATE rolling SET spot=24025 WHERE minute=? AND ordinal=2", [minute])
+        self.db.execute(
+            """UPDATE rolling SET selector='WEEK_1_ATM+1_CALL'
+                            WHERE minute=? AND selector='WEEK_1_ATM_CALL'""",
+            [minute],
+        )
+        self.db.execute(
+            """INSERT INTO rolling SELECT * REPLACE ('WEEK_1_ATM-1_PUT' AS selector)
+                        FROM rolling WHERE minute=? AND selector='WEEK_1_ATM_PUT'""",
+            [minute],
+        )
+        stats = overlap_report(self.db, scale=100)["symbols"][self.symbol]
+        self.assertEqual(stats["matches"], 88)
+        self.assertEqual(stats["excluded_selector_pairs"], 24)
+        self.assertEqual(stats["selectors"]["WEEK_1_ATM_CALL"]["sessions"], 1)
+        self.assertEqual(stats["selectors"]["WEEK_1_ATM_PUT"]["sessions"], 1)
+
+    def test_release_attestation_separate_from_overlap(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import shutil
+        from volatility_lab.storage.iv_calibration import main
+
+        self.seed("2026-11-19")
+        self.seed("2026-11-20")
+        self.seed("2026-11-18", native=False)
+        review = self.approve(overlap_report(self.db, scale=100))["approvals"]
+        folder = self.folder / "annual"
+        folder.mkdir()
+        release = folder / "broker_history_2026.duckdb"
+        shutil.copyfile(self.path, release)
+        with duckdb.connect(str(release)) as db:
+            db.execute("CREATE TABLE release_note AS SELECT 1 AS revision")
+        args = ["iv_calibration", "--db", str(self.path), "--scale", "100"]
+        for flags, approved in (([], False), (["--release-db", str(folder)], True)):
+            output = StringIO()
+            with patch("sys.argv", args + flags), redirect_stdout(output):
+                main()
+            doc = json.loads(output.getvalue())
+            doc["approvals"] = review
+            self.review.write_text(json.dumps(doc))
+            self.assertEqual(doc["report"]["calibration_db_sha256"], file_sha256(self.path))
+            self.assertEqual(doc["report"]["release_db_sha256"], [file_sha256(release)] if approved else [])
+            kw = dict(calibration_path=self.review, start="2026-11-18", end="2026-11-18")
+            if approved:
+                self.assertEqual(daily_surface(self.symbol, db_path=release, **kw)[0]["atm_iv_pct"], 20)
+                self.assertEqual(daily_surface(self.symbol, db_path=self.path, **kw), [])
+            else:
+                with self.assertRaisesRegex(ValueError, "release checksums"):
+                    daily_surface(self.symbol, db_path=self.path, **kw)
 
     def test_monthly_cycle_far_and_conflicting_identity(self):
         from copy import deepcopy
