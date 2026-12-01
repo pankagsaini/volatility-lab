@@ -94,7 +94,7 @@ def write_public_snapshot(snapshot, output, now):
             continue
         # The desk rejects a snapshot if any option chain was stale when captured.
         times = (record['retrieved_at'], record.get('chain_retrieved_at') or record['retrieved_at'])
-        if any(not -30 <= (captured - pd.Timestamp(value)).total_seconds() <= 120 for value in times):
+        if any(not 0 <= (captured - pd.Timestamp(value)).total_seconds() <= 120 for value in times):
             raise ValueError('Option chain outside the desk capture window')
         expiry_day = datetime.strptime(expiry, '%Y-%m-%d').date()
         if expiry_day > captured.astimezone(IST).date() or (

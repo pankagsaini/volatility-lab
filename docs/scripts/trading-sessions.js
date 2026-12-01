@@ -35,6 +35,15 @@ const TradingSessions = (() => {
     return weekday > 0 && weekday < 6 && !holidays.has(day)
       ? {startMins:555, endMins:regularClose(day)} : null;
   }
+  function previous(day) {
+    for (let i = 1; i <= 14; i++) {
+      const stamp = Date.parse(day) - i * 86400000;
+      if (!Number.isFinite(stamp)) return null;
+      const prior = new Date(stamp).toISOString().slice(0, 10);
+      if (session(prior)) return prior;
+    }
+    return null;
+  }
   function history(rows) {
     if (!rows.length) return [];
     const values = new Map(rows.map(row => [row.d,row]));
@@ -46,5 +55,5 @@ const TradingSessions = (() => {
     }
     return result;
   }
-  return {apply, session, history, expiryMillis};
+  return {apply, session, previous, history, expiryMillis};
 })();

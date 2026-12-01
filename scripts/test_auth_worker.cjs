@@ -141,6 +141,12 @@ function cookieFrom(response) {
   assert.doesNotMatch(loginHtml, /Quant Desk/);
 
   // --- CI artifact reads still bypass the cookie --------------------------
+  for (const path of ['/release.sha256', '/paper-ledger.json']) {
+    const verified = await call(path, {headers: {'X-CI-Read-Token': 'ci-token'}});
+    assert.equal(verified.status, 200);
+    const anonymous = await call(path, {headers: {Accept: 'application/json'}});
+    assert.notEqual(await anonymous.text(), ORIGIN_DESK);
+  }
   const ci = await call('/live_state.json', { headers: { 'X-CI-Read-Token': 'ci-token' } });
   assert.equal(ci.status, 200);
   assert.equal(await ci.text(), ORIGIN_DESK);

@@ -13,7 +13,8 @@ The importer orders completed Dhan ZIPs by window start across both indices. Par
 | View or table | Contents |
 |---|---|
 | `combined_option_minutes` | Full outer merge by underlying, fixed expiry, strike, side and UTC minute. Includes unresolved Dhan rolling series with null expiry, and future Upstox-only sessions. Both vendors retain their own OHLC, IV, volume and OI columns. |
-| `historical_strike_iv` | One minute-end strike IV per identified contract or unresolved rolling series. Uses the latest eligible Upstox observation and falls back to Dhan when native Upstox strike IV is unavailable. The selected source and both leg IVs accompany every value. |
+| `historical_strike_iv` | Native Upstox minute-end strike IV. A late or missing receipt leaves a gap. |
+| `raw_historical_strike_iv` | Diagnostic view. One minute-end strike IV per identified contract or unresolved rolling series. Uses the latest eligible Upstox observation and falls back to Dhan when native Upstox strike IV is unavailable. The selected source and both leg IVs accompany every value. |
 | `strike_iv` | Source, observation time, call IV, put IV, strike IV and selection method. IV values are percentages. |
 | `dhan_rolling_minutes` | Valid unambiguous Dhan observations by cycle, ordinal, returned numerical strike, side and minute. The selector offset (e.g. ATM+1) can move between strikes. |
 | `dhan_spot` | Index minute candles returned by Dhan's separate index request. Stored source timestamps can include observations outside normal session hours. |

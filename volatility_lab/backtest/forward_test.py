@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from collector_support import atomic_json, data_lock
-from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, session_window
+from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, last_trading_day_on_or_before, session_window
 
 try:
     import broker_charges
@@ -88,16 +88,12 @@ def _quote_event_timestamp(market_data: dict[str, Any]) -> datetime | str | None
 
 
 def _iv_percent(value: Any) -> float | None:
-    """Normalize decimal or percent IV and reject unit-ambiguous/out-of-range values."""
+    """Read Upstox option_greeks.iv in percentage points, including low positive IV."""
     try:
         iv = float(value)
     except (TypeError, ValueError, OverflowError):
         return None
     if not np.isfinite(iv) or iv <= 0.0 or iv > 500.0:
-        return None
-    if iv <= 1.0:
-        iv *= 100.0
-    elif iv < 5.0:
         return None
     return iv
 
@@ -109,20 +105,20 @@ def _risk_vol_metrics(payload: dict[str, Any], symbol: str, session_day: str) ->
         return None, None
     as_of = str(item.get("as_of") or "")[:10]
     try:
-        age_days = (datetime.strptime(session_day, "%Y-%m-%d").date()
-                    - datetime.strptime(as_of, "%Y-%m-%d").date()).days
+        previous = last_trading_day_on_or_before(
+            datetime.fromisoformat(session_day).date() - timedelta(days=1), include_special=True
+        )
     except ValueError:
         return None, None
-    if age_days <= 0 or age_days > 5:
+    if as_of != previous.isoformat() or item.get("units") not in (None, "annualized_percent"):
         return None, None
-    if item.get("units") == "annualized_percent":
-        def annualized_percent(key):
-            try:
-                value = float(item[key])
-            except (KeyError, ValueError, TypeError, OverflowError):
-                return None
-            return value if np.isfinite(value) and 0.0 < value <= 500.0 else None
-        return annualized_percent("hv10"), annualized_percent("hv30")
+    for key in ("retrieved_at", "available_at"):
+        if key in item:
+            arrival = _parse_aware_timestamp(item[key])
+            decision = _parse_aware_timestamp(payload.get("available_at") or payload.get("retrieved_at"))
+            if arrival is None or decision is None or arrival > decision:
+                return None, None
+    # Legacy native capture schema also stores HV in annualized percentage points.
     return _iv_percent(item.get("hv10")), _iv_percent(item.get("hv30"))
 
 

@@ -11,7 +11,7 @@ import pandas as pd
 
 from market_data import IST
 from volatility_lab.core.market_calendar import session_window, expiry_close, SPECIAL_SESSIONS
-from volatility_lab.pricing.pricing_policy import number
+from volatility_lab.pricing.pricing_policy import fresh, number
 
 ROOT = PACKAGE_ROOT
 DATA = runtime_data_dir()
@@ -53,6 +53,9 @@ def get_market_summary(now=None) -> Dict[str, Any]:
     bn = next((r for r in rows if r.get('Instrument') == 'BANKNIFTY'), {})
     vix_obj = snap.get('india_vix', {})
     vix_val = positive(vix_obj.get('value')) if isinstance(vix_obj, dict) else None
+
+    if not fresh(vix_obj.get('timestamp') if isinstance(vix_obj, dict) else None, now):
+        vix_val = None
 
     # Google Cloud mirror sync info
     cloud_info = read_json(DATA / 'google_archive' / 'status.json')
@@ -474,6 +477,12 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
         dte = max(0.0, (expiry_close(exp) - captured).total_seconds() / 86400)
     except (ValueError, TypeError):
         return {'symbol': symbol, 'expiry': exp, 'error': 'Expiry or capture time is unavailable'}
+
+    now = datetime.now(IST)
+    window = session_window(now.date())
+    if not window or not window[0] <= now < window[1] or not fresh(captured, now) or captured < window[0]:
+        return {'symbol': symbol, 'expiry': exp, 'as_of': captured.isoformat(),
+                'error': 'Current-session quote unavailable', 'bias_action': 'Withheld'}
 
     move_pts = spot * (iv / 100.0) * np.sqrt(dte / 365.0)
     move_pct = (move_pts / spot) * 100.0

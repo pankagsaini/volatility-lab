@@ -163,7 +163,7 @@ class SurfaceHistoryTest(unittest.TestCase):
             at = day.isoformat() + 'T15:40:00+05:30'
             expiry = str(day + timedelta(days=7))
             row = {'Instrument': 'NIFTY', 'As of': at, 'Retrieved at': at, 'Expiry': expiry,
-                   'Source': 'Upstox supplied IV', 'Config': 'same', 'IV': 18}
+                   'Source': 'Upstox supplied IV', 'Config': 'same', 'IV': 18, 'IV variance clock': '245-session'}
             for model in ('GARCH', 'EGARCH'):
                 row.update({f'{model} expiry RV': 15, f'{model} training through': str(day),
                             f'{model} as of': at, f'{model} expiry': expiry, f'{model} available at': at})
@@ -174,6 +174,7 @@ class SurfaceHistoryTest(unittest.TestCase):
         rows[0]['EGARCH expiry'] = '2030-01-01'
         rows[1]['GARCH training through'] = '2020-01-01'
         rows[2]['GARCH available at'] = '2027-01-01T00:00:00Z'
+        self.assertFalse(close_forecast_norms(rows, {**current, 'IV variance clock': None}, current['As of']))
         stats = close_forecast_norms(rows, current, current['As of'])['1y']
         self.assertEqual((stats['iv_minus_garch_pp']['value'], stats['iv_minus_garch_pp']['n']), (3, 18))
         self.assertEqual(stats['iv_minus_egarch_pp']['n'], 19)
@@ -213,7 +214,4 @@ class SurfaceHistoryTest(unittest.TestCase):
             target = {**row, 'As of': (published + timedelta(days=1)).isoformat(), 'Config': 'same'}
             self.assertFalse(recorded_forecast_context(folder, target, published - timedelta(seconds=1)))
             context = recorded_forecast_context(folder, target, published)
-            self.assertEqual(context['quote_as_of'], row['As of'])
-            self.assertEqual(context['quote_received_at'], row['Retrieved at'])
-            self.assertEqual(context['norms']['1y']['iv_minus_garch_pp']['value'], 4)
-            self.assertEqual(context['norms']['1y']['iv_minus_egarch_pp']['value'], 3)
+            self.assertFalse(context, 'No broker clock attestation for this immutable release')

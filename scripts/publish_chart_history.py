@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from io import StringIO
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import sys
 import tempfile
 
 import pandas as pd
+import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -24,7 +26,7 @@ from scripts.refresh_forecasts import attach_surface_references
 from scripts.close_surface_history import reconstruct_close_history
 from scripts.surface_publication import archive_observations, archive_surfaces, export_seed, publication, read_seed
 from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface
-from volatility_lab.backtest.hosted_paper import Capture, DriveReader
+from volatility_lab.backtest.hosted_paper import Capture, DriveReader, DriveUnavailable
 from volatility_lab.backtest.paper_worker import CAPTURE, _read_report
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics
@@ -68,7 +70,7 @@ def archive_marks(files, read, start, through):
         day_files[name] = item
 
     if not by_day:
-        raise ValueError("No completed captures found in the chart history archive")
+        raise DriveUnavailable("No completed captures found in the chart history archive")
 
     for day, candidates in sorted(by_day.items()):
         found = set()
@@ -110,6 +112,8 @@ def publish(bundle_path, archive=None, root=ROOT):
 
     with tempfile.TemporaryDirectory(prefix="vl-history-") as tmp:
         if archive is None:
+            if not os.getenv("PAPER_DRIVE_FOLDER_ID") or not os.getenv("PAPER_DRIVE_READER_JSON"):
+                raise DriveUnavailable("Drive reader configuration unavailable")
             reader = DriveReader(os.environ["PAPER_DRIVE_FOLDER_ID"],
                                  drive_token(json.loads(os.environ.pop("PAPER_DRIVE_READER_JSON")), Path(tmp)))
             seed = read_seed(reader, Path(tmp), os.environ.get("UNIFIED_IV_SEED_FILE_ID"),
@@ -155,10 +159,46 @@ def publish(bundle_path, archive=None, root=ROOT):
     encoded = json.dumps(history, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     html = HISTORY.sub(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
     state = json.loads((root / "docs/live_state.json").read_bytes())
+    state["surface_archive_status"] = "available"
     state["surface_history"] = surface
     state["surface_published_at"] = datetime.now(IST).isoformat()
     attach_surface_references(state, surface)
     write_state(html, state, root=root)
+
+
+def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
+    """Keep integrity failures fatal. Reuse only a trusted build's dated history on outage."""
+    checkpoint = folder / "history.json"
+    checksum = folder / "history.sha256"
+    try:
+        publish(bundle, archive, root)
+    except (DriveUnavailable, requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
+        print("Archive unavailable:", error.__class__.__name__)
+        html = (root / "index.html").read_text(encoding="utf-8")
+        state = json.loads((root / "docs/live_state.json").read_bytes())
+        if checkpoint.exists() or checksum.exists():
+            raw = checkpoint.read_bytes()
+            if sha256(raw).hexdigest() != checksum.read_text(encoding="ascii").strip():
+                raise ValueError("History checkpoint SHA-256 mismatch")
+            saved = json.loads(raw)
+            encoded = json.dumps(saved["history"], separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+            html, count = HISTORY.subn(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
+            if count != 1:
+                raise ValueError("Missing chart history in dashboard template")
+            state.update(surface_history=saved["surface"], surface_published_at=saved["published"])
+        # Without a saved build the pinned checkout still has its original observation dates.
+        state["surface_archive_status"] = "retained" if state.get("surface_history") else "unavailable"
+        attach_surface_references(state, {})
+        write_state(html, state, root=root)
+        return False
+    html = (root / "index.html").read_text(encoding="utf-8")
+    state = json.loads((root / "docs/live_state.json").read_bytes())
+    raw = json.dumps(dict(history=json.loads(HISTORY.search(html)[1]), surface=state["surface_history"],
+                          published=state["surface_published_at"]), separators=(",", ":"), allow_nan=False).encode()
+    folder.mkdir(parents=True, exist_ok=True)
+    checkpoint.write_bytes(raw)
+    checksum.write_text(sha256(raw).hexdigest(), encoding="ascii")
+    return True
 
 
 if __name__ == "__main__":
@@ -166,8 +206,14 @@ if __name__ == "__main__":
     parser.add_argument("--candles", type=Path, default=ROOT / "docs/paper-risk-history.json")
     parser.add_argument("--archive", type=Path, help="Read the local mirror of the private Drive archive")
     parser.add_argument("--export-seed", type=Path, help="Write calibrated daily seed rows from the private DB and print SHA-256")
+    parser.add_argument("--checkpoint", type=Path, help="Verified aggregate history cache for an archive outage")
     args = parser.parse_args()
     if args.export_seed:
         print(export_seed(args.export_seed))
+    elif args.checkpoint:
+        updated = publish_with_checkpoint(args.candles, args.checkpoint, archive=args.archive)
+        if os.getenv("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print(f"updated={str(updated).lower()}", file=output)
     else:
         publish(args.candles, args.archive)

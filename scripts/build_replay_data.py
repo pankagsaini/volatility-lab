@@ -69,7 +69,7 @@ def build(archive, output):
                             spread = None
                             try:
                                 quoted = dt.datetime.fromisoformat(str(md['quote_timestamp']).replace('Z', '+00:00'))
-                                if bid and ask and 0 < bid <= ask and -30 <= (stamp-quoted).total_seconds() <= 120:
+                                if bid and ask and 0 < bid <= ask and 0 <= (stamp-quoted).total_seconds() <= 120:
                                     spread = 200 * (ask-bid)/(ask+bid)
                             except (KeyError, TypeError, ValueError):
                                 pass

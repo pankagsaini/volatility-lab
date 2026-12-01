@@ -428,7 +428,9 @@ def fixed_leg_iv(symbol, expiry, strike, side, minute, *, as_of, db_path=None, c
     if not isinstance(minute, int) or minute % 60:
         raise ValueError("minute must be UTC epoch seconds aligned to a minute")
     day = datetime.fromtimestamp(minute, IST).date()
-    if date.fromisoformat(expiry) < day:
+    from volatility_lab.core.market_calendar import expiry_close
+    if date.fromisoformat(expiry) < day or (day.isoformat() == expiry
+            and datetime.fromtimestamp(minute, IST) >= expiry_close(expiry)):
         return None
     cutoff = stamp(as_of)
     bar_end = datetime.fromtimestamp(minute + 60, IST)

@@ -142,9 +142,20 @@ def decide(rows, expiry, day, entry, filters, *, evidence=None):
         previous_window = None
 
     # Prefer a same-day observation; otherwise allow only the prior session's EOD record.
+    def observation_eligible(raw, arrival):
+        observed = pd.to_datetime(raw, errors='coerce', utc=True) if raw else arrival
+        if pd.isna(observed):
+            return False
+        observed = observed.tz_convert('Asia/Kolkata')
+        if observed.date().isoformat() == day_str:
+            return 0 <= (at - observed).total_seconds() <= 9600
+        return previous_window is not None and observed.date() == previous_session and observed >= previous_window[1]
+
     candidates = [
         (t, r) for exp, t, r in (rows or ())
-        if exp == exp_str and t <= at and (
+        if exp == exp_str and t <= at
+        and observation_eligible(r.get('As of'), t)
+        and (
             (t.date().isoformat() == day_str and 0 <= (at - t).total_seconds() <= 9600)
             or (previous_window is not None and t.date() == previous_session and t >= previous_window[1])
         )

@@ -592,6 +592,11 @@ async function main() {
   assert.equal(web.REAL_HISTORICAL_1Y.NIFTY.length, 3);
   assert.deepEqual(clone(web.REAL_HISTORICAL_1Y.NIFTY[0]), oldHistory);
 
+  const staleRisk=clone(next);
+  staleRisk.risk_metrics = {NIFTY:{as_of:'2026-11-01',units:'annualized_percent',hv10:15,hv30:15}};
+  assert.equal(web.normalizeLiveSnapshot(staleRisk).catalog.NIFTY[0].riskAsOf, null);
+  assert.ok(Number.isNaN(current.strad), 'A dated LTP cannot supply the live straddle with incomplete books');
+
   const missingOi=clone(next);
   const noOiRow=missingOi.records.find(r=>r.label.startsWith('NIFTY|')).data[0];
   delete noOiRow.call_options.market_data.oi;

@@ -397,7 +397,7 @@ def align_snapshot(result):
 
         # All expiries at the same session/source use the same completed HV.
         # Only IV differs; avoid rebuilding identical rolling windows per expiry.
-        key=(symbol,str(pd.Timestamp(row['As of']).tz_localize(None).normalize()),row.get('Source',''))
+        key=(symbol,row['As of'],row.get('Source',''))
         if key not in alignments:
             alignments[key]=base.aligned_spread(0.,row['As of'],key[2],frames[symbol])
         alignment=dict(alignments[key])

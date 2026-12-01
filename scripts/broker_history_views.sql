@@ -155,7 +155,7 @@ FROM reference;
 
 -- One broker-observed strike IV per fixed contract and minute, or per identifiable rolling series.
 -- A historical Dhan minute is eligible only at bar close. Native Upstox IV must have arrived by then.
-CREATE OR REPLACE VIEW historical_strike_iv AS
+CREATE OR REPLACE VIEW raw_historical_strike_iv AS
 WITH latest_by_provider AS (
     SELECT *,observed_us // 60000000 * 60 AS minute
     FROM strike_iv
@@ -168,4 +168,14 @@ SELECT * FROM latest_by_provider
 QUALIFY row_number() OVER (
     PARTITION BY symbol,expiry,cycle,ordinal,strike,minute
     ORDER BY (strike_iv_pct IS NULL), (provider<>'Upstox')
+)=1;
+
+
+-- Native minute-end history. Cross-broker calibration is scoped in the unified reader.
+CREATE OR REPLACE VIEW historical_strike_iv AS
+SELECT *, observed_us // 60000000 * 60 AS minute
+FROM strike_iv
+WHERE provider='Upstox' AND available_us <= ((observed_us // 60000000)+1)*60000000
+QUALIFY row_number() OVER (
+    PARTITION BY symbol,expiry,cycle,ordinal,strike,minute ORDER BY observed_us DESC
 )=1;

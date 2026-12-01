@@ -3,6 +3,7 @@ import io
 import numpy as np
 import pandas as pd
 from experimental_models import har_forecast
+from volatility_lab.core.market_calendar import session_window
 
 
 def read_rv(raw):
@@ -17,7 +18,10 @@ def read_rv(raw):
     frame['AvailableAt']=pd.to_datetime(frame.AvailableAt,utc=True)
     frame['RV']=pd.to_numeric(frame.RV)
     if not np.isfinite(frame.RV).all() or (frame.RV<0).any() or frame.Source.isna().any():raise ValueError('Invalid RV or source')
-    earliest=frame.Date.dt.tz_localize('Asia/Kolkata')+pd.Timedelta(hours=15,minutes=40)
+    windows = [session_window(day.date()) for day in frame.Date]
+    if any(window is None for window in windows):
+        raise ValueError('Full-session RV requires a verified trading session')
+    earliest = pd.Series([window[1] for window in windows], index=frame.index)
     if (frame.AvailableAt<earliest).any():raise ValueError('Full-session RV cannot be available before the session closes')
     return frame.sort_values('Date').reset_index(drop=True)
 
@@ -34,7 +38,8 @@ def evaluate(frame,horizons=(5,10,20,30)):
         for h in horizons:
             if i+h>=len(frame):continue
             actual=float(frame.RV.iloc[i+1:i+h+1].mean())
-            if decision>=frame.AvailableAt.iloc[i+1:i+h+1].min():continue
+            target = session_window(frame.Date.iloc[i + 1].date())
+            if target is None or decision >= target[0]:continue
             try:prediction=har_forecast(train.RV.to_numpy(),h);status='ok'
             except ValueError as error:prediction=np.nan;status=str(error)
             for model,value in [('HAR-RV',prediction),('RV30 mean',float(train.RV.tail(30).mean()))]:
