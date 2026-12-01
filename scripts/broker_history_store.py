@@ -340,11 +340,21 @@ def window_order(name):
 
 
 def build_dhan(path, out):
+    _build_dhan_window(path, out, pilot=False)
+
+
+def build_pilot_evidence(path, out):
+    """Build calibration evidence in a separate scratch store, outside annual releases."""
+    _build_dhan_window(path, out, pilot=True)
+
+
+def _build_dhan_window(path, out, *, pilot):
     sym, left, right = path.stem.split("_")
     l, r = date.fromisoformat(left), date.fromisoformat(right)
-    if sym not in SYMBOLS or (l, r) not in dhan.windows(dhan.START, dhan.END):
+    periods = [(date(2026, 11, 16), date(2026, 11, 24))] if pilot else dhan.windows(dhan.START, dhan.END)
+    if sym not in SYMBOLS or (l, r) not in periods:
         raise ValueError("unexpected Dhan archive name")
-    scope = list(dhan.series(sym, l, r, False))
+    scope = list(dhan.series(sym, l, r, pilot))
 
     def produce(write, stats):
         with zipfile.ZipFile(path) as z:

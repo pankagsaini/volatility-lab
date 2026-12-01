@@ -1,0 +1,170 @@
+"""Retrospective comparisons of observed front ATM IV and same-expiry close forecasts."""
+
+from collections import defaultdict
+from datetime import datetime, timedelta
+from hashlib import sha256
+
+from scripts.publish_snapshot_history import average, pair
+from volatility_lab.core.market_calendar import IST, session_window
+from volatility_lab.forecasting.expiry_forecast import expiry_forecast, term_structure_forecast
+from volatility_lab.pricing.pricing_policy import number, timestamp
+from volatility_lab.research.surface_norms import close_forecast_norms
+from volatility_lab.storage.close_forecasts import close_quote
+from volatility_lab.storage.unified_history import SYMBOL_SPEC, _center
+
+
+def close_observation(report, symbol, origin):
+    day = origin.date().isoformat()
+    cat = report.get("catalogue", {})
+    if (
+        report.get("day") != day
+        or cat.get("day") != day
+        or report.get("provider") != "Upstox"
+        or report.get("status") != "complete"
+        or report.get("mode") != "snapshot"
+    ):
+        return None
+    cycle, step, underlying = SYMBOL_SPEC[symbol]
+    listing = cat.get("indices", {}).get(symbol, {})
+    monthly = {
+        f["expiry"] for f in listing.get("futures", []) if str(f.get("instrument_key", "")).startswith("NSE_FO|")
+    }
+    expiry = min(
+        (e for e in listing.get("option_expiries", []) if e > day and (cycle == "WEEK" or e in monthly)), default=None
+    )
+    if expiry is None:
+        return None
+    records = report["records"]
+    chains = [r for r in records if r["label"] == f"{symbol}|{expiry}"]
+    books = [r for r in records if r["label"] == "quotes"]
+    if len(chains) != 1 or len(books) != 1:
+        return None
+    chain = chains[0]
+    index_quotes = [q for q in books[0]["data"].values() if q.get("instrument_token") == underlying]
+    if len(index_quotes) != 1:
+        return None
+    feed = timestamp(index_quotes[0].get("timestamp")) or timestamp(index_quotes[0].get("last_trade_time"))
+    quote_receipt = timestamp(books[0]["retrieved_at"])
+    observed = timestamp(chain.get("chain_retrieved_at") or chain["retrieved_at"])
+    received = timestamp(chain["retrieved_at"])
+    completed = timestamp(report["retrieved_at"])
+    available = timestamp(report.get("available_at", report["retrieved_at"]))
+    end = origin + timedelta(minutes=1)
+    if (
+        not all((feed, quote_receipt, observed, received, completed, available))
+        or not origin <= feed <= quote_receipt < end
+        or not origin <= observed <= received < end
+        or max(received, quote_receipt) > completed
+        or available < completed
+    ):
+        return None
+    strikes = chain["data"]
+    if not strikes or any(r.get("expiry") != expiry or r.get("underlying_key") != underlying for r in strikes):
+        return None
+    spots = {r.get("underlying_spot_price") for r in strikes}
+    if len(spots) != 1:
+        return None
+    center = _center(spots.pop(), step)
+    atms = [r for r in strikes if center is not None and r.get("strike_price") == center]
+    if len(atms) != 1:
+        return None
+    atm = atms[0]
+    keys = {(atm.get(side) or {}).get("instrument_key") for side in ("call_options", "put_options")}
+    if len(keys) != 2 or not all(str(k).startswith("NSE_FO|") for k in keys):
+        return None
+    row = {
+        "Instrument": symbol,
+        "Config": "front_paired_atm_" + cycle,
+        "Expiry": expiry,
+        "ATM strike": center,
+        "Source": "Upstox supplied Greeks",
+        "Capture source": "Google Drive",
+        "IV": average(pair(atm)),
+        "As of": feed.isoformat(),
+        "Retrieved at": observed.isoformat(),
+        "AvailableAt": available.isoformat(),
+        "available_at": available.isoformat(),
+    }
+    return row if close_quote(row, origin) else None
+
+
+def reconstruct_close_history(observations, frames, *, clock=None):
+    """The model input ends on the observed session. Availability starts after the fit completes."""
+    clock = clock or (lambda: datetime.now(IST))
+    fitted = defaultdict(list)
+    for symbol, observation in observations:
+        day = timestamp(observation["As of"]).astimezone(IST).date()
+        origin = session_window(day)[1]
+        frame = frames[symbol]
+        training = frame.loc[frame.Date <= day.isoformat()]
+        if training.empty or str(training.Date.iloc[-1]) != day.isoformat():
+            continue
+        row = dict(observation)
+        row["training_sha256"] = sha256(training.to_csv(index=False, lineterminator="\n").encode()).hexdigest()
+        for model, fit in (("GARCH", expiry_forecast), ("EGARCH", term_structure_forecast)):
+            try:
+                result = fit(training, row["Expiry"], origin)
+            except (ValueError, RuntimeError, FloatingPointError):
+                continue
+            value = number(result.get(model + " expiry RV"))
+            if (
+                value is None
+                or value <= 0
+                or result.get("Expiry") != row["Expiry"]
+                or result.get("Training through") != day.isoformat()
+                or timestamp(result.get("Forecast as of") or result.get("As of")) != origin
+            ):
+                continue
+            released = clock()
+            if released < max(origin, timestamp(row["AvailableAt"])):
+                raise ValueError("Close reconstruction predates its input")
+            row.update(
+                {
+                    model + " expiry RV": value,
+                    model + " expiry": row["Expiry"],
+                    model + " as of": origin.isoformat(),
+                    model + " training through": day.isoformat(),
+                    model + " version": result["Version"],
+                    model + " available at": released.isoformat(),
+                }
+            )
+        fitted[symbol].append(row)
+    result = {}
+    for symbol, rows in fitted.items():
+        latest = max(rows, key=lambda r: timestamp(r["As of"]))
+        now = clock()
+        norms = close_forecast_norms(rows, latest, now)
+        result[symbol] = {
+            "basis": "reconstructed_at_publication",
+            "calculated_at": now.isoformat(),
+            "observed_at": latest["Retrieved at"],
+            "expiry": latest["Expiry"],
+            "atm_iv_pct": latest["IV"],
+            "observations": len(rows),
+            "norms": norms,
+            "history": [
+                {
+                    "date": timestamp(r["As of"]).astimezone(IST).date().isoformat(),
+                    "expiry": r["Expiry"],
+                    "strike": r["ATM strike"],
+                    "atm_iv_pct": r["IV"],
+                    "quote_at": r["As of"],
+                    "chain_at": r["Retrieved at"],
+                    "archive_available_at": r["AvailableAt"],
+                    "training_sha256": r["training_sha256"],
+                    "models": {
+                        m: {
+                            "forecast_pct": r[m + " expiry RV"],
+                            "origin": r[m + " as of"],
+                            "available_at": r[m + " available at"],
+                            "version": r[m + " version"],
+                        }
+                        for m in ("GARCH", "EGARCH")
+                        if m + " expiry RV" in r
+                    },
+                }
+                for r in sorted(rows, key=lambda r: timestamp(r["As of"]))
+            ],
+            "model_versions": {m: latest.get(m + " version") for m in ("GARCH", "EGARCH")},
+        }
+    return result

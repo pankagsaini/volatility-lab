@@ -1,14 +1,38 @@
 # Dhan historical options backfill
 
-Use **Actions → Dhan Historical Options Backfill → Run workflow** on `master`. The scheduled worker resumes hourly from the same private Google Drive archive. Run **check_access_only** first after a credential change. That check reads the existing archive, lock document and Dhan profile without placing orders, requesting historical candles or writing checkpoints.
+Use **Actions → Dhan Historical Options Backfill → Run workflow** on `master`. The workflow runs on manual dispatch. The optional **check_access_only** reads the existing archive, lock document and Dhan profile.
 
 ## Range and progress
 
 The frozen plan covers 27 November 2021 through 26 November 2026 inclusive, by 30-calendar-day windows. It contains 61 windows per index. NIFTY uses weekly and monthly rolling option series, BANKNIFTY monthly. The selectors, strikes, fields and date boundaries are the same as the v4 archive. Underlying index ZIPs and historical IV samples are separate datasets. A rolling ATM-relative series can change strikes during a session.
 
-In **Dhan minute history staging**, the `history-v1_2021-11-27_2026-11-27` folder contains the final window ZIPs, coverage CSVs and partial work. Keep the `.in-progress` directories, pending queue, quota ledger, backups and writer document. A ZIP count measures packaging progress. Completion requires matching all 122 revisions against `options-integrity.json`; consult the remaining minute and IV gaps even after the status becomes `archived_pending_review`.
+In **Dhan minute history staging**, the `history-v1_2021-11-27_2026-11-27` folder contains window ZIPs, coverage CSVs and partial work. Keep the `.in-progress` directories, pending queue, quota ledger, backups and writer document. The offline summary records each ZIP's SHA-256 and residual gaps. The hosted writer records revisions it changes in `options-integrity.json`.
 
 Validated one-day broker replies with empty candle arrays count as evidence of a gap. The raw reply and missing-day counts are retained. A malformed reply, request failure or unverified date stays unresolved. The worker charges every retry against its rate budget and resumes from checksummed checkpoints.
+
+## Offline audit and targeted repair
+
+Run from the repository root against the private archive. The following PowerShell commands use the Drive for desktop mount.
+
+```powershell
+$stage = 'G:/My Drive/Historical Data/Volatility Lab - Historical Archives/Dhan minute history staging'
+$archive = Join-Path $stage 'history-v1_2021-11-27_2026-11-27'
+$plan = Join-Path $stage 'targeted-repair-plan.json'
+python scripts/dhan_options_downloader.py --offline-audit "$archive" --output "$plan" --workers 4
+python scripts/dhan_options_downloader.py --repair-plan "$plan" --dry-run
+```
+
+Stage 1 reads every planned ZIP and writes a private plan plus `offline-integrity-summary.json` beside it. It checks manifest membership, SHA-256, request identity, candle arrays and dated receipts. It compares actual IST minute timestamps and applies the original endpoint's date boundaries. A minute present in spot and absent from every option series is a `structural_provider_gap`. Other sparse missing minutes and candles with unusable IV are `illiquid_or_invalid_iv`. The invalid-IV count flags local pricing review. A usable price, strike, expiry and pricing inputs are still required for any local estimate.
+
+A `recoverable_targeted_gap` requires two traded sibling strikes within two strike steps in the same cycle, ordinal and side. Ordinarily the affected selector must have traded at least half the spot minutes with option observations on the same or an adjacent archived trading date. A whole-day outage at front ATM or ATM±1 can also qualify from the sibling evidence alone. A partial-day block requires at least 15 consecutive corroborated minutes. Damaged members are listed separately for dated reconstruction. The summary marks shared-clock counts as provisional wherever a member is unreadable. An unreadable ZIP directory or untrusted manifest requires a verified backup. Re-audit after applying a repair.
+
+After Drive syncs the plan, run a hosted dry run to verify the current private revisions and receipts. Apply the same plan with the existing single writer. The printed count covers distinct uncached daily requests. Transport retries can consume additional broker quota.
+
+```powershell
+$sha = (Get-FileHash -LiteralPath $plan -Algorithm SHA256).Hash.ToLowerInvariant()
+gh workflow run dhan-options-backfill.yml -R pankagsaini/volatility-lab --ref master -f repair_plan_sha256=$sha -f dry_run=true
+gh workflow run dhan-options-backfill.yml -R pankagsaini/volatility-lab --ref master -f repair_plan_sha256=$sha -f dry_run=false
+```
 
 ## Google and Dhan authorization
 
@@ -18,6 +42,10 @@ Validated one-day broker replies with empty candle arrays count as evidence of a
 4. Run the access check. A Google `invalid_grant` requires a fresh grant. A Dhan profile failure requires checking the Dhan token or plan. A passed check with an occupied lock verifies credentials but does not start a second downloader.
 
 [Google OAuth Playground](https://developers.google.com/oauthplayground/) · [Google offline access](https://developers.google.com/identity/protocols/oauth2/web-server#offline) · [OAuth token expiration](https://developers.google.com/identity/protocols/oauth2#expiration) · [Dhan authentication](https://dhanhq.co/docs/v2/authentication/)
+
+## Retiring the data subscription
+
+After reviewing every archived revision and recording residual gaps, set the Actions repository variable `DHAN_SEED_FROZEN` to `true`. This skips the manual downloader job, including entitlement checks. A worker already running completes its own checkpoint before retirement. The frozen archive, calibration tools and forward Upstox publishers only need read access to their inputs. The token can be removed once the active worker has finished.
 
 ## Colab handover
 

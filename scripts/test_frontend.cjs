@@ -12,14 +12,14 @@ const element = id => {
 const web = vm.createContext({console, window:{innerWidth:390}, document:{getElementById:element},
   activeSymbol:'NIFTY', activeExpiryIdx:0, activeScMode:'payoff', activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
-  straddleChart:null, regimeChart:null, termChart:null});
+  straddleChart:null, regimeChart:null, surfaceChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, 'options-charts.js'), 'utf8');
 assert.equal(optionsAsset, fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8'));
 vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
+  'renderSurfaceHistory','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','isExpiryRollWindow',
   'getDefaultActiveExpiryIdx','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
@@ -94,6 +94,29 @@ assert(web.regimeChart.data.datasets.every(ds => ds.spanGaps === false));
 assert(element('regimeRankTableBody').innerHTML.includes('22.00%'),'Latest recorded IV comes from history, not an older selected snapshot');
 assert(element('regimeRankTableBody').innerHTML.includes('2026-11-12'),'Latest values disclose their source date');
 const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
+assert.equal(element('surfaceDetails').hidden, true);
+web.window.VL_PUBLIC_STATE = {surface_history: {NIFTY: {
+  through:'2026-11-12', cycle:'WEEK', source:'upstox_live', norms:{'1y':{}},
+  observations:[['2022-11-12',8,'dhan_historical'],['2026-11-11',10,'dhan_historical'],['2026-11-12',12,'upstox_live']]
+}}};
+element('surfaceHorizon').value = '1y';
+web.renderSurfaceHistory();
+assert.equal(element('surfaceDetails').hidden, false);
+assert.match(element('surfaceAsOf').textContent, /2026-11-12 · Upstox/);
+assert.equal(web.surfaceChart.data.datasets.length, 2);
+assert(web.surfaceChart.data.datasets.every(series => series.showLine === false && series.data.length === 1));
+assert.deepEqual(Array.from(web.surfaceChart.data.datasets, series => series.data[0].y), [12,10]);
+const dashboardSample = web.window.VL_PUBLIC_STATE.surface_history.NIFTY;
+dashboardSample.norms['1y'].atm_iv_pct = {n:1, start:'2026-11-11', end:'2026-11-11', status:'insufficient_history'};
+dashboardSample.close_history = {observed_at:'2026-11-12T15:40:07+05:30', calculated_at:'2026-12-01T12:00:00+05:30',
+  expiry:'2026-11-17', norms:{'1y':{iv_minus_egarch_pp:{n:2, value:1.75, status:'insufficient_history'}}}};
+web.renderSurfaceHistory();
+assert.match(element('surfaceAsOf').textContent, /1 prior ATM session/);
+assert.match(element('surfaceNorms').innerHTML, /1 \/ 20 sessions/);
+assert(!element('surfaceNorms').innerHTML.includes('GARCH'));
+assert.equal(element('closeForecastDetails').hidden, false);
+assert.match(element('closeForecastAsOf').textContent, /reconstructed/);
+assert.match(element('closeForecastNorms').innerHTML, /1.75 pp/);
 historyRows[1].closingEstimate = {asOf:'2026-11-11T15:30:00+05:30',iv:21,model:'BSM',expiry:'2026-11-17',atm:25000};
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,22]);

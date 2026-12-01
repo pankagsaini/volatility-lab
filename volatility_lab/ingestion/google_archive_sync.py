@@ -322,7 +322,20 @@ def import_futures(obj,quotes,stamp):
             path=DATA/f'{symbol.lower()}_one_year.csv'
             old=pd.read_csv(path) if path.exists() else pd.DataFrame()
             if not old.empty and set(old.columns)-set(f.columns):continue
-            atomic_csv(pd.concat([old,f[list(old.columns)] if not old.empty else f]).drop_duplicates('Date',keep='last').sort_values('Date'),path,index=False)
+            merged = pd.concat([old,f[list(old.columns)] if not old.empty else f]).drop_duplicates('Date',keep='last').sort_values('Date')
+            atomic_csv(merged,path,index=False)
+            # An accepted EOD payload must itself supply this session's index close.
+            for record in obj['records']:
+                if record['label'] != key:
+                    continue
+                day = stamp.date()
+                observed = [c for c in record['data'].get('candles', []) if str(c[0])[:10] == day.isoformat()]
+                if len(observed) == 1 and len(observed[0]) >= 5:
+                    close = number(observed[0][4])
+                    final = merged.loc[merged.Date == day.isoformat(), 'Close']
+                    if len(final) == 1 and close is not None and number(final.iloc[0]) == close:
+                        from volatility_lab.storage.close_forecasts import record_close_forecasts
+                        record_close_forecasts(DATA/'monitor.sqlite', symbol, merged, day, stamp.isoformat())
 
 def reconcile_local_capture_status():
     """Clear stale local warnings only when a complete cloud EOD filled the same futures dates."""

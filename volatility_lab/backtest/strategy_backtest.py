@@ -350,9 +350,11 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             continue
         exp = expiries_sorted[rank_idx]
 
+        signal_evidence = {}
         if filters:
             from backtest_signals import decide
-            allowed, sig_reason = decide(signals or [], exp, day, entry_time, filters)
+            allowed, sig_reason = decide(signals if signals is not None else [], exp, day, entry_time, filters,
+                                         evidence=signal_evidence)
             if not allowed:
                 record_skip(skips, day, sig_reason)
                 continue
@@ -510,6 +512,9 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             fills_out.append({
                 'contract': leg['contract'],
                 'key': leg['key'],
+                'expiry': exp,
+                'strike': leg['strike'],
+                'option_type': leg['kind'],
                 'side': side,
                 'entry': leg['entry'],
                 'exit': fill_exit,
@@ -535,6 +540,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             'Slippage': slippage,
             'Slippage bps': slip_bps,
             'Slippage model': slippage_model,
+            'Price evidence': 'Fixed-contract volume-qualified minute bars (slippage proxy)',
             'Execution assumption version': EXECUTION_ASSUMPTION_VERSION,
             'Charge model version': CHARGE_MODEL_VERSION if use_upstox_fees else 'per-order-fee-proxy',
             'Charges': charges_total,
@@ -542,6 +548,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             'Net': net_pnl,
             'Net / capital %': (net_pnl / cap_req * 100.0) if cap_req > 0 else 0.0,
             'Legs': json.dumps(fills_out),
+            **({'Signal evidence': json.dumps(signal_evidence, allow_nan=False)} if signal_evidence else {}),
             **cost_parts,
         })
     return pd.DataFrame(trades), pd.DataFrame(skips)
