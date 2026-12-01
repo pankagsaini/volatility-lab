@@ -484,6 +484,13 @@ def write_atomic(path, data):
     retry_drive_io(commit)
 
 
+def same_request(a, b):
+    """Dhan's legacy wire receipts serialize the same numerical IDs as strings."""
+    def canonical(request):
+        return {key: str(value) if key in {"securityId", "expiryCode"} else value for key, value in request.items()}
+    return canonical(a) == canonical(b)
+
+
 def get_option_window(session, req, spot_days, day_folder, repair=False):
     endpoint = "charts/rollingoption"
     wire = dict(req, securityId=int(req["securityId"]), expiryCode=int(req["expiryCode"]))
@@ -503,10 +510,6 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
         for field in merged:
             merged[field].extend(data[field])
         originals.append(entry)
-
-    def same_request(a, b):
-        return dict(a, securityId=str(a["securityId"]), expiryCode=str(a["expiryCode"])) == dict(
-            b, securityId=str(b["securityId"]), expiryCode=str(b["expiryCode"]))
 
     buffered = []
 

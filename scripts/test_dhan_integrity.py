@@ -44,7 +44,7 @@ class TargetedTests(unittest.TestCase):
             return data
         return {"data": {"ce" if req["drvOptionType"] == "CALL" else "pe": data}}
 
-    def write_archive(self, *, damage=None, embedded=False):
+    def write_archive(self, *, damage=None, embedded=False, wrong_side=False):
         manifest = dict(
             plan_hash=worker.digest(json.dumps([worker.VERSION, self.scope], sort_keys=True).encode()),
             sha256={},
@@ -63,6 +63,9 @@ class TargetedTests(unittest.TestCase):
                 body = dict(provider="Dhan", request=req, endpoint=endpoint, response=reply)
                 if embedded and key == self.keys[0]:
                     daily = worker.daily_request(req, "2022-01-04")
+                    daily.update(securityId=str(req["securityId"]), expiryCode=str(req["expiryCode"]))
+                    if wrong_side:
+                        daily["drvOptionType"] = "PUT"
                     body["source_responses"] = [dict(request=daily, response=self.response(daily, []))]
                 raw = json.dumps(body).encode()
                 manifest["coverage"][key] = worker.measure(reply, endpoint, req)
@@ -82,6 +85,14 @@ class TargetedTests(unittest.TestCase):
         self.write_archive(embedded=True)
         _, summary, targets = audit.audit_window(self.path)
         self.assertEqual((targets, summary["already_attempted_days"]), ({}, 1))
+
+    def test_conflicting_supplemental_receipt_cannot_schedule_a_member_rebuild(self):
+        self.write_archive(embedded=True, wrong_side=True)
+        with (
+            self.assertRaisesRegex(ValueError, "inconsistent supplemental receipt"),
+            patch.object(worker, "call_api", side_effect=AssertionError("unplanned broker call")),
+        ):
+            audit.audit_window(self.path)
 
     def test_interior_blocks_require_consecutive_traded_siblings(self):
         day = (self.left - audit.EPOCH).days
