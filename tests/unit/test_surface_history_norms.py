@@ -1,0 +1,125 @@
+from datetime import date, datetime, time, timedelta
+import math
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import pandas as pd
+
+from volatility_lab.backtest.backtest_signals import decide, load_signals
+from volatility_lab.core.market_calendar import IST, is_trading_day
+from volatility_lab.research.surface_norms import close_forecast_norms
+from volatility_lab.services.option_context import enrich_daily_context, history_norms, prior_surface_context
+
+
+def surface(day, iv, **changes):
+    minute = datetime.combine(day, time(15, 15), IST)
+    return {
+        'symbol': 'NIFTY', 'cycle': 'WEEK', 'date': str(day), 'minute': int(minute.timestamp()),
+        'available_at': (minute + timedelta(minutes=1)).isoformat(), 'source': 'upstox_live',
+        'calibration_id': None, 'expiry': str(day + timedelta(days=6)), 'atm_iv_pct': iv,
+        **changes,
+    }
+
+
+class SurfaceHistoryTest(unittest.TestCase):
+    def test_prior_samples_provenance_ties_horizons_and_dte(self):
+        day = date(2026, 11, 27)
+        days = [d.date() for d in pd.date_range('2026-09-01', periods=50) if is_trading_day(d.date())][:20]
+        rows = [surface(d, 10 if i < 10 else 20, term_slope_pp=-1 if i < 5 else 1)
+                for i, d in enumerate(days)]
+        rev = {'source': 'dhan_historical', 'calibration_id': 'review-1'}
+        rows[0].update(**rev, expiry=None)
+        rows += [
+            surface(date(2024, 1, 2), 11, **rev), surface(date(2022, 1, 3), 18, **rev),
+            surface(days[1], 99, **rev),
+            surface(date(2026, 11, 17), 800, **dict(rev, available_at='2027-01-01T18:00:00+05:30')),
+            surface(date(2026, 11, 18), 800, source='dhan_historical'), surface(day, 600),
+            surface(date(2026, 11, 19), 800, symbol='BANKNIFTY', cycle='MONTH'),
+        ]
+        current = surface(day, 10, term_slope_pp=0)
+        norms = history_norms(rows, current)
+        self.assertEqual([norms[h]['atm_iv_pct']['n'] for h in ('1y', '3y', '5y')], [20, 21, 22])
+        stat = norms['1y']['atm_iv_pct']
+        self.assertEqual((stat['rank'], stat['percentile'], stat['sources']),
+                         (0, 25, {'upstox_live': 19, 'dhan_historical': 1}))
+        self.assertAlmostEqual(stat['z_score'], -math.sqrt(19 / 20))
+        self.assertEqual(norms['1y']['term_slope_pp']['backwardation_pct'], 25)
+        self.assertIsNone(norms['1y']['dte_atm_iv_pct']['percentile'])
+        self.assertEqual(norms['1y']['dte_atm_iv_pct']['n'], 19)
+        self.assertIsNone(norms['1y']['skew_5_pp']['value'])
+        self.assertFalse(history_norms(rows, current, as_of='2026-11-27T12:00:00+05:30'))
+        extra = surface(date(2026, 11, 16), 20, source='dhan_historical', calibration_id='other')
+        self.assertEqual(history_norms(rows + [extra], current)['1y']['atm_iv_pct']['sources'], {'upstox_live': 19})
+
+    def test_flat_series_and_missing_sessions(self):
+        now = date(2026, 11, 27)
+        rows = [surface(x.date(), 14) for x in pd.bdate_range('2026-10-01', periods=21)]
+        current = surface(now, 14)
+        stat = history_norms(rows, current)['1y']['atm_iv_pct']
+        self.assertIsNone(stat['z_score'])
+        self.assertIsNone(stat['rank'])
+        self.assertEqual(stat['percentile'], 50)
+        self.assertEqual(prior_surface_context(rows, '2026-11-30T09:15:00+05:30'), {})
+
+    def test_real_decision_time_prior_filter_without_fabricated_contract_quote(self):
+        rows = [surface(x.date(), 14) for x in pd.bdate_range('2026-10-01', periods=21)]
+        rows.append(surface(date(2026, 11, 27), 16, available_at='2026-11-30T10:30:00+05:30'))
+        key = 'prior_atm_iv_pct_percentile_1y'
+        with tempfile.TemporaryDirectory() as temp:
+            signals = load_signals('NIFTY', Path(temp) / 'absent.sqlite', history_rows=rows)
+        evidence = {}
+        def decision(at, filters):
+            return decide(signals, '2026-12-02', '2026-11-30', at, filters, evidence=evidence)[0]
+        self.assertFalse(decision('10:29', [(key, 100, 100)]))
+        self.assertTrue(decision('10:30', [(key, 100, 100)]))
+        self.assertEqual(evidence[key]['sources'], {'upstox_live': 21})
+        self.assertFalse(decision('10:30', [('iv', 0, 150), (key, 100, 100)]))
+        self.assertEqual(list(signals), [])
+
+    def test_vrp_requires_consecutive_prior_closes_and_ignores_current_close(self):
+        days = [d.date() for d in pd.date_range('2026-06-01', periods=80) if is_trading_day(d.date())]
+        day = days[40]
+        close = [100 + i % 3 for i in range(len(days))]
+        frame = pd.DataFrame(dict(Date=days, Close=close, Open=close, High=close, Low=close))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'nifty_one_year.csv'
+            frame.to_csv(path, index=False)
+            sample = surface(day, 25)
+            one = enrich_daily_context('NIFTY', temp, [sample])[0]
+            self.assertEqual(one['hv30_through'], str(days[39]))
+            self.assertAlmostEqual(one['vrp_pp'], 25 - one['hv30_pct'])
+            frame.loc[40, ['Close', 'Open', 'High', 'Low']] = 300
+            frame.to_csv(path, index=False)
+            self.assertEqual(enrich_daily_context('NIFTY', temp, [sample])[0]['vrp_pp'], one['vrp_pp'])
+            frame.drop(index=20).to_csv(path, index=False)
+            self.assertIsNone(enrich_daily_context('NIFTY', temp, [sample])[0]['vrp_pp'])
+
+    def test_absent_optional_store_never_opens_network(self):
+        from volatility_lab.services.option_context import load_daily_context
+
+        with mock.patch.dict('os.environ', {}, clear=True):
+            self.assertEqual(load_daily_context('NIFTY', '.'), [])
+
+    def test_close_forecast_dates_eligibility_and_availability(self):
+        def close_row(day):
+            at = day.isoformat() + 'T15:40:00+05:30'
+            expiry = str(day + timedelta(days=7))
+            row = {'Instrument': 'NIFTY', 'As of': at, 'Retrieved at': at, 'Expiry': expiry,
+                   'Source': 'Upstox supplied IV', 'Config': 'same', 'IV': 18}
+            for model in ('GARCH', 'EGARCH'):
+                row.update({f'{model} expiry RV': 15, f'{model} training through': str(day),
+                            f'{model} as of': at, f'{model} expiry': expiry, f'{model} available at': at})
+            return row
+        current = close_row(date(2026, 11, 27))
+        dates = [d.date() for d in pd.date_range('2026-09-01', periods=50) if is_trading_day(d.date())][:20]
+        rows = [close_row(d) for d in dates]
+        rows[0]['EGARCH expiry'] = '2030-01-01'
+        rows[1]['GARCH training through'] = '2020-01-01'
+        rows[2]['GARCH available at'] = '2027-01-01T00:00:00Z'
+        stats = close_forecast_norms(rows, current, current['As of'])['1y']
+        self.assertEqual((stats['iv_minus_garch_pp']['value'], stats['iv_minus_garch_pp']['n']), (3, 18))
+        self.assertEqual(stats['iv_minus_egarch_pp']['n'], 19)
+        self.assertFalse(close_forecast_norms(rows, dict(current, **{'As of': '2026-11-27T15:15:00+05:30'}),
+                                             current['As of']))

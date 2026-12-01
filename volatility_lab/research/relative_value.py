@@ -1,6 +1,7 @@
 VERSION = 'rv-v2-point-in-time'
 """SQLite WAL store and strictly prior DTE-matched & maturity-bucketed relative value diagnostics."""
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 import json
 import sqlite3
@@ -139,6 +140,10 @@ def observe(quote, history_frame=None):
                 quote.get('IV'),
             )
             record['GARCH expiry RV'] = matched.get('GARCH expiry RV')
+            record['GARCH expiry'] = matched.get('Expiry')
+            record['GARCH training through'] = matched.get('Training through')
+            record['GARCH as of'] = matched.get('As of')
+            record['GARCH available at'] = datetime.now(timezone.utc).isoformat()
             record['EWMA expiry RV'] = matched.get('EWMA expiry RV')
             record['IV - GARCH'] = matched.get('IV - GARCH')
             record['IV - EWMA'] = matched.get('IV - EWMA')
