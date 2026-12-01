@@ -11,6 +11,8 @@ EXECUTION_ASSUMPTION_VERSION = 'minute-bar-uniform-bps-proxy-v2'
 MARGIN_ASSUMPTION_VERSION = 'scenario-margin-proxy-v2'
 
 RETIRED_SCENARIOS = {
+    'Scenario 5 · Intraday Theta Decay Iron Butterfly (09:20–15:15)',
+    'Scenario 4 · Steep Put Skew Ratio Spread (RR25 ≥ +2.5 pp)',
     'Scenario 3 · Post-Event Front-Week Crush (Iron Butterfly)',
     'Scenario 6 · Synthetic Basis Skewed Condor (Call-Rich Parity)',
 }
@@ -46,18 +48,6 @@ TEMPLATES = {
         {'Side': 'Buy', 'Type': 'CE', 'Offset': 0, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 0, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'PE', 'Offset': 0, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 0, 'ratio': 1},
     ],
-    'Scenario 4 · Steep Put Skew Ratio Spread (RR25 ≥ +2.5 pp)': [
-        {'Side': 'Sell', 'Type': 'PE', 'Offset': 150, 'Ratio': 2, 'kind': 'PE', 'side': -1, 'offset': 150, 'ratio': 2},
-        {'Side': 'Buy', 'Type': 'PE', 'Offset': 450, 'Ratio': 2, 'kind': 'PE', 'side': 1, 'offset': 450, 'ratio': 2},
-        {'Side': 'Sell', 'Type': 'CE', 'Offset': 250, 'Ratio': 1, 'kind': 'CE', 'side': -1, 'offset': 250, 'ratio': 1},
-        {'Side': 'Buy', 'Type': 'CE', 'Offset': 550, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 550, 'ratio': 1},
-    ],
-    'Scenario 5 · Intraday Theta Decay Iron Butterfly (09:20–15:15)': [
-        {'Side': 'Sell', 'Type': 'CE', 'Offset': 0, 'Ratio': 1, 'kind': 'CE', 'side': -1, 'offset': 0, 'ratio': 1},
-        {'Side': 'Sell', 'Type': 'PE', 'Offset': 0, 'Ratio': 1, 'kind': 'PE', 'side': -1, 'offset': 0, 'ratio': 1},
-        {'Side': 'Buy', 'Type': 'CE', 'Offset': 250, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 250, 'ratio': 1},
-        {'Side': 'Buy', 'Type': 'PE', 'Offset': 250, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 250, 'ratio': 1},
-    ],
 }
 
 SCENARIO_PRESETS = {
@@ -84,30 +74,6 @@ SCENARIO_PRESETS = {
         'stop': 2200.0,
         'target': 5500.0,
         'filters': [('IV-RV Spread', -15.0, -1.5)],
-    },
-    'Scenario 4 · Steep Put Skew Ratio Spread (RR25 ≥ +2.5 pp)': {
-        'hypothesis': 'Monetize overpriced 25-delta put protection when Smile & Skew shows RR25 risk reversal ≥ +2.50 pp (≥85th percentile) by selling 2x 25Δ puts against 1x near-ATM put and 1x tail-hedge wing.',
-        'signal_description': 'Smile & Skew: RR25 risk reversal ≥ +2.50 pp · Vol Regime & Maturity Ranking: 25 Delta reversal ≥ 85%ile',
-        'entry': '09:20',
-        'exit': '15:15',
-        'dte': (3, 14),
-        'expiry_rank': 'Nearest',
-        'bias': 'Bullish',
-        'stop': 2800.0,
-        'target': 4200.0,
-        'filters': [('25 Delta reversal', 2.5, 12.0), ('IV-RV Spread', 1.0, 15.0)],
-    },
-    'Scenario 5 · Intraday Theta Decay Iron Butterfly (09:20–15:15)': {
-        'hypothesis': 'Harvest intraday theta and post-open vega compression when 1-minute Cloud captures show ATM Straddle Price drifting below the 09:20 IST open and Net Delta bounded within [-0.12, +0.12].',
-        'signal_description': 'Intraday Straddle & Greeks: Straddle Price (₹) below opening high · Implied Volatility (%) flat/falling · |Net Delta| ≤ 0.12',
-        'entry': '09:20',
-        'exit': '15:15',
-        'dte': (1, 6),
-        'expiry_rank': 'Nearest',
-        'bias': 'Neutral',
-        'stop': 2500.0,
-        'target': 4000.0,
-        'filters': [('IV-RV Spread', 1.0, 15.0)],
     },
 }
 

@@ -1,0 +1,16 @@
+strategy,cycle4_eligible,cycle4_pass,stable,finalist,strict_validation_pass,holdout_diagnostic_run
+S1-day-original-clock,False,False,True,False,False,False
+S1-carry-original-clock,False,False,True,False,False,False
+S2-day-original-clock,False,False,False,False,False,False
+S2-carry-original-clock,False,False,False,False,False,False
+S4-day-original-clock,False,False,False,False,False,False
+S4-carry-original-clock,False,False,False,False,False,False
+S5-day-original-clock,False,False,False,False,False,False
+forecast-short-day-original-clock,False,False,False,False,False,False
+forecast-long-day-original-clock,False,False,False,False,False,False
+calendar-day-original-clock,True,True,True,False,False,True
+skew-day-original-clock,False,False,False,False,False,False
+curvature-day-original-clock,False,False,False,False,False,False
+calendar-day-original-target,False,True,True,False,False,True
+calendar-day-alternative-clock,False,True,True,False,False,True
+calendar-day-alternative-target,False,True,True,False,False,True

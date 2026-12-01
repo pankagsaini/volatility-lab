@@ -65,10 +65,10 @@ const sessions=published.sessions.map(item=>{
 });
 for(const symbol of ['NIFTY','BANKNIFTY']) {
   const result=engine.replay(sessions,published,{...config,symbol,structure:'ANY'});
-  assert(result.rows.length>50,'Real capture paths produce usable trades');
-  assert.deepEqual([...new Set([...result.rows,...result.skips].map(row=>row.strat))].sort(),['S1','S2','S4','S5']);
-  assert.equal(result.rows.length+result.skips.length,published.sessions.filter(s=>s.symbol===symbol).length*4);
-  for (const structure of ['S3','S6'])
+  assert(result.rows.length>25,'Real capture paths produce usable trades');
+  assert.deepEqual([...new Set([...result.rows,...result.skips].map(row=>row.strat))].sort(),['S1','S2']);
+  assert.equal(result.rows.length+result.skips.length,published.sessions.filter(s=>s.symbol===symbol).length*2);
+  for (const structure of ['S3','S4','S5','S6'])
     assert.throws(()=>engine.replay(sessions,published,{...config,symbol,structure}),/Unsupported backtest structure/);
   assert(result.rows.every(r=>r.entryAt<r.exitAt&&Number.isFinite(r.net)&&r.capital>0));
 }

@@ -421,7 +421,7 @@ class TestTrack5SecondaryModulesAndClassicModernUI(unittest.TestCase):
 
     def test_v5_supported_trade_scenario_presets_and_signal_filters(self):
         import strategy_backtest as sb
-        self.assertEqual({name.split()[1] for name in sb.SCENARIO_PRESETS}, {"1", "2", "4", "5"})
+        self.assertEqual({name.split()[1] for name in sb.SCENARIO_PRESETS}, {"1", "2"})
         for scen_name, meta in sb.SCENARIO_PRESETS.items():
             self.assertIn(scen_name, sb.TEMPLATES)
             legs = sb.template(scen_name)
@@ -588,7 +588,7 @@ class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
 
     def test_v9_supported_scenarios_empirical_backtest_and_summarize(self):
         import strategy_backtest
-        self.assertEqual(len(strategy_backtest.SCENARIO_PRESETS), 4)
+        self.assertEqual(len(strategy_backtest.SCENARIO_PRESETS), 2)
         day = "2026-11-05"
         exp = "2026-11-12"
         contracts = []

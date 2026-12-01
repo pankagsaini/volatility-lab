@@ -106,6 +106,10 @@ def test_inception_export_policy_and_history_must_match(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="Active entry rules"):
             feed.feed_head(repo)
     with monkeypatch.context() as m:
+        m.setitem(feed.RULES, "S2", dict(feed.RULES["S2"], last_entry_day="2027-01-01"))
+        with pytest.raises(ValueError, match="Active entry rules"):
+            feed.feed_head(repo)
+    with monkeypatch.context() as m:
         m.setattr(feed, "INCEPTION_EXPORT_SHA256", "0" * 64)
         with pytest.raises(ValueError, match="inception export"):
             feed.feed_head(repo)

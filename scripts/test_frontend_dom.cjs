@@ -88,8 +88,8 @@ const server = http.createServer((request,response) => {
     }
     await page.locator('[data-tab="trades"]').click();
     await page.selectOption('#tradeIdIndexFilter','ALL');
-    assert.match(await page.locator('#tradeIdSummarySub').textContent(),/40 combinations/);
-    assert.equal(await page.locator('#tradeIdTableBody tr').count(),40);
+    assert.match(await page.locator('#tradeIdSummarySub').textContent(),/20 combinations/);
+    assert.equal(await page.locator('#tradeIdTableBody tr').count(),20);
     await page.selectOption('#tradeIdStatusFilter','TRIGGERED');
     assert.match(await page.locator('#tradeIdTableBody').textContent(),/No executable/);
     await page.locator('[data-tab="zerodte"]').click();
@@ -173,13 +173,13 @@ const server = http.createServer((request,response) => {
     await page.locator('#wsBacktestBtn').click();
     // Default mode is the full recorded baseline; rule-match mode is a strict subset of it.
     assert.notEqual(await page.locator('#resNetPnl').textContent(),'—');
-    assert.equal(await page.locator('#btScorecardBody tr').count(),5);
+    assert.equal(await page.locator('#btScorecardBody tr').count(),3);
     assert.equal(await page.locator('#btLedgerBody tr').count(),18,'S2 NIFTY replays every recorded session');
     assert.match(await page.locator('#btModeNote').textContent(),/unconditional baseline/);
     assert.equal(await page.locator('#resTradeCount').textContent(),'18 Recorded Trades');
     assert.match(await page.locator('#btLedgerIndex').textContent(),/NIFTY/);
-    assert.match(await page.locator('#btArchiveSize').textContent(),/72 recorded structures · 18 replayable sessions/);
-    assert.match(await page.locator('#btRestatedCount').textContent(),/16 of 72 recorded NIFTY structures/);
+    assert.match(await page.locator('#btArchiveSize').textContent(),/36 recorded structures · 18 replayable sessions/);
+    assert.match(await page.locator('#btRestatedCount').textContent(),/5 of 36 recorded NIFTY structures/);
     assert.match(await page.locator('#btRestatedCount').textContent(),/counterfactual baseline/);
     assert.match(await page.locator('#btExcluded').textContent(),/Excluded sessions:/);
     assert.match(await page.locator('#btExcluded').textContent(),/never filled/);
@@ -192,7 +192,7 @@ const server = http.createServer((request,response) => {
     await page.selectOption('#btSymbolSelect','BANKNIFTY');
     assert.equal(await page.locator('#btLedgerBody tr').count(),18,'BANKNIFTY replays the same recorded sessions');
     assert.match(await page.locator('#btLedgerIndex').textContent(),/BANKNIFTY/);
-    assert.match(await page.locator('#btRestatedCount').textContent(),/6 of 72 recorded BANKNIFTY structures/);
+    assert.match(await page.locator('#btRestatedCount').textContent(),/3 of 36 recorded BANKNIFTY structures/);
     assert.notEqual(await page.locator('#resNetPnl').textContent(),'—');
     await page.selectOption('#btSymbolSelect','NIFTY');
     await page.locator('#btModeRules').click();
@@ -212,7 +212,7 @@ const server = http.createServer((request,response) => {
     await page.fill('#cxTo','2026-11-18');
     await page.locator('#runBacktestBtn').click();
     await page.waitForFunction(()=>/closed trades/.test(document.getElementById('cxReplayStatus').textContent));
-    assert.equal(await page.locator('#resTradeCount').textContent(),'4 Replay Trades');
+    assert.equal(await page.locator('#resTradeCount').textContent(),'2 Replay Trades');
     assert.match(await page.locator('#btLedgerBody').textContent(),/Time exit/);
     await page.locator('#btCustomPanel details').first().locator('summary').click();
     await page.check('#cx_on_vrp');
@@ -220,14 +220,14 @@ const server = http.createServer((request,response) => {
     assert.match(await page.locator('#cxReplayStatus').textContent(),/Run backtest/);
     await page.locator('#runBacktestBtn').click();
     await page.waitForFunction(()=>/0 closed trades/.test(document.getElementById('cxReplayStatus').textContent));
-    assert.match(await page.locator('#cxReplayStatus').textContent(),/4 without an entry/);
+    assert.match(await page.locator('#cxReplayStatus').textContent(),/2 without an entry/);
     await page.locator('#cxResetBtn').click();
     await page.selectOption('#cxStructure','S2');
     await page.fill('#cxHold','5');
     await page.locator('#runBacktestBtn').click();
     await page.waitForFunction(()=>/1 closed trades/.test(document.getElementById('cxReplayStatus').textContent));
     assert.match(await page.locator('#btLedgerBody').textContent(),/Maximum holding time/);
-    assert.equal(await page.locator('#btScorecardBody tr').count(),5);
+    assert.equal(await page.locator('#btScorecardBody tr').count(),3);
     assert.match(await page.locator('#resRocSub').textContent(),/Net P&L/);
     assert(await page.evaluate(()=>Chart.getChart('btCompareCanvas').data.datasets[1].data.filter(x=>x>0).length===1),'Unselected structures have no allocated capital');
     await page.locator('#btCustomPanel details').first().locator('summary').click();
@@ -427,6 +427,6 @@ const server = http.createServer((request,response) => {
         assert.deepEqual(errors,[]);
       } finally { await client.close(); }
     }
-    console.log('DOM passed: all workspaces/tabs, 10 expiries, 40 strategy/expiry combinations, real Chart.js reuse, captured smile points, archive provenance, mobile stress table, zero missing IDs or JS errors.');
+    console.log('DOM passed: all workspaces/tabs, 10 expiries, 20 strategy/expiry combinations, real Chart.js reuse, captured smile points, archive provenance, mobile stress table, zero missing IDs or JS errors.');
   } finally { await browser.close(); server.close(); }
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});
