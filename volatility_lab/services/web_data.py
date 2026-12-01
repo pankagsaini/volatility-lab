@@ -449,6 +449,7 @@ def get_vol_surface_payload(
 def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]:
     """Executive trade opportunity radar and ATM expected expiry move metrics."""
     from expiry_data import load_snapshot
+    from volatility_lab.services.option_context import load_daily_context, prior_surface_context, recorded_forecast_context
     snap = load_snapshot(None, allow_saved=True) or {}
     rows = snap.get('rows', [])
     selected_rows = [r for r in rows if r.get('Instrument') == symbol]
@@ -550,6 +551,8 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
         'straddle_be_low': round(atm_strike_r - straddle_ltp, 1) if straddle_ltp is not None else None,
         'straddle_be_high': round(atm_strike_r + straddle_ltp, 1) if straddle_ltp is not None else None,
         'as_of': captured.isoformat(),
+        'prior_surface_context': prior_surface_context(load_daily_context(symbol, DATA, end=str(captured.date())), captured),
+        'close_forecast_context': recorded_forecast_context(DATA, {**row, 'Config': snap.get('config')}, datetime.now(IST)),
         'expected_move_pts': round(move_pts, 1),
         'expected_move_pct': round(move_pct, 2),
         'expected_range_low': round(spot - move_pts, 1),

@@ -1,12 +1,16 @@
 """As-known-at-entry signal loader and point-in-time filter evaluator (strict AvailableAt <= DecisionTime)."""
 from volatility_lab.runtime.settings import data_dir as runtime_data_dir
 from volatility_lab import PACKAGE_ROOT
+from bisect import bisect_right
 import json
 import math
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from volatility_lab.core.market_calendar import session_window
+from volatility_lab.pricing.pricing_policy import timestamp
+from volatility_lab.services.option_context import load_daily_context, prior_surface_context
+from volatility_lab.research.surface_norms import METRICS
 import numpy as np
 import pandas as pd
 try:
@@ -33,9 +37,28 @@ _METRIC_ALIASES = {
 }
 
 
-def load_signals(symbol, path=None, start=None, end=None):
+class SignalRows(list):
+    """Timestamped contract observations plus a separate daily market history."""
+
+    def __init__(self, history):
+        super().__init__()
+        self.surface_history = history
+        self._arrivals = sorted({stamp for row in history if (stamp := timestamp(row.get('available_at')))})
+        self._contexts = {}
+
+    def surface_at(self, at):
+        key = (at.date(), bisect_right(self._arrivals, at))
+        if key not in self._contexts:
+            self._contexts[key] = prior_surface_context(self.surface_history, at)
+        return self._contexts[key]
+
+
+def load_signals(symbol, path=None, start=None, end=None, *, history_rows=None):
     p = Path(path or PATH)
-    out = []
+    if history_rows is None:
+        # Include warm-up sessions before the first requested trading date.
+        history_rows = load_daily_context(symbol, p.parent, end=str(end)[:10] if end else None)
+    out = SignalRows([r for r in history_rows if r.get('symbol') == symbol])
     # Compute rolling 30-day HV lookup from {symbol}_one_year.csv strictly shifted by 1 session (prior completed close)
     hv_map = {}
     csv_path = p.parent / f'{str(symbol).lower()}_one_year.csv'
@@ -100,10 +123,11 @@ def load_signals(symbol, path=None, start=None, end=None):
     return out
 
 
-def decide(rows, expiry, day, entry, filters):
+def decide(rows, expiry, day, entry, filters, *, evidence=None):
     if not filters:
         return True, 'No signal filter required'
-    if not rows:
+    contract_filters = any(not metric.startswith('prior_') for metric, _, _ in filters)
+    if contract_filters and not rows:
         return False, 'Missing signal known before entry'
     exp_str = str(expiry)[:10]
     day_str = str(day)[:10]
@@ -119,18 +143,38 @@ def decide(rows, expiry, day, entry, filters):
 
     # Prefer a same-day observation; otherwise allow only the prior session's EOD record.
     candidates = [
-        (t, r) for exp, t, r in rows
+        (t, r) for exp, t, r in (rows or ())
         if exp == exp_str and t <= at and (
             (t.date().isoformat() == day_str and 0 <= (at - t).total_seconds() <= 9600)
             or (previous_window is not None and t.date() == previous_session and t >= previous_window[1])
         )
     ]
-    if not candidates:
+    if contract_filters and not candidates:
         return False, 'Missing signal known before entry'
-    _, r = max(candidates, key=lambda item: item[0])
+    r = max(candidates, key=lambda item: item[0])[1] if candidates else {}
+    details = {}
     for metric, low, high in filters:
-        canon = _METRIC_ALIASES.get(metric, metric)
-        v = r.get(metric, r.get(canon))
+        if metric.startswith('prior_'):
+            context = rows.surface_at(at) if isinstance(rows, SignalRows) else {}
+            name, _, horizon = metric.removeprefix('prior_').rpartition('_')
+            for statistic in ('rank', 'percentile', 'z_score', 'backwardation_pct'):
+                if name.endswith('_' + statistic):
+                    break
+            else:
+                return False, 'Missing ' + metric
+            field = name.removesuffix('_' + statistic)
+            norm = context.get('norms', {}).get(horizon, {}).get(field, {})
+            v = norm.get(statistic) if field in METRICS else None
+            details[metric] = {
+                **{key: context.get(key) for key in ('date', 'calibration_id')},
+                'surface_source': context.get('source'),
+                'surface_available_at': context.get('available_at'),
+                **{key: norm.get(key) for key in ('available_at', 'n', 'start', 'end', 'source', 'sources', 'calibration_ids', 'status')},
+                'metric': field, 'horizon': horizon, 'statistic': statistic, 'value': v,
+            }
+        else:
+            canon = _METRIC_ALIASES.get(metric, metric)
+            v = r.get(metric, r.get(canon))
         try:
             v = float(v)
         except (TypeError, ValueError):
@@ -139,4 +183,6 @@ def decide(rows, expiry, day, entry, filters):
             return False, 'Missing ' + metric
         if not low <= v <= high:
             return False, metric + ' outside entry range'
+    if evidence is not None:
+        evidence.update(details)
     return True, 'Signal conditions met'
