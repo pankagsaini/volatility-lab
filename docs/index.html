@@ -263,6 +263,7 @@
         <div class="kpi-card border-t-2 border-t-emerald-400">
           <div class="text-[11px] font-bold uppercase text-slate-300">Realized volatility · 10 / 30D</div>
           <div id="kpiHvGarch" class="text-lg mono font-extrabold text-emerald-300 mt-0.5">—</div>
+          <div id="kpiHvAsOf" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
 
         <div class="kpi-card border-t-2 border-t-emerald-400">
@@ -303,8 +304,8 @@
               <button type="button" data-metric="spread" class="metric-btn seg-btn">VRP Spread (IV − HV)</button>
             </div>
             <div class="seg-group">
-              <button type="button" data-range="10D" class="range-btn seg-btn" title="Last 10 trading sessions">10D</button>
-              <button type="button" data-range="1M" class="range-btn seg-btn active">1M</button>
+              <button type="button" data-range="10D" class="range-btn seg-btn active" title="Last 10 trading sessions">10D</button>
+              <button type="button" data-range="1M" class="range-btn seg-btn">1M</button>
               <button type="button" data-range="3M" class="range-btn seg-btn">3M</button>
               <button type="button" data-range="6M" class="range-btn seg-btn">6M</button>
               <button type="button" data-range="1Y" class="range-btn seg-btn">1Y</button>
@@ -1149,9 +1150,12 @@
         if (!fresh && document.getElementById('tradeIdTableBody')?.textContent?.includes('QUALIFIED')) renderTab5TradeIdentification();
         txt.textContent = st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
         const asOf = document.getElementById('snapshotAsOf');
-        if (asOf) asOf.textContent = snapshotSource === 'archive' && ['idle', 'loading'].includes(lastCloudRefresh?.kind)
-          ? 'Loading latest snapshot…' : (snapshotSource === 'archive' ? 'Dated archive · ' : 'Snapshot · ') + new Date(lastSyncedRetrievedAt).toLocaleString('en-GB',
-          {day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'Asia/Kolkata'}) + ' IST';
+        if (asOf) {
+          const loading = snapshotSource === 'archive' && ['idle', 'loading'].includes(lastCloudRefresh?.kind);
+          asOf.textContent = (snapshotSource === 'archive' ? 'Dated archive · ' : 'Snapshot · ')
+            + new Date(lastSyncedRetrievedAt).toLocaleString('en-GB', {day:'2-digit', month:'short', year:'numeric',
+              hour:'2-digit', minute:'2-digit', timeZone:'Asia/Kolkata'}) + ' IST' + (loading ? ' · loading latest snapshot…' : '');
+        }
         if (fresh) {
           pill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/60 border border-emerald-500/50 text-emerald-300 font-semibold';
           if (dot) {
@@ -1181,7 +1185,7 @@
       var activeExpiryIdx = 0;
       var activeResTab = 'regime';
       var activeMetric = 'levels';
-      var activeRange = '1M';
+      var activeRange = '10D';
       var activeScMode = 'intraday';
       var activeBtChartMode = 'equity';
       var regimeChart = null;
@@ -1655,6 +1659,30 @@
         return value !== null && value !== undefined && isFinite(value) ? Number(value).toFixed(digits) + (suffix || '') : '—';
       }
 
+      // Display comparisons use completed closes. Signal checks use the risk available at capture.
+      function displayedClosingRisk(symbol, item) {
+        const at = istDayAndMinute(item.ivCapturedAt || item.snapshotId || item.archivedAsOf);
+        if (!at || at.day !== item.sessionDate) return {};
+        const session = TradingSessions.session(at.day);
+        if (!session) return {};
+        const days = [TradingSessions.previous(at.day)];
+        if (at.mins >= session.endMins) days.unshift(at.day);
+        const history = REAL_HISTORICAL_1Y[symbol] || [];
+        const published = window.VL_PUBLIC_STATE?.forecasts?.[symbol]?.closing_risk;
+        for (const day of days) {
+          if (!day) continue;
+          const row = history.find(row => row.d === day && row.hvCloseDate === day);
+          const capture = item.riskAsOf === day ? item : null;
+          const forecast = published?.as_of === day && published.units === 'annualized_percent'
+            && published.source === 'Lab daily close history' ? published : null;
+          const valid = value => Number.isFinite(value) && value >= 0;
+          const h10 = [row?.h10, capture?.hv10, forecast?.hv10].find(valid);
+          const h30 = [row?.h30, capture?.hv30, forecast?.hv30].find(valid);
+          if (h10 !== undefined || h30 !== undefined) return {asOf:day, h10, h30};
+        }
+        return {};
+      }
+
       function renderTopKpiStrip() {
         var r = currentRow();
         if (!r) {
@@ -1662,10 +1690,10 @@
           return;
         }
         enrichItemWithBlack76(r);
-        const completed = (REAL_HISTORICAL_1Y[activeSymbol] || []).find(row => row.hvCloseDate === r.sessionDate);
+        const completed = displayedClosingRisk(activeSymbol, r);
         var capturedIv = r.brokerAtmIv > 0 ? r.brokerAtmIv : null;
-        var vrp30 = observedSpread(capturedIv, completed?.h30 ?? r.hv30);
-        var vrp10 = observedSpread(capturedIv, completed?.h10 ?? r.hv10);
+        var vrp30 = observedSpread(capturedIv, completed.h30);
+        var vrp10 = observedSpread(capturedIv, completed.h10);
         var movePts = r.spot > 0 && capturedIv > 0 && r.dte >= 0 ? r.spot * (capturedIv / 100.0) * Math.sqrt(r.dte / 365.0) : NaN;
         var movePct = (movePts / r.spot) * 100.0;
         var low = Math.round(r.spot - movePts);
@@ -1678,10 +1706,11 @@
         document.getElementById('kpiAtmIv').textContent = formatIv(atmIvVal);
         document.getElementById('kpiIvRankSub').textContent = 'Strike ' + r.atm.toLocaleString('en-IN');
         document.getElementById('kpiForwardSub').title = r.fut > 0 ? 'Future with the same expiry as the selected option' : 'No eligible captured future with this option expiry. Monthly futures are not substituted for weekly contracts.';
-        document.getElementById('kpiHvGarch').textContent = formatIv(completed?.h10 ?? r.hv10) + ' / ' + formatIv(completed?.h30 ?? r.hv30);
+        document.getElementById('kpiHvGarch').textContent = formatLiveNumber(completed.h10, 2, '%') + ' / ' + formatLiveNumber(completed.h30, 2, '%');
+        document.getElementById('kpiHvAsOf').textContent = completed.asOf ? 'Close · ' + completed.asOf : 'Awaiting completed close';
         document.getElementById('kpiVrpSpread').textContent = vrp30 === null ? '—' : (vrp30 >= 0 ? '+' : '') + formatLiveNumber(vrp30, 2) + ' pp';
         document.getElementById('kpiVrpSpread').className = 'text-lg mono font-extrabold mt-0.5 ' + (vrp30 >= 0 ? 'text-emerald-400' : 'text-rose-400');
-        document.getElementById('kpiGarchGapSub').textContent = vrp30 === null ? 'Missing ATM IV or HV30' : 'IV − HV10 ' + formatLiveNumber(vrp10,2,' pp');
+        document.getElementById('kpiGarchGapSub').textContent = vrp30 === null ? (capturedIv === null ? 'ATM IV unavailable' : '30-day realized volatility unavailable') : 'IV − HV10 ' + formatLiveNumber(vrp10,2,' pp');
         document.getElementById('kpiExpMove').textContent = Number.isFinite(movePts) ? '±' + Math.round(movePts) + ' pts (±' + movePct.toFixed(2) + '%)' : '—';
         document.getElementById('kpiSafeBandSub').textContent = Number.isFinite(movePts) ? '1σ Band: ' + low.toLocaleString('en-IN') + ' – ' + high.toLocaleString('en-IN') : 'Missing IV or expiry inputs';
         const put25=capturedDeltaIv(r.chain,'p',-.25),call25=capturedDeltaIv(r.chain,'c',.25);
@@ -2039,8 +2068,8 @@
           const prevItem = list[i - 1];
           const interval = forwardInterval(prevItem ? {dte: prevItem.dte, iv: ivArr[i - 1]} : null,
             {dte: item.dte, iv: ivArr[i]});
-          const completed = (REAL_HISTORICAL_1Y[activeSymbol] || []).find(row => row.hvCloseDate === item.sessionDate);
-          const vrp = observedSpread(ivArr[i], completed?.h30 ?? item.hv30);
+          const completed = displayedClosingRisk(activeSymbol, item);
+          const vrp = observedSpread(ivArr[i], completed.h30);
           const basis = observedSpread(item.syn, item.fut);
           const strad = chartNumber(item.strad);
           const stradPct = strad !== null && item.spot > 0 ? strad / item.spot * 100 : null;

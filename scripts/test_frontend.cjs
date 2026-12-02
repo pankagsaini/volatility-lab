@@ -18,7 +18,7 @@ vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'formatIv','rolledFrontMark','renderCloseComparison','regimePlotRows','regimeLookback','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
+  'formatIv','rolledFrontMark','displayedClosingRisk','renderCloseComparison','regimePlotRows','regimeLookback','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
   'syncDeskExpiry','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
@@ -35,6 +35,28 @@ for(const missing of [null,undefined,'', '  ',false,NaN,Infinity]) assert.equal(
 assert.equal(web.chartNumber(0),0);
 assert.equal(web.observedSpread(15,null),null);
 assert.equal(web.observedMean([null,NaN]),null);
+// A capture can be opened days later. Select HV by the exchange session of its IV.
+const day = '2026-12-02', prior = '2026-12-01';
+const riskItem = {sessionDate:day, ivCapturedAt:day+'T13:53:00+05:30'};
+const close = (d,h10,h30) => ({d,hvCloseDate:d,h10,h30});
+web.REAL_HISTORICAL_1Y = {NIFTY:[close(day,98,99),close(prior,20.6,16.54)],BANKNIFTY:[]};
+const bankClose = {as_of:prior,units:'annualized_percent',source:'Lab daily close history',hv10:29.07,hv30:21.96};
+web.window.VL_PUBLIC_STATE = {forecasts:{BANKNIFTY:{closing_risk:bankClose}},forecastObservedAt:Date.parse(day+'T14:00:00+05:30')};
+const display = (sym, item=riskItem) => ({...web.displayedClosingRisk(sym,item)});
+assert.deepEqual(display('NIFTY'), {asOf:prior,h10:20.6,h30:16.54});
+assert.deepEqual(display('NIFTY',{...riskItem,ivCapturedAt:day+'T15:40:00+05:30'}), {asOf:day,h10:98,h30:99});
+assert.deepEqual(display('BANKNIFTY'), {asOf:prior,h10:29.07,h30:21.96});
+for (const invalid of [{units:'decimal'},{as_of:'2026-11-30'},{source:'unknown'}]) {
+  web.window.VL_PUBLIC_STATE.forecasts.BANKNIFTY.closing_risk = {...bankClose,...invalid};
+  assert.deepEqual(display('BANKNIFTY'), {});
+}
+web.REAL_HISTORICAL_1Y.NIFTY = [{...close(prior,80,90),hvCloseDate:day},close('2026-11-30',80,90)];
+assert.deepEqual(display('NIFTY'), {});
+assert.deepEqual(display('NIFTY',{...riskItem,riskAsOf:prior,hv10:0,hv30:-1}), {asOf:prior,h10:0,h30:undefined});
+assert.deepEqual(display('NIFTY',{...riskItem,sessionDate:prior}), {});
+web.REAL_HISTORICAL_1Y.NIFTY = [close('2026-12-24',12,13)];
+assert.equal(display('NIFTY',{sessionDate:'2026-12-28',snapshotId:'2026-12-28T09:15:00+05:30'}).asOf,'2026-12-24');
+delete web.window.VL_PUBLIC_STATE;
 const observation={iv:20,ivSource:'Upstox option_greeks.iv',snapshotId:'2026-11-12T09:30:00Z',expiry:'2026-11-17',atm:25000,markSource:'paired_book_mid',markAt:'2026-11-12T09:30:00Z',cQuoteAt:'2026-11-12T09:30:00Z',pQuoteAt:'2026-11-12T09:30:00Z'};
 assert.equal(web.observedIv(observation),20);
 for(const field of ['ivSource','snapshotId','expiry','atm']) assert.equal(web.observedIv({...observation,[field]:null}),null);
