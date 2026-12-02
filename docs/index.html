@@ -326,27 +326,21 @@
             <p id="regimeCoverage" class="mt-2 text-xs text-slate-400" aria-live="polite"></p>
           </div>
 
-          <section class="rounded-xl border border-[#24344d] bg-[#080d16] p-4">
+          <section id="closeForecastDetails" hidden class="rounded-xl border border-[#24344d] bg-[#080d16] p-4">
             <div class="flex flex-wrap justify-between items-center gap-2">
-              <h3 class="text-xs font-bold uppercase text-white">Calibrated ATM IV observations</h3>
+              <h3 class="text-xs font-bold uppercase text-white">Close comparison</h3>
               <label class="text-xs text-slate-300">Lookback
-                <select id="surfaceHorizon" class="ml-1 bg-[#111c2d] rounded px-2 py-1">
+                <select id="closeHorizon" class="ml-1 bg-[#111c2d] rounded px-2 py-1">
                   <option value="1y">1 year</option><option value="3y">3 years</option><option value="5y" selected>5 years</option>
                 </select>
               </label>
             </div>
-            <p id="surfaceAsOf" class="text-xs text-slate-400 my-2"></p>
-            <div id="surfaceDetails" hidden>
-              <div class="relative" style="height:220px"><canvas id="surfaceChart" aria-label="Front ATM implied volatility by session and broker"></canvas></div>
-              <div id="closeForecastDetails" hidden>
-                <p id="closeForecastAsOf" class="text-xs text-slate-400 my-2"></p>
-                <div class="overflow-x-auto">
-                  <table class="w-full text-right text-xs mono">
-                    <thead><tr><th class="text-left">Close comparison</th><th>Latest</th><th>Rank</th><th>Percentile</th><th>Z-score</th><th>Prior sessions</th></tr></thead>
-                    <tbody id="closeForecastNorms"></tbody>
-                  </table>
-                </div>
-              </div>
+            <p id="closeForecastAsOf" class="text-xs text-slate-400 my-2"></p>
+            <div class="overflow-x-auto">
+              <table class="w-full text-right text-xs mono">
+                <thead><tr><th class="text-left">Close comparison</th><th>Latest</th><th>Rank</th><th>Percentile</th><th>Z-score</th><th>Prior sessions</th></tr></thead>
+                <tbody id="closeForecastNorms"></tbody>
+              </table>
             </div>
           </section>
 
@@ -354,7 +348,7 @@
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div class="lg:col-span-7 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
               <div class="px-3.5 py-2 bg-[#111c2d] border-b border-[#24344d] flex justify-between items-center">
-                <span class="text-xs font-bold uppercase text-white">Recorded distribution</span>
+                <span class="text-xs font-bold uppercase text-white">Recorded distribution · 5Y</span>
                 <span id="regimeHistoryDates" class="text-xs mono text-slate-400"></span>
               </div>
               <table class="w-full text-left border-collapse text-xs mono">
@@ -362,7 +356,7 @@
                   <tr class="border-b border-[#24344d] text-slate-300">
                     <th class="py-2 px-3">Metric</th>
                     <th class="py-2 px-3 text-right">Latest recorded</th>
-                    <th class="py-2 px-3 text-right">Observations</th>
+                    <th class="py-2 px-3 text-right">Prior observations</th>
                     <th class="py-2 px-3 text-right">Median</th>
                     <th class="py-2 px-3 text-right">Mean</th>
                     <th class="py-2 px-3 text-right">Percentile</th>
@@ -1405,7 +1399,6 @@
       var activeScMode = 'intraday';
       var activeBtChartMode = 'equity';
       var regimeChart = null;
-      var surfaceChart = null;
       var termChart = null;
       var smileChart = null;
       var straddleChart = null;
@@ -1919,53 +1912,20 @@
           z: formatLiveNumber(sd && currentValue !== null ? (currentValue - mean) / sd : null, 2, 'σ')};
       }
 
-      function renderSurfaceHistory() {
-        const data = window.VL_PUBLIC_STATE?.surface_history?.[activeSymbol];
-        const details = document.getElementById('surfaceDetails');
-        details.hidden = !data;
-        const caption = document.getElementById('surfaceAsOf');
-        if (!data) {
-          caption.textContent = window.VL_PUBLIC_STATE?.surface_archive_status === 'unavailable'
-            ? 'Private archive unavailable · no verified history for this index.'
-            : 'No comparable 15:15 IST observation has been published for this index.';
-          return;
-        }
-        const horizon = document.getElementById('surfaceHorizon').value || '5y';
-        const names = {upstox_live: 'Upstox', dhan_historical: 'Calibrated Dhan'};
-        caption.textContent = (window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'STALE · retained history · ' : '') + activeSymbol + (data.cycle === 'WEEK' ? ' weekly' : ' monthly') +
-          ' front ATM · ' + data.through + ' · ' + names[data.source] + ' · historical statistics use earlier sessions';
-        const cutoff = new Date(data.through + 'T00:00:00Z');
-        cutoff.setUTCFullYear(cutoff.getUTCFullYear() - Number.parseInt(horizon));
-        const observations = data.observations.filter(row => Date.parse(row[0]) >= cutoff.getTime());
-        const datasets = Object.entries(names).map(([source, label]) => ({
-          label, data: observations.filter(row => row[2] === source && Number.isFinite(row[1]))
-            .map(row => ({x: Date.parse(row[0]), y: row[1]})),
-          backgroundColor: source === 'upstox_live' ? '#38bdf8' : '#e8ac57', pointRadius: 2, showLine: false
-        })).filter(dataset => dataset.data.length);
-        const options = chartOpts('%', false);
-        options.scales.x.type = 'linear';
-        options.scales.x.ticks.callback = value => new Date(value).toISOString().slice(0,10);
-        options.interaction = {mode: 'nearest', intersect: true};
-        options.plugins.tooltip.callbacks.title = items => new Date(items[0].parsed.x).toISOString().slice(0,10);
-        surfaceChart = updateOrCreateChart(surfaceChart, document.getElementById('surfaceChart'), 'scatter', {datasets}, options);
-
-        const norms = data.norms[horizon] || {};
-        const atm = norms.atm_iv_pct;
-        if (atm?.n && atm.start && atm.end) {
-          caption.textContent += ' · ' + atm.n + ' prior ATM sessions from ' + atm.start + ' to ' + atm.end;
-        }
+      function renderCloseComparison() {
+        const close = window.VL_PUBLIC_STATE?.surface_history?.[activeSymbol]?.close_history;
+        const horizon = document.getElementById('closeHorizon').value || '5y';
         function statCells(stat, unit) {
           const percentile = stat.status === 'insufficient_history' ? stat.n + ' / ' + (stat.min_sessions || 20) + ' sessions' : formatLiveNumber(stat.percentile, 1, '%');
           return [formatLiveNumber(stat.value, 2, unit), formatLiveNumber(stat.rank, 1, '%'), percentile,
             formatLiveNumber(stat.z_score, 2)];
         }
-        const close = data.close_history;
         const closeNorms = close?.norms?.[horizon];
         document.getElementById('closeForecastDetails').hidden = !closeNorms;
         if (closeNorms) {
           const ist = value => new Date(value).toLocaleString('en-GB', {timeZone: 'Asia/Kolkata'}) + ' IST';
           const stamp = ist(close.observed_at);
-          document.getElementById('closeForecastAsOf').textContent = 'Front ATM at the exchange close · ' + stamp +
+          document.getElementById('closeForecastAsOf').textContent = (window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '') + 'Front ATM at the exchange close · ' + stamp +
             ' · expiry ' + close.expiry + ' · model estimates reconstructed ' + ist(close.calculated_at);
           document.getElementById('closeForecastNorms').innerHTML = ['GARCH', 'EGARCH'].map(model => {
             const stat = closeNorms['iv_minus_' + model.toLowerCase() + '_pp'] || {};
@@ -1974,61 +1934,63 @@
               cells.map(value => '<td class="px-1">' + value + '</td>').join('') + '</tr>';
           }).join('');
         }
-        const term = norms.term_slope_pp;
-        if (Number.isFinite(term?.backwardation_pct)) {
-          caption.textContent += ' · backwardation in ' + formatLiveNumber(term.backwardation_pct, 1, '%') +
-            ' of ' + term.n + ' prior term observations';
-        }
       }
 
-      function regimePlotRows(nativeRows, dhan, range) {
-        const rows = new Map(nativeRows.map(row => [row.d, row]));
+      function regimePlotRows(nativeRows, observations) {
+        const rows = new Map(nativeRows.map(row => [row.d, {
+          d:row.d, l:row.l, h10:row.hvCloseDate === row.d ? chartNumber(row.h10) : null,
+          h20:row.hvCloseDate === row.d ? chartNumber(row.h20) : null,
+          h30:row.hvCloseDate === row.d ? chartNumber(row.h30) : null
+        }]));
         const format = new Intl.DateTimeFormat('en-GB', {day:'2-digit', month:'short', timeZone:'UTC'});
-        for (const point of Array.isArray(dhan) ? dhan : []) {
-          if (!Array.isArray(point) || point.length !== 2) continue;
+        for (const point of Array.isArray(observations) ? observations : []) {
+          if (!Array.isArray(point) || point.length !== 3) continue;
           const [day, value] = point;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
               !Number.isFinite(value) || value <= 0) continue;
           const row = rows.get(day) || {d:day, l:format.format(Date.parse(day))};
-          rows.set(day, {...row, dhanIv:value});
+          rows.set(day, {...row, dailyIv:value});
         }
         const dates = Array.from(rows.keys()).sort();
         if (!dates.length) return [];
-        const end = new Date(dates.at(-1));
+        return TradingSessions.history(dates.map(day => rows.get(day)), true);
+      }
+
+      function regimeLookback(rows, range) {
+        if (!rows.length) return [];
+        const end = new Date(rows.at(-1).d);
         const months = { '1M':1, '3M':3, '6M':6, '1Y':12, '3Y':36, '5Y':60 }[range] || 1;
         const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - months, 1));
         const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth()+1, 0)).getUTCDate();
         start.setUTCDate(Math.min(end.getUTCDate(), lastDay));
         const firstDay = start.toISOString().slice(0,10);
-        const selected = dates.filter(day => day >= firstDay).map(day => rows.get(day));
-        return dhan.length ? TradingSessions.history(selected, true) : selected;
+        return rows.filter(row => row.d >= firstDay);
       }
 
       function renderTab1Regime() {
-        renderSurfaceHistory();
+        renderCloseComparison();
         var r = currentRow() || {};
-        var fullSeries = TradingSessions.history(REAL_HISTORICAL_1Y[activeSymbol] || []);
-        const dhan = window.VL_PUBLIC_STATE?.dhan_chart_history?.[activeSymbol] || [];
-        const slice = regimePlotRows(fullSeries, activeMetric === 'levels' ? dhan : [], activeRange);
-        const dhanRows = slice.filter(pt => Number.isFinite(pt.dhanIv));
+        const nativeRows = REAL_HISTORICAL_1Y[activeSymbol] || [];
+        const observations = window.VL_PUBLIC_STATE?.atm_iv_history?.[activeSymbol] || [];
+        const fullSeries = regimeLookback(regimePlotRows(nativeRows, observations), '5Y');
+        const slice = regimeLookback(fullSeries, activeRange);
         const archived = window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '';
-        const upstoxCount = slice.filter(pt => observedIv(pt) !== null).length;
+        const datedIv = slice.filter(pt => Number.isFinite(pt.dailyIv));
         document.getElementById('regimeCoverage').textContent = archived + (activeMetric === 'spread'
-          ? 'VRP uses captured Upstox IV and same-date HV.'
-          : 'Upstox IV: ' + upstoxCount + ' sessions. Dhan rolling ' + (activeSymbol === 'NIFTY' ? 'weekly' : 'monthly') +
-            ' ATM at 15:15 IST: ' + (dhanRows.length ? dhanRows.length + ' sessions (' + dhanRows[0].d + ' to ' +
-            dhanRows.at(-1).d + ').' : 'no observations in this view.') + ' Dhan values use the broker’s own IV scale.');
+          ? '15:15 ATM IV minus same-session closing HV.'
+          : datedIv.length ? '15:15 IST · nearest expiry after the session · ' + datedIv.length + ' observations'
+          : 'No 15:15 ATM IV observations in this range.');
 
         var labels = [], ivArr = [], hv10Arr = [], hv30Arr = [], spread30Arr = [], spread10Arr = [], trigArr = [];
         for (var i = 0; i < slice.length; i++) {
           var pt = slice[i];
           var showYr = !['1M', '3M'].includes(activeRange);
           labels.push(showYr && pt.d ? pt.l + " '" + pt.d.slice(2, 4) : pt.l);
-          ivArr.push(observedIv(pt));
+          ivArr.push(pt.dailyIv ?? null);
           hv10Arr.push(chartNumber(pt.h10));
           hv30Arr.push(chartNumber(pt.h30));
-          spread30Arr.push(observedSpread(observedIv(pt), pt.h30));
-          spread10Arr.push(observedSpread(observedIv(pt), pt.h10));
+          spread30Arr.push(observedSpread(pt.dailyIv, pt.h30));
+          spread10Arr.push(observedSpread(pt.dailyIv, pt.h10));
           trigArr.push(1.50);
         }
 
@@ -2089,7 +2051,7 @@
             labels: labels,
             datasets: [
               {
-                label: 'Upstox ATM IV (%)',
+                label: 'ATM IV (%)',
                 data: ivArr,
                 borderColor: '#38bdf8',
                 backgroundColor: 'rgba(56, 189, 248, 0.10)',
@@ -2125,13 +2087,6 @@
               }
             ]
           };
-          if (dhanRows.length) {
-            levelsData.datasets.push({
-              label: 'Dhan rolling ATM IV (%)', data: slice.map(pt => pt.dhanIv ?? null),
-              backgroundColor: '#e8ac57', borderColor: '#e8ac57', pointRadius: totalLabels > 80 ? 2 : 3,
-              showLine: false, spanGaps: false, fill: false
-            });
-          }
           regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, chartOpts('%', false));
         }
 
@@ -2139,13 +2094,17 @@
 
         const latestRisk = fullSeries.filter(pt => Number.isFinite(pt.h30)).at(-1);
         const hv10 = latestRisk?.h10 ?? r.hv10, hv20 = latestRisk?.h20 ?? r.hv20, hv30 = latestRisk?.h30 ?? r.hv30;
-        var allH30 = fullSeries.map(pt => chartNumber(pt.h30));
-        const latestIv = fullSeries.filter(pt=>observedIv(pt)!==null).at(-1);
-        const latestPair = fullSeries.filter(pt=>observedIv(pt)!==null && chartNumber(pt.h30)!==null).at(-1);
-        var stIv = distribution(fullSeries.filter(pt => latestIv && pt.d < latestIv.d).map(observedIv), latestIv ? observedIv(latestIv) : null, '%');
-        var stH10 = distribution(fullSeries.map(pt => chartNumber(pt.h10)), hv10, '%');
-        var stH30 = distribution(allH30, hv30, '%');
-        var stVrp = distribution(fullSeries.map(pt => observedSpread(observedIv(pt), pt.h30)), latestPair ? observedSpread(observedIv(latestPair),latestPair.h30) : null, ' pp');
+        const latestIv = fullSeries.filter(pt => Number.isFinite(pt.dailyIv)).at(-1);
+        const latestPair = fullSeries.filter(pt => observedSpread(pt.dailyIv, pt.h30) !== null).at(-1);
+        function priorStats(latest, metric, unit) {
+          const prior = latest ? fullSeries.filter(pt => pt.d < latest.d).map(metric) : [];
+          return distribution(prior, latest ? metric(latest) : null, unit);
+        }
+        const stIv = priorStats(latestIv, pt => pt.dailyIv, '%');
+        const stH10 = priorStats(latestRisk, pt => pt.h10, '%');
+        const stH30 = priorStats(latestRisk, pt => pt.h30, '%');
+        const stVrp = priorStats(latestPair, pt => observedSpread(pt.dailyIv, pt.h30), ' pp');
+        const allH30 = regimeLookback(fullSeries, '1Y').map(pt => chartNumber(pt.h30));
 
         document.getElementById('regimeRankTableBody').innerHTML = [
           { m: 'Front ATM IV (%)', s: stIv, date:latestIv?.d },
@@ -5251,7 +5210,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             if (changed && !surfaceUpdated) renderActiveOptionsTab();
           }
           if (surfaceUpdated) {
-            window.VL_PUBLIC_STATE.dhan_chart_history = state.dhan_chart_history || {};
+            window.VL_PUBLIC_STATE.atm_iv_history = state.atm_iv_history || {};
             window.VL_PUBLIC_STATE.surface_history = surfaces;
             window.VL_PUBLIC_STATE.surface_published_at = state.surface_published_at;
             renderActiveOptionsTab();
@@ -5357,7 +5316,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           select.dispatchEvent(new Event('change'));
           document.querySelector('[data-tab="smile"]').click();
         });
-        document.getElementById('surfaceHorizon').addEventListener('change', renderSurfaceHistory);
+        document.getElementById('closeHorizon').addEventListener('change', renderCloseComparison);
         document.getElementById('smileRangeSelect').addEventListener('change', renderTab3Smile);
         populateExpiryDropdown();
         updateMarketClock();

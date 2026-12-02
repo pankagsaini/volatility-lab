@@ -12,13 +12,13 @@ const element = id => {
 const web = vm.createContext({console, window:{innerWidth:390}, document:{getElementById:element},
   activeSymbol:'NIFTY', activeExpiryIdx:0, activeScMode:'payoff', activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
-  straddleChart:null, regimeChart:null, surfaceChart:null, termChart:null});
+  straddleChart:null, regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'renderSurfaceHistory','regimePlotRows','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
+  'renderCloseComparison','regimePlotRows','regimeLookback','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','isExpiryRollWindow',
   'getDefaultActiveExpiryIdx','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
@@ -83,65 +83,49 @@ web.activeScMode='intraday';web.renderTab4Straddle();
 assert.equal(web.straddleChart.data.datasets.length,1,'No invented VWAP');
 assert.equal(web.straddleChart.data.datasets[0].data[1].y,null);
 
-web.REAL_HISTORICAL_1Y={NIFTY:[{...observation,d:'2026-11-09',l:'09 Nov',h10:12,h30:14},
-  {d:'2026-11-11',l:'11 Nov',iv:null,h10:null,h30:null},
-  {...observation,d:'2026-11-12',l:'12 Nov',iv:22,h10:13,h30:15}]};
+web.window.VL_PUBLIC_STATE = {atm_iv_history:{NIFTY:[
+  ['2022-11-14',16,'dhan_historical'],['2026-11-09',20,'upstox_live'],['2026-11-12',22,'upstox_live']
+], BANKNIFTY:[['2026-11-11',11,'upstox_live']]}};
+web.REAL_HISTORICAL_1Y={NIFTY:[{...observation,d:'2026-11-09',l:'09 Nov',hvCloseDate:'2026-11-09',h10:12,h30:14},
+  {d:'2026-11-11',l:'11 Nov',iv:null,hvCloseDate:'2026-11-09',h10:12,h30:14},
+  {...observation,d:'2026-11-12',l:'12 Nov',hvCloseDate:'2026-11-12',iv:22,h10:13,h30:15}]};
 web.renderTab1Regime();
-assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,22]);
-assert.deepEqual(Array.from(web.regimeChart.data.datasets[1].data),[12,null,13]);
+assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data).slice(-3),[20,null,22]);
+assert.deepEqual(Array.from(web.regimeChart.data.datasets[1].data).slice(-3),[12,null,13]);
 assert(web.regimeChart.data.datasets.every(ds => ds.spanGaps === false));
 assert(element('regimeRankTableBody').innerHTML.includes('22.00%'),'Latest recorded IV comes from history, not an older selected snapshot');
 assert(element('regimeRankTableBody').innerHTML.includes('2026-11-12'),'Latest values disclose their source date');
 const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
-assert.equal(element('surfaceDetails').hidden, true);
-web.window.VL_PUBLIC_STATE = {surface_history: {NIFTY: {
-  through:'2026-11-12', cycle:'WEEK', source:'upstox_live', norms:{'1y':{}},
-  observations:[['2022-11-12',8,'dhan_historical'],['2026-11-11',10,'dhan_historical'],['2026-11-12',12,'upstox_live']]
-}}};
-element('surfaceHorizon').value = '1y';
-web.renderSurfaceHistory();
-assert.equal(element('surfaceDetails').hidden, false);
-assert.match(element('surfaceAsOf').textContent, /2026-11-12 · Upstox/);
-assert.equal(web.surfaceChart.data.datasets.length, 2);
-assert(web.surfaceChart.data.datasets.every(series => series.showLine === false && series.data.length === 1));
-assert.deepEqual(Array.from(web.surfaceChart.data.datasets, series => series.data[0].y), [12,10]);
-const dashboardSample = web.window.VL_PUBLIC_STATE.surface_history.NIFTY;
-dashboardSample.norms['1y'].atm_iv_pct = {n:1, start:'2026-11-11', end:'2026-11-11', status:'insufficient_history'};
-dashboardSample.close_history = {observed_at:'2026-11-12T15:40:07+05:30', calculated_at:'2026-12-01T12:00:00+05:30',
-  expiry:'2026-11-17', norms:{'1y':{iv_minus_egarch_pp:{n:2, value:1.75, status:'insufficient_history'}}}};
-web.renderSurfaceHistory();
-assert.match(element('surfaceAsOf').textContent, /1 prior ATM session/);
-assert(!html.includes('id="surfaceNorms"'));
-assert(!html.includes('15:15 IST option surface'));
-assert.equal(element('closeForecastDetails').hidden, false);
-assert.match(element('closeForecastAsOf').textContent, /reconstructed/);
-assert.match(element('closeForecastNorms').innerHTML, /1.75 pp/);
-historyRows[1].closingEstimate = {asOf:'2026-11-11T15:30:00+05:30',iv:21,model:'BSM',expiry:'2026-11-17',atm:25000};
-web.renderTab1Regime();
-assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,22]);
-assert.equal(web.regimeChart.data.datasets.length,3,'Closing estimates are not displayed');
-assert(web.regimeChart.data.datasets.every(ds=>!ds.fill),'History uses unfilled lines');
-const nativeDhan = [['2021-12-01',18],['2022-11-14',16],['2026-11-09',21],['2026-11-11',0],['bad',17]];
-web.window.VL_PUBLIC_STATE.dhan_chart_history = {NIFTY:nativeDhan, BANKNIFTY:[['2026-11-11',11]]};
+assert(!html.includes('Calibrated ATM IV observations'));
+assert(!html.includes('id="surfaceChart"'));
+const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
+assert.match(auditRow('Front ATM IV'), /22.00%[\s\S]*?>2<\//);
 const ranks = element('regimeRankTableBody').innerHTML;
-web.renderTab1Regime();
-assert.deepEqual(Array.from(web.regimeChart.data.datasets.at(-1).data),[21,null,null]);
-assert.equal(web.regimeChart.data.datasets.at(-1).showLine,false);
-assert.match(element('regimeCoverage').textContent,/1 sessions? \(2026-11-09/);
-for (const [range, expected] of [['1Y',[21]],['3Y',[21]],['5Y',[18,16,21]]]) {
+for (const [range, expected] of [['1Y',[20,22]],['3Y',[20,22]],['5Y',[16,20,22]]]) {
   web.activeRange=range;web.renderTab1Regime();
-  assert.deepEqual(Array.from(web.regimeChart.data.datasets.at(-1).data).filter(Number.isFinite),expected);
-  assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data).filter(Number.isFinite),[20,22]);
+  const sets = web.regimeChart.data.datasets;
+  assert.deepEqual(Array.from(sets,ds=>ds.label),['ATM IV (%)','HV10 (%)','HV30 (%)']);
+  assert.deepEqual(Array.from(sets[0].data).filter(Number.isFinite),expected);
+  assert(!/Dhan|Upstox/.test(element('regimeCoverage').textContent));
   assert.equal(element('regimeRankTableBody').innerHTML,ranks);
 }
-assert(!historyRows.some(row => 'dhanIv' in row));
+web.activeRange='1M';
+web.window.VL_PUBLIC_STATE.atm_iv_history.NIFTY = [['2026-11-09',20,'upstox_live']];
+historyRows[2].iv=99;
+web.renderTab1Regime();
+assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,null]);
+assert(!auditRow('Front ATM IV').includes('99.00%'));
+web.window.VL_PUBLIC_STATE.surface_history = {NIFTY:{close_history:{
+  observed_at:'2026-11-12T15:40:07+05:30',calculated_at:'2026-12-01T12:00:00+05:30',expiry:'2026-11-17',
+  norms:{'5y':{iv_minus_egarch_pp:{value:1.75,n:2,status:'insufficient_history'}}}
+}}};
+web.renderCloseComparison();
+assert.match(element('closeForecastNorms').innerHTML,/1.75 pp/);
 web.activeSymbol='BANKNIFTY';web.renderTab1Regime();
-assert.deepEqual(Array.from(web.regimeChart.data.datasets.at(-1).data),[11]);
-assert.match(element('regimeCoverage').textContent,/Dhan rolling monthly/);
-web.activeSymbol='NIFTY';web.activeRange='1M';
-web.activeMetric='spread';web.renderTab1Regime();
-assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,7]);
-assert(!web.regimeChart.data.datasets.some(ds => /Dhan/.test(ds.label)));
+assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[11]);
+web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
+assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,null]);
+assert(!auditRow('VRP Spread').includes('84.00'));
 web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[0],expiry:'2026-12-29',dte:43,iv:25,brokerAtmIv:null});
 web.renderTab2Term();
 assert.equal(web.termChart.options.scales.x.type,'linear');
@@ -440,3 +424,36 @@ const testedLegs=web.scenarioLegs(legCase,'NIFTY','SHORT_STRADDLE');
 assert.equal(testedLegs[0].iv,14);
 assert.equal(testedLegs[1].iv,16);
 assert.equal(testedLegs[1].brokerIvUsed,true);
+
+// Exercise the actual release as well as the synthetic fixtures above.
+if (process.argv.includes('--published-history')) {
+  const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/live_state.json'),'utf8'));
+  if (state.surface_archive_status === 'available' || Object.keys(state.atm_iv_history || {}).length) {
+    web.window.VL_PUBLIC_STATE = state;
+    web.REAL_HISTORICAL_1Y = JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
+    web.activeRange = '5Y';
+    web.activeMetric = 'levels';
+    for (const symbol of ['NIFTY','BANKNIFTY']) {
+      web.activeSymbol = symbol;
+      const points = state.atm_iv_history[symbol];
+      assert(points.some(([day, , source]) => day.startsWith('2021-') && source==='dhan_historical'));
+      assert(points.some(([, , source]) => source==='upstox_live'));
+      assert.equal(new Set(points.map(row=>row[0])).size,points.length);
+      web.renderTab1Regime();
+      const levels = web.regimeChart.data.datasets;
+      const total = levels[0].data.filter(Number.isFinite).length;
+      assert.equal(levels[0].label,'ATM IV (%)');
+      const latest = [points.at(-1)[0], ...web.REAL_HISTORICAL_1Y[symbol].map(row=>row.d)].sort().at(-1);
+      const cutoff = new Date(latest);
+      cutoff.setUTCFullYear(cutoff.getUTCFullYear()-5);
+      if (cutoff.getUTCMonth() !== new Date(latest).getUTCMonth()) cutoff.setUTCDate(0);
+      const eligible = points.filter(row => row[0] >= cutoff.toISOString().slice(0,10));
+      assert.deepEqual(Array.from(levels[0].data).filter(Number.isFinite),eligible.map(row=>row[1]));
+      assert(auditRow('Front ATM IV').includes('>'+String(total-1)+'</td>'));
+      console.log(symbol, total-1, 'prior daily ATM IV observations in the release');
+    }
+  } else {
+    assert(['retained','unavailable'].includes(state.surface_archive_status));
+    console.warn('Archive unavailable: release has no verified daily IV checkpoint.');
+  }
+}

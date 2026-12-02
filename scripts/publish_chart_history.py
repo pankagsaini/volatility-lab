@@ -26,7 +26,7 @@ from scripts.publish_live_state import write_state
 from scripts.refresh_forecasts import attach_surface_references
 from scripts.close_surface_history import reconstruct_close_history
 from scripts.surface_publication import archive_observations, archive_surfaces, export_seed, publication, read_seed
-from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface
+from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface, positive
 from volatility_lab.backtest.hosted_paper import Capture, DriveReader, DriveUnavailable
 from volatility_lab.backtest.paper_worker import CAPTURE, _read_report
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
@@ -87,11 +87,29 @@ def archive_marks(files, read, start, through):
                 break
 
 
+# First session covered by the private Upstox collector, including sessions missing the reference minute.
+CHART_CUTOVER = "2026-10-20"
+
+
+def daily_chart_history(seed, captures):
+    series = {symbol: [[day, iv, "dhan_historical"] for day, iv in seed.get(symbol, []) if day < CHART_CUTOVER]
+              for symbol in SYMBOLS}
+    for symbol, row in captures:
+        day, expiry = row["date"], row["expiry"]
+        if day < CHART_CUTOVER or row["source"] != "upstox_live" or not expiry or expiry < day:
+            continue
+        value = row["next_iv_pct"] if expiry == day else row["atm_iv_pct"]
+        if positive(value):
+            series[symbol].append([day, value, "upstox_live"])
+    return series
+
+
 def read_chart_history(reader, folder):
-    file_id = os.getenv("DHAN_CHART_FILE_ID")
-    checksum = os.getenv("DHAN_CHART_SHA256")
-    if not file_id and not checksum:
-        return {}
+    local = os.getenv("ATM_CHART_SEED_PATH") if reader is None else None
+    if reader is None:
+        return load_chart_seed(Path(local).read_bytes(), os.getenv("ATM_CHART_SHA256")) if local else {}
+    file_id = os.getenv("ATM_CHART_FILE_ID")
+    checksum = os.getenv("ATM_CHART_SHA256")
     if not file_id or not re.fullmatch("[0-9a-f]{64}", checksum or ""):
         raise ValueError("Set both Dhan chart file ID and SHA-256")
     path = folder / "dhan-chart.json"
@@ -117,7 +135,7 @@ def publish(bundle_path, archive=None, root=ROOT):
         candles = pd.read_csv(StringIO(bundle["files"][symbol.lower() + "_one_year.csv"]["csv"]))
         frames[symbol] = candles
         for day in candles.Date:
-            if start <= day <= through:
+            if SEED_FIRST <= day <= through:
                 metrics = prior_close_metrics(candles, date.fromisoformat(day) + timedelta(days=1))
                 if metrics.get("as_of") == day:
                     row(symbol, day).update(c=metrics["close"], h10=metrics["hv10"], h20=metrics["hv20"],
@@ -142,7 +160,7 @@ def publish(bundle_path, archive=None, root=ROOT):
                 finally:
                     path.unlink()
         else:
-            chart_history = {}
+            chart_history = read_chart_history(None, Path(tmp))
             seed = {symbol: daily_surface(symbol, end=through) for symbol in SYMBOLS}
             files = [Capture(path.name, "", path.stat().st_size) for path in archive.glob("*_complete.json.gz")
                      if SEED_FIRST <= path.name[:10] <= through]
@@ -154,7 +172,7 @@ def publish(bundle_path, archive=None, root=ROOT):
             existing = row(symbol, day)
             if not existing.get("snapshotId") or timestamp(mark["snapshotId"]) >= timestamp(existing["snapshotId"]):
                 existing.update(mark)
-        captures = archive_surfaces(files, lambda item: read(item, historical=True), through, as_of)
+        captures = list(archive_surfaces(files, lambda item: read(item, historical=True), through, as_of))
         # The verified bundle can be newer than the checkout on a retained-forecast build.
         for symbol in SYMBOLS:
             name = symbol.lower() + "_one_year.csv"
@@ -175,7 +193,7 @@ def publish(bundle_path, archive=None, root=ROOT):
     html = HISTORY.sub(lambda _: f"var REAL_HISTORICAL_1Y = {encoded};", html, count=1)
     state = json.loads((root / "docs/live_state.json").read_bytes())
     state["surface_archive_status"] = "available"
-    state["dhan_chart_history"] = chart_history
+    state["atm_iv_history"] = daily_chart_history(chart_history, captures)
     state["surface_history"] = surface
     state["surface_published_at"] = datetime.now(IST).isoformat()
     attach_surface_references(state, surface)
@@ -202,7 +220,7 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
             if count != 1:
                 raise ValueError("Missing chart history in dashboard template")
             state.update(surface_history=saved["surface"], surface_published_at=saved["published"],
-                         dhan_chart_history=saved.get("dhan_chart_history", {}))
+                         atm_iv_history=saved.get("atm_iv_history", {}))
         # Without a saved build the pinned checkout still has its original observation dates.
         state["surface_archive_status"] = "retained" if state.get("surface_history") else "unavailable"
         attach_surface_references(state, {})
@@ -211,7 +229,7 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
     html = (root / "docs/index.html").read_text(encoding="utf-8")
     state = json.loads((root / "docs/live_state.json").read_bytes())
     raw = json.dumps(dict(history=json.loads(HISTORY.search(html)[1]), surface=state["surface_history"],
-                          dhan_chart_history=state["dhan_chart_history"], published=state["surface_published_at"]), separators=(",", ":"), allow_nan=False).encode()
+                          atm_iv_history=state["atm_iv_history"], published=state["surface_published_at"]), separators=(",", ":"), allow_nan=False).encode()
     folder.mkdir(parents=True, exist_ok=True)
     checkpoint.write_bytes(raw)
     checksum.write_text(sha256(raw).hexdigest(), encoding="ascii")
