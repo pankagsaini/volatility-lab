@@ -91,6 +91,8 @@ web.REAL_HISTORICAL_1Y={NIFTY:[{...observation,d:'2026-11-09',l:'09 Nov',hvClose
   {...observation,d:'2026-11-12',l:'12 Nov',hvCloseDate:'2026-11-12',iv:22,h10:13,h30:15}]};
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data).slice(-3),[20,null,22]);
+const holidayRows = [{d:'2026-10-19'},{d:'2026-10-20',iv:12},{d:'2026-10-21',hvCloseDate:'2026-10-21'}];
+assert.deepEqual(Array.from(web.regimePlotRows(holidayRows,[]),row=>row.d),['2026-10-19','2026-10-21']);
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[1].data).slice(-3),[12,null,13]);
 assert.equal(web.regimeChart.data.datasets[0].spanGaps,true);
 assert(web.regimeChart.data.datasets.slice(1).every(ds => ds.spanGaps === false));

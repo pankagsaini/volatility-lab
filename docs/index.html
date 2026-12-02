@@ -1937,7 +1937,8 @@
       }
 
       function regimePlotRows(nativeRows, observations) {
-        const rows = new Map(nativeRows.map(row => [row.d, {
+        const sessionRows = nativeRows.filter(row => row.hvCloseDate === row.d || TradingSessions.session(row.d));
+        const rows = new Map(sessionRows.map(row => [row.d, {
           d:row.d, l:row.l, h10:row.hvCloseDate === row.d ? chartNumber(row.h10) : null,
           h20:row.hvCloseDate === row.d ? chartNumber(row.h20) : null,
           h30:row.hvCloseDate === row.d ? chartNumber(row.h30) : null
