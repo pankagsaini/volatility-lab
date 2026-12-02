@@ -14,9 +14,6 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
-env:
-  CI_READ_TOKEN: ${{ secrets.CI_READ_TOKEN }}
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -102,7 +99,7 @@ jobs:
         id: state_digest
         working-directory: docs
         run: |
-          sha256sum live_state.json latest-snapshot.json paper-ledger.json paper-risk-history.json pricing-inputs.json > release.sha256
+          sha256sum favicon-192.png robots.txt sitemap.xml live_state.json latest-snapshot.json paper-ledger.json paper-risk-history.json pricing-inputs.json > release.sha256
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
@@ -127,7 +124,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           fetch_release() {
-            curl --silent --show-error --fail --max-time 15 -H "X-CI-Read-Token: $CI_READ_TOKEN" \
+            curl --silent --show-error --fail --max-time 15 \
               "https://volatilitylab.in/$1?release=$GITHUB_RUN_ID" -o "$1"
           }
           for attempt in {1..12}; do
@@ -136,7 +133,10 @@ jobs:
               while read -r digest file; do
                 fetch_release "$file" || { ok=false; break; }
               done < release.sha256
-              if [[ "$ok" == true ]] && sha256sum --check release.sha256; then exit 0; fi
+              if [[ "$ok" == true ]] && sha256sum --check release.sha256 &&
+                 curl --silent --show-error --fail --max-time 15 "https://volatilitylab.in/?release=$GITHUB_RUN_ID" -o homepage.html &&
+                 grep -Fq '<title>Volatility Lab | NIFTY and BANKNIFTY Options</title>' homepage.html &&
+                 grep -Fq 'href="/favicon-192.png"' homepage.html; then exit 0; fi
             fi
             sleep 10
           done

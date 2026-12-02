@@ -1,5 +1,5 @@
 {
   "name": "Volatility Lab",
-  "description": "Quantitative NSE Options & Volatility Desk (NIFTY 50 & BANKNIFTY Black-76 Surface, Strategy Backtest & Automated Forward Testing)",
+  "description": "Track NIFTY and BANKNIFTY options with charts for implied volatility, historical volatility and expiry dates.",
   "requestFramePermissions": []
 }
