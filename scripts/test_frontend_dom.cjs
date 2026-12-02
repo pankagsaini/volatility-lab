@@ -50,6 +50,10 @@ const server = http.createServer((request,response) => {
     await page.route('https://script.google.com/**',route=>route.abort());
     await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
     await page.waitForFunction(()=>window._vlDeskInitialized && window.Chart);
+    await page.locator('#regimeMainCanvasValues summary').focus();
+    await page.keyboard.press('Enter');
+    assert(await page.locator('#regimeMainCanvasValues table').isVisible());
+    await page.keyboard.press('Enter');
     const brand = await page.evaluate(() => ({
       title:document.title, canonical:document.querySelector('link[rel="canonical"]').href,
       icon:document.querySelector('link[rel="icon"][sizes="192x192"]').getAttribute('href')}));
@@ -162,11 +166,11 @@ const server = http.createServer((request,response) => {
     await page.locator('#syncDesk').click();
     await page.waitForFunction(()=>window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch === 12.34);
     assert((await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'));
-    assert.equal(await page.locator('#panel-term details').getAttribute('open'),null);
+    assert.equal(await page.locator('#panel-term details.research-details').getAttribute('open'),null);
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
-    assert.equal(await page.locator('#panel-smile details').getAttribute('open'),null);
+    assert.equal(await page.locator('#panel-smile details.research-details').getAttribute('open'),null);
     await page.locator('[data-tab="term"]').click();
     const displayedRisk = await page.locator('#kpiHvGarch').textContent();
     const firstTerm = await page.locator('#termMainTableBody tr').first().locator('td').allTextContents();
@@ -189,11 +193,16 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('[data-tab="zerodte"]').evaluate(e=>getComputedStyle(e).color),
       await page.locator('[data-tab="trades"]').evaluate(e=>getComputedStyle(e).color));
     const near = await page.locator('#smileMainTableBody tr').count();
+    await page.locator('#panel-smile details.research-details > summary').click();
     await page.selectOption('#smileRangeSelect','ALL');
     const all = await page.locator('#smileMainTableBody tr').count();
     assert(all>=near && near>0);
     await page.locator('#wsBacktestBtn').click();
-    // Default mode is the full recorded baseline; rule-match mode is a strict subset of it.
+    assert(await page.locator('#btModeRules').evaluate(el=>el.classList.contains('active')));
+    assert.equal(await page.locator('#resTradeCount').textContent(),'0 Rule Matches');
+    assert(await page.evaluate(()=>Chart.getChart('btCompareCanvas').data.datasets[0].data.some(Number.isFinite)),
+      'The cross-strategy chart keeps populated peers for an empty selection');
+    await page.locator('#btModeAll').click();
     assert.notEqual(await page.locator('#resNetPnl').textContent(),'—');
     assert.equal(await page.locator('#btScorecardBody tr').count(),3);
     assert.equal(await page.locator('#btLedgerBody tr').count(),18,'S2 NIFTY replays every recorded session');
@@ -230,6 +239,11 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#btCustomPanel').isVisible());
     assert(!(await page.locator('#cx_on_vrp').isChecked()),'Choosing CX starts from a blank screen');
     assert.match(await page.locator('#cxReplayStatus').textContent(),/Run backtest/);
+    await page.fill('#cxFrom','2026-12-30');
+    await page.fill('#cxTo','2026-12-30');
+    await page.locator('#runBacktestBtn').click();
+    await page.waitForFunction(()=>document.getElementById('cxReplayStatus').textContent.includes('No recorded sessions'));
+    assert.equal(await page.locator('#cxSkipped').textContent(),'');
     await page.fill('#cxFrom','2026-11-18');
     await page.fill('#cxTo','2026-11-18');
     await page.locator('#runBacktestBtn').click();
@@ -255,6 +269,12 @@ const server = http.createServer((request,response) => {
     await page.locator('#btCustomPanel details').first().locator('summary').click();
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'backtest-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});
+    await page.locator('#wsOptionsBtn').click();
+    assert(!await page.locator('#optionsKpis').isVisible());
+    await page.locator('#toggleMarketMetrics').click();
+    assert(await page.locator('#optionsKpis').isVisible());
+    await page.locator('#toggleMarketMetrics').click();
+    await page.locator('#wsBacktestBtn').click();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'Backtest must fit mobile');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'backtest-mobile.png'),fullPage:true});
     await page.setViewportSize({width:1440,height:1000});
@@ -293,10 +313,10 @@ const server = http.createServer((request,response) => {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'0DTE desk must not overflow on mobile');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-0dte.png'),fullPage:true});
     await page.locator('[data-tab="term"]').click();
-    await page.locator('#panel-term summary').click();
+    await page.locator('#panel-term .research-details > summary').click();
     assert(await page.locator('#termMainTableBody').isVisible());
     await page.locator('[data-tab="smile"]').click();
-    await page.locator('#panel-smile summary').click();
+    if (!(await page.locator('#panel-smile .research-details').evaluate(el=>el.open))) await page.locator('#panel-smile .research-details > summary').click();
     assert(await page.locator('#smileMainTableBody').isVisible());
     assert.deepEqual(errors,[]);
     // Walk a full Upstox-shaped capture through the shipped refresh handler.
@@ -338,6 +358,8 @@ const server = http.createServer((request,response) => {
           '2026-12-02':{NIFTY:[25000,90,90,90,90],BANKNIFTY:[55000,90,90,90,90]}}}}));
       await cold.goto('http://127.0.0.1:'+server.address().port);
       await cold.waitForFunction(()=>document.getElementById('snapshotAsOf').textContent.includes('02 Dec 2026'));
+      assert(await cold.evaluate(()=>Chart.getChart('regimeMainCanvas').data.datasets.some(ds =>
+        ds.label.startsWith('Front capture') && ds.data.at(-1) === 17.25)));
       for (const [sym,hv,spread] of [['NIFTY','20.60% / 16.54%','+0.71 pp'],['BANKNIFTY','29.07% / 21.96%','-4.71 pp']]) {
         await cold.locator('[data-sym="'+sym+'"]').click();
         assert.equal(await cold.locator('[data-range].active').textContent(),'10D');
