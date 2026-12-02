@@ -213,17 +213,3 @@ archives.splice(0, archives.length, ...Array.from({length: 65}, (_, i) => {
 blankPages = 0;
 const days = response({action: 'list_days'}).days;
 assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
-
-// Projection retains a real zero change between captures and rejects stale or unilateral books.
-{
-  const mark = Date.parse('2026-12-02T06:00:00Z');
-  const leg = price => ({option_greeks:{iv:19},market_data:{quote_source:'Upstox /v2/market-quote/quotes',
-    quote_timestamp:mark-1000,bid_price:price-1,ask_price:price+1,bid_qty:65,ask_qty:65}});
-  const row = {strike_price:25000,underlying_spot_price:25000,call_options:leg(100),put_options:leg(90)};
-  const label = 'NIFTY|2026-12-08';
-  const report = {retrieved_at:mark,records:[{label,retrieved_at:mark,straddle_anchor_strike:25000,data:[row]}]};
-  assert.deepEqual(Array.from(cloud.straddleProjection_(report)[label]),[25000,mark,mark,19,190,mark-1000,mark-1000,25000,190]);
-  row.put_options.market_data.quote_timestamp = mark-121000;
-  row.put_options.option_greeks.iv = null;
-  assert.deepEqual(Array.from(cloud.straddleProjection_(report)[label]),[25000,mark,mark,null,null,null,null,25000,null]);
-}

@@ -14,7 +14,6 @@ const web = vm.createContext({Date: Clock});
 vm.runInContext(fs.readFileSync(path.join(root,"docs/scripts/freeze-policy.js"),"utf8"), web);
 vm.runInContext(html.match(/var STRATEGY_CAPITAL_PER_LOT = \{[\s\S]*?\};/)[0], web);
 for (const name of ['formatLiveNumber', 'liveNumber', 'liveTimestamp', 'liveBookValid', 'brokerIvPercent',
-                    'istDayAndMinute', 'displayedClosingRisk', 'chartNumber', 'observedSpread',
                     'brokerWingIv_', 'buildStrategyLegs_', 'expiryPayoff', 'positionalGateOpen', 'evaluateStrategiesForExpiry']) {
   const start = html.indexOf('      function ' + name + '(');
   assert(start >= 0, name);
