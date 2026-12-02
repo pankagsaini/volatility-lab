@@ -1,28 +1,16 @@
-"""Event-time NSE paper engine driven by the local raw-capture archive.
-
-Research-v1 evaluates the nearest listed expiry at the strategy's specified minute.
-Entries and liquidation marks require complete, depth-qualified L1 books. The
---sync command advances the Python-owned ledger using already captured evidence.
-"""
+"""Replay timestamped options captures in memory for historical strategy research."""
 from __future__ import annotations
-from volatility_lab.runtime.settings import data_dir as runtime_data_dir
-from volatility_lab import PACKAGE_ROOT
 
 import copy
 from volatility_lab.core.freeze_policy import RULES, entry_decision
 from volatility_lab.core.freeze_policy import entry_allowed as entry_allowed
-import hashlib
-import json
 import re
-import shutil
 from uuid import uuid4
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from collector_support import atomic_json, data_lock
 from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, last_trading_day_on_or_before, session_window
 
 try:
@@ -35,9 +23,6 @@ try:
 except ImportError:
     from .market_calendar import HOLIDAYS as CALENDAR_HOLIDAYS  # type: ignore
 
-ROOT = PACKAGE_ROOT
-DATA_DIR = runtime_data_dir()
-LEDGER_FILENAME = "forward_test_ledger.json"
 
 MIN_FORWARD_DATE = "2026-11-11"
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -564,79 +549,6 @@ def format_legs_summary(legs: list[dict[str, Any]], mode: str = "entry") -> str:
     return " / ".join(parts)
 
 
-def _validate_ledger(raw):
-    for field in ("open_positions", "closed_trades", "intraday_mtm_series"):
-        rows = raw.get(field) if isinstance(raw, dict) else None
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-            raise ValueError(f"Invalid forward ledger field {field}")
-        for row in rows:
-            stamp = row.get("session_date") or row.get("date")
-            if field != "intraday_mtm_series" or stamp is not None:
-                datetime.strptime(str(stamp)[:10], "%Y-%m-%d")
-
-
-def _read_ledger(path):
-    content = path.read_bytes()
-    try:
-        raw = json.loads(content)
-        _validate_ledger(raw)
-    except (ValueError, UnicodeError) as exc:
-        raise ValueError(f"Invalid forward ledger at {path}. Restore a validated backup.") from exc
-    return raw, hashlib.sha256(content).hexdigest()
-
-
-def load_forward_ledger(data_dir: Path | None = None) -> dict[str, Any]:
-    target = Path(data_dir or DATA_DIR) / LEDGER_FILENAME
-    try:
-        raw, revision = _read_ledger(target)
-    except FileNotFoundError:
-        if target.with_suffix(".bak").exists():
-            raise ValueError(f"Missing forward ledger at {target}. Restore the existing backup.")
-        return copy.deepcopy(CLEAN_SLATE_LEDGER)
-    return {**sanitize_forward_ledger(raw), "_ledger_revision": revision}
-
-
-def save_forward_ledger(ledger: dict[str, Any], data_dir: Path | None = None) -> Path:
-    """Reject stale writers and atomically preserve the previous validated version."""
-    _validate_ledger(ledger)
-    clean = sanitize_forward_ledger(ledger)
-    expected = clean.pop("_ledger_revision", None)
-    target = Path(data_dir or DATA_DIR) / LEDGER_FILENAME
-    with data_lock(lock_path=target.with_suffix(".lock")):
-        try:
-            previous, revision = _read_ledger(target)
-        except FileNotFoundError:
-            if target.with_suffix(".bak").exists():
-                raise ValueError("Missing forward ledger. Restore the existing backup.")
-            previous, revision = None, None
-        if expected != revision:
-            raise RuntimeError("Forward ledger changed. Reload before saving.")
-        if previous is not None:
-            atomic_json(target.with_suffix(".bak"), previous)
-        atomic_json(target, clean)
-        ledger["_ledger_revision"] = hashlib.sha256(target.read_bytes()).hexdigest()
-    return target
-
-
-def reset_forward_ledger(data_dir: Path | None = None) -> dict[str, Any]:
-    """Reset forward_test_ledger.json to a clean-slate armed state for 2026-11-11 onwards."""
-    clean = copy.deepcopy(CLEAN_SLATE_LEDGER)
-    clean["_ledger_revision"] = load_forward_ledger(data_dir).get("_ledger_revision")
-    save_forward_ledger(clean, data_dir=data_dir)
-    return clean
-
-
-def restore_forward_ledger(data_dir: Path | None = None) -> dict[str, Any]:
-    """Explicitly restore the validated backup, retaining any damaged original."""
-    target = Path(data_dir or DATA_DIR) / LEDGER_FILENAME
-    with data_lock(lock_path=target.with_suffix(".lock")):
-        previous, _ = _read_ledger(target.with_suffix(".bak"))
-        if target.exists():
-            shutil.copyfile(target, target.with_suffix(f".{uuid4().hex}.before-restore"))
-        atomic_json(target, previous)
-        return load_forward_ledger(data_dir)
-
-
 def evaluate_strategies_for_chain(
     symbol: str,
     expiry: str,
@@ -1083,7 +995,7 @@ def process_live_upstox_snapshot(
     decision_receipts: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Process a live Upstox snapshot through the strict Forward-Only Trigger Gate (>= 2026-11-11 & 09:15-15:30 IST)."""
-    state = sanitize_forward_ledger(ledger if ledger is not None else load_forward_ledger())
+    state = sanitize_forward_ledger(ledger)
     if not isinstance(payload, dict):
         return state
     if payload.get("status") != "complete":
@@ -1403,10 +1315,9 @@ def simulate_forward_portfolio(
     lots: int = 1,
     sl_rule: str = "NONE",
     tp_rule: str = "NONE",
-    data_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Filter and simulate both Open Positions and Closed Forward Trades under selected rules & lots."""
-    data = sanitize_forward_ledger(ledger if ledger is not None else load_forward_ledger(data_dir))
+    data = sanitize_forward_ledger(ledger)
     lots = max(1, int(lots))
     sym_filter = str(symbol).upper()
     strat_filter = str(strategy).upper()
@@ -1545,7 +1456,6 @@ def simulate_forward_portfolio(
 
 
 
-load_forward_test_ledger = load_forward_ledger
 mark_open_positions_from_snapshot = mark_open_positions_to_market
 
 
@@ -1599,88 +1509,3 @@ def evaluate_forward_test_scorecard(
         })
     out["scorecard"] = scorecard
     return out
-
-
-
-def sync_forward_ledger(source: Path | None = None, data_dir: Path | None = None) -> tuple[Path, bool]:
-    """Import a legacy ledger into a separate local comparison directory."""
-    import gzip
-    if source is None:
-        raise ValueError("Legacy import requires an explicit local --source.")
-    opener = gzip.open if source.suffix == ".gz" else open
-    with opener(source, "rt", encoding="utf-8-sig") as fp:
-        raw = json.load(fp)
-    if isinstance(raw, dict) and "forward_test_ledger" in raw:
-        if raw.get("status") != "complete" or raw.get("provider") != "Upstox" or raw.get("nfo_session_validated") is not True:
-            raise ValueError("Cannot mirror a ledger from an unvalidated capture.")
-        raw = raw["forward_test_ledger"]
-    if raw.get("source_authority") == "python_paper_worker":
-        raise ValueError("A live worker ledger cannot be imported into an archive mirror.")
-    _validate_ledger(raw)
-    if raw.get("schema") != 2 or raw.get("provenance_schema") != "event-quotes-v1":
-        raise ValueError("Unrecognized source ledger provenance.")
-    stamp = _parse_aware_timestamp(raw.get("updated_at"))
-    if stamp is None or stamp > datetime.now(IST_TZ):
-        raise ValueError("Invalid source ledger timestamp.")
-    clean = sanitize_forward_ledger(raw)
-    location = Path(data_dir or DATA_DIR)
-    location.mkdir(parents=True, exist_ok=True)
-    target = location / LEDGER_FILENAME
-    if target.exists() and _read_ledger(target)[0].get("source_authority") == "python_paper_worker":
-        raise ValueError("Refusing to import a historical book over the prospective worker.")
-    current = load_forward_ledger(location)
-    revision = current.pop("_ledger_revision", None)
-    def trade_key(record):
-        return tuple(record.get(k) for k in ("session_date", "sym", "exp", "strat"))
-
-    incoming_open = {trade_key(t): t for t in clean["open_positions"]}
-    incoming_closed = {trade_key(t): t for t in clean["closed_trades"]}
-    if (len(incoming_open) != len(clean["open_positions"]) or len(incoming_closed) != len(clean["closed_trades"])
-            or incoming_open.keys() & incoming_closed.keys()):
-        raise ValueError("Conflicting position identities in incoming ledger.")
-    if revision:
-        if current == clean:
-            return target, False
-        previous = _parse_aware_timestamp(current.get("updated_at"))
-        if not previous or stamp <= previous:
-            raise ValueError("Source is older or conflicts with the local ledger at the same timestamp.")
-        for bucket in ("open_positions", "closed_trades"):
-            for record in current[bucket]:
-                key = trade_key(record)
-                successor = incoming_closed.get(key)
-                if successor is None and bucket == "open_positions":
-                    successor = incoming_open.get(key)
-                if successor is None:
-                    raise ValueError("Incoming ledger loses prior positions. Reconcile the two books.")
-                if bucket == "closed_trades" and any(
-                        record.get(k) != successor.get(k) for k in ("id", "triggerTime", "gross", "charges", "net", "legs")):
-                    raise ValueError("Incoming ledger changes a recorded close. Reconcile the two books.")
-    clean["_ledger_revision"] = revision
-    return save_forward_ledger(clean, location), True
-
-
-def main():
-    import argparse
-    from volatility_lab.backtest import paper_worker
-    parser = argparse.ArgumentParser(description="Maintain the local paper ledger from read-only archived snapshots.")
-    parser.add_argument("--sync", action="store_true", help="Process unconsumed archived snapshots")
-    parser.add_argument("--source", type=Path, help="Explicit legacy local ledger import, outside the worker directory")
-    parser.add_argument("--data-dir", type=Path, help="Directory containing forward_test_ledger.json")
-    paper_worker.worker_options(parser)
-    args = parser.parse_args()
-    if not (args.sync or args.process_archive):
-        parser.error("Choose --sync or --process-archive.")
-    if args.source and (not args.data_dir or args.start_date or args.watch or args.process_archive or args.public_output or args.replay):
-        parser.error("Use --sync --source FILE --data-dir SEPARATE_LEGACY_DIR for historical comparison only.")
-    try:
-        if args.source:
-            path, changed=sync_forward_ledger(args.source,args.data_dir)
-            print(f"{'Updated' if changed else 'Unchanged'} legacy mirror {path}")
-        else:
-            paper_worker.run_command(args)
-    except (ValueError, RuntimeError, OSError) as exc:
-        parser.exit(1, f"Ledger sync failed: {exc}\n")
-
-
-if __name__ == "__main__":
-    main()

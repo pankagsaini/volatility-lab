@@ -39,7 +39,6 @@ const OptionsCharts = (() => {
     if (/^OIData/.test(name)) return 'NSE median';
     if (/^Call-minus-put/.test(name)) return 'Net OI gamma';
     if (/^Underwater/.test(name)) return 'Drawdown';
-    if (/^Live Forward Intraday/.test(name)) return /Net/.test(name) ? 'Net MTM' : 'Gross MTM';
     if (/^Cumulative/.test(name)) return /Net/.test(name) ? 'Cumulative net P&L' : 'Cumulative gross P&L';
     if (/^Net P&L After/.test(name)) return 'Net P&L';
     if (/^Expiry P&L/.test(name)) return 'Expiry P&L';

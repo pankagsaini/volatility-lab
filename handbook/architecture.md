@@ -1,13 +1,13 @@
 # Architecture
 
-The public static website and Python research/collection package are independent. Apps Script owns cloud collection and the paper ledger. A browser never submits orders or reconstructs that ledger.
+The public static website and Python research/collection package are independent. Apps Script collects and archives Upstox snapshots. The dashboard displays market research and historical replays.
 
 | Package | Owns |
 | --- | --- |
 | core | Calendar, quote/candle validation and history conventions |
 | pricing | Black-76/BSM mathematics, model selection, official inputs and surfaces |
 | forecasting | Volatility forecasts, term structure and regimes |
-| backtest | Strategy simulation, fees, point-in-time signals and paper ledger calculations |
+| backtest | Strategy simulation, fees, point-in-time signals and historical replay |
 | ingestion | Broker/cloud adapters, downloads, pacing and archive synchronization |
 | storage | Atomic persistence, archive coverage and input provenance |
 | services | Application-facing market/expiry/futures data and refresh coordination |

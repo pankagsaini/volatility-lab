@@ -165,7 +165,7 @@ def test_strategy_records_prior_surface_but_requires_fixed_leg_bars():
 def test_chart_entry_point_publishes_identical_json_and_html(tmp_path, monkeypatch):
     import re
     from scripts import publish_chart_history as charts
-    from scripts.paper_risk_history import write_bundle
+    from scripts.daily_candle_history import write_bundle
 
     (tmp_path / "docs").mkdir()
     archive = tmp_path / "archive"

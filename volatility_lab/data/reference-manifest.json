@@ -11,7 +11,6 @@
     "dividend_sources/NIFTY.txt": "c747dead75faf3cfc95589ebec80b4627ff3e076c18a598b91a91951fdebd704",
     "dividend_yields.json": "ff99e2792c10b53a203152f0a5080668c3d7be1138958f28a1b835b6a8db016a",
     "expiry_latest.json": "f5a94249f689478c43cc6c7d33ca6c330de337772031decd15a05346eef20710",
-    "forward_test_ledger.json": "42f3257279958c3711a91f2e83b4412de40d4c8d71cf61780463d0aad572f5c2",
     "index_contracts.csv": "b89cb53ed3195e5b35e5347fe5b662036bd463ff5c712e7137e47ab750e26f0d",
     "listed_monthly_expiries.json": "b0e36dab7979285399aade6aa73c2c7a3c87d0142f457e0b5c3dcf297ce54320",
     "macro_event_calendar_cache.json": "85019c4b4f8b49ac2d7f6b986adf8e3890d35f1ebd301d6f005025cbe83f808c",

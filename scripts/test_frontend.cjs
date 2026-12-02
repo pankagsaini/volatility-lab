@@ -106,11 +106,12 @@ assert(!html.includes('id="surfaceChart"'));
 const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
 assert.match(auditRow('Front ATM IV'), /22.00%[\s\S]*?>2<\//);
 const ranks = element('regimeRankTableBody').innerHTML;
-for (const [range, expected] of [['1Y',[20,22]],['3Y',[20,22]],['5Y',[16,20,22]]]) {
+for (const [range, expected] of [['1Y',[20,22]],['10D',[20,22]]]) {
   web.activeRange=range;web.renderTab1Regime();
   const sets = web.regimeChart.data.datasets;
   assert.deepEqual(Array.from(sets,ds=>ds.label),['ATM IV (%)','HV10 (%)','HV30 (%)']);
   assert.deepEqual(Array.from(sets[0].data).filter(Number.isFinite),expected);
+  if (range === '10D') assert.equal(sets[0].data.length,10);
   assert(!/Dhan|Upstox/.test(element('regimeCoverage').textContent));
   assert.equal(element('regimeRankTableBody').innerHTML,ranks);
 }
@@ -450,7 +451,7 @@ if (process.argv.includes('--published-history')) {
     web.marketCatalog = {};
     web.window.VL_PUBLIC_STATE = state;
     web.REAL_HISTORICAL_1Y = JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
-    web.activeRange = '5Y';
+    web.activeRange = '1Y';
     web.activeMetric = 'levels';
     for (const symbol of ['NIFTY','BANKNIFTY']) {
       web.activeSymbol = symbol;
@@ -470,12 +471,12 @@ if (process.argv.includes('--published-history')) {
       const closes = web.REAL_HISTORICAL_1Y[symbol].filter(row=>row.hvCloseDate===row.d);
       const latest = [points.at(-1)[0], ...closes.map(row=>row.d)].sort().at(-1);
       const cutoff = new Date(latest);
-      cutoff.setUTCFullYear(cutoff.getUTCFullYear()-5);
+      cutoff.setUTCFullYear(cutoff.getUTCFullYear()-1);
       if (cutoff.getUTCMonth() !== new Date(latest).getUTCMonth()) cutoff.setUTCDate(0);
       const eligible = points.filter(row => row[0] >= cutoff.toISOString().slice(0,10));
       assert.deepEqual(Array.from(levels[0].data).filter(Number.isFinite),eligible.map(row=>row[1]));
-      assert(auditRow('Front ATM IV').includes('>'+String(total-1)+'</td>'));
-      console.log(symbol, total-1, 'prior daily ATM IV observations in the release');
+      assert(total > 0);
+      console.log(symbol, total, 'daily ATM IV observations in the one-year chart');
     }
   } else {
     assert(['retained','unavailable'].includes(state.surface_archive_status));

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml)
 
-NIFTY and BANKNIFTY options research, broker-data monitoring and historical/paper strategy evaluation.
+NIFTY and BANKNIFTY options research, broker-data monitoring and historical strategy evaluation.
 
 The public website is **[volatilitylab.in](https://volatilitylab.in)**: a static GitHub Pages application backed by read-only Apps Script snapshots. The Python package supplies research, data collection and an optional HTTP API.
 
@@ -48,4 +48,4 @@ Custom replay rules and dataset refresh instructions: [Custom backtests](handboo
 
 Start with the **[documentation index](handbook/README.md)** for architecture, deployment, data flow, operations and audit status. `docs/` is the source for the dashboard, browser assets and replay files. Pages refreshes its data in the deployment artifact.
 
-The software is for research and paper evaluation. Model results are estimates and do not guarantee trading outcomes.
+The software is for research and historical replay. Model results are estimates and do not guarantee trading outcomes.

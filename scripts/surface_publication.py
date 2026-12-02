@@ -8,8 +8,7 @@ import math
 from pathlib import Path
 import re
 
-from volatility_lab.backtest.hosted_paper import Capture
-from volatility_lab.backtest.paper_worker import CAPTURE
+from volatility_lab.ingestion.capture_archive import CAPTURE, Capture
 from volatility_lab.core.market_calendar import CalendarHorizonError, IST, session_window
 from volatility_lab.services.option_context import enrich_daily_context, history_norms
 from volatility_lab.storage.unified_history import SEED_FIRST, SEED_END, capture_surface, daily_surface

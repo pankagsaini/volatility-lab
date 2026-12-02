@@ -309,7 +309,7 @@ def bootstrap_years(drive, folder, live_id, work):
 
 
 def sync(work, limit):
-    live_id = os.environ["PAPER_DRIVE_FOLDER_ID"]
+    live_id = os.environ["CAPTURE_DRIVE_FOLDER_ID"]
     drive = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], work, drive_credentials())
     folder = drive.service.files().get(fileId=live_id, fields="id,parents").execute(num_retries=3)
     siblings = drive._list_children(folder["parents"][0])

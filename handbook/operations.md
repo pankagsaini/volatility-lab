@@ -40,4 +40,4 @@ Google allows 90 minutes of trigger runtime per user per day for consumer accoun
 
 The snapshot-only trigger uses the default 85-minute consumer admission threshold for the entire regular or special session. Both the active rolling window and a lower explicit operator limit survive deployment. Check `capture_profile`, `runtime_policy`, `last_snapshot_slot` and `snapshot_gap` on the status endpoint. The private Drive archive records the actual captures. A full regular session in November 2026 has 386 slots and requires average accounted runtime below 13.2 seconds per slot.
 
-The Lab performs chart, risk, replay and paper calculations after archive creation. Index candle publication runs in the Pages job. Legacy EOD archives remain available for historical reads. [Collector operations](../volatility_lab/cloud/apps_script/SETUP.md)
+The Lab performs chart, risk and replay calculations after archive creation. Index candle publication runs in the Pages job. Legacy EOD archives remain available for historical reads. [Collector operations](../volatility_lab/cloud/apps_script/SETUP.md)

@@ -127,7 +127,7 @@ def attach_surface_references(state, surface):
                 }
 
 
-def refresh(now=None, paper_history=None):
+def refresh(now=None, candle_history=None):
     now = now or datetime.now(IST)
     expected = completed_session(now)
     config = json.loads((ROOT / 'volatility_lab/cloud/apps_script/sync_config.json').read_text())
@@ -136,14 +136,14 @@ def refresh(now=None, paper_history=None):
     # Stage both histories and model output before replacing any published files.
     with tempfile.TemporaryDirectory(prefix='vl-forecast-') as temp:
         data = Path(temp)
-        # The paper worker can consume the same verified daily candles when the
+        # Chart history can consume the same verified daily candles when the
         # independent live catalogue or forecast step is unavailable.
         candle_error = None
         try:
             refresh_daily_candles(data, expected, now)
-            if paper_history is not None:
-                from scripts.paper_risk_history import write_bundle
-                write_bundle(data, paper_history)
+            if candle_history is not None:
+                from scripts.daily_candle_history import write_bundle
+                write_bundle(data, candle_history)
         except Exception as exc:
             candle_error = exc
         snapshot = fetch(url, {})
@@ -155,7 +155,6 @@ def refresh(now=None, paper_history=None):
         if candle_error is not None:
             raise candle_error
         catalogue = snapshot.get('catalogue', {}).get('indices', {})
-        shutil.copyfile(ROOT / 'volatility_lab/data/forward_test_ledger.json', data / 'forward_test_ledger.json')
         state = build(html, data, as_of=now, catalogue=catalogue)
         published = json.loads((ROOT / 'docs/live_state.json').read_bytes())
         prior = published.get('surface_history')
@@ -187,10 +186,10 @@ if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--paper-history', type=Path)
+    mode.add_argument('--candle-history', type=Path)
     mode.add_argument('--retain-snapshot', type=Path)
     args = parser.parse_args()
     if args.retain_snapshot:
         retain_snapshot(args.retain_snapshot)
     else:
-        refresh(paper_history=args.paper_history)
+        refresh(candle_history=args.candle_history)

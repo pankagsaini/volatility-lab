@@ -12,7 +12,6 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from volatility_lab.backtest.forward_test import sanitize_forward_ledger  # noqa: E402
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics  # noqa: E402
 from volatility_lab.core.vol_lib import rv_snapshot  # noqa: E402
 from volatility_lab.core.market_calendar import session_window  # noqa: E402
@@ -26,17 +25,7 @@ def build(html, data, as_of=None, catalogue=None):
             if symbol in catalog:
                 known = {row['expiry'] for row in catalog[symbol]}
                 catalog[symbol].extend({'expiry': day} for day in entry.get('option_expiries', []) if day not in known)
-    ledger_path = data / 'forward_test_ledger.json'
-    ledger = sanitize_forward_ledger(json.loads(ledger_path.read_bytes()))
-    ledger['source_authority'] = 'dated_archive'
-    if any(row.get('integrity_status') == 'UNVERIFIED_RECORD' for row in ledger['closed_trades'] + ledger['open_positions']):
-        ledger['intraday_mtm_series'] = []
-    for bucket in ['open_positions', 'closed_trades']:
-        for index, record in enumerate(ledger[bucket]):
-            if record.get('integrity_status') == 'UNVERIFIED_RECORD':
-                fields = ['date', 'session_date', 'sym', 'exp', 'strat', 'integrity_status', 'provenance_status', 'frontScope']
-                ledger[bucket][index] = {key: record[key] for key in fields if key in record}
-    state = {'schema': 1, 'ledger': ledger, 'forecasts': {}, 'sources': {}}
+    state = {'schema': 1, 'forecasts': {}, 'sources': {}}
     for symbol, rows in catalog.items():
         path = data / f'{symbol.lower()}_one_year.csv'
         frame = pd.read_csv(path).sort_values('Date')
@@ -75,7 +64,6 @@ def build(html, data, as_of=None, catalogue=None):
             series['expiries'].append(point)
         state['forecasts'][symbol] = series
         state['sources'][path.name] = hashlib.sha256(path.read_text(encoding='utf-8').encode()).hexdigest()
-    state['sources'][ledger_path.name] = hashlib.sha256(ledger_path.read_text(encoding='utf-8').encode()).hexdigest()
     return state
 
 

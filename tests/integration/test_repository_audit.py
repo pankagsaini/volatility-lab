@@ -106,39 +106,6 @@ def test_no_preceding_bar_skips_both_backtests(entry_close):
         assert skips.iloc[0]["Reason"] == "Missing preceding spot minute"
 
 
-def test_interrupted_and_concurrent_ledger_writes(tmp_path, monkeypatch):
-    ledger = forward_test.load_forward_ledger(tmp_path)
-    ledger["intraday_mtm_series"].append({"date": "2026-11-13", "gross": 101})
-    target = forward_test.save_forward_ledger(ledger, tmp_path)
-    first, second = (forward_test.load_forward_ledger(tmp_path) for _ in range(2))
-    first["intraday_mtm_series"].append({"date": "2026-11-13", "gross": 102})
-    second["intraday_mtm_series"].append({"date": "2026-11-13", "gross": 103})
-    with ThreadPoolExecutor(2) as pool:
-        results = [pool.submit(forward_test.save_forward_ledger, state, tmp_path) for state in (first, second)]
-    assert sum(r.exception() is None for r in results) == 1
-    assert any(isinstance(r.exception(), RuntimeError) for r in results)
-    previous = target.read_bytes()
-    with monkeypatch.context() as patch:
-        import collector_support
-        replace = collector_support.os.replace
-        def interrupt_target_write(source, destination):
-            if destination == target:
-                raise OSError("interrupted")
-            return replace(source, destination)
-        patch.setattr(collector_support.os, "replace", interrupt_target_write)
-        with pytest.raises(OSError, match="interrupted"):
-            forward_test.save_forward_ledger(forward_test.load_forward_ledger(tmp_path), tmp_path)
-    assert target.read_bytes() == previous
-    target.write_bytes(b'{"open_positions":')
-    with pytest.raises(ValueError, match="Invalid forward ledger"):
-        forward_test.load_forward_ledger(tmp_path)
-    with pytest.raises(ValueError):
-        forward_test.save_forward_ledger(first, tmp_path)
-    restored = forward_test.restore_forward_ledger(tmp_path)
-    assert restored["intraday_mtm_series"] == json.loads(previous)["intraday_mtm_series"]
-    assert next(tmp_path.glob("*.before-restore")).read_bytes() == b'{"open_positions":'
-
-
 @pytest.mark.parametrize("success,objective,parameters", [
     (False, 1, [.1, .1, .8]), (True, np.nan, [.1, .1, .8]), (True, 1, [.1, .4, .9]),
 ])

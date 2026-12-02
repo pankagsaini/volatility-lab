@@ -960,49 +960,16 @@ class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
         exp_latest_path = vl_dir / "data" / "expiry_latest.json"
         self.assertTrue(exp_latest_path.is_file())
 
-        # 4. Verify the permitted Workspace 3 markup without reading static/embedded data.
+        # 4. Historical replay remains available after the paper workspace is retired.
         docs_html_path = repo_root / "docs" / "index.html"
         if docs_html_path.exists():
             html_txt = _read_html_audit_range(docs_html_path)
-            self.assertIn('id="workspaceForwardTest"', html_txt)
+            self.assertNotIn('id="workspaceForwardTest"', html_txt)
 
 
 class TestV19AutomatedForwardTesting(unittest.TestCase):
     """Verify v19.1 Clean-Slate Automated Forward Testing Engine (First Trade Tomorrow 2026-11-11 Onwards)."""
 
-    def test_32_website_forward_test_workspace_and_controls(self):
-        p = HERE_DIR / "docs/index.html"
-        html = _read_html_audit_range(p)
-        self.assertIn('id="workspaceForwardTest"', html)
-        for ctrl_id in (
-            "fwdAutoModeLabel",
-            "fwdPolicyFilter",
-            "fwdIndexFilter",
-            "fwdExpiryScope",
-            "fwdStrategyFilter",
-            "fwdScanNowBtn",
-            "fwdExportCsvBtn",
-            "fwdKpiOpenCount",
-            "fwdKpiOpenMtm",
-            "fwdKpiClosedNet",
-            "fwdKpiCapital",
-            "fwdKpiRoc",
-            "fwdKpiWinPf",
-            "fwdOpenPositionsBody",
-            "fwdClosedLedgerBody",
-            "fwdScorecardBody",
-            "fwdIntradayMtmCanvas",
-            "fwdStrategyBarCanvas",
-        ):
-            self.assertIn(f'id="{ctrl_id}"', html, f"Missing {ctrl_id} in {p.name}")
-        self.assertNotIn('id="fwdResetSeedBtn"', html)
-        self.assertNotIn('id="fwdAutoModeToggle"', html)
-        self.assertIn("Prospective paper book", html)
-        self.assertIn("liveCaptureIntegrity", html)
-        self.assertIn("Refresh paper book", html)
-        self.assertNotIn("action=forward_ledger", html)
-        self.assertIn("NIFTY 50 (Lot 65)", html)
-        self.assertIn("Captures processed through", html)
 
     def test_33_python_forward_test_clean_slate_and_2026_11_11_simulation(self):
         import copy

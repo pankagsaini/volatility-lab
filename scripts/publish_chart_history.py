@@ -18,17 +18,15 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.build_paper_feed import drive_token
 from scripts.dhan_chart_history import load_chart_seed
-from scripts.paper_risk_history import validate
+from scripts.daily_candle_history import validate
 from scripts.publish_snapshot_history import SOURCE, average, pair, timestamp
 from scripts.publish_live_state import write_state
 from scripts.refresh_forecasts import attach_surface_references
 from scripts.close_surface_history import reconstruct_close_history
 from scripts.surface_publication import archive_observations, archive_surfaces, export_seed, publication, read_seed
 from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface, positive
-from volatility_lab.backtest.hosted_paper import Capture, DriveReader, DriveUnavailable
-from volatility_lab.backtest.paper_worker import CAPTURE, _read_report
+from volatility_lab.ingestion.capture_archive import CAPTURE, Capture, DriveReader, DriveUnavailable, drive_token, read_report
 from volatility_lab.core.market_calendar import IST, completed_session, research_session, session_window
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics
 
@@ -144,10 +142,10 @@ def publish(bundle_path, archive=None, root=ROOT):
 
     with tempfile.TemporaryDirectory(prefix="vl-history-") as tmp:
         if archive is None:
-            if not os.getenv("PAPER_DRIVE_FOLDER_ID") or not os.getenv("PAPER_DRIVE_READER_JSON"):
+            if not os.getenv("CAPTURE_DRIVE_FOLDER_ID") or not os.getenv("CAPTURE_DRIVE_READER_JSON"):
                 raise DriveUnavailable("Drive reader configuration unavailable")
-            reader = DriveReader(os.environ["PAPER_DRIVE_FOLDER_ID"],
-                                 drive_token(json.loads(os.environ.pop("PAPER_DRIVE_READER_JSON")), Path(tmp)))
+            reader = DriveReader(os.environ["CAPTURE_DRIVE_FOLDER_ID"],
+                                 drive_token(json.loads(os.environ.pop("CAPTURE_DRIVE_READER_JSON")), Path(tmp)))
             seed = read_seed(reader, Path(tmp), os.environ.get("UNIFIED_IV_SEED_FILE_ID"),
                              os.environ.get("UNIFIED_IV_SEED_SHA256"))
             chart_history = read_chart_history(reader, Path(tmp))
@@ -157,7 +155,7 @@ def publish(bundle_path, archive=None, root=ROOT):
                 path = Path(tmp) / item.name
                 reader.download(item, path)
                 try:
-                    return _read_report(path, historical=historical)[0]
+                    return read_report(path, historical=historical)[0]
                 finally:
                     path.unlink()
         else:
@@ -167,7 +165,7 @@ def publish(bundle_path, archive=None, root=ROOT):
                      if SEED_FIRST <= path.name[:10] <= through]
 
             def read(item, historical=False):
-                return _read_report(archive / item.name, historical=historical)[0]
+                return read_report(archive / item.name, historical=historical)[0]
 
         for day, symbol, mark in archive_marks(files, read, start, through):
             existing = row(symbol, day)
@@ -239,7 +237,7 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candles", type=Path, default=ROOT / "docs/paper-risk-history.json")
+    parser.add_argument("--candles", type=Path, default=ROOT / "docs/daily-candle-history.json")
     parser.add_argument("--archive", type=Path, help="Read the local mirror of the private Drive archive")
     parser.add_argument("--export-seed", type=Path, help="Write calibrated daily seed rows from the private DB and print SHA-256")
     parser.add_argument("--checkpoint", type=Path, help="Verified aggregate history cache for an archive outage")
