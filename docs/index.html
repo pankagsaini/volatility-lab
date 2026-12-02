@@ -1774,8 +1774,15 @@
         return TradingSessions.history(dates.map(day => rows.get(day)), true);
       }
 
-      function regimeLookback(rows, range) {
-        if (range === '10D') return rows.slice(-10);
+      function regimeLookback(rows, range, rolledDay) {
+        if (range === '10D') {
+          const recent = rows.slice(-10);
+          if (rolledDay && recent.length && rolledDay > recent.at(-1).d) {
+            // The separately plotted rolled quote occupies the newest session.
+            return TradingSessions.history([...recent, {d:rolledDay}], true).slice(-10, -1);
+          }
+          return recent;
+        }
         if (!rows.length) return [];
         const end = new Date(rows.at(-1).d);
         const months = { '1M':1, '3M':3, '6M':6, '1Y':12, '5Y':60 }[range] || 1;
@@ -1806,7 +1813,8 @@
         const nativeRows = REAL_HISTORICAL_1Y[activeSymbol] || [];
         const observations = window.VL_PUBLIC_STATE?.atm_iv_history?.[activeSymbol] || [];
         const fullSeries = regimeLookback(regimePlotRows(nativeRows, observations), '5Y');
-        const slice = regimeLookback(fullSeries, activeRange);
+        const rolled = rolledFrontMark(activeSymbol, fullSeries);
+        const slice = regimeLookback(fullSeries, activeRange, rolled?.d);
         const archived = window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '';
         const datedIv = slice.filter(pt => Number.isFinite(pt.dailyIv));
         const coverage = archived + (activeMetric === 'spread'
@@ -1827,7 +1835,6 @@
           trigArr.push(1.50);
         }
 
-        const rolled = rolledFrontMark(activeSymbol, fullSeries);
         if (rolled && !rolled.alreadyPlotted) {
           labels.push('Rolled front · ' + rolled.label);
           ivArr.push(rolled.dailyIv);

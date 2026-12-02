@@ -115,6 +115,11 @@ for (const [range, expected] of [['1Y',[20,22]],['10D',[20,22]]]) {
   assert(!/Dhan|Upstox/.test(element('regimeCoverage').textContent));
   assert.equal(element('regimeRankTableBody').innerHTML,ranks);
 }
+const beforeRollHistory = web.regimePlotRows([], [['2026-10-26',16,'dhan_historical'], ['2026-11-12',22,'upstox_live']]);
+const beforeRolledQuote = web.regimeLookback(beforeRollHistory, '10D', '2026-11-16');
+assert.equal(beforeRolledQuote.length,9);
+assert.equal(beforeRolledQuote.at(-1).d,'2026-11-13');
+assert.equal(beforeRolledQuote.at(-1).dailyIv,undefined,'Missing session before the rolled quote stays empty');
 web.activeRange='1M';
 web.window.VL_PUBLIC_STATE.atm_iv_history.NIFTY = [['2026-11-09',20,'upstox_live']];
 historyRows[2].iv=99;
