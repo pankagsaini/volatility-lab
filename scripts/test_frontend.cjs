@@ -91,7 +91,8 @@ web.REAL_HISTORICAL_1Y={NIFTY:[{...observation,d:'2026-11-09',l:'09 Nov',hvClose
   {...observation,d:'2026-11-12',l:'12 Nov',hvCloseDate:'2026-11-12',iv:22,h10:13,h30:15}]};
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data).slice(-3),[20,null,22]);
-const holidayRows = [{d:'2026-10-19'},{d:'2026-10-20',iv:12},{d:'2026-10-21',hvCloseDate:'2026-10-21'}];
+const holidayRows = [{d:'2026-10-19',hvCloseDate:'2026-10-19'},{d:'2026-10-20',iv:12},
+  {d:'2026-10-21',hvCloseDate:'2026-10-21'},{d:'2026-10-22',iv:16,h30:12,hvCloseDate:'2026-10-21'}];
 assert.deepEqual(Array.from(web.regimePlotRows(holidayRows,[]),row=>row.d),['2026-10-19','2026-10-21']);
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[1].data).slice(-3),[12,null,13]);
 assert.equal(web.regimeChart.data.datasets[0].spanGaps,true);
@@ -456,7 +457,8 @@ if (process.argv.includes('--published-history')) {
       const levels = web.regimeChart.data.datasets;
       const total = levels[0].data.filter(Number.isFinite).length;
       assert.equal(levels[0].label,'ATM IV (%)');
-      const latest = [points.at(-1)[0], ...web.REAL_HISTORICAL_1Y[symbol].map(row=>row.d)].sort().at(-1);
+      const closes = web.REAL_HISTORICAL_1Y[symbol].filter(row=>row.hvCloseDate===row.d);
+      const latest = [points.at(-1)[0], ...closes.map(row=>row.d)].sort().at(-1);
       const cutoff = new Date(latest);
       cutoff.setUTCFullYear(cutoff.getUTCFullYear()-5);
       if (cutoff.getUTCMonth() !== new Date(latest).getUTCMonth()) cutoff.setUTCDate(0);

@@ -1937,11 +1937,10 @@
       }
 
       function regimePlotRows(nativeRows, observations) {
-        const sessionRows = nativeRows.filter(row => row.hvCloseDate === row.d || TradingSessions.session(row.d));
+        // Intraday snapshots can add today's row before its daily chart inputs exist.
+        const sessionRows = nativeRows.filter(row => row.hvCloseDate === row.d);
         const rows = new Map(sessionRows.map(row => [row.d, {
-          d:row.d, l:row.l, h10:row.hvCloseDate === row.d ? chartNumber(row.h10) : null,
-          h20:row.hvCloseDate === row.d ? chartNumber(row.h20) : null,
-          h30:row.hvCloseDate === row.d ? chartNumber(row.h30) : null
+          d:row.d, l:row.l, h10:chartNumber(row.h10), h20:chartNumber(row.h20), h30:chartNumber(row.h30)
         }]));
         const format = new Intl.DateTimeFormat('en-GB', {day:'2-digit', month:'short', timeZone:'UTC'});
         for (const point of Array.isArray(observations) ? observations : []) {
