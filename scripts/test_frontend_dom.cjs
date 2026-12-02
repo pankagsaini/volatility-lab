@@ -41,6 +41,8 @@ const server = http.createServer((request,response) => {
   const browser = await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
   try {
     const page = await browser.newPage({viewport:{width:1440,height:1000}});
+    const baselineTime = new Date('2026-11-13T13:15:00+05:30');
+    await page.clock.setFixedTime(baselineTime);
     const errors = [];
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('https://script.google.com/**',route=>route.abort());
@@ -106,39 +108,32 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#tradeIdTableBody tr').count(),20);
     await page.selectOption('#tradeIdStatusFilter','TRIGGERED');
     assert.match(await page.locator('#tradeIdTableBody').textContent(),/No executable/);
+    const front = page.locator('#activeExpirySelect');
+    await page.clock.setFixedTime(new Date('2026-11-16T15:39:59+05:30'));
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await front.selectOption('0');
+    assert.match(await front.locator('option:checked').innerText(),/2026-11-17/);
+    await page.clock.setFixedTime(new Date('2026-11-16T15:40:00+05:30'));
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    assert.equal(await front.inputValue(),'1');
+    assert.equal(await front.locator('option[value="0"]').count(),0);
+    assert.match(await page.locator('[data-tab="zerodte"]').innerText(),/active/);
+    await page.locator('[data-tab="term"]').click();
+    assert(!(await page.locator('#termMainTableBody').innerText()).includes('2026-11-17'));
+    assert(!(await page.locator('#expiryComparisonBody').innerText()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
-    assert(await page.locator('#panel-zerodte').isVisible(),'0DTE desk tab renders');
-    assert.match(await page.locator('#zerodteContractBadge').textContent(),/NIFTY 2026-11-17/);
-    assert.match(await page.locator('#zMeltSource').textContent(),/anchor|No recorded/i);
-    assert(await page.evaluate(()=>{
-      const chart=Chart.getChart('zerodteStraddleCanvas');
-      const rolling=chart.data.datasets.find(ds=>ds.label.startsWith('Rolling'));
-      return rolling && rolling.data.every(pt=>pt===null||pt.y===null);
-    }),'Rolling straddle stays blank until the collector records it');
-    assert.match(await page.locator('#zGexSource').textContent(),/recorded strikes|Gamma unavailable/);
-    assert.match(await page.locator('#zVwapHeaderNote').textContent(),/15:00–15:30/);
-    assert.match(await page.locator('#zBennettSummaryStrip').textContent(),/Breakeven band|Bennett/);
-    await page.locator('[data-zmode="inr"]').click();
-    assert.match(await page.locator('[data-zmode="inr"]').getAttribute('class'),/active/);
-    const anchored = await page.evaluate(()=>{
-      const chart=Chart.getChart('zerodteStraddleCanvas');
-      const sqrt=chart.data.datasets.find(ds=>ds.label.startsWith('Theoretical'));
-      const anchor=chart.data.datasets.find(ds=>ds.label.startsWith('Open anchor'));
-      const i=anchor.data.findIndex(v=>typeof v==='number' && Number.isFinite(v));
-      return i<0?null:{bench:sqrt.data[i],anchor:anchor.data[i]};
+    assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · armed/);
+    assert(!(await page.locator('#zerodteStraddleCanvas').isVisible()));
+    await page.clock.setFixedTime(new Date('2026-11-17T09:16:00+05:30'));
+    await page.evaluate(()=>{
+      window.marketCatalog.NIFTY[0].ivCapturedAt = '2026-11-17T09:15:17+05:30';
+      window.renderTab6ZeroDteDesk();
     });
-    if (anchored) assert(Math.abs(anchored.bench-anchored.anchor)<=0.02,
-      'The √t benchmark starts at the first recorded premium, never at an implied open');
-    await page.locator('[data-zmode="pct"]').click();
-    const pctStart = await page.evaluate(()=>{
-      const chart=Chart.getChart('zerodteStraddleCanvas');
-      const sqrt=chart.data.datasets.find(ds=>ds.label.startsWith('Theoretical'));
-      const anchor=chart.data.datasets.find(ds=>ds.label.startsWith('Open anchor'));
-      const i=anchor.data.findIndex(v=>typeof v==='number' && Number.isFinite(v));
-      return i<0?null:{bench:sqrt.data[i],anchor:anchor.data[i]};
-    });
-    if (pctStart) assert(Math.abs(pctStart.bench)<=0.02&&Math.abs(pctStart.anchor)<=0.02,
-      'Percent mode is rebased to the first recorded premium');
+    assert(await page.locator('#zerodteStraddleCanvas').isVisible());
+    assert.match(await page.locator('#zerodteContractBadge').innerText(),/2026-11-17 · 0DTE/);
+    await page.clock.setFixedTime(baselineTime);
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.locator('[data-sym="NIFTY"]').click();
     await page.locator('[data-tab="term"]').click();
     assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.length),2);
     assert(!(await page.locator('#panel-term').textContent()).includes('EWMA'));
@@ -370,7 +365,7 @@ const server = http.createServer((request,response) => {
     }
     assert.equal(await page.locator('#fwdOpenPositionsBody button').count(),0,'Read-only positions must not offer a nonfunctional close action');
     if(process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'paper-final.png'),fullPage:true});
-    await page.clock.setFixedTime(new Date());
+    await page.clock.setFixedTime(baselineTime);
     await page.locator('#wsOptionsBtn').click();
     await page.locator('[data-tab="straddle"]').click();
     for (const mode of ['intraday','intra_iv','payoff']) await page.locator('[data-scmode="'+mode+'"]').click();
@@ -455,8 +450,10 @@ const server = http.createServer((request,response) => {
         await tab.goto('http://127.0.0.1:'+server.address().port);
         async function assertFriday() {
           await tab.waitForFunction(() => /20 Nov 2026.*14:16/.test(document.getElementById('snapshotAsOf').textContent));
-          assert.equal(await tab.locator('#kpiAtmIv').textContent(),'17.25%');
-          assert.match(await tab.locator('#kpiSpot').textContent(),/25,350/);
+          assert(await tab.locator('#noResearchExpiry').isVisible(),'The only listed contract belongs to the Monday 0DTE desk');
+          assert.equal(await tab.locator('#kpiAtmIv').textContent(),'—');
+          assert(await tab.locator('#activeExpirySelect').isDisabled());
+          assert.match(await tab.locator('[data-tab="zerodte"]').innerText(),/active/);
         }
         await assertFriday();
         available = false;

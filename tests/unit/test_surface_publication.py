@@ -231,6 +231,12 @@ def test_close_reconstruction_requires_same_minute_and_closed_training(tmp_path,
                records=[{"label":"quotes","data":{"spot":quote},"retrieved_at":receipt}, chain])
     eligible = close.close_observation(cap, "NIFTY", origin)
     assert eligible["IV"] == 14
+    listing = cap["catalogue"]["indices"]["NIFTY"]["option_expiries"]
+    listing.insert(0, "2026-11-13")
+    assert close.close_observation(cap, "NIFTY", origin)["Expiry"] == expiry
+    listing.remove(expiry)
+    assert close.close_observation(cap, "NIFTY", origin) is None
+    listing.append(expiry)
     quote["timestamp"] = (origin - timedelta(seconds=1)).isoformat()
     assert close.close_observation(cap, "NIFTY", origin) is None
     quote["timestamp"] = receipt
