@@ -14,11 +14,11 @@ Pages uses **GitHub Actions**, not legacy branch deployment. `.github/workflows/
 
 It runs on master pushes, manual dispatch and daily at 03:00, 12:00 and 15:00 UTC (08:30, 17:30 and 20:30 IST). These are scheduled starts. The publication run records the actual deployment time. Source failure retains dated committed inputs. The browser withholds model calculations after seven days without a verified rate check or after a factsheet ages beyond 62 days. Broker observations remain separate.
 
-The Pages custom domain is `volatilitylab.in`, recorded in `docs/CNAME`. In GitHub Pages settings select **GitHub Actions** as the source and enable **Enforce HTTPS**. Manage DNS at the authoritative DNS provider for the domain registered with GoDaddy. The Pages origin for `www` is `pankagsaini.github.io`. Preserve the Cloudflare proxy and Worker route when changing DNS.
+The Pages custom domain is `volatilitylab.in`, recorded in `docs/CNAME`. In GitHub Pages settings select **GitHub Actions** as the source and enable **Enforce HTTPS**. Manage DNS at the authoritative DNS provider for the domain registered with GoDaddy. The Pages origin for `www` is `pankagsaini.github.io`.
 
-Pages publishes the dashboard assets. Cloudflare deploys the invite and landing-page logic separately. For an edge release, record the Worker version and custom-domain route in the operator's deployment record, then open the homepage in a signed-out browser and compare it with the intended landing page. Verify the invited desk in a separate signed-in session.
+GitHub Pages serves the public dashboard directly on the custom domain. The deployment checks the homepage, logo, crawl files and dashboard data with anonymous requests.
 
-The public repository contains the committed replay files, research CSVs, dashboard snapshot and the prospective paper feed. Website sign-in applies to the branded site. The current paper publishing job requires a public repository. A change in dataset visibility also requires a publishing plan for that job.
+The public repository contains the committed replay files, research CSVs, dashboard snapshot and the prospective paper feed. The current paper publishing job requires a public repository. A change in dataset visibility also requires a publishing plan for that job.
 
 Merge through protected PR checks. Verify deployed HTML, published pricing-input dates and browser status. Roll back by reverting through a checked PR.
 

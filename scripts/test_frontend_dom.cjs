@@ -12,11 +12,13 @@ assert.equal(ids.length,new Set(ids).size,'Duplicate HTML IDs');
 for (const [,id] of html.matchAll(/getElementById\(['"]([^'"]+)['"]\)/g)) assert(ids.includes(id),'Missing DOM ID '+id);
 const publicState = JSON.parse(html.match(/id="deskPublicState">(.*?)<\/script>/s)[1]);
 assert.deepEqual(publicState,JSON.parse(fs.readFileSync(path.join(root,'docs/live_state.json'),'utf8')));
-// Search appearance: the title, description and structured data must describe
-// the research product, not the retired "NSE Options Quant Desk" wording.
+// The public homepage supplies the same name and description to search and social previews.
 const head = html.slice(0, html.indexOf('</head>'));
-assert.equal(html.match(/<title>([^<]+)<\/title>/)[1],'Volatility Lab — Indian index options research');
-assert(/Understand the curve\. Compare volatility\. Explore expiry risk\./.test(head));
+assert.equal(html.match(/<title>([^<]+)<\/title>/)[1],'Volatility Lab | NIFTY and BANKNIFTY Options');
+const description = 'Track NIFTY and BANKNIFTY options with charts for implied volatility, historical volatility and expiry dates.';
+for (const field of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
+  assert(head.includes(field + ' content="' + description + '"'));
+}
 assert(!/NSE Options|Quant Desk|Institutional/.test(head),'Retired snippet wording must not return');
 const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1])['@graph'];
 const org = ld.find(node=>node['@type']==='Organization');
@@ -50,10 +52,10 @@ const server = http.createServer((request,response) => {
     await page.waitForFunction(()=>window._vlDeskInitialized && window.Chart);
     const brand = await page.evaluate(() => ({
       title:document.title, canonical:document.querySelector('link[rel="canonical"]').href,
-      icon:document.querySelector('link[rel="icon"][type="image/svg+xml"]').getAttribute('href')}));
-    assert.equal(brand.title,'Volatility Lab — Indian index options research');
+      icon:document.querySelector('link[rel="icon"][sizes="192x192"]').getAttribute('href')}));
+    assert.equal(brand.title,'Volatility Lab | NIFTY and BANKNIFTY Options');
     assert.equal(brand.canonical,'https://volatilitylab.in/');
-    assert.equal(brand.icon,'favicon.svg');
+    assert.equal(brand.icon,'/favicon-192.png');
     // Playwright request interception can cancel favicon fetches from the page,
     // so probe the same origin over HTTP instead.
     for (const asset of ['favicon.ico','favicon.svg','favicon-96.png','favicon-192.png','apple-touch-icon.png','icon-512.png','og-image.png']) {
