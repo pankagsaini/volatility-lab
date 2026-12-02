@@ -59,7 +59,7 @@ def anchor_point(row, rec, raw, path):
 
 def build(archive, day):
     paths = sorted(archive.glob(f"{day}_snapshot_*_complete.json.gz"))
-    html = (ROOT / "index.html").read_text("utf-8")
+    html = (ROOT / "docs/index.html").read_text("utf-8")
     history = json.loads(re.search(r"var REAL_HISTORICAL_1Y = (.*);", html)[1])
     tracks = {}
     catalog = {"NIFTY": [], "BANKNIFTY": []}
@@ -150,8 +150,7 @@ def build(archive, day):
     for var, value in (("lastSyncedRetrievedAt",raw["retrieved_at"]),("latestSnapshotDay",day),
                        ("latestAsOfLabel",timestamp(raw["retrieved_at"]).astimezone(IST).strftime("%d %b %H:%M IST"))):
         html = re.sub("var "+var+r" = '[^']*';", "var "+var+" = '"+value+"';", html, count=1)
-    for path in (ROOT/"index.html",ROOT/"docs"/"index.html"):
-        path.write_text(html, encoding="utf-8", newline="\r\n")
+    (ROOT / "docs/index.html").write_text(html, encoding="utf-8", newline="\r\n")
     print(day, {s:len(v) for s,v in catalog.items()}, len(paths), "captures")
 
 

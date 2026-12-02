@@ -4,8 +4,8 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "vite docs",
+    "build": "node -e \"const fs = require('node:fs'); fs.rmSync('dist', {recursive: true, force: true}); fs.cpSync('docs', 'dist', {recursive: true})\"",
     "preview": "vite preview"
   },
   "devDependencies": {

@@ -25,7 +25,7 @@ def publication(tmp_path, monkeypatch):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs/live_state.json").write_text(json.dumps(state))
     html = '<main>Current release</main><script type="application/json" id="deskPublicState">{}</script>'
-    (tmp_path / "index.html").write_text(html)
+    (tmp_path / "docs/index.html").write_text(html)
     deployed = deepcopy(state)
     deployed["forecast_update"]["generated_at"] = "2026-11-19T18:00:00+05:30"
     deployed["ledger"] = {"wrong": "ledger from a previous release"}
@@ -48,7 +48,7 @@ def test_latest_dated_forecast_reuses_only_forecast_fields(tmp_path, publication
     assert result["ledger"] == local["ledger"]
     assert result["sources"] == {**local["sources"], "banknifty_one_year.csv": "e" * 64}
     html = (tmp_path / "docs/index.html").read_bytes()
-    assert html == (tmp_path / "index.html").read_bytes()
+    assert not (tmp_path / "index.html").exists()
     assert b"Current release" in html and b"discard me" not in html
 
 
@@ -84,10 +84,11 @@ def test_unverified_prior_publication_blocks_replacement(fault, publication, tmp
         deployed["sources"]["nifty_one_year.csv"] = "invalid"
     elif fault == "wrong_model":
         series["expiries"][0]["model"] = "EWMA"
+    html_before = (tmp_path / "docs/index.html").read_bytes()
     with pytest.raises((ValueError, FileNotFoundError)):
         retain.retain(NOW)
     assert json.loads((tmp_path / "docs/live_state.json").read_bytes()) == local
-    assert not (tmp_path / "docs/index.html").exists()
+    assert (tmp_path / "docs/index.html").read_bytes() == html_before
 
 
 def test_same_origin_reader_size_and_redirects(monkeypatch):

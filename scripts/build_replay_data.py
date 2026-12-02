@@ -6,7 +6,6 @@ import gzip
 import hashlib
 import json
 import math
-import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,5 +121,3 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, default=ROOT/'docs'/'replay')
     args = parser.parse_args()
     build(args.archive, args.output)
-    if args.output.resolve() == (ROOT/'docs'/'replay').resolve():
-        shutil.copytree(args.output, ROOT/'replay', dirs_exist_ok=True)

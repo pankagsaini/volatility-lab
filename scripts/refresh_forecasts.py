@@ -132,7 +132,7 @@ def refresh(now=None, paper_history=None):
     expected = completed_session(now)
     config = json.loads((ROOT / 'volatility_lab/cloud/apps_script/sync_config.json').read_text())
     url = config['web_app_url']
-    html = (ROOT / 'index.html').read_text(encoding='utf-8')
+    html = (ROOT / 'docs/index.html').read_text(encoding='utf-8')
     # Stage both histories and model output before replacing any published files.
     with tempfile.TemporaryDirectory(prefix='vl-forecast-') as temp:
         data = Path(temp)

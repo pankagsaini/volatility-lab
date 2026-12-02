@@ -5,12 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
-const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8');
 const gs = fs.readFileSync(process.env.COLLECTOR_SOURCE_PATH || path.join(root, 'volatility_lab/cloud/apps_script/Code.gs'), 'utf8');
-// The offline Python evaluator reads this same contract; reject drift in either deployed JS copy.
-const policy = fs.readFileSync(path.join(root,'scripts/freeze-policy.js'),'utf8').trim().replaceAll('\r\n','\n');
+// The offline Python evaluator reads this same contract; check the deployed browser rules against its schema.
+const policy = fs.readFileSync(path.join(root,'docs/scripts/freeze-policy.js'),'utf8').trim().replaceAll('\r\n','\n');
 assert(!gs.includes('function evaluateForwardTest_'));
-assert.equal(policy,fs.readFileSync(path.join(root,'docs/scripts/freeze-policy.js'),'utf8').trim().replaceAll('\r\n','\n'));
 const schema=JSON.parse(fs.readFileSync(path.join(root,'volatility_lab/data/freeze_policy.json'),'utf8'));
 assert.equal(JSON.stringify(vm.runInNewContext(policy+';FREEZE_RULES')),JSON.stringify(schema));
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -33,8 +32,8 @@ const web = vm.createContext({ Date: Clock, console, window: {}, B76_RISK_FREE_R
   populateExpiryDropdown() {}, renderActiveOptionsTab() {}, renderForwardWorkspace() {},
   setLiveCaptureIntegrity(message) { web.message = message; }
 });
-vm.runInContext(fs.readFileSync(path.join(__dirname,'trading-sessions.js'),'utf8'),web);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'snapshot-metrics.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-metrics.js'),'utf8'),web);
 for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
   'black76IvDec', 'black76Iv', 'bsmIvDec', 'bsmGreeks', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
   'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
@@ -48,7 +47,6 @@ for (const [, attributes, script] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<
   if (/application\/(?:ld\+)?json/.test(attributes)) JSON.parse(script);
   else new vm.Script(script);
 }
-assert.equal(html, fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8'));
 const webAppUrl = html.match(/var CLOUD_EXEC_URL = '([^']+)'/)[1];
 const syncConfig = JSON.parse(fs.readFileSync(path.join(root,'volatility_lab/cloud/apps_script/sync_config.json'),'utf8'));
 assert.equal(syncConfig.web_app_url,webAppUrl,'Frontend and default collector deployment must match');
@@ -507,7 +505,7 @@ async function main() {
     for (const name of ['chartNumber','observedIv','chartOpts','scenarioLegs','renderTab4Straddle','formatLiveNumber','currentRow']) {
       vm.runInContext(browserFunction(name),desk);
     }
-    vm.runInContext(fs.readFileSync(path.join(root,'scripts/options-charts.js'),'utf8'),desk);
+    vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/options-charts.js'),'utf8'),desk);
     const els = {};
     desk.document = {getElementById: id => els[id] ||= {value:id === 'stressStructureSelect' ? 'SHORT_STRADDLE' : '1'}};
     desk.updateOrCreateChart = (_,ctx,type,data) => ({data});

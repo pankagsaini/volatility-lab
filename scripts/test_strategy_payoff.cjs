@@ -4,14 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.join(__dirname, '..');
-const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8');
 const now = '2026-11-13T10:00:00+05:30';
 class Clock extends Date {
   constructor(...args) { super(...(args.length ? args : [now])); }
   static now() { return Date.parse(now); }
 }
 const web = vm.createContext({Date: Clock});
-vm.runInContext(fs.readFileSync(path.join(root,"scripts/freeze-policy.js"),"utf8"), web);
+vm.runInContext(fs.readFileSync(path.join(root,"docs/scripts/freeze-policy.js"),"utf8"), web);
 vm.runInContext(html.match(/var STRATEGY_CAPITAL_PER_LOT = \{[\s\S]*?\};/)[0], web);
 for (const name of ['formatLiveNumber', 'liveNumber', 'liveTimestamp', 'liveBookValid', 'brokerIvPercent',
                     'brokerWingIv_', 'buildStrategyLegs_', 'expiryPayoff', 'positionalGateOpen', 'evaluateStrategiesForExpiry']) {

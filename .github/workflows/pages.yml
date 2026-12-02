@@ -30,13 +30,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify browser calculations and source parity
+      - name: Verify browser calculations
         run: |
           node scripts/test_live_connection.cjs
           node scripts/test_collector_audit.cjs
           node scripts/test_frontend.cjs
           node scripts/test_pricing_policy.cjs
-          cmp index.html docs/index.html
       - name: Install locked publishing and forecasting dependencies
         run: |
           python -m pip install uv==0.13.8
@@ -49,7 +48,7 @@ jobs:
       - name: Retain the latest verified forecast publication when refresh fails
         if: steps.forecasts.outcome == 'failure'
         run: |
-          git restore --source=HEAD -- index.html docs/index.html docs/live_state.json volatility_lab/data/nifty_one_year.csv volatility_lab/data/banknifty_one_year.csv volatility_lab/data/reference-manifest.json
+          git restore --source=HEAD -- docs/index.html docs/live_state.json volatility_lab/data/nifty_one_year.csv volatility_lab/data/banknifty_one_year.csv volatility_lab/data/reference-manifest.json
           python scripts/retain_published_forecasts.py
           echo '::warning::Forecast refresh failed. Retaining the latest verified training date.'
           echo 'The release keeps dated forecasts after the refresh failure. The retention step records their training date.' >> "$GITHUB_STEP_SUMMARY"
@@ -82,7 +81,6 @@ jobs:
       - name: Verify refreshed publication
         run: |
           node scripts/test_frontend.cjs
-          cmp index.html docs/index.html
       - name: Save validated aggregate history
         if: steps.history.outputs.updated == 'true'
         uses: actions/cache/save@v4

@@ -18,7 +18,7 @@ uv sync --locked --extra dev
 python -m volatility_lab --health
 ```
 
-Preview the website with `python -m http.server 8000 --directory docs`. Open `http://localhost:8000`. The health command inspects local research data.
+Preview the website with `python -m http.server 8000 --directory docs`. Open `http://localhost:8000`. The Node commands `npm run dev`, `npm run build` and `npm run preview` use the same site. The build copies the complete static dashboard to `dist/`. The health command inspects local research data.
 
 Do not commit credentials. See [configuration and deployment](handbook/deployment.md) before connecting a broker.
 
@@ -32,7 +32,7 @@ node scripts/test_frontend.cjs
 node scripts/test_pricing_policy.cjs
 ```
 
-Tests live under `tests/unit`, `tests/integration` and `tests/smoke`. CI builds a wheel, installs it in a clean environment, checks browser calculations and enforces root/`docs` HTML parity.
+Tests live under `tests/unit`, `tests/integration` and `tests/smoke`. CI builds a wheel, installs it in a clean environment, checks browser calculations and exercises the dashboard in Chrome.
 
 ## Data and pricing
 
@@ -46,6 +46,6 @@ Custom replay rules and dataset refresh instructions: [Custom backtests](handboo
 
 ## Documentation
 
-Start with the **[documentation index](handbook/README.md)** for architecture, deployment, data flow, operations and audit status. `docs/` contains the published website artifact.
+Start with the **[documentation index](handbook/README.md)** for architecture, deployment, data flow, operations and audit status. `docs/` is the source for the dashboard, browser assets and replay files. Pages refreshes its data in the deployment artifact.
 
 The software is for research and paper evaluation. Model results are estimates and do not guarantee trading outcomes.

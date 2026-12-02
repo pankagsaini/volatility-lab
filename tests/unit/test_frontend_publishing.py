@@ -31,6 +31,6 @@ def test_dated_public_archive_excludes_unverified_performance():
 
 def test_ui_palette_has_no_gold():
     root = Path(__file__).resolve().parents[2]
-    for path in [root / 'index.html', root / 'docs/index.html', *list((root / 'volatility_lab/ui').glob('*.py'))]:
+    for path in [root / 'docs/index.html', *(root / 'volatility_lab/ui').glob('*.py')]:
         source = path.read_text(encoding='utf-8').lower()
         assert '#d4af37' not in source and '#eab308' not in source, path

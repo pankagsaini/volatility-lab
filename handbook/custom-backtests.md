@@ -46,6 +46,6 @@ python scripts/build_replay_data.py --archive "PATH_TO_CAPTURE_ARCHIVE"
 node scripts/test_frontend.cjs
 ```
 
-The exporter writes compact per-index/day JSON and a SHA-256 manifest to `docs/replay/`, and mirrors them to `replay/` for root previews. Only strikes needed by the supported structures across observed ATMs are retained. Browser loading is lazy, limited to the requested index/date/weekday, and refuses partial or hash-mismatched downloads. New days require re-export and publication; the public site has no credentials or direct access to private Drive files.
+The exporter writes compact per-index/day JSON and a SHA-256 manifest to `docs/replay/`. The local preview serves that same directory. Only strikes needed by the supported structures across observed ATMs are retained. Browser loading is lazy, limited to the requested index/date/weekday, and refuses partial or hash-mismatched downloads. New days require re-export and publication; the public site has no credentials or direct access to private Drive files.
 
 Review and commit both data directories with the normal website PR. No collector, Apps Script deployment, or broker credentials are changed by a replay publication. Tests cover exit ordering, missing marks, fixed strikes, costs, prior-close inputs, data hashes and browser interactions.

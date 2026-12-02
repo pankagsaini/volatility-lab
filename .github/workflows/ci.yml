@@ -147,17 +147,19 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/desk-browser" --no-save --ignore-scripts playwright@1.62.1
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/desk-browser/node_modules/playwright" CHROME_PATH="$(command -v google-chrome)" node scripts/test_frontend_dom.cjs
 
-      - name: Verify Web Asset SHA-256 Parity
+      - name: Check development and preview servers against the published replay
         run: |
-          python -c "
-          import hashlib
-          docs_h = hashlib.sha256(open('docs/index.html', 'rb').read()).hexdigest()
-          root_h = hashlib.sha256(open('index.html', 'rb').read()).hexdigest()
-          print(f'docs/index.html: {docs_h}')
-          print(f'index.html:      {root_h}')
-          assert docs_h == root_h, 'docs/index.html and index.html must be identical!'
-          print('Web parity confirmed.')
-          "
+          npm install --no-package-lock --ignore-scripts --no-audit --no-fund
+          npm run build
+          diff -qr docs dist
+          for mode in dev preview; do
+            port=4173
+            if [ "$mode" = dev ]; then port=5173; fi
+            npm run "$mode" -- --host 127.0.0.1 --port "$port" --strictPort &
+            curl --fail --silent --show-error --retry-connrefused --retry 10 --retry-delay 1 \
+              "http://127.0.0.1:$port/replay/manifest.json" -o "$RUNNER_TEMP/$mode-manifest.json"
+            cmp docs/replay/manifest.json "$RUNNER_TEMP/$mode-manifest.json"
+          done
 
       - name: Verify CNAME Configuration
         run: |

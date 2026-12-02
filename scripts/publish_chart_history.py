@@ -100,7 +100,7 @@ def read_chart_history(reader, folder):
 
 
 def publish(bundle_path, archive=None, root=ROOT):
-    html = (root / "index.html").read_text(encoding="utf-8")
+    html = (root / "docs/index.html").read_text(encoding="utf-8")
     history = json.loads(HISTORY.search(html)[1])
     rows = {sym: {r["d"]: r for r in history[sym]} for sym in SYMBOLS}
     # The checked-in series supplies the baseline. The build owns all subsequent sessions.
@@ -190,7 +190,7 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
         publish(bundle, archive, root)
     except (DriveUnavailable, requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
         print("Archive unavailable:", error.__class__.__name__)
-        html = (root / "index.html").read_text(encoding="utf-8")
+        html = (root / "docs/index.html").read_text(encoding="utf-8")
         state = json.loads((root / "docs/live_state.json").read_bytes())
         if checkpoint.exists() or checksum.exists():
             raw = checkpoint.read_bytes()
@@ -208,7 +208,7 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
         attach_surface_references(state, {})
         write_state(html, state, root=root)
         return False
-    html = (root / "index.html").read_text(encoding="utf-8")
+    html = (root / "docs/index.html").read_text(encoding="utf-8")
     state = json.loads((root / "docs/live_state.json").read_bytes())
     raw = json.dumps(dict(history=json.loads(HISTORY.search(html)[1]), surface=state["surface_history"],
                           dhan_chart_history=state["dhan_chart_history"], published=state["surface_published_at"]), separators=(",", ":"), allow_nan=False).encode()

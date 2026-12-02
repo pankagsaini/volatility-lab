@@ -40,7 +40,7 @@ def invert(price, spot, strike, years, rate, dividend, forward, call):
     # Use the shipped website's model and bounds, without loading dashboard dependencies.
     js = '''
 const fs=require('node:fs'), vm=require('node:vm');
-const html=fs.readFileSync('index.html','utf8');
+const html=fs.readFileSync('docs/index.html','utf8');
 const c=vm.createContext({B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI)});
 for (const name of ['normPdf','normCdf','black76Greeks','black76Price','black76IvDec','bsmGreeks','bsmIvDec']) {
   const start=html.indexOf('      function '+name+'(');
@@ -98,11 +98,11 @@ def estimate(archive, symbol, day, spot, minutes, pricing):
 
 
 def build(archive):
-    path = ROOT/"index.html"
+    path = ROOT/"docs/index.html"
     html = path.read_text("utf-8")
     pattern = r"var REAL_HISTORICAL_1Y = (.*);"
     history = json.loads(re.search(pattern,html)[1])
-    pricing = json.loads((ROOT/"pricing-inputs.json").read_text("utf-8"))
+    pricing = json.loads((ROOT/"docs/pricing-inputs.json").read_text("utf-8"))
     minutes = {}
     for file in (archive/"historical_candles"/"2026-11-13").glob("candles_*.json.gz"):
         minutes.update((r["key"],r["candles"]) for r in read_archive(file)["instruments"])
@@ -125,8 +125,7 @@ def build(archive):
                 row["closingEstimate"] = estimate(archive,symbol,day,observed[day],minutes,pricing)
                 print(symbol,day,observed[day],row.get("h10"),row.get("h30"),row["closingEstimate"]["iv"],row["closingEstimate"]["expiry"])
     html = re.sub(pattern,lambda _:"var REAL_HISTORICAL_1Y = "+json.dumps(history,separators=(",",":"),allow_nan=False)+";",html,count=1)
-    for file in (path, ROOT/"docs"/"index.html"):
-        file.write_text(html,encoding="utf-8",newline="\r\n")
+    path.write_text(html,encoding="utf-8",newline="\r\n")
 
 
 if __name__ == "__main__":

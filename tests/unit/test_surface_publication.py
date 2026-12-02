@@ -173,7 +173,7 @@ def test_chart_entry_point_publishes_identical_json_and_html(tmp_path, monkeypat
     base = {"NIFTY":[{"d":"2026-11-12"}], "BANKNIFTY":[{"d":"2026-11-12"}]}
     html = ('<script type="application/json" id="deskPublicState">{}</script>\n' +
             'var REAL_HISTORICAL_1Y = ' + json.dumps(base) + ';\n')
-    (tmp_path / "index.html").write_text(html, encoding="utf-8")
+    (tmp_path / "docs/index.html").write_text(html, encoding="utf-8")
     (tmp_path / "docs/live_state.json").write_text('{"forecasts":{}}', encoding="utf-8")
     bundle = tmp_path / "candles.json"
     write_bundle(charts.ROOT / "volatility_lab/data", bundle)
@@ -182,7 +182,7 @@ def test_chart_entry_point_publishes_identical_json_and_html(tmp_path, monkeypat
     monkeypatch.setattr(charts, "archive_surfaces", lambda *args: [("NIFTY", mark("2026-11-12", 13, native=True))])
     charts.publish(bundle, archive, tmp_path)
     deployed = (tmp_path / "docs/index.html").read_bytes()
-    assert deployed == (tmp_path / "index.html").read_bytes()
+    assert not (tmp_path / "index.html").exists()
     state = json.loads((tmp_path / "docs/live_state.json").read_bytes())
     embedded = re.search(rb'<script type="application/json" id="deskPublicState">(.*?)</script>', deployed)[1]
     assert json.loads(embedded) == state
@@ -256,7 +256,7 @@ def test_drive_outage_reuses_pinned_aggregates_without_advancing_dates(tmp_path,
     from scripts import publish_chart_history as publisher
     (tmp_path / 'docs').mkdir()
     html = 'var REAL_HISTORICAL_1Y = {};\n<script type="application/json" id="deskPublicState">{}</script>'
-    (tmp_path / 'index.html').write_text(html)
+    (tmp_path / 'docs/index.html').write_text(html)
     (tmp_path / 'docs/live_state.json').write_text('{"forecasts":{}}')
     cache = tmp_path / 'cache'
     cache.mkdir()
