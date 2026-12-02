@@ -89,8 +89,11 @@ const server = http.createServer((request,response) => {
     assert.deepEqual(await page.locator('[data-range]').allTextContents(), ['10D','1M','3M','6M','1Y']);
     assert.equal(await page.locator('#wsForwardBtn, #workspaceForwardTest').count(),0);
     assert(!('ledger' in publicState));
-    await page.locator('[data-range="10D"]').click();
-    assert.equal(await page.evaluate(()=>Chart.getChart('regimeMainCanvas').data.labels.length),10);
+    for (const symbol of ['NIFTY','BANKNIFTY','NIFTY']) {
+      await page.locator('[data-sym="'+symbol+'"]').click();
+      assert.equal(await page.locator('[data-range].active').textContent(),'10D');
+      assert.equal(await page.evaluate(()=>Chart.getChart('regimeMainCanvas').data.labels.length),10);
+    }
     await page.locator('[data-range="1Y"]').click();
     const segments = await page.evaluate(()=>{
       const chart = Chart.getChart('regimeMainCanvas');
@@ -103,6 +106,7 @@ const server = http.createServer((request,response) => {
     for (let cycle=0;cycle<2;cycle++) {
       for (const symbol of ['BANKNIFTY','NIFTY']) {
         await page.locator('[data-sym="'+symbol+'"]').click();
+        assert.equal(await page.locator('[data-range].active').textContent(),'1M');
         assert.equal(await page.locator('#activeExpirySelect option').count(),symbol==='NIFTY'?7:3);
         for (const tab of ['regime','term','smile','straddle','trades','zerodte']) {
           await page.locator('[data-tab="'+tab+'"]').click();
@@ -131,6 +135,7 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-tab="zerodte"]').click();
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · armed/);
     assert(!(await page.locator('#zerodteStraddleCanvas').isVisible()));
+    const originalCaptureTime = await page.evaluate(()=>window.marketCatalog.NIFTY[0].ivCapturedAt);
     await page.clock.setFixedTime(new Date('2026-11-17T09:16:00+05:30'));
     await page.evaluate(()=>{
       window.marketCatalog.NIFTY[0].ivCapturedAt = '2026-11-17T09:15:17+05:30';
@@ -138,6 +143,7 @@ const server = http.createServer((request,response) => {
     });
     assert(await page.locator('#zerodteStraddleCanvas').isVisible());
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/2026-11-17 · 0DTE/);
+    await page.evaluate(stamp=>{window.marketCatalog.NIFTY[0].ivCapturedAt=stamp;},originalCaptureTime);
     await page.clock.setFixedTime(baselineTime);
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.locator('[data-sym="NIFTY"]').click();
@@ -317,6 +323,30 @@ const server = http.createServer((request,response) => {
       await signals.evaluate(()=>window.syncLiveCloudSnapshot(true));
       assert.equal(await qualified.count(),0);
     } finally { await signals.close(); }
+    // First visit with only a saved intraday snapshot and published daily closes.
+    const cold = await browser.newPage();
+    try {
+      const stamp = '2026-12-02T13:53:00+05:30';
+      await cold.clock.setFixedTime(new Date('2026-12-02T14:00:00+05:30'));
+      const leg = {option_greeks:{iv:17.25},market_data:{ltp:100}};
+      const records = ['NIFTY','BANKNIFTY'].map((sym,i) => ({label:sym+'|2026-12-08',retrieved_at:stamp,
+        data:[{strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:leg,put_options:leg}]}));
+      await cold.route('https://script.google.com/**',route=>route.abort());
+      await cold.route('**/latest-snapshot.json',route=>route.fulfill({json:{provider:'Upstox',schema:1,mode:'snapshot',
+        status:'complete',day:'2026-12-02',retrieved_at:stamp,nfo_session_validated:true,records,closing_risk:{
+          '2026-12-01':{NIFTY:[25000,20.60,18,16.54,18],BANKNIFTY:[55000,29.07,25,21.96,22]},
+          '2026-12-02':{NIFTY:[25000,90,90,90,90],BANKNIFTY:[55000,90,90,90,90]}}}}));
+      await cold.goto('http://127.0.0.1:'+server.address().port);
+      await cold.waitForFunction(()=>document.getElementById('snapshotAsOf').textContent.includes('02 Dec 2026'));
+      for (const [sym,hv,spread] of [['NIFTY','20.60% / 16.54%','+0.71 pp'],['BANKNIFTY','29.07% / 21.96%','-4.71 pp']]) {
+        await cold.locator('[data-sym="'+sym+'"]').click();
+        assert.equal(await cold.locator('[data-range].active').textContent(),'10D');
+        assert.equal(await cold.locator('#kpiHvGarch').textContent(),hv);
+        assert.equal(await cold.locator('#kpiHvAsOf').textContent(),'Close · 2026-12-01');
+        assert.equal(await cold.locator('#kpiVrpSpread').textContent(),spread);
+        assert.equal(await cold.evaluate(s=>window.marketCatalog[s][0].riskAsOf,sym),null);
+      }
+    } finally { await cold.close(); }
     for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
       const client = await browser.newContext({viewport, isMobile:viewport.width < 500});
       try {
