@@ -79,8 +79,8 @@ def test_publisher_reads_only_the_pinned_daily_aggregate(tmp_path, monkeypatch):
         chart.load_chart_seed(raw, sha256(raw).hexdigest())
 
 
-def test_daily_chart_has_one_source_and_rolls_on_expiry_without_filling_gaps():
-    seed = {"NIFTY": [["2026-10-19", 74], ["2026-10-20", 15], ["2026-10-21", 17]]}
+def test_daily_chart_prefers_captures_and_keeps_verified_seed_on_missed_or_invalid_capture():
+    seed = {"NIFTY": [["2026-10-19", 74], ["2026-10-21", 17], ["2026-10-22", 15], ["2026-11-03", 18.5]]}
     def capture(day, expiry, front, nxt):
         return "NIFTY", dict(date=day, expiry=expiry, source="upstox_live", atm_iv_pct=front, next_iv_pct=nxt)
     series = daily_chart_history(seed, [
@@ -88,10 +88,19 @@ def test_daily_chart_has_one_source_and_rolls_on_expiry_without_filling_gaps():
         capture("2026-10-21", "2026-10-27", 16, 14),
         capture("2026-10-27", "2026-10-27", 68, 18),
         capture("2026-11-03", "2026-11-03", 54, None),
+        capture("2026-12-01", "2026-12-01", 50, None),
     ])
     assert series["NIFTY"] == [["2026-10-19", 74, "dhan_historical"],
-                                ["2026-10-21", 16, "upstox_live"], ["2026-10-27", 18, "upstox_live"]]
+                                ["2026-10-21", 16, "upstox_live"], ["2026-10-22", 15, "dhan_historical"],
+                                ["2026-10-27", 18, "upstox_live"], ["2026-11-03", 18.5, "dhan_historical"]]
     assert series["BANKNIFTY"] == []
+
+
+def test_pin_accepts_verified_saturday_sessions():
+    rows = [["2024-01-20", 13], ["2025-02-01", 14]]
+    series = {symbol: rows for symbol in chart.SYMBOL_SPEC}
+    raw = json.dumps({"schema": chart.SCHEMA, "series": series}).encode()
+    assert chart.load_chart_seed(raw, sha256(raw).hexdigest()) == series
 
 
 def test_listed_calendar_covers_shifted_expiries_and_distinguishes_cycles():

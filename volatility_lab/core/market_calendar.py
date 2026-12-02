@@ -41,7 +41,7 @@ HOLIDAYS = {
     date(2024, 1, 22), date(2024, 1, 26), date(2024, 3, 8), date(2024, 3, 25),
     date(2024, 3, 29), date(2024, 4, 11), date(2024, 4, 17), date(2024, 5, 1),
     date(2024, 5, 20), date(2024, 6, 17), date(2024, 7, 17), date(2024, 8, 15),
-    date(2024, 10, 2), date(2024, 11, 1), date(2024, 11, 15), date(2024, 12, 25),
+    date(2024, 10, 2), date(2024, 11, 1), date(2024, 11, 15), date(2024, 11, 20), date(2024, 12, 25),
     # 2025 NSE Holidays
     date(2025, 2, 26), date(2025, 3, 14), date(2025, 3, 31), date(2025, 4, 10),
     date(2025, 4, 14), date(2025, 4, 18), date(2025, 5, 1), date(2025, 8, 15),
@@ -66,7 +66,9 @@ HOLIDAYS = {
 
 # Muhurat 1-hour evening sessions (optional for EOD history requirement so missing Sunday/Holiday candle never halts Monday open)
 SPECIAL_SESSIONS = {
+    date(2024, 1, 20),
     date(2024, 11, 1),
+    date(2025, 2, 1),
     date(2025, 10, 21),
     date(2026, 2, 1),
     date(2026, 11, 8),
@@ -78,6 +80,9 @@ IST = ZoneInfo('Asia/Kolkata')
 # Exchange continuous-session windows, excluding pre-open and trade modification.
 # NSE/FAOP/70320, NSE/CMTR/72349 and NSE/FAOP/76940.
 SPECIAL_SESSION_TIMES = {
+    # Full Saturday sessions per NSE/MSD/60340 and NSE/FAOP/65730.
+    date(2024, 1, 20): (time(9, 15), time(15, 30)),
+    date(2025, 2, 1): (time(9, 15), time(15, 30)),
     date(2025, 10, 21): (time(13, 45), time(14, 45)),
     date(2026, 2, 1): (time(9, 15), time(15, 30)),
     date(2026, 11, 8): (time(14, 20), time(15, 40)),
