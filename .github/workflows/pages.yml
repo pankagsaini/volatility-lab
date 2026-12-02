@@ -73,14 +73,13 @@ jobs:
         env:
           PAPER_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
           PAPER_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
-          DHAN_CHART_FILE_ID: ${{ vars.DHAN_CHART_FILE_ID }}
-          DHAN_CHART_SHA256: ${{ vars.DHAN_CHART_SHA256 }}
+          ATM_CHART_FILE_ID: ${{ vars.ATM_CHART_FILE_ID }}
+          ATM_CHART_SHA256: ${{ vars.ATM_CHART_SHA256 }}
           UNIFIED_IV_SEED_FILE_ID: ${{ vars.UNIFIED_IV_SEED_FILE_ID }}
           UNIFIED_IV_SEED_SHA256: ${{ vars.UNIFIED_IV_SEED_SHA256 }}
         run: python scripts/publish_chart_history.py --checkpoint "$RUNNER_TEMP/surface-checkpoint"
       - name: Verify refreshed publication
-        run: |
-          node scripts/test_frontend.cjs
+        run: node scripts/test_frontend.cjs --published-history
       - name: Save validated aggregate history
         if: steps.history.outputs.updated == 'true'
         uses: actions/cache/save@v4

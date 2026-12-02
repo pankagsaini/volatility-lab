@@ -1,5 +1,6 @@
 """Offline daily chart observations in Dhan's native IV units (percent)."""
 import argparse
+import csv
 from datetime import date, datetime
 from hashlib import file_digest, sha256
 import json
@@ -10,7 +11,16 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from volatility_lab.storage.unified_history import IST, SEED_FIRST, SEED_END, SYMBOL_SPEC, _anchor, _center, positive
 
-SCHEMA = 'dhan-native-front-atm-1515-v1'
+SCHEMA = 'nonexpiring-atm-1515-v2'
+EXPIRIES = Path(__file__).with_name("chart-expiries.csv")
+
+
+def listed_expiries():
+    with EXPIRIES.open(encoding="utf-8", newline="") as source:
+        calendar = {symbol: set() for symbol in SYMBOL_SPEC}
+        for row in csv.DictReader(source):
+            calendar[row["symbol"]].add(row["expiry"])
+    return calendar
 
 
 def paired_iv(call, put, step):
@@ -24,17 +34,17 @@ def paired_iv(call, put, step):
     return (iv + put_iv) / 2
 
 
-def window_observations(path, symbol, start, end):
+def window_observations(path, symbol, start, end, expiries):
     from scripts import dhan_options_downloader as dhan
 
     cycle, step, _ = SYMBOL_SPEC[symbol]
-    call, put = (f"{cycle}_1_ATM_{side}" for side in ("CALL", "PUT"))
+    selected = {f"{cycle}_{ordinal}_ATM_{side}" for ordinal in (1, 2) for side in ("CALL", "PUT")}
     legs = {}
     with zipfile.ZipFile(path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         requests = dhan.series(symbol, date.fromisoformat(start), date.fromisoformat(end), False)
         for key, endpoint, request in requests:
-            if key not in {"spot", call, put}:
+            if key != "spot" and key not in selected:
                 continue
             raw = archive.read(key + ".json")
             if sha256(raw).hexdigest() != manifest["sha256"][key]:
@@ -50,11 +60,17 @@ def window_observations(path, symbol, start, end):
                 stamp = datetime.fromtimestamp(minute, IST)
                 day = stamp.date().isoformat()
                 if start <= day < end and stamp == _anchor(day):
-                    observations[day] = True if key == "spot" else tuple(data[k][i] for k in ("strike", "spot", "iv"))
+                    if key == "spot":
+                        observations[day] = True
+                    elif (all(positive(data[k][i]) for k in ("volume", "low", "close", "high"))
+                          and data["low"][i] <= data["close"][i] <= data["high"][i]):
+                        observations[day] = tuple(data[k][i] for k in ("strike", "spot", "iv"))
             legs[key] = observations
 
     for day in legs["spot"]:
-        value = paired_iv(legs[call].get(day), legs[put].get(day), step)
+        ordinal = 2 if day in expiries else 1
+        prefix = f"{cycle}_{ordinal}_ATM_"
+        value = paired_iv(legs[prefix + "CALL"].get(day), legs[prefix + "PUT"].get(day), step)
         if value is not None:
             yield day, round(value, 6)
 
@@ -62,6 +78,7 @@ def window_observations(path, symbol, start, end):
 def export(directory, inventory):
     from scripts import dhan_options_downloader as dhan
 
+    expiries = listed_expiries()
     records = inventory["files"]
     expected = {f"{symbol}_{start}_{end}.zip" for symbol in SYMBOL_SPEC
                 for start, end in dhan.windows(dhan.START, dhan.END)}
@@ -74,7 +91,7 @@ def export(directory, inventory):
             if file_digest(stream, "sha256").hexdigest() != record["sha256"]:
                 raise ValueError("Archived window checksum mismatch: " + path.name)
         symbol, start, end = path.stem.split("_")
-        series[symbol].update(window_observations(path, symbol, start, end))
+        series[symbol].update(window_observations(path, symbol, start, end, expiries[symbol]))
     return {"schema": SCHEMA, "series": {s: sorted(rows.items()) for s, rows in series.items()}}
 
 

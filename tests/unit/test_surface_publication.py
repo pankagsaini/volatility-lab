@@ -262,14 +262,14 @@ def test_drive_outage_reuses_pinned_aggregates_without_advancing_dates(tmp_path,
     cache.mkdir()
     old = '2026-11-30T16:01:00+05:30'
     raw = json.dumps(dict(history={'NIFTY':[], 'BANKNIFTY':[]}, surface={'NIFTY':{'through':'2026-11-30'}},
-                          dhan_chart_history={'NIFTY':[['2021-11-29',18.0]]}, published=old)).encode()
+                          atm_iv_history={'NIFTY':[['2021-11-29',18.0]]}, published=old)).encode()
     (cache / 'history.json').write_bytes(raw)
     (cache / 'history.sha256').write_text(sha256(raw).hexdigest())
     def offline(*args):
         raise publisher.DriveUnavailable('404')
     monkeypatch.setattr(publisher, 'publish', offline)
     assert not publisher.publish_with_checkpoint(None, cache, root=tmp_path)
-    assert json.loads((tmp_path / 'docs/live_state.json').read_bytes())['dhan_chart_history'] == {'NIFTY':[['2021-11-29',18.0]]}
+    assert json.loads((tmp_path / 'docs/live_state.json').read_bytes())['atm_iv_history'] == {'NIFTY':[['2021-11-29',18.0]]}
     state = json.loads((tmp_path / 'docs/live_state.json').read_bytes())
     assert state['surface_archive_status'] == 'retained' and state['surface_published_at'] == old
     (cache / 'history.json').write_bytes(raw + b' ')
