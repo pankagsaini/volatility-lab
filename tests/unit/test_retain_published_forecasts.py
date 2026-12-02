@@ -15,11 +15,11 @@ def publication(tmp_path, monkeypatch):
     row = {"expiry": "2026-11-23", "as_of": day + "T15:40:00+05:30", "training_through": day,
            "status": "Ready", "model": "EGARCH(1,1,1) Gaussian", "egarch": 14.3,
            "sessions": 6, "training_returns": 750, "simulations": 20000}
-    state = {"schema": 1, "ledger": {"source_authority": "dated_archive"},
+    state = {"schema": 1, "surface_archive_status": "available",
              "forecasts": {symbol: {"training_through": day, "yang_zhang20": 14.0, "expiries": [deepcopy(row)]}
                            for symbol in ("NIFTY", "BANKNIFTY")},
              "sources": {"nifty_one_year.csv": "a" * 64, "banknifty_one_year.csv": "b" * 64,
-                         "forward_test_ledger.json": "c" * 64},
+                         "archived_surface": "c" * 64},
              "forecast_update": {"completed_session": day, "generated_at": day + "T17:00:00+05:30",
                                  "provider": "Upstox daily candles", "status": "complete"}}
     (tmp_path / "docs").mkdir()
@@ -39,13 +39,14 @@ def test_latest_dated_forecast_reuses_only_forecast_fields(tmp_path, publication
     deployed["forecasts"]["NIFTY"]["expiries"][0]["egarch"] = 21.3
     deployed["forecasts"]["NIFTY"]["unrelated"] = "discard me"
     deployed["sources"]["banknifty_one_year.csv"] = "e" * 64
-    deployed["sources"]["forward_test_ledger.json"] = "f" * 64
+    deployed["sources"]["archived_surface"] = "f" * 64
     retain.retain(NOW)
     result = json.loads((tmp_path / "docs/live_state.json").read_bytes())
     assert result["forecast_update"] == deployed["forecast_update"]
     assert result["forecasts"]["NIFTY"]["expiries"][0]["egarch"] == 21.3
     assert "unrelated" not in result["forecasts"]["NIFTY"]
-    assert result["ledger"] == local["ledger"]
+    assert "ledger" not in result
+    assert result["surface_archive_status"] == local["surface_archive_status"]
     assert result["sources"] == {**local["sources"], "banknifty_one_year.csv": "e" * 64}
     html = (tmp_path / "docs/index.html").read_bytes()
     assert not (tmp_path / "index.html").exists()
@@ -127,7 +128,7 @@ def test_same_origin_reader_size_and_redirects(monkeypatch):
 
 
 def test_published_artifacts_are_read_anonymously(monkeypatch, tmp_path):
-    from scripts import paper_risk_history
+    from scripts import daily_candle_history
 
     seen = []
 
@@ -150,10 +151,24 @@ def test_published_artifacts_are_read_anonymously(monkeypatch, tmp_path):
     assert public_artifact.fetch_json("live_state.json", 64) == {"ok": 1}
     assert "headers" not in seen[-1][1]
 
-    paper_risk_history.write_bundle(paper_risk_history.REFERENCE_DIR, tmp_path / "bundle.json")
+    daily_candle_history.write_bundle(daily_candle_history.REFERENCE_DIR, tmp_path / "bundle.json")
     raw = (tmp_path / "bundle.json").read_bytes()
-    monkeypatch.setattr(paper_risk_history.requests, "get", lambda url, **opts: seen.append((url, opts)) or Response([raw]))
-    bundle = paper_risk_history.fetch_bundle()
+    monkeypatch.setattr(daily_candle_history.requests, "get", lambda url, **opts: seen.append((url, opts)) or Response([raw]))
+    bundle = daily_candle_history.fetch_bundle()
     assert set(bundle["files"]) == {"nifty_one_year.csv", "banknifty_one_year.csv"}
-    assert seen[-1][0] == paper_risk_history.URL
+    assert seen[-1][0] == daily_candle_history.URL
     assert "headers" not in seen[-1][1]
+
+
+def test_daily_candle_bundle_rejects_corrupt_or_unexpected_files(tmp_path):
+    from scripts import daily_candle_history as history
+
+    path = tmp_path / "daily-candle-history.json"
+    history.write_bundle(history.REFERENCE_DIR, path)
+    bundle = json.loads(path.read_bytes())
+    bundle["files"][history.NAMES[1]]["sha256"] = "invalid"
+    with pytest.raises(ValueError, match="checksum"):
+        history.validate(bundle)
+    bundle["files"]["../another.csv"] = {}
+    with pytest.raises(ValueError, match="Unknown"):
+        history.validate(bundle)

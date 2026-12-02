@@ -5,7 +5,7 @@ Private archive: https://drive.google.com/drive/folders/1SCNVxgK3WAbEyQDRzbb-t0P
 
 ## Minute snapshot collector
 
-The single one-minute `scheduledCapture` trigger records the configured NIFTY and BANKNIFTY option chains, broker IV and Greeks, spot and futures quotes, and selected timestamped option books. Each minute is stored as a private gzip archive. The Lab reads these files for paper trading and replay. The website reads the most recent complete snapshot using the existing web app URL.
+The single one-minute `scheduledCapture` trigger records the configured NIFTY and BANKNIFTY option chains, broker IV and Greeks, spot and futures quotes, and selected timestamped option books. Each minute is stored as a private gzip archive. The Lab reads these files for chart history and replay. The website reads the most recent complete snapshot using the existing web app URL.
 
 Save `Code.gs` in the existing project to update the trigger code. Edit the existing web app deployment and choose a new version to retain its URL. Check `?action=status` for `capture_profile: minute_snapshots_only`, `interval: 1`, and the `scheduledCapture` trigger. An existing minute trigger can be reused. Run `installIntradaySchedule` to replace duplicate or legacy collector triggers when needed.
 
@@ -15,4 +15,4 @@ The default 85-minute rolling allowance funds one-minute Upstox captures. The sc
 
 At 386 scheduled slots, 85 minutes averages 13.2 seconds per slot before other overhead. A reserve gives the regular trigger an opportunity to collect a fresh book. Trigger delivery, broker availability, and time spent waiting on Drive can still affect coverage. Verify the exit and closing minutes against archived timestamps and leg quotes. A delayed capture keeps its actual timestamp.
 
-The Pages build runs `scripts/publish_chart_history.py` to rebuild daily ATM IV from completed sessions in the private Drive archive and HV from completed Upstox index candles. `scripts/run_paper_service.py` consumes the private archive on the Lab host. Missing IV and missing books remain gaps.
+The Pages build runs `scripts/publish_chart_history.py` to rebuild daily ATM IV from completed sessions in the private Drive archive and HV from completed Upstox index candles. Missing IV and missing books remain gaps.

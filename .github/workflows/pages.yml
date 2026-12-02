@@ -41,7 +41,7 @@ jobs:
       - name: Refresh completed broker candles and expiry forecasts
         id: forecasts
         continue-on-error: true
-        run: python scripts/refresh_forecasts.py --paper-history docs/paper-risk-history.json
+        run: python scripts/refresh_forecasts.py --candle-history docs/daily-candle-history.json
       - name: Retain the latest verified forecast publication when refresh fails
         if: steps.forecasts.outcome == 'failure'
         run: |
@@ -56,8 +56,8 @@ jobs:
           fi
       - name: Retain verified daily risk histories during a candle outage
         run: |
-          if [ ! -f docs/paper-risk-history.json ]; then
-            python scripts/paper_risk_history.py --retain docs/paper-risk-history.json
+          if [ ! -f docs/daily-candle-history.json ]; then
+            python scripts/daily_candle_history.py --retain docs/daily-candle-history.json
           fi
       - name: Restore dated aggregate history from trusted master builds
         uses: actions/cache/restore@v4
@@ -68,8 +68,8 @@ jobs:
       - name: Publish completed volatility history from archived chains and closing candles
         id: history
         env:
-          PAPER_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
-          PAPER_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
+          CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
+          CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
           ATM_CHART_FILE_ID: ${{ fromJSON(vars.ATM_CHART_PIN || '{}').file_id }}
           ATM_CHART_SHA256: ${{ fromJSON(vars.ATM_CHART_PIN || '{}').sha256 }}
           UNIFIED_IV_SEED_FILE_ID: ${{ vars.UNIFIED_IV_SEED_FILE_ID }}
@@ -90,16 +90,16 @@ jobs:
       - name: Retain verified pricing inputs during an official source outage
         if: steps.pricing.outcome == 'failure'
         run: python scripts/refresh_pricing_inputs.py --retain --output docs/pricing-inputs.json
-      - name: Bundle the published paper book for same-origin fallback
+      - name: Verify paper data is absent from the Pages artifact
         run: |
-          git fetch --no-tags --depth=1 origin refs/heads/paper-feed
-          git show FETCH_HEAD:paper-ledger.json > "$RUNNER_TEMP/paper-ledger.json"
-          node scripts/bundle_paper_book.cjs "$RUNNER_TEMP/paper-ledger.json" docs/paper-ledger.json
+          test ! -e docs/paper-ledger.json
+          test ! -e docs/paper-risk-history.json
+          python -c "import json; from pathlib import Path; assert 'ledger' not in json.loads(Path('docs/live_state.json').read_bytes())"
       - name: Record published dashboard digest
         id: state_digest
         working-directory: docs
         run: |
-          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json paper-ledger.json paper-risk-history.json pricing-inputs.json > release.sha256
+          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json > release.sha256
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4

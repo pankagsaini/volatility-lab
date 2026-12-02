@@ -10,7 +10,7 @@ Historical IV requires broker provenance or a verified historical source. Curren
 
 ## Boundaries
 
-- Browser: public observations only; no broker token or privileged webhook key. Cloud paper ledger is authoritative.
+- Browser: public observations only; no broker token or privileged webhook key.
 - Broker client: allowlisted GET market-data endpoints; no order entry. Credentials/response bodies stay out of diagnostics.
 - Apps Script / Drive: tokens in Script Properties; archive writes and triggers require owner authorization. Public reads cannot trigger collection or ledger mutations. Private webhook credentials never belong in the public site.
 - Local app: validate stored observations. Health checks open databases read-only and never hydrate/repair implicitly.

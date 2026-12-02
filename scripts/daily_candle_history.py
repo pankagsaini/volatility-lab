@@ -1,4 +1,4 @@
-"""Transfer the two validated daily candle histories from Pages to the paper runner."""
+"""Publish and retain the validated daily candles used by chart history."""
 
 from datetime import datetime
 from io import StringIO
@@ -15,7 +15,7 @@ from volatility_lab.core.market_calendar import IST
 from volatility_lab.core.vol_lib import validate_ohlc
 from volatility_lab.storage.references import REFERENCE_DIR, text_digest
 
-URL = "https://volatilitylab.in/paper-risk-history.json"
+URL = "https://volatilitylab.in/daily-candle-history.json"
 NAMES = ("nifty_one_year.csv", "banknifty_one_year.csv")
 MAX_BYTES = 4_000_000
 
@@ -78,15 +78,6 @@ def retain(output):
     else:
         output.write_text(json.dumps(previous, separators=(",", ":")), encoding="utf-8")
         print(f"Retained the previously published daily risk histories through {previous['through']}.")
-
-
-def install(destination):
-    bundle = fetch_bundle()
-    # This is the runner's isolated data directory. Validate the complete pair
-    # before opening either destination or passing any capture to the worker.
-    for name in NAMES:
-        (destination / name).write_bytes(bundle["files"][name]["csv"].encode())
-    print(f"Verified published daily risk histories through {bundle['through']}.")
 
 
 if __name__ == "__main__":

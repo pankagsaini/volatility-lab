@@ -427,19 +427,11 @@ class TestExecutionSafetyFixes(unittest.TestCase):
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_browser_forward_workspace_never_recalculates_or_persists_cloud_ledger(self):
+    def test_browser_has_no_paper_feed_or_local_ledger(self):
         html = self._read_docs_html()
-        self.assertIn("Automated paper trading", html)
-        self.assertIn("MTM WITHHELD — STALE MARK", html)
+        for removed in ("workspaceForwardTest", "refreshPaperLedger", "paper-ledger.json", "FWD_STORAGE_KEY"):
+            self.assertNotIn(removed, html)
         self.assertIn("isFreshValidatedCloudSnapshot(payload)", html)
-        self.assertIn("acceptPublishedPaperBook(book)", html)
-        self.assertNotIn("action=forward_ledger", html)
-        self.assertNotIn("markForwardPositionsFromPayload", html)
-        self.assertIn("Browser-side forward-trade construction is disabled", html)
-        self.assertNotIn("forwardOpenPositions.push", html)
-        self.assertNotIn("forwardClosedTrades.unshift", html)
-        self.assertNotIn("calcPositionUpstoxCharges", html)
-        self.assertNotIn("localStorage.setItem(FWD_STORAGE_KEY", html)
 
 
 if __name__ == "__main__":

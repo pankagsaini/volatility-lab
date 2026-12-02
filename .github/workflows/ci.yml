@@ -104,14 +104,12 @@ jobs:
           from pathlib import Path
           import sysconfig
           import volatility_lab
-          from volatility_lab.forward_test import load_forward_test_ledger, LOT_SIZES
+          from volatility_lab.forward_test import LOT_SIZES
           from volatility_lab.market_calendar import is_trading_day
           from volatility_lab.backtest.forward_test import evaluate_strategies_for_chain as compat
           from volatility_lab.forward_test import evaluate_strategies_for_chain
           assert compat is evaluate_strategies_for_chain
           assert Path(volatility_lab.__file__).resolve().is_relative_to(Path(sysconfig.get_path('purelib')).resolve())
-          ledger = load_forward_test_ledger()
-          assert ledger['version'] == 'forward-test-v20.1-event-time-gated', 'Bad ledger version'
           assert LOT_SIZES['NIFTY'] == 65, 'Bad NIFTY lot size'
           print('Installed wheel clean-env smoke test passed successfully!')
           "

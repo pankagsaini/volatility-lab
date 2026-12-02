@@ -47,10 +47,10 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 #panel-regime .grid>div{background:#0c131e}#marketClockPill{font-size:12px;font-family:var(--font-sans);font-weight:500;border-radius:6px}
 #liveCaptureIntegrity{font-family:var(--font-sans);font-size:13px}#deskToast{font-size:14px;max-width:min(520px,calc(100vw - 32px));line-height:1.6}
 #workspaceOptions>div:first-child{gap:12px}#workspaceOptions>div:nth-child(2){margin-top:20px}
-#workspaceBacktest,#workspaceForwardTest{margin-top:8px}#btCustomPanel{border-color:#354b65}
+#workspaceBacktest{margin-top:8px}#btCustomPanel{border-color:#354b65}
 .workspace-footnote{margin-top:28px;padding-top:18px;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#8fa0b6;font-size:12px}
 .workspace-footnote strong{font-weight:500;color:#bccbde}
-:is(#workspaceOptions,#workspaceBacktest,#workspaceForwardTest) .kpi-card{border-top-color:var(--border)}
+:is(#workspaceOptions,#workspaceBacktest) .kpi-card{border-top-color:var(--border)}
 .lab-brand .brand-caption{display:block}
 #panel-regime .grid>div>div:first-child{gap:16px;flex-wrap:wrap}
 #regimeRiskAsOf{font-size:12px}
@@ -62,8 +62,6 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 @media(max-width:640px){.lab-shell{padding:16px 12px 32px}.lab-header{gap:16px;padding-bottom:18px}.lab-header>[role=tablist]{order:3;width:100%}.lab-header>[role=tablist] .seg-btn{flex:1;padding:8px 6px;font-size:13px}.brand-caption{display:none}.lab-brand{font-size:18px;gap:8px}.lab-brand svg{width:30px;height:30px}.header-actions{gap:8px}.header-actions #marketClockPill{display:none}.workspace-intro{padding-top:22px}.workspace-intro p{font-size:14px}.context-controls{width:100%;gap:8px}.context-controls select{width:100%;font-family:var(--font-sans)}.data-status-bar{padding-bottom:16px;font-size:12px}.kpi-card{padding:14px 12px}.kpi-card>.text-lg{font-size:22px}.kpi-card>:first-child{font-size:12px!important}#kpiHvGarch,#kpiSkew25{font-size:18px}.desk-panel{padding:14px}#researchTabs{gap:18px}#researchTabs .seg-btn{font-size:14px}.refresh-button{min-height:40px;padding:8px 10px}main .overflow-x-auto{overscroll-behavior-x:contain}.research-caption{font-size:13px}#panel-straddle table,#panel-regime .risk-table{font-size:12px!important}#panel-straddle table th,#panel-straddle table td{font-size:11px}#regimeHistoryDates{white-space:normal;text-align:right;max-width:150px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
-#workspaceForwardTest table{min-width:1300px}
-#paperArchiveDetails{margin-top:20px}
 
 .scenario-heat-key{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:12px;color:#a5b6ca;margin:10px 0}
 .scenario-heat-key .heat-loss{color:#fda4af}.scenario-heat-key .heat-profit{color:#6ee7b7}

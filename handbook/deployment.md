@@ -18,7 +18,7 @@ The Pages custom domain is `volatilitylab.in`, recorded in `docs/CNAME`. In GitH
 
 GitHub Pages serves the public dashboard directly on the custom domain. The deployment checks the homepage, logo, crawl files and dashboard data with anonymous requests.
 
-The public repository contains the committed replay files, research CSVs, dashboard snapshot and the prospective paper feed. The current paper publishing job requires a public repository. A change in dataset visibility also requires a publishing plan for that job.
+The public repository contains the committed replay files, research CSVs and dashboard snapshot.
 
 Merge through protected PR checks. Verify deployed HTML, published pricing-input dates and browser status. Roll back by reverting through a checked PR.
 
