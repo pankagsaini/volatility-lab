@@ -66,3 +66,28 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .scenario-heat-key{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:12px;color:#a5b6ca;margin:10px 0}
 .scenario-heat-key .heat-loss{color:#fda4af}.scenario-heat-key .heat-profit{color:#6ee7b7}
 #stressMatrixTableBody td{border:1px solid #263447;font-variant-numeric:tabular-nums}
+
+#initialMarketStatus, #toggleMarketMetrics { display:none }
+.awaiting-market #workspaceOptions > :not(#initialMarketStatus),
+.awaiting-market :is(#activeExpirySelect,#snapshotAsOf,#headerVixVal) { visibility:hidden }
+.awaiting-market #workspaceOptions > :not(#initialMarketStatus) { display:none }
+.awaiting-market #initialMarketStatus { display:block; padding:1rem 0 }
+.chart-scale { order:1; display:flex; align-items:center; gap:.5rem }
+.chart-scale select { min-height:36px; padding-block:.25rem }
+.chart-values { margin-top:.65rem; color:#c3d1e3 }
+.chart-values summary { cursor:pointer; width:fit-content }
+.chart-values-scroll { max-height:19rem; overflow:auto; margin:.5rem 0 }
+.chart-values table { font-variant-numeric:tabular-nums; width:100%; text-align:left }
+.chart-values th,.chart-values td { padding:.3rem .65rem }
+@media(max-width:640px) {
+  #toggleMarketMetrics { display:block; border:1px solid var(--border) }
+  #optionsKpis:not(.expanded), .no-research-expiry #toggleMarketMetrics { display:none }
+  #researchTabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100%; gap:2px 5px; white-space:normal }
+  #researchTabs .seg-btn { min-width:0; font-size:13px; white-space:normal; line-height:1.25; padding:5px 3px }
+  #workspaceOptions :is(.overflow-auto,.overflow-x-auto) table :is(td,th):first-child,
+  #workspaceBacktest :is(.overflow-auto,.overflow-x-auto) table :is(td,th):first-child {
+    position:sticky; left:0; z-index:1; background:#111c2d; max-width:9rem; white-space:normal
+  }
+  #workspaceOptions .term-plot { min-width:0 }
+  #workspaceOptions .term-plot > div { max-width:100% }
+}
