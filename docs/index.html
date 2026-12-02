@@ -1976,7 +1976,7 @@
         const slice = regimeLookback(fullSeries, activeRange);
         const archived = window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '';
         const datedIv = slice.filter(pt => Number.isFinite(pt.dailyIv));
-        document.getElementById('regimeCoverage').textContent = archived + (activeMetric === 'spread'
+        const coverage = archived + (activeMetric === 'spread'
           ? '15:15 ATM IV minus same-session closing HV.'
           : datedIv.length ? '15:15 IST · nearest expiry after the session · ' + datedIv.length + ' observations'
           : 'No 15:15 ATM IV observations in this range.');
@@ -1995,6 +1995,13 @@
         }
 
         var totalLabels = labels.length;
+        const plottedIv = activeMetric === 'spread' ? [spread30Arr, spread10Arr] : [ivArr];
+        const crossesGap = plottedIv.some(values =>
+          values.slice(values.findIndex(Number.isFinite), values.findLastIndex(Number.isFinite)).includes(null));
+        document.getElementById('regimeCoverage').textContent = coverage +
+          (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '');
+        const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
+          ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
         document.getElementById('regimeHistoryDates').textContent = fullSeries.length
           ? fullSeries[0].d + ' – ' + fullSeries[fullSeries.length - 1].d : 'No history';
         var ctx = document.getElementById('regimeMainCanvas');
@@ -2013,7 +2020,7 @@
                 borderWidth: 2.6,
                 pointRadius: totalLabels > 80 ? 2.5 : 3.5,
                 fill: false,
-                spanGaps: false,
+                spanGaps: true, segment: gapSegment,
                 showLabels: false,
                 labelStep: labelStep,
                 labelSuffix: ' pp',
@@ -2028,7 +2035,7 @@
                 borderWidth: 2.1,
                 pointRadius: totalLabels > 80 ? 2 : 3,
                 fill: false,
-                spanGaps: false,
+                spanGaps: true, segment: gapSegment,
                 showLabels: false,
                 tension: 0
               },
@@ -2058,7 +2065,7 @@
                 borderWidth: 2.8,
                 pointRadius: totalLabels > 80 ? 2.5 : 3.5,
                 fill: false,
-                spanGaps: false,
+                spanGaps: true, segment: gapSegment,
                 showLabels: false,
                 labelStep: labelStep,
                 labelSuffix: '%',

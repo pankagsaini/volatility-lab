@@ -92,7 +92,9 @@ web.REAL_HISTORICAL_1Y={NIFTY:[{...observation,d:'2026-11-09',l:'09 Nov',hvClose
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data).slice(-3),[20,null,22]);
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[1].data).slice(-3),[12,null,13]);
-assert(web.regimeChart.data.datasets.every(ds => ds.spanGaps === false));
+assert.equal(web.regimeChart.data.datasets[0].spanGaps,true);
+assert(web.regimeChart.data.datasets.slice(1).every(ds => ds.spanGaps === false));
+assert.match(element('regimeCoverage').textContent,/Dotted segments/);
 assert(element('regimeRankTableBody').innerHTML.includes('22.00%'),'Latest recorded IV comes from history, not an older selected snapshot');
 assert(element('regimeRankTableBody').innerHTML.includes('2026-11-12'),'Latest values disclose their source date');
 const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
@@ -114,6 +116,7 @@ web.window.VL_PUBLIC_STATE.atm_iv_history.NIFTY = [['2026-11-09',20,'upstox_live
 historyRows[2].iv=99;
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,null]);
+assert(!element('regimeCoverage').textContent.includes('Dotted segments'));
 assert(!auditRow('Front ATM IV').includes('99.00%'));
 web.window.VL_PUBLIC_STATE.surface_history = {NIFTY:{close_history:{
   observed_at:'2026-11-12T15:40:07+05:30',calculated_at:'2026-12-01T12:00:00+05:30',expiry:'2026-11-17',
@@ -125,6 +128,7 @@ web.activeSymbol='BANKNIFTY';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[11]);
 web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,null]);
+assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));
 assert(!auditRow('VRP Spread').includes('84.00'));
 web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[0],expiry:'2026-12-29',dte:43,iv:25,brokerAtmIv:null});
 web.renderTab2Term();
@@ -285,6 +289,8 @@ const verified = {provenance_status:'VALIDATED_EVENT_TIME_TWO_SIDED_BOOK',decisi
 assert.equal(charts.auditedTrade(verified),true);
 assert.equal(charts.auditedTrade({...verified,available_at:'2026-11-11T15:40:00+05:30'}),false,'Same-day EOD cannot become a morning entry signal');
 const sessions = vm.runInContext('TradingSessions',web);
+for (const day of ['2022-01-26','2023-06-29','2024-11-20']) assert.equal(sessions.session(day),null);
+for (const day of ['2024-01-20','2025-02-01']) assert.equal(sessions.session(day).endMins,930);
 assert.deepEqual(Array.from(sessions.history([{d:'2026-11-06'},{d:'2026-11-12'}]),r=>r.d),
   ['2026-11-06','2026-11-08','2026-11-09','2026-11-11','2026-11-12']);
 assert.equal(sessions.session('2026-11-13').endMins,940);
@@ -436,6 +442,11 @@ if (process.argv.includes('--published-history')) {
     for (const symbol of ['NIFTY','BANKNIFTY']) {
       web.activeSymbol = symbol;
       const points = state.atm_iv_history[symbol];
+      if (state.surface_archive_status === 'available') {
+        for (const day of ['2024-01-20','2025-02-01','2026-10-22']) {
+          assert(points.some(row => row[0]===day),symbol+' missing verified archive observation on '+day);
+        }
+      }
       assert(points.some(([day, , source]) => day.startsWith('2021-') && source==='dhan_historical'));
       assert(points.some(([, , source]) => source==='upstox_live'));
       assert.equal(new Set(points.map(row=>row[0])).size,points.length);

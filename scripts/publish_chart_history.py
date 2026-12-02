@@ -87,12 +87,12 @@ def archive_marks(files, read, start, through):
                 break
 
 
-# First session covered by the private Upstox collector, including sessions missing the reference minute.
+# First session covered by the private Upstox collector.
 CHART_CUTOVER = "2026-10-20"
 
 
 def daily_chart_history(seed, captures):
-    series = {symbol: [[day, iv, "dhan_historical"] for day, iv in seed.get(symbol, []) if day < CHART_CUTOVER]
+    by_day = {symbol: {day: [day, iv, "dhan_historical"] for day, iv in seed.get(symbol, [])}
               for symbol in SYMBOLS}
     for symbol, row in captures:
         day, expiry = row["date"], row["expiry"]
@@ -100,8 +100,8 @@ def daily_chart_history(seed, captures):
             continue
         value = row["next_iv_pct"] if expiry == day else row["atm_iv_pct"]
         if positive(value):
-            series[symbol].append([day, value, "upstox_live"])
-    return series
+            by_day[symbol][day] = [day, value, "upstox_live"]
+    return {symbol: [rows[day] for day in sorted(rows)] for symbol, rows in by_day.items()}
 
 
 def read_chart_history(reader, folder):

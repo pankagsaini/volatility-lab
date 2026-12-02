@@ -78,12 +78,17 @@ const server = http.createServer((request,response) => {
 
     assert.equal(await page.locator('#surfaceChart').count(),0);
     await page.evaluate(()=>{
-      window.VL_PUBLIC_STATE.atm_iv_history = {NIFTY:[['2022-11-14',16,'dhan_historical'],['2026-11-09',21,'upstox_live']]};
+      window.VL_PUBLIC_STATE.atm_iv_history = {NIFTY:[
+        ['2022-11-14',16,'dhan_historical'],['2026-11-09',21,'upstox_live'],['2026-11-11',22,'upstox_live']
+      ]};
     });
     await page.locator('[data-range="5Y"]').click();
-    const plotted = await page.evaluate(()=>Chart.getChart('regimeMainCanvas').data.datasets
-      .find(ds=>ds.label==='ATM IV (%)').data.filter(Number.isFinite));
-    assert.deepEqual(plotted,[16,21]);
+    const segments = await page.evaluate(()=>{
+      const chart = Chart.getChart('regimeMainCanvas');
+      const iv = chart.data.datasets[0].data;
+      return chart.getDatasetMeta(0).dataset.segments.map(s=>[iv[s.start],iv[s.end],s.style.borderDash]);
+    });
+    assert.deepEqual(segments,[[16,21,[2,4]],[21,22,[]]]);
     await page.locator('[data-range="1M"]').click();
 
     for (let cycle=0;cycle<2;cycle++) {
