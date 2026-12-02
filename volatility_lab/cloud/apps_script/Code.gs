@@ -1121,81 +1121,6 @@ function marketFieldsOnly_(data) {
   return data;
 }
 
-// Read only market observations for the desk's current dated capture. The index
-// and completed blocks are shared across visitors. No archive IDs leave the server.
-function straddleProjection_(report) {
-  const result = {};
-  const mark = timestampMillis_(report.retrieved_at);
-  function quote(leg) {
-    const book = leg && leg.market_data;
-    if (!book || book.quote_source !== 'Upstox /v2/market-quote/quotes' ||
-        !captureQuoteFresh_(book.quote_timestamp, mark) || !(book.ask_price >= book.bid_price &&
-        book.bid_price > 0 && book.bid_qty > 0 && book.ask_qty > 0)) return null;
-    return [timestampMillis_(book.quote_timestamp), (book.ask_price + book.bid_price)/2];
-  }
-  function pair(row) {
-    const c = quote(row?.call_options), p = quote(row?.put_options);
-    return c && p && Math.abs(c[0]-p[0]) <= 30000 ? [c[1]+p[1],c[0],p[0]] : [null,null,null];
-  }
-  for (const rec of report.records) {
-    if (!/^(NIFTY|BANKNIFTY)\|\d{4}-\d{2}-\d{2}$/.test(rec.label) || !Array.isArray(rec.data)) continue;
-    const k = rec.straddle_anchor_strike;
-    const anchor = rec.data.find(row => row.strike_price === k);
-    if (!anchor || !(k > 0)) continue;
-    const spot = rec.data[0].underlying_spot_price;
-    const rolling = spot > 0 ? rec.data.reduce((a,b) => Math.abs(a.strike_price-spot) === Math.abs(b.strike_price-spot)
-      ? (a.strike_price < b.strike_price ? a : b) : (Math.abs(a.strike_price-spot) < Math.abs(b.strike_price-spot) ? a : b)) : null;
-    const ivAt = timestampMillis_(rec.chain_retrieved_at || rec.retrieved_at);
-    const call = anchor.call_options?.option_greeks?.iv, put = anchor.put_options?.option_greeks?.iv;
-    const iv = captureQuoteFresh_(ivAt,mark) && [call,put].every(x => Number.isFinite(x) && x>0) ? (call+put)/2 : null;
-    const [mid,cAt,pAt] = pair(anchor);
-    result[rec.label] = [k,Number.isFinite(ivAt) ? ivAt : null,mark,iv,mid,cAt,pAt,rolling?.strike_price || null,pair(rolling)[0]];
-  }
-  return result;
-}
-
-function deskStraddleHistory_(properties, cache, day, block) {
-  const last = readJsonProperty_(properties,'LAST_SNAPSHOT',null);
-  if (!last || last.day !== day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return {error:'Session unavailable'};
-  const indexKey = 'DESK_STRADDLE_INDEX_V1_' + day;
-  let blocks = cache && JSON.parse(cache.get(indexKey) || 'null');
-  if (!blocks) {
-    blocks = {};
-    let pageToken = '';
-    do {
-      const page = listDriveFilesPage_(folder_().getId(),pageToken,'name',day);
-      for (const file of page.files || []) {
-        const m = COMPLETE_ARCHIVE_NAME.exec(file.name);
-        if (!m || m[1] !== day || m[2] !== 'snapshot' || !/^\d{6}$/.test(m[3]) || !Number(file.size)) continue;
-        const id = Number(m[3].slice(0,2))*4 + Math.floor(Number(m[3].slice(2,4))/15);
-        if (!blocks[id]) blocks[id] = [];
-        blocks[id].push({id:file.id,time:m[3]});
-      }
-      pageToken = page.nextPageToken;
-    } while (pageToken);
-    if (cache) cache.put(indexKey,JSON.stringify(blocks),60);
-  }
-  const revisions = Object.entries(blocks).map(([id,files]) => [id,files.length,files[files.length-1].time]);
-  if (block == null) return {day,blocks:revisions};
-  if (!/^\d{1,2}$/.test(block) || !blocks[block]) return {error:'Archive interval unavailable'};
-  const files = blocks[block];
-  const key = [indexKey,block,files.length,files[files.length-1].time].join('_');
-  const cached = cache && cache.get(key);
-  if (cached) return JSON.parse(cached);
-  const rows = {};
-  for (const file of files) {
-    const report = readCompleteArchive_(DriveApp.getFileById(file.id),true);
-    if (!report || report.day !== day) throw new Error('Archive interval read incomplete');
-    for (const [label,tuple] of Object.entries(straddleProjection_(report))) {
-      if (!rows[label]) rows[label] = [];
-      rows[label].push(tuple);
-    }
-  }
-  const result = {day,block,rows};
-  if (cache) cache.put(key,JSON.stringify(result),21600);
-  return result;
-}
-
 function doGet(e) {
   const action = e?.parameter?.action || 'latest';
   const callback = e?.parameter?.callback || '';
@@ -1211,7 +1136,6 @@ function doGet(e) {
     const requiredKey = properties.getProperty('WEBHOOK_KEY');
     if (requiredKey && e?.parameter?.key !== requiredKey) return respond(JSON.stringify({ error: 'Unauthorized' }));
     const cache = scriptCache_();
-    if (action === 'straddle_history') return respond(JSON.stringify(deskStraddleHistory_(properties,cache,e.parameter.day,e.parameter.block)));
     if (action === 'list_days') {
       const folderId = folder_().getId();
       const days = new Set();

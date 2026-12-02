@@ -42,7 +42,7 @@
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js"></script>
   <script src="scripts/freeze-policy.js?v=20261201"></script>
-  <script src="scripts/options-charts.js?v=20261202-desk"></script>
+  <script src="scripts/options-charts.js?v=20261127-forecast-timing"></script>
   <script src="scripts/backtest-replay.js?v=20261201"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -196,9 +196,9 @@
     }
       #workspaceBacktest table { min-width: 1050px; }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=20261202-desk" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=20261120-heatmap" />
 </head>
-<body class="min-h-screen awaiting-market">
+<body class="min-h-screen">
 
   <!-- Toast -->
   <div id="deskToast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-2 rounded-lg bg-[#0d1522] border border-[#38bdf8] text-white text-xs font-semibold shadow-xl items-center gap-2">
@@ -245,10 +245,8 @@
     <!-- =================================================================== -->
     <main id="workspaceOptions" class="space-y-3.5">
 
-      <p id="initialMarketStatus" role="status">Loading the latest available market capture…</p>
       <p id="noResearchExpiry" role="status">Waiting for a later listed expiry and its capture.</p>
       <!-- ROW 1: 6 PURE QUANTITATIVE KPI CARDS (Zero Trading Tips) -->
-      <button id="toggleMarketMetrics" type="button" class="seg-btn" aria-expanded="false" aria-controls="optionsKpis">Market metrics</button>
       <div id="optionsKpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <div class="kpi-card border-t-2 border-t-sky-400">
           <div class="text-[11px] font-bold uppercase text-slate-300">Spot / matched forward</div>
@@ -321,15 +319,12 @@
         <div id="panel-regime" class="space-y-4">
           <div class="bg-[#080d16] border border-[#24344d] rounded-xl p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
-              <label class="chart-scale">Y-axis
-                <select id="regimeScale" class="desk-select"><option value="full">Full range</option><option value="typical">Typical range</option></select>
-              </label>
               <span id="regimeGraphHeading" class="text-xs font-bold uppercase tracking-wider text-slate-200">
                 NIFTY · ATM IV (%) vs. HV10 (%) &amp; HV30 (%)
               </span>
             </div>
             <div class="relative" style="height: 410px;">
-              <canvas id="regimeMainCanvas" aria-describedby="regimeCoverage" role="img" aria-label="Volatility history or risk premium">Open View chart data below for values.</canvas>
+              <canvas id="regimeMainCanvas" aria-describedby="regimeCoverage"></canvas>
             </div>
             <p id="regimeCoverage" class="mt-2 text-xs text-slate-400" aria-live="polite"></p>
           </div>
@@ -404,9 +399,9 @@
                 ATM broker IV by listed expiry
               </span>
             </div>
-            <div class="term-plot">
-              <div class="relative" style="height: 410px;">
-                <canvas id="termMainCanvas" role="img" aria-label="IV and EGARCH by expiry">Open View chart data below for values.</canvas>
+            <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Term structure chart; scroll horizontally on small screens">
+              <div class="relative" style="height: 410px; min-width: 780px;">
+                <canvas id="termMainCanvas"></canvas>
               </div>
             </div>
             <p id="termForecastSource" class="research-caption mt-3"></p>
@@ -416,7 +411,7 @@
           <section aria-labelledby="expiryComparisonHeading">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 id="expiryComparisonHeading" class="research-heading">Expiry comparison</h2>
-              <span class="research-caption">IV and EGARCH are shown separately. The broker’s IV annualization convention is unverified.</span>
+              <span class="research-caption">Annualized volatility · gaps in percentage points</span>
             </div>
             <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
               <table id="expiryComparisonTable" class="w-full text-right text-xs mono">
@@ -424,6 +419,7 @@
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
                   <th class="py-3 px-3 text-sky-300" scope="col">ATM IV</th>
                   <th class="py-3 px-3 text-violet-300" scope="col">DTE-matched EGARCH</th>
+                  <th class="py-3 px-3" scope="col">IV − EGARCH at capture</th>
                   <th class="py-3 px-3 text-left" scope="col">Forecast context</th>
                   <th class="py-3 px-3 text-left" scope="col">Option books at capture</th>
                 </tr></thead>
@@ -468,10 +464,15 @@
               <span class="text-xs font-bold uppercase tracking-wider text-slate-200">
                 Captured broker smile · 10Δ put to 10Δ call
               </span>
-
+              <label class="text-xs text-slate-300">Strike range
+                <select id="smileRangeSelect" class="desk-select">
+                  <option value="NEAR">Within 10% of spot</option>
+                  <option value="ALL">All strikes</option>
+                </select>
+              </label>
             </div>
             <div id="smile2dPanel" class="relative" style="height: 390px;">
-              <canvas id="smileMainCanvas" role="img" aria-label="Broker IV by delta and strike">Open View chart data below for values.</canvas>
+              <canvas id="smileMainCanvas"></canvas>
             </div>
             <div id="smileSource" class="text-xs text-slate-300 mt-2">
             </div>
@@ -479,24 +480,17 @@
 
           <details class="research-details">
             <summary>Option chain · captured quotes &amp; model values</summary><p class="research-caption px-4 py-3">Smile points use the nearest OTM broker delta within ±0.025; ATM uses the captured call/put mean. Headline 25Δ skew and butterfly interpolate the captured delta curve. Missing quotes remain gaps.</p>
-              <label class="text-xs text-slate-300">Option chain strike range
-                <select id="smileRangeSelect" class="desk-select">
-                  <option value="NEAR">Within 10% of spot</option>
-                  <option value="ALL">All strikes</option>
-                </select>
-              </label>
           <div class="overflow-auto max-h-[520px] rounded-xl border border-[#24344d] bg-[#080d16]">
             <table class="w-full text-right border-collapse text-xs mono">
               <thead class="sticky top-0">
                 <tr class="border-b border-[#24344d] bg-[#111c2d] text-white font-bold">
-                  <th class="py-2.5 px-3 text-center bg-[#070b12]">Strike</th>
                   <th class="py-2.5 px-3 text-left">Moneyness vs spot</th>
                   <th class="py-2.5 px-3">Call OI (k)</th>
                   <th class="py-2.5 px-3 text-emerald-300">Call LTP (₹)</th>
                   <th class="py-2.5 px-3">Broker call Δ</th>
                   <th class="py-2.5 px-3">Model call IV / Δ</th>
                   <th class="py-2.5 px-3 text-sky-300">Broker call IV %</th>
-
+                  <th class="py-2.5 px-3 text-center bg-[#070b12]">Strike</th>
                   <th class="py-2.5 px-3 text-violet-300">Broker put IV %</th>
                   <th class="py-2.5 px-3">Model put IV / Δ</th>
                   <th class="py-2.5 px-3">Broker put Δ</th>
@@ -526,9 +520,8 @@
                 <span id="straddleSummaryBadge" class="text-xs mono text-emerald-400 font-bold">Fixed-strike call + put</span>
               </div>
               <div class="relative" style="height: 360px;">
-                <canvas id="straddleMainCanvas" role="img" aria-label="Selected straddle or payoff series">Open View chart data below for values.</canvas>
+                <canvas id="straddleMainCanvas"></canvas>
               </div>
-                <p id="straddleArchiveStatus" class="research-caption" role="status"></p>
             </div>
 
             <div class="lg:col-span-5 bg-[#080d16] border border-[#24344d] rounded-xl p-4 space-y-3">
@@ -690,9 +683,8 @@
                 Recorded paired-book mids; each series starts at its own first capture. √t assumes constant IV and ATM time value. <a href="https://www.oidata.in/blog/theta-decay-how-option-premium-melts-toward-expiry" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">OIData: 13 NIFTY Tuesday expiries</a>, interpolated between published times through 15:00 only; no assumed closing premium.
               </p>
               <div class="relative" style="height: 320px;">
-                <canvas id="zerodteStraddleCanvas" role="img" aria-label="Expiry-day straddle history">Open View chart data below for values.</canvas>
+                <canvas id="zerodteStraddleCanvas"></canvas>
               </div>
-                <p id="expiryArchiveStatus" class="research-caption" role="status"></p>
               <div id="zBennettSummaryStrip" class="grid grid-cols-3 gap-2 pt-1 text-xs mono"></div>
               <div id="zMeltSource" class="text-[10.5px] mono text-slate-400"></div>
             </div>
@@ -706,7 +698,7 @@
                 Call OI × call gamma minus put OI × put gamma, scaled to a 1% move. OI is underlying quantity. The sign convention does not identify dealer positions or predict pinning.
               </p>
               <div class="relative" style="height: 320px;">
-                <canvas id="zerodteGexCanvas" role="img" aria-label="Expiry-day gamma by strike">Open View chart data below for values.</canvas>
+                <canvas id="zerodteGexCanvas"></canvas>
               </div>
               <div id="zGexSummaryStrip" class="grid grid-cols-3 gap-2 pt-1 text-xs mono"></div>
               <div id="zGexSource" class="text-[10.5px] mono text-slate-400"></div>
@@ -804,8 +796,8 @@
             <span id="btArchiveSize">loading archive…</span>
           </div>
           <div class="seg-group" id="btModeGroup">
-            <button type="button" id="btModeAll" class="seg-btn">All recorded trades · baseline</button>
-            <button type="button" id="btModeRules" class="seg-btn active">Rule matches only</button>
+            <button type="button" id="btModeAll" class="seg-btn active">All recorded trades</button>
+            <button type="button" id="btModeRules" class="seg-btn">Rule matches only</button>
           </div>
         </div>
         <div id="btModeNote" class="text-[11px] mono text-amber-300">
@@ -827,7 +819,6 @@
         <details><summary class="cursor-pointer text-sm font-bold text-sky-300">1 · Entry conditions</summary><p class="text-xs text-slate-400 my-2">Optional bounds, checked at each capture. Missing inputs fail the condition. HV uses prior completed closes.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_vrp" class="accent-sky-400" />IV − HV30 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_vrp" aria-label="IV − HV30 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_vrp" aria-label="IV − HV30 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_dte" class="accent-sky-400" />Days to expiry</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_dte" aria-label="Days to expiry minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_dte" aria-label="Days to expiry maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_iv" class="accent-sky-400" />ATM IV (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_iv" aria-label="ATM IV (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_iv" aria-label="ATM IV (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv30" class="accent-sky-400" />HV30 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv30" aria-label="HV30 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv30" aria-label="HV30 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv10" class="accent-sky-400" />HV10 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv10" aria-label="HV10 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv10" aria-label="HV10 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhv10" class="accent-sky-400" />IV − HV10 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhv10" aria-label="IV − HV10 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhv10" aria-label="IV − HV10 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_rr25" class="accent-sky-400" />25Δ risk reversal (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_rr25" aria-label="25Δ risk reversal (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_rr25" aria-label="25Δ risk reversal (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_bf25" class="accent-sky-400" />25Δ butterfly (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_bf25" aria-label="25Δ butterfly (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_bf25" aria-label="25Δ butterfly (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhvRatio" class="accent-sky-400" />IV / HV30</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhvRatio" aria-label="IV / HV30 minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhvRatio" aria-label="IV / HV30 maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_spotChange" class="accent-sky-400" />Spot vs prior close (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_spotChange" aria-label="Spot vs prior close (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_spotChange" aria-label="Spot vs prior close (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_netDelta" class="accent-sky-400" />Absolute net delta / unit</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_netDelta" aria-label="Absolute net delta / unit minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_netDelta" aria-label="Absolute net delta / unit maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_minOi" class="accent-sky-400" />Minimum leg OI (units)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_minOi" aria-label="Minimum leg OI (units) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_minOi" aria-label="Minimum leg OI (units) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_maxSpread" class="accent-sky-400" />Maximum leg bid/ask spread (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_maxSpread" aria-label="Maximum leg bid/ask spread (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_maxSpread" aria-label="Maximum leg bid/ask spread (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div></div></details>
         <details open><summary class="cursor-pointer text-sm font-bold text-sky-300">2 · Exit conditions</summary><p class="text-xs text-slate-400 my-2">First observed trigger wins. Stops, targets and trailing stops use net P&amp;L after estimated charges and slippage. Leave optional limits blank to disable.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"><label class="text-xs text-slate-300">Stop loss · ₹ per lot<input id="cxStop" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Profit target · ₹ per lot<input id="cxTarget" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Trailing loss from peak · ₹ per lot<input id="cxTrail" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Maximum hold · minutes<input id="cxHold" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute spot move · %<input id="cxSpotMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute ATM IV change · pp<input id="cxIvMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label></div></details>
         <div class="flex gap-3 items-center flex-wrap"><button type="button" id="cxResetBtn" class="px-3 py-2 rounded-lg border border-slate-600 text-xs text-slate-300">Clear entry conditions</button><span id="cxHint" class="text-xs text-slate-300"></span></div>
-        <p id="replayDateCoverage" class="research-caption" aria-live="polite"></p>
         <p id="cxReplayStatus" role="status" aria-live="polite" class="text-sm text-sky-300">Choose Custom rules, then Run backtest.</p>
         <details><summary class="cursor-pointer text-xs text-slate-400">Data coverage &amp; assumptions</summary><p class="text-xs text-slate-400 mt-2">Recorded LTP research replay, not guaranteed bid/ask fills. One entry per structure per session; strikes stay fixed after entry. Nearest listed expiry with at least 2 calendar days remaining. Missing captures are not filled. Time exits require a complete capture within five minutes; unresolved trades are reported separately. Capital is a scenario-margin estimate.</p><div id="cxSkipped" class="text-xs text-amber-300 mt-2"></div></details>
       </div>
@@ -882,7 +873,7 @@
             </div>
           </div>
           <div class="relative" style="height: 330px;">
-            <canvas id="btMainCanvas" role="img" aria-label="Selected strategy performance">Open View chart data below for values.</canvas>
+            <canvas id="btMainCanvas"></canvas>
           </div>
         </div>
 
@@ -892,7 +883,7 @@
             <span id="btCompareMeta" class="text-[11px] mono text-emerald-400"></span>
           </div>
           <div class="relative" style="height: 330px;">
-            <canvas id="btCompareCanvas" role="img" aria-label="Performance by strategy">Open View chart data below for values.</canvas>
+            <canvas id="btCompareCanvas"></canvas>
           </div>
         </div>
       </div>
@@ -975,7 +966,7 @@
           if (!area || area.width < 1) return;
           const unit = chart.options.plugins.directLabelsPlugin.unit || '';
           chart.data.datasets.forEach((ds, dsIdx) => {
-            if (ds.showLabels === false || !chart.isDatasetVisible(dsIdx) || ds.label?.startsWith('Reference Threshold')) return;
+            if (!chart.isDatasetVisible(dsIdx) || ds.label?.startsWith('Reference Threshold')) return;
             const points = chart.getDatasetMeta(dsIdx).data.map((pt,i) => {
               const raw = ds.data[i];
               return {pt, value: typeof raw === 'object' ? raw?.y : raw};
@@ -1091,7 +1082,6 @@
       // --- In-Place Chart Updater (Zero Top-to-Bottom Sweep / Zero Canvas Flash) ---
       function updateOrCreateChart(currentInst, ctx, type, dataObj, optsObj) {
         if (!window.Chart) return null;
-        OptionsCharts.chartDataTable(ctx, dataObj, optsObj);
         if (currentInst && currentInst.config && currentInst.config.type === type && currentInst.data.datasets.length === dataObj.datasets.length) {
           currentInst.data = dataObj;
           currentInst.options = optsObj;
@@ -1686,10 +1676,9 @@
           const forecast = published?.as_of === day && published.units === 'annualized_percent'
             && published.source === 'Lab daily close history' ? published : null;
           const valid = value => Number.isFinite(value) && value >= 0;
-          const h20 = [row?.h20, capture?.hv20, forecast?.hv20].find(valid);
           const h10 = [row?.h10, capture?.hv10, forecast?.hv10].find(valid);
           const h30 = [row?.h30, capture?.hv30, forecast?.hv30].find(valid);
-          if (h10 !== undefined || h20 !== undefined || h30 !== undefined) return {asOf:day, h10, ...(h20 === undefined ? {} : {h20}), h30};
+          if (h10 !== undefined || h30 !== undefined) return {asOf:day, h10, h30};
         }
         return {};
       }
@@ -1779,22 +1768,7 @@
             formatLiveNumber(stat.z_score, 2)];
         }
         const closeNorms = close?.norms?.[horizon];
-        const section = document.getElementById('closeForecastDetails');
-        section.hidden = !close;
-        if (close && !closeNorms) {
-          const count = close.observations ?? close.history?.length ?? 0;
-          const models = close.history?.at(-1)?.models || {};
-          const forecasts = ['GARCH','EGARCH'].filter(name => Number.isFinite(models[name]?.forecast_pct))
-            .map(name => name + ' ' + formatLiveNumber(models[name].forecast_pct,2,'%'));
-          document.getElementById('closeForecastAsOf').textContent = 'Front ATM IV ' + formatLiveNumber(close.atm_iv_pct,2,'%') +
-            ' · ' + (close.observed_at ? new Date(close.observed_at).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'}) + ' IST' : 'close time unavailable') +
-            ' · expiry ' + (close.expiry || 'unavailable') + (forecasts.length ? ' · reconstructed ' + forecasts.join(' · ') : '') +
-            ' · ' + count + ' recorded closes · comparable spread statistics unavailable';
-          document.getElementById('closeForecastNorms').innerHTML = '';
-        }
-        const table = section.querySelector?.('table');
-        if (table) table.hidden = !closeNorms;
-        document.getElementById('closeHorizon').disabled = !closeNorms;
+        document.getElementById('closeForecastDetails').hidden = !closeNorms;
         if (closeNorms) {
           const ist = value => new Date(value).toLocaleString('en-GB', {timeZone: 'Asia/Kolkata'}) + ' IST';
           const stamp = ist(close.observed_at);
@@ -1869,11 +1843,7 @@
         const observations = window.VL_PUBLIC_STATE?.atm_iv_history?.[activeSymbol] || [];
         const fullSeries = regimeLookback(regimePlotRows(nativeRows, observations), '5Y');
         const rolled = rolledFrontMark(activeSymbol, fullSeries);
-        const front = researchExpiries(activeSymbol)[0];
-        const stamp = istDayAndMinute(front?.ivCapturedAt);
-        const captureDay = !rolled && activeMetric !== 'spread' && stamp?.day === front?.sessionDate &&
-          stamp && stamp.ms <= Date.now() && front.brokerAtmIv > 0 && stamp.day >= (fullSeries.at(-1)?.d || '') ? stamp.day : null;
-        const slice = regimeLookback(fullSeries, activeRange, rolled?.d || captureDay);
+        const slice = regimeLookback(fullSeries, activeRange, rolled?.d);
         const archived = window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '';
         const datedIv = slice.filter(pt => Number.isFinite(pt.dailyIv));
         const coverage = archived + (activeMetric === 'spread'
@@ -1903,26 +1873,11 @@
           spread30Arr.push(observedSpread(rolled.dailyIv, rolled.h30));
           trigArr.push(1.50);
         }
-        let captureMark;
-        if (captureDay) {
-          const time = new Date(stamp.ms + 19800000).toISOString().slice(11,16);
-          const last = slice.at(-1);
-          if (!(last?.d === captureDay && time === '15:15' && last.dailyIv === front.brokerAtmIv)) {
-            if (last?.d !== captureDay) {
-              labels.push(captureDay); ivArr.push(null); hv10Arr.push(null); hv30Arr.push(null);
-            }
-            captureMark = {label:'Front capture ' + time + ' IST · expiry ' + front.expiry,
-              data:labels.map((_,i) => i === labels.length-1 ? front.brokerAtmIv : null),
-              pointStyle:'triangle',pointRadius:7,backgroundColor:'#f9c97a',borderColor:'#f9c97a',showLine:false,showLabels:false};
-          }
-        }
         var totalLabels = labels.length;
         const plottedIv = activeMetric === 'spread' ? [spread30Arr, spread10Arr] : [ivArr];
         const crossesGap = plottedIv.some(values =>
           values.slice(values.findIndex(Number.isFinite), values.findLastIndex(Number.isFinite)).includes(null));
-        document.getElementById('regimeCoverage').textContent = coverage + (datedIv.length ? ' · last daily IV ' + datedIv.at(-1).d : '') +
-          (r.ivCapturedAt ? ' · KPI capture ' + new Date(r.ivCapturedAt).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'}) + ' IST' : '') +
-          (captureMark ? ' · ' + captureDay + ' ' + captureMark.label + ' ' + formatIv(front.brokerAtmIv) : '') +
+        document.getElementById('regimeCoverage').textContent = coverage +
           (rolled ? ' · Rolled front ' + formatIv(rolled.dailyIv) + ' · captured ' + rolled.label : '') +
           (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '');
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
@@ -1932,17 +1887,6 @@
         var ctx = document.getElementById('regimeMainCanvas');
         var labelStep = Math.max(2, Math.floor(totalLabels / 7));
 
-        function scaleOptions(data, unit, negative) {
-          const options = chartOpts(unit, negative);
-          if (document.getElementById('regimeScale').value !== 'typical') return options;
-          const focus = OptionsCharts.typicalRange(data.datasets);
-          if (focus) {
-            Object.assign(options.scales.y, {min:focus.min,max:focus.max});
-            document.getElementById('regimeCoverage').textContent += ' · Typical range · ' + focus.outside +
-              ' observations outside view. View chart data for exact values.';
-          }
-          return options;
-        }
         if (activeMetric === 'spread') {
           document.getElementById('regimeGraphHeading').textContent = activeSymbol + ' volatility risk premium';
           var spreadData = {
@@ -1987,7 +1931,7 @@
               }
             ]
           };
-          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', spreadData, scaleOptions(spreadData,' pp',true));
+          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', spreadData, chartOpts(' pp', true));
         } else {
           document.getElementById('regimeGraphHeading').textContent = activeSymbol + ' volatility history';
           var levelsData = {
@@ -2030,15 +1974,13 @@
               }
             ]
           };
-          if (captureMark) levelsData.datasets.push(captureMark);
-          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, scaleOptions(levelsData,'%',false));
+          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, chartOpts('%', false));
         }
 
         regimeChart.update('none');
 
         const latestRisk = fullSeries.filter(pt => Number.isFinite(pt.h30)).at(-1);
-        const completed = displayedClosingRisk(activeSymbol, r);
-        const {h10:hv10, h20:hv20, h30:hv30} = completed;
+        const hv10 = latestRisk?.h10 ?? r.hv10, hv20 = latestRisk?.h20 ?? r.hv20, hv30 = latestRisk?.h30 ?? r.hv30;
         const latestIv = rolled || fullSeries.filter(pt => Number.isFinite(pt.dailyIv)).at(-1);
         const latestPair = rolled || fullSeries.filter(pt => observedSpread(pt.dailyIv, pt.h30) !== null).at(-1);
         function priorStats(latest, metric, unit) {
@@ -2049,7 +1991,7 @@
         const stH10 = priorStats(latestRisk, pt => pt.h10, '%');
         const stH30 = priorStats(latestRisk, pt => pt.h30, '%');
         const stVrp = priorStats(latestPair, pt => observedSpread(pt.dailyIv, pt.h30), ' pp');
-        const allH30 = regimeLookback(fullSeries.filter(pt => pt.d <= completed.asOf), '1Y').map(pt => chartNumber(pt.h30));
+        const allH30 = regimeLookback(fullSeries, '1Y').map(pt => chartNumber(pt.h30));
 
         document.getElementById('regimeRankTableBody').innerHTML = [
           { m: 'Front ATM IV (%)', s: stIv, date:rolled?.label || latestIv?.d },
@@ -2068,7 +2010,7 @@
           '</tr>';
         }).join('');
 
-        document.getElementById('regimeRiskAsOf').textContent='Capture IV ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{timeZone:'Asia/Kolkata'}) + ' IST' : 'unavailable') + ' · realized through ' + (completed.asOf || 'unavailable');
+        document.getElementById('regimeRiskAsOf').textContent='Annualized · '+(latestRisk?.d || r.sessionDate || 'date unavailable');
         var windows = [
           { w: 'HV10', hv: hv10 }, { w: 'HV20', hv: hv20 }, { w: 'HV30', hv: hv30 },
           { w: 'HV30 · 60-session mean', hv: observedMean(allH30.slice(-60)) },
@@ -2077,7 +2019,7 @@
         document.getElementById('regimeHorizonTableBody').innerHTML = windows.map(function(item) {
           return '<tr><td class="py-2 px-3">' + item.w + (item.date ? '<div class="text-slate-400 text-[11px]">'+item.date+'</div>' : '') + '</td>' +
             '<td class="py-2 px-3 text-right">' + formatLiveNumber(item.hv, 2, '%') + '</td>' +
-            '<td class="py-2 px-3 text-right">' + formatLiveNumber(completed.asOf ? observedSpread(r.brokerAtmIv, item.hv) : null, 2, ' pp') + '</td></tr>';
+            '<td class="py-2 px-3 text-right">' + formatLiveNumber((item.date || latestRisk?.d || r.sessionDate) === r.sessionDate ? observedSpread(r.brokerAtmIv, item.hv) : null, 2, ' pp') + '</td></tr>';
         }).join('');
       }
 
@@ -2155,11 +2097,13 @@
         tbody.innerHTML = rowsHtml;
         document.getElementById('expiryComparisonBody').innerHTML = list.map(item => {
           const c = OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, item);
+          const gap = value => value === null ? '—' : (value >= 0 ? '+' : '') + value.toFixed(2) + ' pp';
           const context = c.context + (c.training ? ' · trained through ' + escapeHtml(c.training) : '');
           return '<tr class="' + (item === selected ? 'bg-sky-500/15' : '') + '">' +
             '<td class="text-left"><button type="button" class="expiry-link" data-compare-expiry="' + escapeHtml(item.expiry) + '" aria-label="Inspect smile for ' + escapeHtml(item.expiry) + '">' + escapeHtml(item.expiry) + '</button><div class="text-slate-400">' + formatLiveNumber(item.dte,0) + ' days</div></td>' +
             '<td class="text-sky-300">' + formatLiveNumber(c.iv,2,'%') + '</td>' +
             '<td class="text-violet-300">' + formatLiveNumber(c.egarch,2,'%') + '</td>' +
+            '<td>' + gap(c.egarchGap) + '</td>' +
             '<td class="text-left text-slate-400">' + context + '</td>' +
             '<td class="text-left">' + (item.bookCoverage
               ? item.bookCoverage.fresh + '/' + item.bookCoverage.sides + ' sides fresh · ' + item.bookCoverage.oneLot + ' with one lot both sides'
@@ -2202,11 +2146,9 @@
         opts.scales.x.ticks.maxRotation = window.innerWidth < 900 ? 45 : 0;
         opts.scales.x.title = {display: true, text: 'Days to expiry', color: '#cbd5e1'};
         opts.scales.x.afterBuildTicks = axis => {
-          const expiries = list.filter(r => Number.isFinite(r.dte));
-          const stride = window.innerWidth <= 640 ? Math.max(1, Math.ceil((expiries.length-1)/3)) : 1;
-          axis.ticks = expiries.filter((r,i) => i % stride === 0 || i === expiries.length-1).map(r => ({value:r.dte}));
+          axis.ticks = list.filter(r => Number.isFinite(r.dte)).map(r => ({value:r.dte}));
         };
-        opts.scales.x.ticks.callback = d => { const date = list.find(r => r.dte === d)?.expiry || ''; return window.innerWidth <= 640 ? date.slice(5) : date; };
+        opts.scales.x.ticks.callback = d => list.find(r => r.dte === d)?.expiry || '';
         opts.scales.x.title.text = 'Listed expiry · spaced by days remaining';
         opts.plugins.tooltip.callbacks = {...opts.plugins.tooltip.callbacks, title: items => items[0]?.raw.expiry || ''};
         termChart = updateOrCreateChart(termChart, ctx, 'line', termData, opts);
@@ -2240,14 +2182,13 @@
 
           rowsHtml +=
             '<tr class="' + (k === r.atm ? 'bg-sky-500/15 font-bold' : 'hover:bg-[#111c2d]') + '">' +
-              '<td class="py-2 px-3 text-center bg-[#070b12] text-white font-bold">' + k.toLocaleString('en-IN') + '</td>' +
-                  '<td class="py-2 px-3 text-left text-white">' + zone + '</td>' +
+              '<td class="py-2 px-3 text-left text-white">' + zone + '</td>' +
               '<td class="py-2 px-3 text-slate-300">' + formatLiveNumber(node.cOi,1,'k') + '</td>' +
               '<td class="py-2 px-3 text-emerald-300">' + cLtpTxt + '</td>' +
               '<td class="py-2 px-3 text-slate-200">' + cDelTxt + '</td>' +
               '<td class="py-2 px-3 text-sky-200">' + formatLiveNumber(node.modelCallIv,2,'%') + ' / ' + formatLiveNumber(node.modelCallDelta,3) + '</td>' +
               '<td class="py-2 px-3 text-sky-300">' + cIvTxt + '</td>' +
-
+              '<td class="py-2 px-3 text-center bg-[#070b12] text-white font-bold">' + k.toLocaleString('en-IN') + '</td>' +
               '<td class="py-2 px-3 text-violet-300">' + pIvTxt + '</td>' +
               '<td class="py-2 px-3 text-violet-200">' + formatLiveNumber(node.modelPutIv,2,'%') + ' / ' + formatLiveNumber(node.modelPutDelta,3) + '</td>' +
               '<td class="py-2 px-3 text-slate-200">' + pDelTxt + '</td>' +
@@ -2261,10 +2202,9 @@
         var ctx = document.getElementById('smileMainCanvas');
         const marks = OptionsCharts.smile(r);
         const labels = ['10Δ put','25Δ put','ATM','25Δ call','10Δ call'];
-        const smileData = {labels, datasets:[{label:'Captured IV (%)', data:marks.map(m => m ? m.iv : null), strikes:marks.map(m => m?.strike),
+        const smileData = {labels, datasets:[{label:'Captured IV (%)', data:marks.map(m => m ? m.iv : null),
           borderColor:'#38bdf8', pointRadius:5, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0}]};
         const opts = chartOpts('%', false);
-        opts.plugins.tooltip.callbacks.afterLabel = point => marks[point.dataIndex] ? 'Strike ' + marks[point.dataIndex].strike.toLocaleString('en-IN') : '';
         document.getElementById('smileSource').textContent = r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
           ' · Captured broker IV';
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
@@ -2304,15 +2244,16 @@
         const marked = legs.every(l => l.entryPx !== null);
         const premium = marked ? -legs.reduce((total, l) => total + l.qty * l.entryPx, 0) : null;
         const intraList = OptionsCharts.straddleSeries(r);
-        const observedCount = intraList.filter(pt => activeScMode === 'intra_iv'
-          ? observedIv(pt) > 0 : pt.strad > 0).length;
-        const showPayoff = activeScMode === 'payoff';
+        const insufficientHistory = intraList.filter(pt => activeScMode === 'intra_iv'
+          ? observedIv(pt) > 0 : pt.strad > 0).length < 2;
+        const showPayoff = activeScMode === 'payoff' || insufficientHistory;
         const ctx = document.getElementById('straddleMainCanvas');
         const summary = document.getElementById('straddleSummaryBadge');
         summary.textContent = showPayoff
-          ? (marked ? r.expiry + ' · ' + struct.replaceAll('_', ' ').toLowerCase() + ' payoff from snapshot last prices · ' + units + ' units · before fees' : 'Missing leg price · payoff unavailable')
-          : r.expiry + ' · ' + (r.straddleStrike || r.atm).toLocaleString('en-IN') + ' CE + PE · ' + observedCount + (observedCount === 1 ? ' capture · waiting for a second observation' : observedCount === 0 ? ' captures with this measurement' : ' captures') +
-            (intraList.length ? ' · ' + new Date((intraList[0].snapshotId || intraList[0].markAt)).toLocaleDateString('en-GB', {day:'2-digit',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}) : '');
+          ? (activeScMode !== 'payoff' ? 'Fewer than two comparable captures · ' : '') +
+            (marked ? r.expiry + ' · ' + struct.replaceAll('_', ' ').toLowerCase() + ' payoff from snapshot last prices · ' + units + ' units · before fees' : 'Missing leg price · payoff unavailable')
+          : r.expiry + ' · ' + (r.straddleStrike || r.atm).toLocaleString('en-IN') + ' CE + PE · ' + intraList.length + ' captures' +
+            (intraList.length ? ' · ' + new Date(intraList[0].snapshotId).toLocaleDateString('en-GB', {day:'2-digit',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}) : '');
 
         if (showPayoff) {
           const low = Math.min(r.spot * .97, ...legs.map(l => l.strike));
@@ -2339,6 +2280,8 @@
           if (first && last && first !== last) {
             summary.textContent += ' · Change since ' + new Date(first.capturedAt).toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})
               + ' IST ' + (last.y>first.y ? '+' : '') + (last.y-first.y).toFixed(2) + (ivMode ? ' pp' : ' points');
+          } else {
+            summary.textContent += ' · Two observations needed for change';
           }
           const opts = chartOpts(ivMode ? '%' : ' pts', false);
           opts.scales.x.type = 'linear';
@@ -2525,7 +2468,6 @@
         if (!Number.isFinite(iv)) return [];
         const c25 = brokerWingIv_(item.chain, 'c', reference), p25 = brokerWingIv_(item.chain, 'p', reference);
         const rev25 = p25 - c25, bfly25 = (p25 + c25) / 2 - iv;
-        const displayRisk = displayedClosingRisk(sym,item);
         const vrp30 = item.hv30 > 0 ? iv - item.hv30 : NaN, vrp10 = item.hv10 > 0 ? iv - item.hv10 : NaN;
         const basis = item.syn > 0 && item.fut > 0 ? item.syn - item.fut : NaN;
         const receipt=Date.parse(item.snapshotId);
@@ -2538,14 +2480,13 @@
           sessionDay:item.sessionDate,dte:item.dte,vrp:Number(vrp30.toFixed(2)),hv30:item.hv30,rr25:rev25
         })));
         const names = ['S1 · VRP Harvest Iron Condor', 'S2 · Gamma Expansion Long Straddle', 'S3 · Post-Event Front-Week Crush Fly', 'S4 · Put-skew weighted iron condor', 'S5 · Intraday Theta Iron Butterfly', 'S6 · Synthetic Basis Skewed Condor'];
-        const displayVrp30 = observedSpread(iv,displayRisk.h30), displayVrp10 = observedSpread(iv,displayRisk.h10);
         const metrics = [
-          'IV ' + iv.toFixed(2) + '% · HV30 ' + formatLiveNumber(displayRisk.h30, 2) + '% · VRP ' + (displayVrp30 > 0 ? '+' : '') + formatLiveNumber(displayVrp30, 2) + ' pp',
-          'IV ' + iv.toFixed(2) + '% · HV10 ' + formatLiveNumber(displayRisk.h10, 2) + '% · IV−HV10 ' + (displayVrp10 > 0 ? '+' : '') + formatLiveNumber(displayVrp10, 2) + ' pp',
-          'ATM IV ' + iv.toFixed(2) + '% · VRP ' + (displayVrp30 > 0 ? '+' : '') + formatLiveNumber(displayVrp30, 2) + ' pp · DTE ' + item.dte.toFixed(0) + 'd',
+          'IV ' + iv.toFixed(2) + '% · HV30 ' + formatLiveNumber(item.hv30, 2) + '% · VRP ' + (vrp30 >= 0 ? '+' : '') + formatLiveNumber(vrp30, 2) + ' pp',
+          'IV ' + iv.toFixed(2) + '% · HV10 ' + formatLiveNumber(item.hv10, 2) + '% · IV−HV10 ' + (vrp10 >= 0 ? '+' : '') + formatLiveNumber(vrp10, 2) + ' pp',
+          'ATM IV ' + iv.toFixed(2) + '% · VRP ' + (vrp30 >= 0 ? '+' : '') + formatLiveNumber(vrp30, 2) + ' pp · DTE ' + item.dte.toFixed(0) + 'd',
           'RR25 ' + (rev25 >= 0 ? '+' : '') + formatLiveNumber(rev25, 2) + ' pp · BF25 ' + (bfly25 >= 0 ? '+' : '') + formatLiveNumber(bfly25, 2) + ' pp',
-          'IV−HV10 ' + (displayVrp10 > 0 ? '+' : '') + formatLiveNumber(displayVrp10, 2) + ' pp · HV10 ' + formatLiveNumber(displayRisk.h10, 2) + '% · PCR ' + formatLiveNumber(item.pcr, 2),
-          'Basis ' + (isFinite(basis) ? (basis >= 0 ? '+' : '') + basis.toFixed(1) + ' pts' : 'unavailable') + ' · BF25 ' + (bfly25 >= 0 ? '+' : '') + formatLiveNumber(bfly25, 2) + ' pp'].map(line => line + (displayRisk.asOf ? ' · HV through ' + displayRisk.asOf : ''));
+          'IV−HV10 ' + (vrp10 >= 0 ? '+' : '') + formatLiveNumber(vrp10, 2) + ' pp · HV10 ' + formatLiveNumber(item.hv10, 2) + '% · PCR ' + formatLiveNumber(item.pcr, 2),
+          'Basis ' + (isFinite(basis) ? (basis >= 0 ? '+' : '') + basis.toFixed(1) + ' pts' : 'unavailable') + ' · BF25 ' + (bfly25 >= 0 ? '+' : '') + formatLiveNumber(bfly25, 2) + ' pp'];
         const chain = new Map(item.chain.map(node => [node.k, node]));
         const result = [];
         signals.forEach((signal, i) => {
@@ -2559,11 +2500,7 @@
           const payoff = expiryPayoff(legs, units);
           if (code === 'S2' ? payoff.netPremium >= 0 : payoff.netPremium <= 0) return;
           const capital = Math.max(STRATEGY_CAPITAL_PER_LOT[sym][code] * lots, -payoff.netPremium);
-          result.push({code, name: names[i], triggered: signal, waitReason: !current || !liveSnapshotAccepted ? 'Capture is stale or unverified'
-              : !front ? 'Only the front expiry is eligible' : FREEZE_RULES[code].holding === 'observe' ? FREEZE_RULES[code].reason
-              : item.sessionDate > FREEZE_RULES[code].last_entry_day ? 'Rule entry period ended ' + FREEZE_RULES[code].last_entry_day
-              : !priorRisk ? 'Prior-close inputs unavailable at capture'
-              : minute !== FREEZE_RULES[code].minute ? 'Outside scheduled entry minute' : 'Entry conditions did not pass', metrics: metrics[i], capital, legs, ...payoff,
+          result.push({code, name: names[i], triggered: signal, metrics: metrics[i], capital, legs, ...payoff,
             strikes: legs.map(l => (l.side > 0 ? 'Buy ' : 'Sell ') + l.mult + '× ' + l.strike + l.type).join(' / '),
             premText: payoff.netPremiumPoints + ' pts (' + (payoff.netPremium < 0 ? 'debit' : 'credit') + ')',
             beText: payoff.breakEvens.join(' / ') || '—', maxProf: payoff.maxProfit,
@@ -2635,7 +2572,7 @@
                   '<td class="py-2.5 px-3 text-white font-bold whitespace-nowrap">' + symPill + item.expiry + ' <span class="text-slate-400 font-normal">(' + item.kind + ' · ' + item.dte.toFixed(0) + 'd)</span></td>' +
                   '<td class="py-2.5 px-3 font-bold text-sky-300 whitespace-nowrap">' + s.name + '</td>' +
                   '<td class="py-2.5 px-3 whitespace-nowrap">' + badge + '</td>' +
-                  '<td class="py-2.5 px-3 text-slate-200">' + s.metrics + (s.triggered ? '' : '<div class="text-slate-400">' + escapeHtml(s.waitReason) + '</div>') + '</td>' +
+                  '<td class="py-2.5 px-3 text-slate-200">' + s.metrics + '</td>' +
                   '<td class="py-2.5 px-3 text-white">' + s.strikes + '</td>' +
                   '<td class="py-2.5 px-3 text-right font-bold ' + (s.code === 'S2' ? 'text-sky-300' : 'text-emerald-300') + ' whitespace-nowrap">' + s.premText + '</td>' +
                   '<td class="py-2.5 px-3 text-right font-bold text-sky-300 whitespace-nowrap">₹' + s.capital.toLocaleString('en-IN') + '</td>' +
@@ -2789,8 +2726,8 @@
         const firstRoll = rollPoints[0], lastRoll = rollPoints[rollPoints.length - 1];
         const firstAnchor = anchors[0], lastAnchor = anchors[anchors.length - 1];
         const pctChange = (first, last) => first > 0 && last > 0 ? (last / first - 1) * 100 : null;
-        const rollMelt = firstRoll && firstRoll.t !== lastRoll.t ? pctChange(firstRoll.rollStrad, lastRoll.rollStrad) : null;
-        const anchorMelt = firstAnchor && firstAnchor.t !== lastAnchor.t ? pctChange(firstAnchor.anchorStrad, lastAnchor.anchorStrad) : null;
+        const rollMelt = firstRoll ? pctChange(firstRoll.rollStrad, lastRoll.rollStrad) : null;
+        const anchorMelt = firstAnchor ? pctChange(firstAnchor.anchorStrad, lastAnchor.anchorStrad) : null;
 
         const kStrad = document.getElementById('zKpiStraddle');
         const kStradSub = document.getElementById('zKpiStraddleSub');
@@ -2799,8 +2736,8 @@
           ? '₹' + latestStrad.toFixed(2) + (rollMelt === null ? '' : ' (' + (rollMelt >= 0 ? '+' : '') + rollMelt.toFixed(1) + '%)') : '—';
         if (kStradSub) {
           if (rollPoints.length) kStradSub.textContent = 'Rolling ATM ' + lastRoll.rollAtm + ' · anchor ' + anchorK +
-            (anchorMelt === null ? ' · anchor change pending' : ' · anchor ' + (anchorMelt >= 0 ? '+' : '') + anchorMelt.toFixed(1) + '%');
-          else if (anchors.length) kStradSub.textContent = 'Anchor ' + anchorK + ' only · ' + (anchorMelt === null ? 'anchor change pending · ' : '') + 'rolling ATM series not recorded yet';
+            (anchorMelt === null ? '' : ' · anchor ' + (anchorMelt >= 0 ? '+' : '') + anchorMelt.toFixed(1) + '%');
+          else if (anchors.length) kStradSub.textContent = 'Anchor ' + anchorK + ' only · rolling ATM series not recorded yet';
           else kStradSub.textContent = 'No recorded paired-book straddle for this session';
         }
 
@@ -2982,55 +2919,7 @@
         toast('Loaded ' + stratCode + ' (' + (symName || activeSymbol) + ') in Strategy Backtest');
       };
 
-      let sessionArchive;
-      function archiveStatus(text) {
-        for (const id of ['straddleArchiveStatus','expiryArchiveStatus']) document.getElementById(id).textContent = text;
-      }
-      async function loadStraddleSession() {
-        const day = latestSnapshotDay;
-        if (!sessionArchive || sessionArchive.day !== day) sessionArchive = {day,blocks:new Map(),checked:0,loading:false};
-        const state = sessionArchive;
-        if (state.loading || Date.now()-state.checked < 60000) return;
-        state.loading = true;
-        const base = CLOUD_EXEC_URL + '?action=straddle_history&day=' + encodeURIComponent(day);
-        async function get(suffix) {
-          const response = await fetch(base+suffix,{cache:'no-store',signal:AbortSignal.timeout(90000)});
-          if (!response.ok) throw new Error('Archive request failed');
-          const data = await response.json();
-          if (data.day !== day || data.error) throw new Error('Archive session unavailable');
-          return data;
-        }
-        try {
-          archiveStatus('Loading earlier session captures…');
-          const index = await get('');
-          if (!Array.isArray(index.blocks)) throw new Error('Missing archive index');
-          const pending = index.blocks.filter(([id,count,last]) => state.blocks.get(id)?.revision !== count+'|'+last);
-          // Recover the morning first. Two bounded reads leave capacity for the live quote request.
-          let next = 0;
-          const workers = await Promise.allSettled(Array.from({length:2},async () => {
-            while (next < pending.length && sessionArchive === state && latestSnapshotDay === day) {
-              const [id,count,last] = pending[next++];
-              const result = await get('&block='+encodeURIComponent(id));
-              if (sessionArchive !== state || latestSnapshotDay !== day) return;
-              if (result.block !== id || !result.rows) throw new Error('Invalid interval');
-              state.blocks.set(id,{revision:count+'|'+last,rows:result.rows});
-              OptionsCharts.mergeStraddleMarks(marketCatalog,day,result.rows,lastSyncedRetrievedAt);
-              if (activeResTab === 'straddle') renderTab4Straddle();
-              if (activeResTab === 'zerodte') renderTab6ZeroDteDesk();
-              archiveStatus('Session archive · '+state.blocks.size+' / '+index.blocks.length+' intervals loaded');
-            }
-          }));
-          if (workers.some(result => result.status === 'rejected')) throw new Error('Interval unavailable');
-          if (latestSnapshotDay === day && sessionArchive === state) archiveStatus(index.blocks.length ?
-            'Session archive · '+day+' · '+index.blocks.length+' recorded intervals' : 'No earlier archived intervals for '+day);
-        } catch (_) {
-          if (latestSnapshotDay === day && sessionArchive === state) archiveStatus('Archive catch-up incomplete · showing captures received so far');
-        } finally {
-          state.loading=false;state.checked=Date.now();
-        }
-      }
       function renderActiveOptionsTab() {
-        if (['straddle','zerodte'].includes(activeResTab) && snapshotSource !== 'archive') loadStraddleSession();
         renderTopKpiStrip();
         var t1Ctrl = document.getElementById('tab1Controls');
         if (t1Ctrl) t1Ctrl.classList.toggle('hidden', activeResTab !== 'regime');
@@ -3147,7 +3036,7 @@
       // 'all' shows every replayable structure (the unconditional baseline);
       // 'rules' keeps only structures whose published conditions passed on the
       // recorded inputs. Neither mode invents a row.
-      var ARCHIVE_MODE = 'rules';
+      var ARCHIVE_MODE = 'all';
       var ARCHIVE_ROW_LIMIT = 500;
 
       // Only metrics the archive records or that can be computed from its recorded
@@ -3428,31 +3317,6 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         }
         return replayResult.rows;
       }
-      let replayManifestRequest;
-      async function loadReplayCoverage() {
-        const hint = document.getElementById('replayDateCoverage');
-        try {
-          if (!replayManifest) {
-            replayManifestRequest ||= fetch(new URL('replay/manifest.json',document.baseURI),{cache:'no-cache'}).then(response => {
-              if (!response.ok) throw new Error('Replay archive unavailable');
-              return response.json();
-            }).finally(() => { replayManifestRequest = null; });
-            replayManifest = await replayManifestRequest;
-          }
-          const symbol = document.getElementById('btSymbolSelect').value;
-          const dates = replayManifest.sessions.filter(session => session.symbol === symbol).map(session => session.date).sort();
-          for (const id of ['cxFrom','cxTo']) {
-            const input = document.getElementById(id);
-            input.min = dates[0] || '';
-            input.max = dates.at(-1) || '';
-          }
-          hint.textContent = dates.length ? symbol + ' archive · ' + dates.length + ' recorded sessions · ' + dates[0] + ' to ' + dates.at(-1) : 'No recorded sessions for ' + symbol;
-          return replayManifest;
-        } catch (error) {
-          hint.textContent = 'Replay archive coverage unavailable. Run backtest to retry.';
-          return null;
-        }
-      }
       async function runCustomReplay() {
         const button=document.getElementById('runBacktestBtn'), status=document.getElementById('cxReplayStatus');
         const run=++replayRunId; replayResult=null;
@@ -3462,13 +3326,12 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           RecordedReplay.validate(config);
           button.disabled=true;status.textContent='Loading recorded sessions…';
           const base = new URL('replay/',document.baseURI);
-          if (!await loadReplayCoverage()) throw new Error('Replay archive is unavailable. Please retry.');
-          const selected=replayManifest.sessions.filter(s=>s.symbol===config.symbol && (!config.from||s.date>=config.from)&&(!config.to||s.date<=config.to)&&(config.weekday==='ALL'||new Date(s.date+'T12:00:00Z').getUTCDay()===Number(config.weekday)));
-          if (!selected.length) {
-            renderBacktestWorkspace();
-            status.textContent = 'No recorded sessions match the selected dates and weekday.';
-            return;
+          if (!replayManifest) {
+            const response=await fetch(new URL('manifest.json',base),{cache:'no-cache'});
+            if(!response.ok)throw new Error('Replay archive is unavailable. Please retry.');
+            replayManifest=await response.json();
           }
+          const selected=replayManifest.sessions.filter(s=>s.symbol===config.symbol && (!config.from||s.date>=config.from)&&(!config.to||s.date<=config.to)&&(config.weekday==='ALL'||new Date(s.date+'T12:00:00Z').getUTCDay()===Number(config.weekday)));
           let next=0,done=0;
           const loads=await Promise.allSettled(Array.from({length:4},async()=>{
             while(next<selected.length) {
@@ -3487,10 +3350,9 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           const failed=loads.find(x=>x.status==='rejected');
           if(failed)throw failed.reason;
           if(run!==replayRunId || key!==JSON.stringify(customReplayConfig()))throw new Error('Settings changed while loading. Run again.');
-          const dates = selected.map(s=>s.date).sort();
           const result=RecordedReplay.replay(selected.map(s=>replayFiles.get(s.sha256)),replayManifest,config);
           replayResult={...result,key};renderBacktestWorkspace();
-          status.textContent=result.rows.length+' closed trades · '+result.skips.filter(x=>x.unclosed).length+' unresolved exits · '+result.skips.filter(x=>!x.unclosed).length+' without an entry · '+selected.length+' recorded sessions · '+dates[0]+' to '+dates.at(-1);
+          status.textContent=result.rows.length+' closed trades · '+result.skips.filter(x=>x.unclosed).length+' unresolved exits · '+result.skips.filter(x=>!x.unclosed).length+' without an entry · '+selected.length+' recorded sessions';
           const skipped=document.getElementById('cxSkipped');
           skipped.textContent=result.skips.map(x=>x.date+' '+x.strat+': '+x.reason).join(' · ') || 'Every selected session/structure produced a complete trade.';
         } catch(error) {
@@ -3689,14 +3551,14 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             '<td class="py-2 px-3 text-white font-bold">' + namesMap[code] + '</td>' +
             '<td class="py-2 px-3 text-right text-slate-300">' + st.sessions + '</td>' +
             '<td class="py-2 px-3 text-right text-amber-300">' + st.rulePass + '/' + st.trades + '</td>' +
-            '<td class="py-2 px-3 text-right text-white">' + (st.trades ? st.wr.toFixed(1) + '%' : '—') + '</td>' +
+            '<td class="py-2 px-3 text-right text-white">' + st.wr.toFixed(1) + '%</td>' +
             '<td class="py-2 px-3 text-right ' + (st.totG >= 0 ? 'text-sky-300' : 'text-rose-400') + '">' + fmtInr(st.totG, true) + '</td>' +
             '<td class="py-2 px-3 text-right text-slate-300">-' + fmtInr(st.totC, false) + '</td>' +
             '<td class="py-2 px-3 text-right font-extrabold ' + (st.totN >= 0 ? 'text-emerald-400' : 'text-rose-400') + '">' + fmtInr(st.totN, true) + '</td>' +
             '<td class="py-2 px-3 text-right font-bold text-sky-300">' + fmtInr(st.cap, false) + '</td>' +
-            '<td class="py-2 px-3 text-right font-extrabold ' + (st.roc >= 0 ? 'text-sky-300' : 'text-rose-400') + '">' + (st.trades && st.cap > 0 ? (st.roc >= 0 ? '+' : '') + st.roc.toFixed(2) + '%' : '—') + '</td>' +
+            '<td class="py-2 px-3 text-right font-extrabold ' + (st.roc >= 0 ? 'text-sky-300' : 'text-rose-400') + '">' + (st.roc >= 0 ? '+' : '') + st.roc.toFixed(2) + '%</td>' +
             '<td class="py-2 px-3 text-right text-rose-400">' + fmtInr(st.maxDd, false) + '</td>' +
-            '<td class="py-2 px-3 text-right text-emerald-300">' + (st.trades ? (Number.isFinite(st.pf) ? st.pf.toFixed(2) : '∞') : '—') + '</td>' +
+            '<td class="py-2 px-3 text-right text-emerald-300">' + (Number.isFinite(st.pf) ? st.pf.toFixed(2) : '∞') + '</td>' +
           '</tr>';
         }
 
@@ -3704,7 +3566,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         codes.concat(['ALL']).forEach(function(code) {
           var sRows = computeBtRows(code);
           var st = summarizeStrategyRows(sRows, code, sym, lots);
-          if (code !== 'ALL') { barNet.push(st.trades ? st.totN : null); barCap.push(st.trades ? st.cap : null); }
+          if (code !== 'ALL') { barNet.push(st.totN); barCap.push(st.cap); }
           scorecardHtml += scorecardRow(code, st, code === selected || (selected === 'CUSTOM' && code === 'ALL'), selected === 'CUSTOM' ? null : code);
         });
         var scBody = document.getElementById('btScorecardBody');
@@ -3716,16 +3578,6 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         }
         var cMeta = document.getElementById('btCompareMeta');
         if (cMeta) { const dates=selected==='CUSTOM'?btDates(rows):baseDates; cMeta.textContent=dates.length+' sessions · '+(dates.length?dates[dates.length-1]:'no data'); }
-
-        var cCtx = document.getElementById('btCompareCanvas');
-        var compData = {
-          labels: codes.map(code => namesMap[code]),
-          datasets: [
-            { label: 'Net P&L (₹)', data: barNet, backgroundColor: barNet.map(function(v) { return v >= 0 ? '#10b981' : '#f43f5e'; }) },
-            { label: 'Peak Capital (₹)', data: barCap, backgroundColor: '#38bdf8' }
-          ]
-        };
-        btCompareChart = updateOrCreateChart(btCompareChart, cCtx, 'bar', compData, chartOpts('₹', true));
 
         if (!rows.length) {
           ['resNetPnl','resCapitalUsed','resRocPct','resWinRate','resProfitFactor','resMaxDd','resCharges'].forEach(function(id) { document.getElementById(id).textContent = '—'; });
@@ -3758,6 +3610,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           }
           var empty = {labels: [], datasets: []};
           btMainChart = updateOrCreateChart(btMainChart, document.getElementById('btMainCanvas'), 'line', empty, chartOpts('₹', true));
+          btCompareChart = updateOrCreateChart(btCompareChart, document.getElementById('btCompareCanvas'), 'bar', empty, chartOpts('₹', true));
           return;
         }
 
@@ -3844,7 +3697,15 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           btMainChart = updateOrCreateChart(btMainChart, mCtx, 'line', eqData, chartOpts('₹', true));
         }
 
-
+        var cCtx = document.getElementById('btCompareCanvas');
+        var compData = {
+          labels: codes.map(code => namesMap[code]),
+          datasets: [
+            { label: 'Net P&L (₹)', data: barNet, backgroundColor: barNet.map(function(v) { return v >= 0 ? '#10b981' : '#f43f5e'; }) },
+            { label: 'Peak Capital (₹)', data: barCap, backgroundColor: '#38bdf8' }
+          ]
+        };
+        btCompareChart = updateOrCreateChart(btCompareChart, cCtx, 'bar', compData, chartOpts('₹', true));
 
         var shown = rows.length > ARCHIVE_ROW_LIMIT ? rows.slice(-ARCHIVE_ROW_LIMIT) : rows;
         var metaEl = document.getElementById('btLedgerMeta');
@@ -4206,8 +4067,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           var risk = payload.risk_metrics && payload.risk_metrics[sym];
           const fromCapture = !!risk;
           if (!risk) risk = window.VL_PUBLIC_STATE?.forecasts?.[sym]?.closing_risk;
-          const available = Date.parse(risk?.available_at);
-          const arrived = fromCapture ? captured : Number.isFinite(available) ? available : window.VL_PUBLIC_STATE?.forecastObservedAt;
+          const arrived = fromCapture ? captured : window.VL_PUBLIC_STATE?.forecastObservedAt;
           var validRisk = risk && risk.units === 'annualized_percent' && risk.as_of === TradingSessions.previous(sessionDay)
             && arrived <= captured && ['available_at', 'retrieved_at'].every(k => !risk[k] || Date.parse(risk[k]) <= captured);
           var metadata = payload.catalogue && payload.catalogue.indices && payload.catalogue.indices[sym];
@@ -4370,15 +4230,11 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         var selectedExpiry = selected && selected.expiry;
         marketCatalog = next.catalog;
         REAL_HISTORICAL_1Y = next.history;
-        if (typeof sessionArchive !== 'undefined' && sessionArchive?.day === next.sessionDay) {
-          for (const block of sessionArchive.blocks.values()) OptionsCharts.mergeStraddleMarks(marketCatalog,next.sessionDay,block.rows,payload.retrieved_at);
-        }
         window.marketCatalog = marketCatalog;
         window.REAL_HISTORICAL_1Y = REAL_HISTORICAL_1Y;
         TradingSessions.apply(payload.exchange_calendar);
         syncDeskExpiry(selectedExpiry);
         lastSyncedRetrievedAt = payload.retrieved_at;
-        window.document?.body.classList.remove('awaiting-market');
         latestSnapshotDay = next.sessionDay;
         latestAsOfLabel = new Date(liveTimestamp(payload.retrieved_at) + 19800000).toISOString().slice(0, 16).replace('T', ' ') + ' IST';
       }
@@ -4396,7 +4252,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
 
       async function loadPublishedSnapshot() {
         try {
-          const response = await fetch('latest-snapshot.json', {cache:'no-cache',signal:AbortSignal.timeout(15000)});
+          const response = await fetch('latest-snapshot.json', {cache:'no-cache'});
           if (!response.ok) return;
           const payload = await response.json();
           if (!restoreMarketSnapshot(payload)) return;
@@ -4527,10 +4383,6 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         status.textContent='Checking the latest market capture and published forecasts…';
         try {
           const outcomes=await Promise.allSettled([syncLiveCloudSnapshot(true),refreshPublishedForecasts()]);
-          if (typeof sessionArchive !== 'undefined' && sessionArchive && ['straddle','zerodte'].includes(activeResTab)) {
-            sessionArchive.checked = 0;
-            loadStraddleSession();
-          }
           const cloud=lastCloudRefresh, forecast=outcomes[1].status==='fulfilled'?outcomes[1].value:null;
           const clock=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})+' IST';
           let message=outcomes[0].status==='rejected'||cloud.kind==='unavailable'
@@ -4566,7 +4418,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         const active = cur.isOpen || (session && cur.mins >= session.endMins && cur.mins < session.endMins + 2);
         if ((active || (onReturn && !loadedCloudCapture)) && now-lastMarketPoll >= 30000 && !liveSnapshotRequest) {
           lastMarketPoll = now;
-          return loadPricingInputs().then(() => {
+          loadPricingInputs().then(() => {
             if (visibleOptions()) return syncLiveCloudSnapshot(true);
             lastMarketPoll = -Infinity;
           });
@@ -4583,17 +4435,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         window.VL_PUBLIC_STATE = JSON.parse(document.getElementById('deskPublicState').textContent);
         window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
         try { restoreMarketSnapshot(JSON.parse(localStorage.getItem('vl.market.snapshot.v1'))); } catch (_) {}
-        document.body.classList.add('awaiting-market');
-
-        const published = loadPublishedSnapshot();
-        document.getElementById('toggleMarketMetrics').addEventListener('click', event => {
-          const opened = document.getElementById('optionsKpis').classList.toggle('expanded');
-          event.currentTarget.setAttribute('aria-expanded',String(opened));
-        });
-        document.getElementById('regimeScale').addEventListener('change',renderTab1Regime);
-        for (const id of ['wsBacktestBtn','btPresetSelect','btSymbolSelect']) {
-          document.getElementById(id).addEventListener(id === 'wsBacktestBtn' ? 'click' : 'change',loadReplayCoverage);
-        }
+        loadPublishedSnapshot();
         document.getElementById('syncDesk').addEventListener('click', refreshDesk);
         ['wsOptionsBtn','wsBacktestBtn'].forEach(id=>document.getElementById(id).addEventListener('click',updateWorkspacePresentation));
         var idxFilterEl = document.getElementById('tradeIdIndexFilter');
@@ -4618,7 +4460,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         updateMarketClock();
         refreshPublishedForecasts();
         setInterval(refreshPublishedForecasts, 300000);
-        Promise.allSettled([published,pollMarketDesk(true)]).finally(() => document.body.classList.remove('awaiting-market'));
+        pollMarketDesk(true);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDeskRollover(); pollMarketDesk(true); });
         wsOptionsBtn.addEventListener('click', () => pollMarketDesk(true));
         setInterval(function() {
