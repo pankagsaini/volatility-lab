@@ -99,7 +99,7 @@ jobs:
         id: state_digest
         working-directory: docs
         run: |
-          sha256sum favicon-192.png robots.txt sitemap.xml live_state.json latest-snapshot.json paper-ledger.json paper-risk-history.json pricing-inputs.json > release.sha256
+          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json paper-ledger.json paper-risk-history.json pricing-inputs.json > release.sha256
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
@@ -133,7 +133,10 @@ jobs:
               while read -r digest file; do
                 fetch_release "$file" || { ok=false; break; }
               done < release.sha256
+              # The CDN can prepend its own crawl directives to the published robots.txt.
               if [[ "$ok" == true ]] && sha256sum --check release.sha256 &&
+                 fetch_release robots.txt &&
+                 python -c "from urllib.robotparser import RobotFileParser; from pathlib import Path; r = RobotFileParser(); r.parse(Path('robots.txt').read_text().splitlines()); assert 'https://volatilitylab.in/sitemap.xml' in (r.site_maps() or []) and r.can_fetch('Googlebot', '/') and r.can_fetch('Googlebot-Image', '/favicon-192.png')" &&
                  curl --silent --show-error --fail --max-time 15 "https://volatilitylab.in/?release=$GITHUB_RUN_ID" -o homepage.html &&
                  grep -Fq '<title>Volatility Lab | NIFTY and BANKNIFTY Options</title>' homepage.html &&
                  grep -Fq 'href="/favicon-192.png"' homepage.html; then exit 0; fi
