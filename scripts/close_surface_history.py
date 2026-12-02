@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 
 from scripts.publish_snapshot_history import average, pair
-from volatility_lab.core.market_calendar import IST, session_window
+from volatility_lab.core.market_calendar import IST, research_session, session_window
 from volatility_lab.forecasting.expiry_forecast import expiry_forecast, term_structure_forecast
 from volatility_lab.pricing.pricing_policy import number, timestamp
 from volatility_lab.research.surface_norms import close_forecast_norms
@@ -29,8 +29,9 @@ def close_observation(report, symbol, origin):
     monthly = {
         f["expiry"] for f in listing.get("futures", []) if str(f.get("instrument_key", "")).startswith("NSE_FO|")
     }
+    desk_day = research_session(origin).isoformat()
     expiry = min(
-        (e for e in listing.get("option_expiries", []) if e > day and (cycle == "WEEK" or e in monthly)), default=None
+        (e for e in listing.get("option_expiries", []) if e > desk_day and (cycle == "WEEK" or e in monthly)), default=None
     )
     if expiry is None:
         return None

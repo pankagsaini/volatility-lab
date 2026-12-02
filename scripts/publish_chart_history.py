@@ -29,7 +29,7 @@ from scripts.surface_publication import archive_observations, archive_surfaces, 
 from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface, positive
 from volatility_lab.backtest.hosted_paper import Capture, DriveReader, DriveUnavailable
 from volatility_lab.backtest.paper_worker import CAPTURE, _read_report
-from volatility_lab.core.market_calendar import IST, completed_session, session_window
+from volatility_lab.core.market_calendar import IST, completed_session, research_session, session_window
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics
 
 SYMBOLS = ("NIFTY", "BANKNIFTY")
@@ -39,7 +39,8 @@ HISTORY = re.compile(r"var REAL_HISTORICAL_1Y = (.*);")
 def captured_iv(report, symbol, name):
     day = report["day"]
     expiries = report["catalogue"]["indices"][symbol]["option_expiries"]
-    front = min((expiry for expiry in expiries if expiry > day), default=None)
+    desk_day = research_session(timestamp(report["retrieved_at"])).isoformat()
+    front = min((expiry for expiry in expiries if expiry > desk_day), default=None)
     record = next((r for r in report["records"] if r["label"] == f"{symbol}|{front}"), None)
     if record is None:
         return None

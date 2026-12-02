@@ -163,6 +163,21 @@ def check_horizon_warning(as_of_date: date | datetime | None = None) -> str | No
     return None
 
 
+def research_session(at):
+    """Session whose expiry belongs on the dedicated desk at this instant."""
+    if at.tzinfo is None:
+        raise ValueError('Expiry selection requires a timestamp with timezone.')
+    local = at.astimezone(IST)
+    day = local.date()
+    window = session_window(day)
+    if window and local < window[1]:
+        return day
+    day += timedelta(days=1)
+    while not is_trading_day(day, include_special=True):
+        day += timedelta(days=1)
+    return day
+
+
 def completed_session(now):
     if now.tzinfo is None:
         raise ValueError('Refresh requires a timezone-aware timestamp.')

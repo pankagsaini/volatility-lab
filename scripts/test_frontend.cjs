@@ -6,11 +6,11 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {
-  if (!elements.has(id)) elements.set(id, {value:'', textContent:'', innerHTML:''});
+  if (!elements.has(id)) elements.set(id, {value:'', textContent:'', innerHTML:'', classList:{toggle(){}}});
   return elements.get(id);
 };
 const web = vm.createContext({console, window:{innerWidth:390}, document:{getElementById:element},
-  activeSymbol:'NIFTY', activeExpiryIdx:0, activeScMode:'payoff', activeRange:'1M', activeMetric:'levels',
+  deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeScMode:'payoff', activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
   straddleChart:null, regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8');
@@ -18,9 +18,9 @@ vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'renderCloseComparison','regimePlotRows','regimeLookback','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
-  'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','isExpiryRollWindow',
-  'getDefaultActiveExpiryIdx','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'formatIv','rolledFrontMark','renderCloseComparison','regimePlotRows','regimeLookback','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
+  'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
+  'syncDeskExpiry','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
@@ -158,21 +158,20 @@ assert.equal(minutesClock.closeMins,940,'Close must come from the exchange calen
 assert.equal(web.expiryClock('2026-11-17','2026-11-16T09:30:00Z').is0Dte,false);
 assert.equal(web.expiryClock('2026-11-17','2026-11-16T09:30:00Z').rawCalendarDays,1);
 assert.equal(web.expiryClock('2026-11-17','2026-11-16T09:30:00Z').tCal,(1480/1440)/365);
-assert.equal(web.isExpiryRollWindow('2026-11-17','2026-11-16T09:59:59Z'),false,'15:29:59 IST on T−1 stays');
-assert.equal(web.isExpiryRollWindow('2026-11-17','2026-11-16T10:00:00Z'),true,'15:30 IST on T−1 rolls');
-assert.equal(web.expiryClock('2026-11-17','2026-11-17T15:40:00+05:30').tCal,0);
+for (const [asOf, session] of [
+  ['2026-12-02T15:39:59+05:30','2026-12-02'], ['2026-12-02T15:40:00+05:30','2026-12-03'],
+  ['2026-12-07T15:44:59+05:30','2026-12-07'], ['2026-12-07T15:45:00+05:30','2026-12-08'],
+  ['2026-11-06T15:40:00+05:30','2026-11-08'], ['2026-11-07T12:00:00+05:30','2026-11-08'],
+  ['2026-11-08T15:39:59+05:30','2026-11-08'], ['2026-11-08T15:40:00+05:30','2026-11-09'],
+  ['2026-11-10T12:00:00+05:30','2026-11-11'],
+]) assert.equal(web.researchSessionDay(asOf),session);
 assert.equal(web.expiryClock('2026-12-29','2026-12-29T15:30:01+05:30').tVol,0);
-assert.equal(web.expiryClock('2026-12-29','2026-12-29T15:30:01+05:30').closeMins,930);
-assert.equal(web.isExpiryRollWindow('2026-11-17','2026-11-16T09:30:00Z'),false,'15:00 IST on T-1 stays');
-assert.equal(web.isExpiryRollWindow('2026-11-17','2026-11-17T03:45:00Z'),true,'Expiry morning rolls');
-web.marketCatalog={NIFTY:[{expiry:'2026-11-17'},{expiry:'2026-11-24'}]};
-assert.equal(web.getDefaultActiveExpiryIdx('NIFTY','2026-11-17T03:45:00Z'),1);
-assert.equal(web.getDefaultActiveExpiryIdx('NIFTY','2026-11-13T09:30:00Z'),0);
+web.deskSessionDay='2026-11-17';
 assert.equal(web.positionalGateOpen({dte:1.99}),false);
 assert.equal(web.positionalGateOpen({dte:2}),true);
 assert.equal(web.positionalGateOpen({dte:0.05}),false);
 
-// Tab 2: the expiring front is held out of the σ_fwd chain and drawn as a kink.
+// The main term curve and comparison tables only contain later expiries.
 web.window.VL_PUBLIC_STATE={forecasts:{}};
 web.marketCatalog={NIFTY:[
   {expiry:'2026-11-17',kind:'Weekly',sessionDate:'2026-11-17',dte:.05,spot:25000,atm:25000,syn:25000,
@@ -180,15 +179,25 @@ web.marketCatalog={NIFTY:[
   {expiry:'2026-11-24',kind:'Weekly',sessionDate:'2026-11-17',dte:6,spot:25000,atm:25000,syn:25000,
     brokerAtmIv:14,chain:[],iv:14}]};
 web.renderTab2Term();
-assert.equal(web.termChart.data.datasets[0].data[0].y,null,'0DTE is not a term point');
-assert.equal(web.termChart.data.datasets[0].data[1].y,14);
-assert.equal(web.termChart.data.datasets.length,3);
-const kinkDataset=web.termChart.data.datasets.find(ds=>ds.label.includes('Expiring front kink'));
-assert(kinkDataset,'Expiring front must be drawn as a labelled kink');
-assert.equal(kinkDataset.data[0].y,24);
-assert.equal(kinkDataset.data[1].y,14,'Kink overlay joins the first baseline point');
-assert(element('termMainTableBody').innerHTML.includes('0 · kink'));
+assert.deepEqual(Array.from(web.termChart.data.datasets[0].data,p=>p.y),[14]);
+assert.equal(web.termChart.data.datasets.length,2);
+for (const id of ['termMainTableBody','expiryComparisonBody']) {
+  assert(!element(id).innerHTML.includes('2026-11-17'));
+  assert(element(id).innerHTML.includes('2026-11-24'));
+}
 
+// A verified mark in the rolled contract drives the chart endpoint and the latest IV row.
+const rolledRow = web.marketCatalog.NIFTY[1];
+web.Date = class extends Date {static now(){return Date.parse('2026-11-17T09:15:00+05:30')}};
+rolledRow.ivCapturedAt = '2026-11-16T15:40:04+05:30';
+web.activeMetric='levels';
+web.renderTab1Regime();
+assert.match(web.regimeChart.data.labels.at(-1),/Rolled front.*15:40 IST · expiry 2026-11-24/);
+assert.equal(web.regimeChart.data.datasets[0].data.at(-1),14);
+assert.match(auditRow('Front ATM IV'),/14.00%/);
+assert.match(auditRow('VRP Spread'),/—/);
+rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
+assert.equal(web.rolledFrontMark('NIFTY', []),null,'Older captures cannot masquerade as the rolled session reading');
 // Phase 4: strike GEX uses recorded OI and model gamma only.
 const gammaItem={spot:25000,chain:[
   {k:24900,cOi:10,pOi:30,modelCallGamma:.0004,modelPutGamma:.0004},
@@ -240,7 +249,7 @@ assert.equal(web.zerodteStraddleChart.data.datasets[3].data[1],75.68);
 web.activeSymbol='BANKNIFTY'; web.renderTab6ZeroDteDesk();
 assert(web.zerodteStraddleChart.data.datasets[3].data.every(p=>p===null),'NIFTY study cannot become BANKNIFTY evidence');
 web.activeSymbol='NIFTY'; zeroItem.expiry='2026-11-23'; web.renderTab6ZeroDteDesk();
-assert.equal(web.zerodteStraddleChart.data.labels.length,0,'0DTE desk must not plot next-week decay');
+assert.match(element('zerodteContractBadge').textContent,/No listed expiry/);
 zeroItem.expiry='2026-11-17';
 zeroItem.dualIntraday = ['14:59','15:00','15:30','15:31'].map((t,i)=>({markAt:'2026-11-17T'+t+':00+05:30',spot:[100,200,400,800][i],anchorK:25000,anchorStrad:100,rollStrad:100,rollAtm:25000}));
 web.renderTab6ZeroDteDesk();
@@ -438,6 +447,7 @@ assert.equal(testedLegs[1].brokerIvUsed,true);
 if (process.argv.includes('--published-history')) {
   const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/live_state.json'),'utf8'));
   if (state.surface_archive_status === 'available' || Object.keys(state.atm_iv_history || {}).length) {
+    web.marketCatalog = {};
     web.window.VL_PUBLIC_STATE = state;
     web.REAL_HISTORICAL_1Y = JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
     web.activeRange = '5Y';

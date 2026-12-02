@@ -12,7 +12,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 SOURCE = "Upstox option_greeks.iv"
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from volatility_lab.core.market_calendar import expiry_close
+from volatility_lab.core.market_calendar import expiry_close, research_session
 from volatility_lab.ingestion.google_archive_sync import validate_report
 
 
@@ -115,9 +115,10 @@ def build(archive, day):
             catalog[symbol].append(opt)
     if not all(catalog.values()):
         raise ValueError("Latest archive lacks validated broker chains")
+    desk_day = research_session(timestamp(raw["retrieved_at"])).isoformat()
     for sym, items in catalog.items():
         items.sort(key=lambda x: x["expiry"])
-        front = next((i for i in items if i["expiry"] > day), None)
+        front = next((i for i in items if i["expiry"] > desk_day), None)
         # The day may have an underlying close recorded by a separate historical source.
         if front:
             old = next((r for r in history[sym] if r["d"] == day), {})

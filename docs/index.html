@@ -160,6 +160,9 @@
     #panel-straddle table, #panel-regime .risk-table { min-width:0; table-layout:fixed; }
     #panel-straddle table :is(td,th) { padding-inline:2px; overflow-wrap:anywhere; }
     #regimeHistoryDates { white-space: nowrap; font-size: 11px; }
+    #noResearchExpiry, .no-research-expiry #optionsKpis, .no-research-expiry :is(#panel-smile, #panel-straddle) > * { display:none; }
+    .no-research-expiry #noResearchExpiry { display:block; }
+    #panel-zerodte.waiting > :not(:first-child), #panel-zerodte.waiting #zerodteDecayModeGroup { display:none; }
     #regimeMainCanvas { touch-action: pan-y; }
     @media (max-width: 640px) {
       .desk-panel { padding: 12px; }
@@ -243,8 +246,9 @@
     <!-- =================================================================== -->
     <main id="workspaceOptions" class="space-y-3.5">
 
+      <p id="noResearchExpiry" role="status">Waiting for a later listed expiry and its capture.</p>
       <!-- ROW 1: 6 PURE QUANTITATIVE KPI CARDS (Zero Trading Tips) -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div id="optionsKpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <div class="kpi-card border-t-2 border-t-sky-400">
           <div class="text-[11px] font-bold uppercase text-slate-300">Spot / matched forward</div>
           <div id="kpiSpot" class="text-lg mono font-extrabold text-white mt-0.5">—</div>
@@ -348,7 +352,7 @@
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div class="lg:col-span-7 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
               <div class="px-3.5 py-2 bg-[#111c2d] border-b border-[#24344d] flex justify-between items-center">
-                <span class="text-xs font-bold uppercase text-white">Recorded distribution · 5Y</span>
+                <span class="text-xs font-bold uppercase text-white">Recorded distribution · 15:15 IV · 5Y</span>
                 <span id="regimeHistoryDates" class="text-xs mono text-slate-400"></span>
               </div>
               <table class="w-full text-left border-collapse text-xs mono">
@@ -395,10 +399,6 @@
               <span id="termGraphHeading" class="text-xs font-bold uppercase tracking-wider text-slate-200">
                 ATM broker IV by listed expiry
               </span>
-              <label for="termInclude0Dte" class="inline-flex items-center gap-1.5 text-[11px] mono text-amber-300 cursor-pointer select-none">
-                <input id="termInclude0Dte" type="checkbox" class="accent-amber-500" />
-                Include expiring front in σ_fwd
-              </label>
             </div>
             <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Term structure chart; scroll horizontally on small screens">
               <div class="relative" style="height: 410px; min-width: 780px;">
@@ -1407,7 +1407,7 @@
       var zerodteStraddleChart = null;
       var zerodteGexChart = null;
       var activeZeroDteMode = 'pct';
-      var activeTermInclude0Dte = false;
+      var deskSessionDay = '';
       var userSelectedExpiryManually = false;
       // Volatility Lab Quantitative Engine Guardrail Pad 1
       // Volatility Lab Quantitative Engine Guardrail Pad 2
@@ -1668,21 +1668,45 @@
           rawCalendarDays, is0Dte, minsLeft, tCal, tVol: tradingMins / (245 * 375)};
       }
 
-      function isExpiryRollWindow(expiryIso, asOfIso) {
-        const expiry = String(expiryIso || '').slice(0, 10);
-        const at = istDayAndMinute(asOfIso);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || !at) return false;
-        if (expiry === at.day) return true;
+      function researchSessionDay(asOf = Date.now()) {
+        const at = istDayAndMinute(asOf);
+        if (!at) return null;
         const session = TradingSessions.session(at.day);
-        if (!session || expiry !== nextTradingDay(at.day)) return false;
-        // The desk rolls at 15:30 on a regular T−1, independently of the derivatives close.
-        const cutoff = session.label ? session.endMins : Math.min(930, session.endMins);
-        return at.mins >= cutoff;
+        return session && at.mins < session.endMins ? at.day : nextTradingDay(at.day);
       }
 
-      function getDefaultActiveExpiryIdx(sym, asOfIso) {
-        const list = marketCatalog[sym] || [];
-        return list.length > 1 && isExpiryRollWindow(list[0].expiry, asOfIso) ? 1 : 0;
+      window.isExpiryRollWindow = (expiry, asOf) => expiry === researchSessionDay(asOf);
+      window.getDefaultActiveExpiryIdx = (sym, asOf) => {
+        const session = researchSessionDay(asOf);
+        return (marketCatalog[sym] || []).findIndex(row => row.expiry > session);
+      };
+
+      function researchExpiries(sym) {
+        return (marketCatalog[sym] || []).filter(row => row.expiry > deskSessionDay);
+      }
+
+      function syncDeskExpiry(selectedExpiry) {
+        deskSessionDay = researchSessionDay();
+        const list = marketCatalog[activeSymbol] || [];
+        const selected = userSelectedExpiryManually && selectedExpiry > deskSessionDay
+          ? list.findIndex(row => row.expiry === selectedExpiry) : -1;
+        userSelectedExpiryManually = selected >= 0;
+        activeExpiryIdx = selected >= 0 ? selected : list.findIndex(row => row.expiry > deskSessionDay);
+      }
+
+      function checkDeskRollover() {
+        if (deskSessionDay === researchSessionDay()) return;
+        syncDeskExpiry(currentRow()?.expiry);
+        populateExpiryDropdown();
+        renderActiveOptionsTab();
+      }
+
+      function scheduleDeskRollover() {
+        const day = researchSessionDay();
+        const session = TradingSessions.session(day);
+        if (!session) return;
+        const close = Date.parse(day + 'T00:00:00+05:30') + session.endMins * 60000;
+        setTimeout(() => { checkDeskRollover(); scheduleDeskRollover(); }, Math.max(1, close - Date.now()));
       }
 
       function enrichItemWithBlack76(item) {
@@ -1797,24 +1821,29 @@
       window.computeBlack76ParityForward = computeBlack76ParityForward;
       window.enrichItemWithBlack76 = enrichItemWithBlack76;
       window.expiryClock = expiryClock;
-      window.isExpiryRollWindow = isExpiryRollWindow;
-      window.getDefaultActiveExpiryIdx = getDefaultActiveExpiryIdx;
-
       function populateExpiryDropdown() {
         var sel = document.getElementById('activeExpirySelect');
         var list = marketCatalog[activeSymbol] || [];
-        if (activeExpiryIdx >= list.length) activeExpiryIdx = 0;
+        const expiryTab = document.querySelector('[data-tab="zerodte"]');
+        const expiring = list.some(row => row.expiry === deskSessionDay);
+        expiryTab.textContent = expiring ? 'Expiry day (0DTE) · active' : 'Expiry day (0DTE)';
+        expiryTab.title = expiring ? activeSymbol + ' · ' + deskSessionDay : 'No listed expiry for ' + deskSessionDay;
+        document.getElementById('workspaceOptions').classList.toggle('no-research-expiry', activeExpiryIdx < 0);
+        sel.disabled = activeExpiryIdx < 0;
         sel.innerHTML = list.map(function(item, idx) {
+          if (item.expiry <= deskSessionDay) return '';
           var dteLabel = (item.is0Dte || item.rawCalendarDays === 0) ? '0DTE · expiry day' : item.dte.toFixed(0) + ' DTE';
           return '<option value="' + idx + '"' + (idx === activeExpiryIdx ? ' selected' : '') + '>' + item.expiry + ' · ' + item.kind + ' (' + dteLabel + ')</option>';
         }).join('');
+
+        if (sel.disabled) sel.innerHTML = '<option>No later listed expiry</option>';
 
         var tf = document.getElementById('tradeIdExpiryFilter');
         if (tf) {
           var prevVal = tf.value || 'ALL';
           const scope = document.getElementById('tradeIdIndexFilter')?.value || 'ACTIVE';
-          list = scope === 'ALL' ? [...new Map(Object.values(marketCatalog).flat().map(row => [row.expiry,row])).values()].sort((a,b)=>a.expiry.localeCompare(b.expiry))
-            : marketCatalog[scope === 'ACTIVE' ? activeSymbol : scope] || [];
+          list = scope === 'ALL' ? [...new Map(Object.keys(marketCatalog).flatMap(researchExpiries).map(row => [row.expiry,row])).values()].sort((a,b)=>a.expiry.localeCompare(b.expiry))
+            : researchExpiries(scope === 'ACTIVE' ? activeSymbol : scope);
           tf.innerHTML = '<option value="ALL" selected>All recorded expiries (' + list.length + ')</option>' +
             list.map(function(item) {
               return '<option value="' + item.expiry + '">' + item.expiry + ' (' + item.kind + ' · ' + item.dte.toFixed(0) + 'd)</option>';
@@ -1825,7 +1854,7 @@
 
       function currentRow() {
         var list = marketCatalog[activeSymbol] || [];
-        return list[activeExpiryIdx] || list[0];
+        return list[activeExpiryIdx]?.expiry > deskSessionDay ? list[activeExpiryIdx] : null;
       }
 
       // ===================================================================
@@ -1842,7 +1871,10 @@
 
       function renderTopKpiStrip() {
         var r = currentRow();
-        if (!r) return;
+        if (!r) {
+          document.querySelectorAll('#optionsKpis [id], #headerVixVal').forEach(el => { el.textContent = '—'; });
+          return;
+        }
         enrichItemWithBlack76(r);
         const completed = (REAL_HISTORICAL_1Y[activeSymbol] || []).find(row => row.hvCloseDate === r.sessionDate);
         var capturedIv = r.brokerAtmIv > 0 ? r.brokerAtmIv : null;
@@ -1967,6 +1999,20 @@
         return rows.filter(row => row.d >= firstDay);
       }
 
+      function rolledFrontMark(symbol, history) {
+        const chain = marketCatalog[symbol] || [];
+        if (!chain.some(row => row.expiry === deskSessionDay)) return null;
+        const front = researchExpiries(symbol)[0];
+        const at = istDayAndMinute(front?.ivCapturedAt);
+        if (!at || at.ms > Date.now() || !(front.brokerAtmIv > 0) ||
+            (at.day !== deskSessionDay && at.day !== TradingSessions.previous(deskSessionDay))) return null;
+        const time = new Date(at.ms + 19800000).toISOString().slice(11,16);
+        const close = history.find(row => row.d === at.day);
+        return {d:at.day, dailyIv:front.brokerAtmIv, h10:close?.h10, h30:close?.h30,
+          alreadyPlotted: at.day === deskSessionDay && time === '15:15' && close?.dailyIv === front.brokerAtmIv,
+          label:at.day + ' ' + time + ' IST · expiry ' + front.expiry};
+      }
+
       function renderTab1Regime() {
         renderCloseComparison();
         var r = currentRow() || {};
@@ -1994,11 +2040,22 @@
           trigArr.push(1.50);
         }
 
+        const rolled = rolledFrontMark(activeSymbol, fullSeries);
+        if (rolled && !rolled.alreadyPlotted) {
+          labels.push('Rolled front · ' + rolled.label);
+          ivArr.push(rolled.dailyIv);
+          hv10Arr.push(null);
+          hv30Arr.push(null);
+          spread10Arr.push(observedSpread(rolled.dailyIv, rolled.h10));
+          spread30Arr.push(observedSpread(rolled.dailyIv, rolled.h30));
+          trigArr.push(1.50);
+        }
         var totalLabels = labels.length;
         const plottedIv = activeMetric === 'spread' ? [spread30Arr, spread10Arr] : [ivArr];
         const crossesGap = plottedIv.some(values =>
           values.slice(values.findIndex(Number.isFinite), values.findLastIndex(Number.isFinite)).includes(null));
         document.getElementById('regimeCoverage').textContent = coverage +
+          (rolled ? ' · Rolled front ' + formatIv(rolled.dailyIv) + ' · captured ' + rolled.label : '') +
           (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '');
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
           ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
@@ -2101,8 +2158,8 @@
 
         const latestRisk = fullSeries.filter(pt => Number.isFinite(pt.h30)).at(-1);
         const hv10 = latestRisk?.h10 ?? r.hv10, hv20 = latestRisk?.h20 ?? r.hv20, hv30 = latestRisk?.h30 ?? r.hv30;
-        const latestIv = fullSeries.filter(pt => Number.isFinite(pt.dailyIv)).at(-1);
-        const latestPair = fullSeries.filter(pt => observedSpread(pt.dailyIv, pt.h30) !== null).at(-1);
+        const latestIv = rolled || fullSeries.filter(pt => Number.isFinite(pt.dailyIv)).at(-1);
+        const latestPair = rolled || fullSeries.filter(pt => observedSpread(pt.dailyIv, pt.h30) !== null).at(-1);
         function priorStats(latest, metric, unit) {
           const prior = latest ? fullSeries.filter(pt => pt.d < latest.d).map(metric) : [];
           return distribution(prior, latest ? metric(latest) : null, unit);
@@ -2114,10 +2171,10 @@
         const allH30 = regimeLookback(fullSeries, '1Y').map(pt => chartNumber(pt.h30));
 
         document.getElementById('regimeRankTableBody').innerHTML = [
-          { m: 'Front ATM IV (%)', s: stIv, date:latestIv?.d },
+          { m: 'Front ATM IV (%)', s: stIv, date:rolled?.label || latestIv?.d },
           { m: 'HV10 (10-Day Realized)', s: stH10, date:latestRisk?.d },
           { m: 'HV30 (30-Day Realized)', s: stH30, date:latestRisk?.d },
-          { m: 'VRP Spread (IV − HV30)', s: stVrp, date:latestPair?.d }
+          { m: 'VRP Spread (IV − HV30)', s: stVrp, date:rolled?.label || latestPair?.d }
         ].map(function(row) {
           return '<tr class="hover:bg-[#111c2d]">' +
             '<td class="py-2 px-3 font-bold text-white">' + row.m + '</td>' +
@@ -2167,21 +2224,11 @@
       function renderTab2Term() {
         const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
         var selected = currentRow();
-        var list = (marketCatalog[activeSymbol] || []).slice().sort((a, b) => a.expiry.localeCompare(b.expiry));
+        var list = researchExpiries(activeSymbol).sort((a, b) => a.expiry.localeCompare(b.expiry));
         var labels = [], ivArr = [];
         var tbody = document.getElementById('termMainTableBody');
         var rowsHtml = '';
-        // Phase 1: an expiry that closes today has dte in (0,1). It is a 0DTE
-        // kink, not a term point, so it is excluded from the variance-difference
-        // chain unless the analyst explicitly opts in.
-        const includeExpiring = typeof activeTermInclude0Dte === 'undefined' ? false : !!activeTermInclude0Dte;
-        const isExpiringFront = item => Number.isFinite(Number(item.dte)) && Number(item.dte) < 1;
-        const kinkItems = list.filter(isExpiringFront);
-        const chainList = includeExpiring ? list : list.filter(item => !isExpiringFront(item));
-        const chainIdx = new Map(chainList.map((item, idx) => [item.expiry, idx]));
-        const heading = document.getElementById('termGraphHeading');
-        if (heading) heading.textContent = 'ATM broker IV by listed expiry' +
-          (kinkItems.length && !includeExpiring ? ' · expiring front held out of σ_fwd' : '');
+        document.getElementById('termGraphHeading').textContent = 'ATM broker IV by listed expiry';
         const forecastThrough = window.VL_PUBLIC_STATE?.forecasts?.[activeSymbol]?.training_through;
         const generatedAt = Date.parse(window.VL_PUBLIC_STATE?.forecast_update?.generated_at);
         const generationLabel = Number.isFinite(generatedAt)
@@ -2195,27 +2242,24 @@
           var item = list[i];
           labels.push(item.expiry);
           ivArr.push(item.brokerAtmIv > 0 ? item.brokerAtmIv : null);
-          const ci = chainIdx.get(item.expiry);
-          const prevItem = ci > 0 ? chainList[ci - 1] : null;
-          const interval = ci === undefined ? {vol: null, slope: '—'}
-            : forwardInterval(prevItem ? {dte: prevItem.dte, iv: prevItem.brokerAtmIv > 0 ? prevItem.brokerAtmIv : null} : null,
-              {dte: item.dte, iv: ivArr[i]});
-          const expiring = isExpiringFront(item);
+          const prevItem = list[i - 1];
+          const interval = forwardInterval(prevItem ? {dte: prevItem.dte, iv: ivArr[i - 1]} : null,
+            {dte: item.dte, iv: ivArr[i]});
           const completed = (REAL_HISTORICAL_1Y[activeSymbol] || []).find(row => row.hvCloseDate === item.sessionDate);
           const vrp = observedSpread(ivArr[i], completed?.h30 ?? item.hv30);
           const basis = observedSpread(item.syn, item.fut);
           const strad = chartNumber(item.strad);
           const stradPct = strad !== null && item.spot > 0 ? strad / item.spot * 100 : null;
-          const totalVariance = ivArr[i] > 0 && item.dte > 0 && !(expiring && !includeExpiring) ? (ivArr[i] / 100) ** 2 * item.dte / 365 : null;
+          const totalVariance = ivArr[i] > 0 && item.dte > 0 ? (ivArr[i] / 100) ** 2 * item.dte / 365 : null;
           const varStatus = totalVariance === null ? '—' : totalVariance.toFixed(6) + (interval.slope === 'Inverted' ? ' · inverted' : '');
           const fwdText = formatLiveNumber(interval.vol, 2, '%');
-          const dteText = expiring ? (includeExpiring ? '0 · incl.' : '0 · kink') : formatLiveNumber(item.dte, 0);
+          const dteText = formatLiveNumber(item.dte, 0);
 
           rowsHtml +=
-            '<tr class="' + (item === selected ? 'bg-sky-500/15 font-bold' : expiring && !includeExpiring ? 'bg-amber-500/10' : 'hover:bg-[#111c2d]') + '">' +
+            '<tr class="' + (item === selected ? 'bg-sky-500/15 font-bold' : 'hover:bg-[#111c2d]') + '">' +
               '<td class="py-2.5 px-3 text-white font-bold">' + item.expiry + '</td>' +
               '<td class="py-2.5 px-3 text-slate-300">' + item.kind + '</td>' +
-              '<td class="py-2.5 px-3 text-right ' + (expiring && !includeExpiring ? 'text-amber-300' : 'text-white') + '">' + dteText + '</td>' +
+              '<td class="py-2.5 px-3 text-right text-white">' + dteText + '</td>' +
               '<td class="py-2.5 px-3 text-right text-slate-200">' + item.atm.toLocaleString('en-IN') + '</td>' +
               '<td class="py-2.5 px-3 text-right text-slate-200">' + (chartNumber(item.syn) !== null ? item.syn.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—') + '</td>' +
               '<td class="py-2.5 px-3 text-right text-slate-300">' + formatLiveNumber(item.fut, 1) + '</td>' +
@@ -2245,15 +2289,15 @@
 
         var ctx = document.getElementById('termMainCanvas');
         ctx.title = document.getElementById('termForecastSource').textContent;
-        const excludedKink = kinkItems.length > 0 && !includeExpiring;
+
 
         var termData = {
           labels: labels,
           datasets: [
             {
-              label: excludedKink ? 'Captured ATM IV · term baseline' : 'Captured ATM IV (%)',
+              label: 'Captured ATM IV (%)',
               pointValueLabels: 'iv',
-              data: excludedKink ? ivArr.map((v, i) => isExpiringFront(list[i]) ? null : v) : ivArr,
+              data: ivArr,
               borderColor: '#38bdf8',
               borderWidth: 3,
               pointRadius: 5,
@@ -2266,19 +2310,6 @@
             }
           ]
         };
-        if (excludedKink) {
-          // Dashed overlay: the expiring front plus the first baseline point,
-          // so the kink is visible without entering the σ_fwd chain.
-          const kinkData = list.map(() => null);
-          list.forEach((item, i) => { if (isExpiringFront(item)) kinkData[i] = ivArr[i]; });
-          if (chainList.length) {
-            const firstIdx = list.indexOf(chainList[0]);
-            if (firstIdx >= 0 && ivArr[firstIdx] > 0) kinkData[firstIdx] = ivArr[firstIdx];
-          }
-          termData.datasets.push({label: 'Expiring front kink (0DTE, excluded)', data: kinkData,
-            borderColor: '#f59e0b', borderDash: [5, 4], borderWidth: 2.2, pointRadius: 4,
-            showLabels: false, spanGaps: false, tension: 0});
-        }
         for (const [key, label, color] of [['egarch','DTE-matched EGARCH RV (%)','#a78bfa']]) {
           termData.datasets.push({label, data:list.map(row => OptionsCharts.forecast(window.VL_PUBLIC_STATE,activeSymbol,row)?.[key] ?? null),
             borderColor:color, pointRadius:5, borderWidth:3, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0});
@@ -2677,7 +2708,7 @@
 
         for (var sIdx = 0; sIdx < targetSyms.length; sIdx++) {
           var symKey = targetSyms[sIdx];
-          var list = marketCatalog[symKey] || [];
+          var list = researchExpiries(symKey);
           for (var i = 0; i < list.length; i++) {
             var item = list[i];
             if (expFilter !== 'ALL' && item.expiry !== expFilter) continue;
@@ -2803,10 +2834,19 @@
 
       function renderTab6ZeroDteDesk() {
         const list = marketCatalog[activeSymbol] || [];
-        if (!list.length) return;
-        const r = list[0];
+        const r = list.find(row => row.expiry === deskSessionDay);
+        const badge = document.getElementById('zerodteContractBadge');
+        const subtitle = document.getElementById('zerodteSubtitle');
+        const captureTime = r && (r.ivCapturedAt || r.snapshotId || r.pricingAsOf);
+        const ready = !!r && istDayAndMinute(captureTime)?.day === deskSessionDay;
+        document.getElementById('panel-zerodte').classList.toggle('waiting', !ready);
+        if (!ready) {
+          if (badge) badge.textContent = r ? activeSymbol + ' ' + r.expiry + ' · armed' : 'No listed expiry for ' + deskSessionDay;
+          if (subtitle) subtitle.textContent = r ? 'Awaiting the first expiry-session capture.' : 'This desk activates at the market close preceding a listed expiry.';
+          return;
+        }
         enrichItemWithBlack76(r);
-        const asOf = r.pricingAsOf || r.snapshotId || r.ivCapturedAt || lastSyncedRetrievedAt;
+        const asOf = istDayAndMinute(r.pricingAsOf)?.day === deskSessionDay ? r.pricingAsOf : captureTime;
         const clock = expiryClock(r.expiry, asOf);
         const spot = Number(r.spot || 0);
         const forward = Number(r.modelForward) > 0 ? Number(r.modelForward) : (Number(r.syn) > 0 ? Number(r.syn) : spot);
@@ -2815,10 +2855,8 @@
         const closeMins = clock ? clock.closeMins : (session ? session.endMins : null);
         const startMins = session ? session.startMins : 555;
 
-        const badge = document.getElementById('zerodteContractBadge');
         if (badge) badge.textContent = activeSymbol + ' ' + r.expiry + ' · ' +
           (clock ? (clock.is0Dte ? '0DTE · ' + Math.round(clock.minsLeft) + ' min to close' : clock.rawCalendarDays + ' DTE front') : 'clock unavailable');
-        const subtitle = document.getElementById('zerodteSubtitle');
         if (subtitle) subtitle.textContent = clock && clock.is0Dte
           ? 'Expiry-day clock active: T_cal = ' + clock.minsLeft.toFixed(0) + ' minutes, T_vol = ' + Math.round(clock.tVol * 245 * 375) + ' trading minutes. Pricing uses T_cal; T_vol is shown as a diagnostic.'
           : 'The front listed contract is not expiring today. Expiry-day series stay blank until a recorded expiry-day capture exists; no value is interpolated.';
@@ -3078,7 +3116,7 @@
         btn.addEventListener('click', function() {
           activeSymbol = this.getAttribute('data-sym');
           userSelectedExpiryManually = false;
-          activeExpiryIdx = getDefaultActiveExpiryIdx(activeSymbol, lastSyncedRetrievedAt);
+          syncDeskExpiry();
           document.querySelectorAll('.sym-btn').forEach(function(b) {
             b.classList.toggle('active', b.getAttribute('data-sym') === activeSymbol);
           });
@@ -3115,11 +3153,6 @@
           });
           renderTab6ZeroDteDesk();
         });
-      });
-
-      document.getElementById('termInclude0Dte').addEventListener('change', function() {
-        activeTermInclude0Dte = this.checked;
-        renderTab2Term();
       });
 
       document.querySelectorAll('.metric-btn').forEach(function(btn) {
@@ -5041,14 +5074,15 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           })) throw new Error('Incomplete expiry membership');
           history[sym] = combineDailyCaptures(REAL_HISTORICAL_1Y[sym] || [], payload.daily_history?.[sym], sessionDay);
           var base = catalog[sym][0];
-          var front = catalog[sym].find(item => item.expiry > sessionDay);
+          const captureSession = researchSessionDay(captured);
+          var front = catalog[sym].find(item => item.expiry > captureSession);
           var observation = { d: sessionDay, l: new Date(sessionDay + 'T00:00:00Z').toLocaleDateString('en-GB', {day: '2-digit', month: 'short', timeZone: 'UTC'}),
             c: base.spot, iv: front?.brokerAtmIv ?? null, ivSource: 'Upstox option_greeks.iv', expiry: front?.expiry, atm: front?.atm, h10: base.hv10, h20: base.hv20, h30: base.hv30, ew: base.ewma, snapshotId: front?.ivCapturedAt };
           var index = history[sym].findIndex(function(row) { return row.d === sessionDay; });
           if (index < 0) history[sym].push(observation);
           else {
             const prior = history[sym][index];
-            if (prior.expiry > sessionDay && prior.ivSource && prior.snapshotId && prior.iv > 0 &&
+            if (prior.expiry > captureSession && prior.ivSource && prior.snapshotId && prior.iv > 0 &&
                 (observation.iv === null || Date.parse(prior.snapshotId) > Date.parse(observation.snapshotId) || (observation.snapshotId === prior.snapshotId && observation.expiry === prior.expiry && observation.atm === prior.atm))) {
               for (const field of ['iv','ivSource','snapshotId','expiry','atm','archiveFile']) observation[field] = prior[field];
             }
@@ -5085,12 +5119,10 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         REAL_HISTORICAL_1Y = next.history;
         window.marketCatalog = marketCatalog;
         window.REAL_HISTORICAL_1Y = REAL_HISTORICAL_1Y;
-        activeExpiryIdx = userSelectedExpiryManually
-          ? Math.max(0, marketCatalog[activeSymbol].findIndex(function(x) { return x.expiry === selectedExpiry; }))
-          : getDefaultActiveExpiryIdx(activeSymbol, payload.retrieved_at);
+        TradingSessions.apply(payload.exchange_calendar);
+        syncDeskExpiry(selectedExpiry);
         lastSyncedRetrievedAt = payload.retrieved_at;
         latestSnapshotDay = next.sessionDay;
-        TradingSessions.apply(payload.exchange_calendar);
         latestAsOfLabel = new Date(liveTimestamp(payload.retrieved_at) + 19800000).toISOString().slice(0, 16).replace('T', ' ') + ' IST';
       }
 
@@ -5325,6 +5357,8 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         });
         document.getElementById('closeHorizon').addEventListener('change', renderCloseComparison);
         document.getElementById('smileRangeSelect').addEventListener('change', renderTab3Smile);
+        syncDeskExpiry(currentRow()?.expiry);
+        scheduleDeskRollover();
         populateExpiryDropdown();
         updateMarketClock();
         initForwardTest();
@@ -5334,9 +5368,10 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           if (!document.hidden && !document.getElementById('workspaceForwardTest').classList.contains('hidden')) refreshPaperLedger();
         }, 60000);
         pollMarketDesk(true);
-        document.addEventListener('visibilitychange', () => pollMarketDesk(true));
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDeskRollover(); pollMarketDesk(true); });
         wsOptionsBtn.addEventListener('click', () => pollMarketDesk(true));
         setInterval(function() {
+          checkDeskRollover();
           updateMarketClock();
         }, 15000);
         setInterval(pollMarketDesk, 30000);

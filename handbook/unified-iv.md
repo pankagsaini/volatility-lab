@@ -48,3 +48,10 @@ On a listed expiry date the historical reader uses the second rolling contract. 
 The distribution uses up to five calendar years of completed daily observations, independent of the chart zoom. Each row compares its latest observation with strictly earlier eligible sessions. HV10 and HV30 use annualized daily close-to-close log returns with the existing 245-session convention. The descriptive IV-minus-HV spread requires both a 15:15 mark and closing HV on the same date and is available only after that close. A historical rolling ATM series does not identify the selected expiry’s wings, intraday quotes or fills. The pricing, model calibration and trading inputs retain their existing contract and timestamp requirements.
 
 Run `python scripts/dhan_chart_history.py ARCHIVE_DIR SOURCE_INVENTORY.json chart.json` to reproduce the frozen private daily aggregate. Pages reads the Drive `file_id` and `sha256` together from the JSON repository variable `ATM_CHART_PIN`. For a local archive build provide `ATM_CHART_SEED_PATH` and `ATM_CHART_SHA256`. Old checkpoints without the new series cannot supply historical IV.
+
+
+### Expiry handoff on the dashboard
+
+At the exchange close, the desk advances to the next trading session, including confirmed special sessions. From that close and throughout the expiry session, a listed contract expiring in that session belongs to **Expiry day (0DTE)**. The main selector, KPIs, smile, straddle, term structure and setup tables use later listed expiries for the selected index. The expiry desk arms at the handoff and displays expiry-day measurements once a dated capture arrives.
+
+The volatility history preserves each 15:15 observation. During the handoff the chart can show the rolled front contract’s last captured IV as a timestamped endpoint. The distribution compares this mark with earlier 15:15 observations. IV-minus-HV requires a closing HV on the mark’s date. Close comparisons use the expiry eligible at that close.
