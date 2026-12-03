@@ -183,7 +183,7 @@ const server = http.createServer((request,response) => {
     }));
     assert(!await page.locator('#regimeHorizonTableBody').textContent().then(t=>t.includes('Yang–Zhang')));
     assert.equal(await page.locator('[data-tab="zerodte"]').evaluate(e=>getComputedStyle(e).color),
-      await page.locator('[data-tab="term"]').evaluate(e=>getComputedStyle(e).color));
+      await page.locator('[data-tab="regime"]').evaluate(e=>getComputedStyle(e).color));
     const near = await page.locator('#smileMainTableBody tr').count();
     await page.selectOption('#smileRangeSelect','ALL');
     const all = await page.locator('#smileMainTableBody tr').count();
