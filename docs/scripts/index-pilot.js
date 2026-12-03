@@ -3,6 +3,13 @@ window.IndexPilot = (() => {
   const url = 'https://script.google.com/macros/s/AKfycbxcpUyR41lDOZ-DzSyNg58aA_BUNXuBfzjTGnzToH5jvglG9tUE7ox3lUC3v5EM6h8M/exec';
   const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
   const feed = {stamp:null, kind:'idle', verified:false};
+  const stamps = {}, restoreAttempts = {};
+  let latestSession;
+  function sessionFor(symbol, day) {
+    if (!Object.hasOwn(keys,symbol) || !latestSession?.exchanges || latestSession.day !== day) return undefined;
+    return latestSession.exchanges[symbol==='SENSEX'?'BFO':'NFO'] || null;
+  }
+  const statusFor = sym => ({...feed, stamp:stamps[sym] || null, verified:feed.verified && stamps[sym] === feed.stamp});
   let handlers;
   let request = null;
   let history;
@@ -15,34 +22,58 @@ window.IndexPilot = (() => {
       const p = await response.json();
       const stamp = Date.parse(p.published_at);
       if (p.schema !== 1 || !Number.isFinite(stamp) || stamp > Date.now() || stamp <= Date.parse(research?.published_at)) return;
+      const accepted = {};
+      const isoDay = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
       for (const sym of Object.keys(keys)) {
-        const e = p.indices?.[sym], forecast = e?.forecast;
-        if (!Array.isArray(e?.series) || !e.series.length || !forecast?.expiries?.length ||
+        const e = p.indices?.[sym], forecast = e?.forecast, prior = research?.indices?.[sym]?.forecast;
+        if (!Array.isArray(e?.series) || !e.series.length || !Array.isArray(forecast?.expiries) || !forecast.expiries.length ||
+            !e.series.every((r,i,a)=>Array.isArray(r) && r.length===6 && isoDay(r[0]) && (!i || r[0]>a[i-1][0]) &&
+              r[1]>0 && r.slice(1).every(n=>Number.isFinite(n) && n>=0)) ||
             e.series.at(-1)[0] !== forecast.training_through || !Number.isFinite(Date.parse(forecast.generated_at)) ||
-            Date.parse(forecast.generated_at) > stamp || !forecast.expiries.every(r => e.contracts?.[r.expiry]?.lot_size > 0)) return;
+            forecast.training_through < (prior?.training_through || '') || Date.parse(forecast.generated_at) < Date.parse(prior?.generated_at) ||
+            Date.parse(forecast.generated_at) > stamp || !e.contracts || !Object.entries(e.contracts).every(([day,c])=>
+              isoDay(day) && Number.isInteger(c?.lot_size) && c.lot_size>0 && typeof c.weekly==='boolean' && (sym==='SENSEX' || !c.weekly)) ||
+            !forecast.expiries.every(r=>r && e.contracts[r.expiry] && r.training_through === forecast.training_through) ||
+            !Array.isArray(e.atm_iv_history) || !e.surface) continue;
+        accepted[sym] = e;
       }
-      research = p;
-      history = {source:'Upstox daily index closes', series:{}, available_at:{}};
-      for (const sym of Object.keys(keys)) {
-        history.series[sym] = p.indices[sym].series;
-        history.available_at[sym] = p.indices[sym].forecast.generated_at;
+      if (!Object.keys(accepted).length) return;
+      const scoped = Object.fromEntries(Object.keys(accepted).map(sym=>[sym,keys[sym]]));
+      const previous = research;
+      research = {...p,indices:{...research?.indices,...accepted}};
+      try { handlers.applyResearch({...p,indices:accepted},scoped); } catch (err) { research=previous; throw err; }
+      history ||= {source:'Upstox daily index closes', series:{}, available_at:{}};
+      for (const [sym, e] of Object.entries(accepted)) {
+        history.series[sym] = e.series;
+        history.available_at[sym] = e.forecast.generated_at;
       }
-      handlers.applyResearch(p, keys);
     })().catch(() => {}).finally(() => { researchRequest = null; });
     return researchRequest;
   }
   let lastPoll = -Infinity;
-  function accept(payload) {
+  function accept(payload, retainedFor) {
     if (payload.feed !== 'index-pilot' || payload.provider !== 'Upstox' || payload.schema !== 1 ||
-        payload.mode !== 'snapshot' || payload.status !== 'complete' || !Array.isArray(payload.records)) return false;
+        payload.mode !== 'snapshot' || !['complete','partial'].includes(payload.status) || !Array.isArray(payload.records)) return false;
     const stamp = Date.parse(payload.retrieved_at), session = payload.exchange_session;
     if (!(stamp <= Date.now() && stamp >= session?.start && stamp < session?.end + (payload.capture_slot === 'close' ? 60000 : 0) && session.day === payload.day)) return false;
     const indices = payload.catalogue?.indices;
-    if (!indices || Object.keys(indices).length !== Object.keys(keys).length) return false;
+    if (!indices || payload.catalogue.day !== payload.day) return false;
+    const names = Object.keys(indices);
+    if (!names.length || names.some(s=>!Object.hasOwn(keys,s)) || (payload.status === 'complete') !== (names.length === Object.keys(keys).length)) return false;
+    const scoped = Object.fromEntries(names.map(s=>[s,keys[s]]));
+    const books = payload.records.filter(r=>r.label === 'quotes');
+    if (books.length !== 1 || !books[0].data) return false;
+    const quotes = new Map(Object.values(books[0].data).map(q=>[q.instrument_token,q]));
     const scope = new Set();
-    for (const symbol of Object.keys(keys)) {
+    for (const symbol of names) {
+      const q = quotes.get(keys[symbol]);
+      const age = stamp - timestampMillis_(q?.timestamp);
+      const window = session.exchanges ? session.exchanges[symbol === 'SENSEX' ? 'BFO' : 'NFO'] : session;
+      if (!window) return false;
+      if (!(q?.last_price > 0 && age >= 0 && age <= 120000 && stamp >= window.start &&
+            stamp < window.end + (payload.capture_slot === 'close' ? 60000 : 0))) return false;
       const meta = indices[symbol];
-      if (!Array.isArray(meta?.option_expiries) || !meta.option_expiries.length) return false;
+      if (!Array.isArray(meta?.option_expiries) || !meta.option_expiries.length || meta.option_expiries.some((d,i,a)=>d < payload.day || (i>0 && d<=a[i-1]))) return false;
       for (const expiry of meta.option_expiries) {
         const spec = meta.contracts?.[expiry];
         if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || !(spec?.lot_size > 0) || typeof spec.weekly !== 'boolean') return false;
@@ -52,12 +83,24 @@ window.IndexPilot = (() => {
     for (const rec of payload.records) {
       if (rec.label === 'quotes') continue;
       if (!scope.delete(rec.label) || !rec.data?.length ||
-          rec.data.some(row => row.underlying_key !== keys[rec.label.split('|')[0]])) return false;
+          rec.data.some(row => row.underlying_key !== keys[rec.label.split('|')[0]] || row.expiry !== rec.label.split('|')[1])) return false;
     }
-    if (scope.size || (feed.stamp && stamp <= Date.parse(feed.stamp))) return false;
-    handlers.apply(payload, keys, history);
-    feed.stamp = payload.retrieved_at;
+    if (scope.size) return false;
+    if (retainedFor) {
+      if (names.length!==1 || names[0]!==retainedFor || stamps[retainedFor] || stamp>Date.parse(feed.stamp)) return false;
+    } else if (feed.stamp && stamp <= Date.parse(feed.stamp)) return false;
+    handlers.apply(payload, scoped, history);
+    for (const sym of names) stamps[sym] = payload.retrieved_at;
+    if (!retainedFor) { feed.stamp = payload.retrieved_at; latestSession = session; }
     return true;
+  }
+  async function restoreMissing(sym) {
+    if (stamps[sym] || Date.now()-(restoreAttempts[sym] ?? -Infinity)<300000) return;
+    restoreAttempts[sym] = Date.now();
+    try {
+      const response = await fetch(url+'?action=last&symbol='+sym,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if (response.ok && accept(await response.json(),sym)) handlers.afterRefresh();
+    } catch (_) { /* Dated research remains available. */ }
   }
   function refresh(force = false) {
     if (request) return request;
@@ -85,6 +128,7 @@ window.IndexPilot = (() => {
         await handlers.loadPricingInputs();
         if (!accept(p)) throw new Error('Incomplete pilot capture');
         feed.kind = 'updated'; feed.verified = true;
+        if (p.status === 'partial') for (const sym of Object.keys(keys)) if (!stamps[sym]) void restoreMissing(sym);
       } catch (_) {
         feed.kind = 'unavailable'; feed.verified = false;
       } finally {
@@ -94,5 +138,5 @@ window.IndexPilot = (() => {
     })();
     return request;
   }
-  return {keys, feed, refresh, loadResearch, get research() { return research; }, setHandlers(value) { handlers = value; }};
+  return {keys, feed, statusFor, sessionFor, refresh, loadResearch, get research() { return research; }, setHandlers(value) { handlers = value; }};
 })();

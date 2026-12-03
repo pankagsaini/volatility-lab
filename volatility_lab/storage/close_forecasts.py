@@ -15,11 +15,12 @@ def close_quote(row, origin):
     """Broker IV has no per-option event timestamp; use its actual chain receipt."""
     receipt = timestamp(row.get('Retrieved at'))
     underlying = timestamp(row.get('As of'))
+    spot_receipt = timestamp(row['Index quote received at']) if 'Index quote received at' in row else receipt
     iv = number(row.get('IV'))
     end = origin + timedelta(minutes=1)
     return (broker_sourced(row) and row.get('Capture source') == 'Google Drive'
             and iv is not None and iv > 0 and receipt is not None and origin <= receipt < end
-            and underlying is not None and origin <= underlying <= receipt
+            and underlying is not None and spot_receipt is not None and origin <= underlying <= spot_receipt < end
             and str(row.get('Expiry') or '') > origin.date().isoformat())
 
 

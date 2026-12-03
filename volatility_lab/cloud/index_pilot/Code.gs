@@ -10,7 +10,7 @@ function pilotDay_(millis) {
   return Utilities.formatDate(new Date(millis), 'Asia/Kolkata', 'yyyy-MM-dd');
 }
 
-function brokerBatch_(requests) {
+function brokerBatch_(requests, allowMissing = false) {
   const token = PropertiesService.getScriptProperties().getProperty('UPSTOX_TOKEN')?.trim();
   if (!token) throw new Error('Set UPSTOX_TOKEN in this project');
   const responses = UrlFetchApp.fetchAll(requests.map(({path, params}) => {
@@ -21,52 +21,62 @@ function brokerBatch_(requests) {
   }));
   return responses.map((response, i) => {
     const code = response.getResponseCode();
-    if (code !== 200) throw new Error(requests[i].path + ' HTTP ' + code);
-    const body = JSON.parse(response.getContentText());
-    if (body.status !== 'success' || !body.data) throw new Error('Incomplete ' + requests[i].path);
+    if (code !== 200) {
+      if (allowMissing) return null;
+      throw new Error(requests[i].path + ' HTTP ' + code);
+    }
+    let body;
+    try { body = JSON.parse(response.getContentText()); } catch (err) { if (allowMissing) return null; throw err; }
+    if (body.status !== 'success' || !body.data) {
+      if (allowMissing) return null;
+      throw new Error('Incomplete ' + requests[i].path);
+    }
     return body.data;
   });
 }
 
 function commonSession_(rows, day) {
-  const segments = ['BFO','NFO'].map(name => rows.find(r => r.exchange === name));
-  if (segments.some(r => !r || !Number.isFinite(r.start_time) || !Number.isFinite(r.end_time)
-    || pilotDay_(r.start_time) !== day || pilotDay_(r.end_time) !== day)) return null;
-  const start = Math.max(...segments.map(r => r.start_time));
-  const end = Math.min(...segments.map(r => r.end_time));
-  return end > start ? {day, start, end} : null;
+  const exchanges = {};
+  for (const r of rows) {
+    if (!['BFO','NFO'].includes(r.exchange) || !Number.isFinite(r.start_time) || !Number.isFinite(r.end_time)
+      || r.start_time >= r.end_time || pilotDay_(r.start_time) !== day || pilotDay_(r.end_time) !== day) continue;
+    exchanges[r.exchange] = {start:r.start_time,end:r.end_time};
+  }
+  const windows = Object.values(exchanges);
+  return windows.length ? {day, exchanges, start:Math.min(...windows.map(w=>w.start)), end:Math.max(...windows.map(w=>w.end))} : null;
 }
 
 function pilotCatalogue_(day) {
   const props = PropertiesService.getScriptProperties();
   const previous = JSON.parse(props.getProperty('PILOT_CATALOGUE') || 'null');
-  if (previous && previous.day === day) return previous;
+  if (previous && previous.day === day && Object.keys(previous.indices).length === Object.keys(PILOT_INDEX).length) return previous;
   const indices = {};
   const symbols = Object.keys(PILOT_INDEX);
-  const contracts = brokerBatch_(symbols.map(sym => ({path:'option/contract', params:{instrument_key:PILOT_INDEX[sym]}})));
+  const contracts = brokerBatch_(symbols.map(sym => ({path:'option/contract', params:{instrument_key:PILOT_INDEX[sym]}})), true);
   const futures = brokerBatch_(symbols.map(sym => ({path:'instruments/search', params:{query:sym, segments:'FUT',
-    exchanges:sym === 'SENSEX' ? 'BSE' : 'NSE', records:30}})));
+    exchanges:sym === 'SENSEX' ? 'BSE' : 'NSE', records:30}})), true);
   symbols.forEach((sym,i) => {
+    if (!Array.isArray(contracts[i])) return;
     const specs = {};
     for (const c of contracts[i]) {
       if (c.underlying_key !== PILOT_INDEX[sym] || !['CE','PE'].includes(c.instrument_type)
         || !/^\d{4}-\d{2}-\d{2}$/.test(c.expiry) || c.expiry < day) continue;
-      if (typeof c.weekly !== 'boolean' || !(c.lot_size > 0)) throw new Error('Incomplete contract ' + sym);
+      if (typeof c.weekly !== 'boolean' || !(c.lot_size > 0)) return;
       const spec = {weekly:c.weekly, lot_size:c.lot_size};
       const prev = specs[c.expiry];
-      if (prev && (prev.weekly !== spec.weekly || prev.lot_size !== spec.lot_size)) throw new Error('Conflicting contract ' + sym);
+      if (prev && (prev.weekly !== spec.weekly || prev.lot_size !== spec.lot_size)) return;
       specs[c.expiry] = spec;
     }
     const dates = Object.keys(specs).sort();
     const monthly = dates.filter(d => !specs[d].weekly).slice(0,3);
-    if (!monthly.length) throw new Error('Missing monthly expiry for ' + sym);
+    if (!monthly.length) return;
     const selected = dates.filter(d => d <= monthly[monthly.length-1] && (sym === 'SENSEX' || !specs[d].weekly));
     indices[sym] = {option_expiries:selected, contracts:Object.fromEntries(selected.map(d => [d,specs[d]])),
-      futures:futures[i].filter(f => f.underlying_key === PILOT_INDEX[sym] && f.instrument_type === 'FUT'
+      futures:(futures[i] || []).filter(f => f.underlying_key === PILOT_INDEX[sym] && f.instrument_type === 'FUT'
         && selected.includes(f.expiry)).map(f => ({instrument_key:f.instrument_key, expiry:f.expiry}))};
   });
   const result = {day, indices};
-  props.setProperty('PILOT_CATALOGUE', JSON.stringify(result));
+  if (Object.keys(indices).length === symbols.length && futures.every(Array.isArray)) props.setProperty('PILOT_CATALOGUE', JSON.stringify(result));
   return result;
 }
 
@@ -147,7 +157,7 @@ function capturePilotMinute(event) {
       const session = commonSession_(timings, run.session.day);
       if (!session || started < session.start || started >= session.end) throw new Error('Exchange session closed');
       const report = saveSessionCapture_(props, session, started);
-      observation.status = 'complete';
+      observation.status = report.status;
       observation.chains = report.records.length - 1;
     } catch (err) {
       observation.status = 'failed';
@@ -168,40 +178,51 @@ function capturePilotMinute(event) {
 function saveSessionCapture_(props, session, started) {
   const report = pilotSnapshot_(session);
   const captured = Date.parse(report.retrieved_at);
+  const closes = Object.entries(session.exchanges || {}).filter(([,w]) => started >= w.end && captured < w.end+60000);
   const close = started >= session.end;
   if (captured >= session.end + (close ? 60000 : 0) || captured - started > 55000) throw new Error('Capture exceeded observation window');
   const timed = reportsAt => report.records.filter(r => r.label !== 'quotes')
     .every(r => Math.floor(Date.parse(r.chain_retrieved_at)/60000) === Math.floor(reportsAt/60000));
   const anchor = Date.parse(session.day+'T15:15:00+05:30');
-  const mark = close && timed(session.end) ? 'close' : timed(anchor) ? '1515' : null;
-  report.capture_slot = mark || 'minute';
-  const name = session.day + '_snapshot_' + Utilities.formatDate(new Date(started),'Asia/Kolkata','HHmmss') + '_complete.json.gz';
+  const marks = timed(anchor) ? ['1515'] : [];
+  if (closes.length === 2 && closes[0][1].end === closes[1][1].end && timed(closes[0][1].end)) marks.push('close');
+  else for (const [exchange, w] of closes) if (timed(w.end)) marks.push('close_'+exchange);
+  if (!session.exchanges && close && timed(session.end)) marks.push('close');
+  report.capture_slot = marks.some(m=>m.startsWith('close')) ? 'close' : marks[0] || 'minute';
+  const name = session.day + '_snapshot_' + Utilities.formatDate(new Date(started),'Asia/Kolkata','HHmmss') + '_' + report.status + '.json.gz';
   const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(report),'application/json'), name);
   const file = pilotFolder_().createFile(blob);
-  const pointer = JSON.stringify({id:file.getId(), stamp:report.retrieved_at});
+  const pointer = JSON.stringify({id:file.getId(), stamp:report.retrieved_at, slot:Math.floor(started/60000)});
   props.setProperty('LATEST_PILOT', pointer);
-  if (mark) props.setProperty('RESEARCH_MARK_' + session.day + '_' + mark, pointer);
+  for (const sym of Object.keys(report.catalogue.indices)) props.setProperty('LATEST_' + sym, pointer);
+  for (const mark of marks) props.setProperty('RESEARCH_MARK_' + session.day + '_' + mark, pointer);
   return report;
 }
 
 function enableMinuteCapture_() {
   const props = PropertiesService.getScriptProperties();
-  if (props.getProperty('MINUTE_SCHEDULE') === 'enabled') return;
   if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'captureSessionMinute')) {
     ScriptApp.newTrigger('captureSessionMinute').timeBased().everyMinutes(1).create();
   }
-  props.setProperty('MINUTE_SCHEDULE', 'enabled');
+  if (props.getProperty('MINUTE_SCHEDULE') !== 'enabled') props.setProperty('MINUTE_SCHEDULE', 'enabled');
 }
 
 function runtimeWindow_(props, now) {
-  const budget = JSON.parse(props.getProperty('MINUTE_RUNTIME') || 'null');
-  return budget && now >= budget.start && now < budget.start + 86400000 ? budget : {start:now, ms:0};
+  const prior = JSON.parse(props.getProperty('MINUTE_RUNTIME') || '{}');
+  const bucket = Math.floor(now/900000)*900000;
+  // Retain the entire oldest 15-minute bucket, so a rolling 24h total cannot undercount.
+  const buckets = (prior.buckets || []).filter(([at])=>at >= bucket-86400000 && at <= bucket);
+  if (!prior.buckets && prior.ms > 0 && now < prior.start+86400000) buckets.push([bucket,prior.ms]);
+  return {buckets, ms:buckets.reduce((sum, row)=>sum+row[1],0)};
 }
 
 function chargeRuntime_(props, started) {
-  const budget = runtimeWindow_(props, started);
-  budget.ms += Math.max(0,Date.now()-started);
-  props.setProperty('MINUTE_RUNTIME', JSON.stringify(budget));
+  const now = Date.now(), bucket = Math.floor(now/900000)*900000;
+  const {buckets} = runtimeWindow_(props, now);
+  const last = buckets[buckets.length-1], elapsed = Math.max(0,now-started);
+  if (last && last[0] === bucket) last[1] += elapsed;
+  else buckets.push([bucket,elapsed]);
+  props.setProperty('MINUTE_RUNTIME', JSON.stringify({buckets}));
 }
 
 function captureSessionMinute() {
@@ -229,10 +250,11 @@ function captureSessionMinute() {
     const exit = Math.max(Math.floor((session.start-midnight)/60000),Math.min(915,close-15));
     // Match the primary consumer policy: 85 minutes, protecting 90 seconds for
     // each later research mark. Do not assume a paid Workspace account.
-    const limit = 85*60000 - (Number(minute<exit)+Number(minute<close))*90000;
+    const protectedMinutes = new Set([exit,...Object.values(session.exchanges || {common:session}).map(w=>Math.floor((w.end-midnight)/60000))]);
+    const limit = 85*60000 - [...protectedMinutes].filter(m=>m>minute).length*90000;
     if (runtimeWindow_(props,started).ms >= limit) return;
     const last = JSON.parse(props.getProperty('LATEST_PILOT') || 'null');
-    if (last && Math.floor(Date.parse(last.stamp)/60000) === Math.floor(started/60000)) return;
+    if (last && (last.slot ?? Math.floor(Date.parse(last.stamp)/60000)) === Math.floor(started/60000)) return;
     charged = true;
     saveSessionCapture_(props,session,started);
   } finally {
@@ -241,30 +263,44 @@ function captureSessionMinute() {
 }
 
 function pilotSnapshot_(session) {
-  const catalogue = pilotCatalogue_(session.day);
-  const chains = [];
-  for (const [sym, scope] of Object.entries(catalogue.indices)) {
-    for (const expiry of scope.option_expiries) chains.push({sym, expiry});
+  const indices = {}, chains = [], started = Date.now();
+  for (const [sym, scope] of Object.entries(pilotCatalogue_(session.day).indices)) {
+    const window = session.exchanges?.[sym === 'SENSEX' ? 'BFO' : 'NFO'] || (!session.exchanges && session);
+    if (!window || started < window.start || started >= window.end+60000) continue;
+    // BSE 20261125-25 and NSE/FAOP/77356: expiring contracts stop before the segment closes.
+    const regular = window.start === Date.parse(session.day+'T09:15:00+05:30');
+    const cutoff = regular && session.day >= '2026-12-07' ? Math.min(window.end,Date.parse(session.day+'T15:30:00+05:30')) : window.end;
+    const dates = scope.option_expiries.filter(d => d > session.day || (d === session.day && started < cutoff));
+    if (!dates.length) continue;
+    indices[sym] = {...scope, option_expiries:dates, contracts:Object.fromEntries(dates.map(d=>[d,scope.contracts[d]])),
+      futures:scope.futures.filter(f=>dates.includes(f.expiry))};
+    for (const expiry of dates) chains.push({sym, expiry});
   }
+  if (!chains.length) throw new Error('No trading index contracts');
   const rows = brokerBatch_(chains.map(({sym,expiry}) => ({path:'option/chain',
-    params:{instrument_key:PILOT_INDEX[sym],expiry_date:expiry}})));
+    params:{instrument_key:PILOT_INDEX[sym],expiry_date:expiry}})), true);
   const chainStamp = new Date().toISOString();
   const keys = new Set([...Object.values(PILOT_INDEX), 'NSE_INDEX|India VIX']);
   const previous = {};
-  if (chains.some(c => c.expiry === session.day)) {
-    const latest = JSON.parse(PropertiesService.getScriptProperties().getProperty('LATEST_PILOT') || 'null');
-    if (latest && pilotDay_(Date.parse(latest.stamp)) === session.day) {
-      const saved = JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString());
-      for (const r of saved.records) if (r.label.endsWith('|' + session.day)) previous[r.label] = r;
-    }
+  const archives = new Map();
+  for (const {sym, expiry} of chains) {
+    if (expiry !== session.day) continue;
+    const props = PropertiesService.getScriptProperties();
+    const latest = JSON.parse(props.getProperty('LATEST_'+sym) || props.getProperty('LATEST_PILOT') || 'null');
+    if (!latest || pilotDay_(Date.parse(latest.stamp)) !== session.day) continue;
+    if (!archives.has(latest.id)) archives.set(latest.id,JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString()));
+    const label = sym+'|'+expiry;
+    previous[label] = archives.get(latest.id).records.find(r => r.label === label);
   }
-  for (const scope of Object.values(catalogue.indices)) scope.futures.forEach(f => keys.add(f.instrument_key));
-  const records = chains.map(({sym,expiry},i) => {
+  const invalid = new Set();
+  for (const scope of Object.values(indices)) scope.futures.forEach(f => keys.add(f.instrument_key));
+  let records = chains.map(({sym,expiry},i) => {
     const data = rows[i];
     if (!Array.isArray(data) || !data.length || data.some(r => r.underlying_key !== PILOT_INDEX[sym] || r.expiry !== expiry
-      || !(r.strike_price > 0) || !(r.underlying_spot_price > 0))) throw new Error('Invalid chain ' + sym + ' ' + expiry);
-    const strikes = new Set(data.map(r => r.strike_price));
-    if (strikes.size !== data.length) throw new Error('Duplicate strike ' + sym);
+      || !(r.strike_price > 0) || !(r.underlying_spot_price > 0)) || new Set(data.map(r=>r.strike_price)).size !== data.length) {
+      invalid.add(sym);
+      return null;
+    }
     const spot = data[0].underlying_spot_price;
     const sorted = data.slice().sort((a,b) => a.strike_price-b.strike_price);
     const atm = sorted.reduce((a,b) => Math.abs(a.strike_price-spot) <= Math.abs(b.strike_price-spot) ? a : b);
@@ -303,16 +339,21 @@ function pilotSnapshot_(session) {
     batch.push(key);
   }
   if (batch.length) batches.push(batch);
-  const blocks = brokerBatch_(batches.map(group => ({path:'market-quote/quotes', params:{instrument_key:group.join(',')}})));
+  const blocks = brokerBatch_(batches.map(group => ({path:'market-quote/quotes', params:{instrument_key:group.join(',')}})), true);
   const quotes = Object.assign({}, ...blocks);
   const byKey = new Map(Object.values(quotes).map(q => [q.instrument_token,q]));
   const stamp = new Date().toISOString();
   const now = Date.parse(stamp);
-  for (const key of Object.values(PILOT_INDEX)) {
-    const q = byKey.get(key);
+  for (const sym of Object.keys(indices)) {
+    const q = byKey.get(PILOT_INDEX[sym]);
     const age = now - timestampMillis_(q?.timestamp);
-    if (!(q?.last_price > 0 && age >= 0 && age <= 120000)) throw new Error('Missing fresh index quote for ' + key);
+    const end = session.exchanges?.[sym==='SENSEX'?'BFO':'NFO']?.end ?? session.end;
+    if (!(q?.last_price > 0 && age >= 0 && age <= 120000) || (started < end && now >= end) || now >= end+60000) invalid.add(sym);
   }
+  for (const sym of invalid) delete indices[sym];
+  if (!Object.keys(indices).length) throw new Error('No complete index with a fresh index quote');
+  records = records.filter(r => r && indices[r.label.split('|')[0]]);
+  const catalogue = {day:session.day, indices};
   for (const rec of records) {
     rec.retrieved_at = stamp;
     for (const row of rec.data) for (const side of ['call_options','put_options']) {
@@ -339,7 +380,7 @@ function pilotSnapshot_(session) {
     }
   }
   records.push({label:'quotes', retrieved_at:stamp, data:quotes});
-  return {schema:1, provider:'Upstox', feed:'index-pilot', mode:'snapshot', status:'complete', day:session.day,
+  return {schema:1, provider:'Upstox', feed:'index-pilot', mode:'snapshot', status:Object.keys(indices).length === 3 ? 'complete' : 'partial', day:session.day,
     retrieved_at:stamp, exchange_session:session, catalogue, records};
 }
 
@@ -350,18 +391,31 @@ function doGet(e) {
   const action = e?.parameter?.action;
   if (action === 'marks') {
     const marks = {};
-    for (const key of props.getKeys().filter(k => /^RESEARCH_MARK_\d{4}-\d{2}-\d{2}_(1515|close)$/.test(k))) {
+    for (const key of props.getKeys().filter(k => /^RESEARCH_MARK_\d{4}-\d{2}-\d{2}_(1515|close(?:_BFO|_NFO)?)$/.test(k))) {
       marks[key.slice(14)] = JSON.parse(props.getProperty(key)).stamp;
     }
     result = {feed:'index-pilot', marks};
-  } else if (action === 'mark' && /^\d{4}-\d{2}-\d{2}_(1515|close)$/.test(e.parameter.key || '')) {
+  } else if (action === 'mark' && /^\d{4}-\d{2}-\d{2}_(1515|close(?:_BFO|_NFO)?)$/.test(e.parameter.key || '')) {
     const saved = JSON.parse(props.getProperty('RESEARCH_MARK_' + e.parameter.key) || 'null');
     if (saved) result = JSON.parse(Utilities.ungzip(DriveApp.getFileById(saved.id).getBlob()).getDataAsString());
+  } else if (action === 'last' && Object.hasOwn(PILOT_INDEX, e.parameter.symbol)) {
+    const sym = e.parameter.symbol;
+    const pointer = JSON.parse(props.getProperty('LATEST_'+sym) || 'null');
+    if (pointer) {
+      const saved = JSON.parse(Utilities.ungzip(DriveApp.getFileById(pointer.id).getBlob()).getDataAsString());
+      const scope = saved.catalogue.indices[sym];
+      if (scope) result = {...saved,status:'partial',catalogue:{...saved.catalogue,indices:{[sym]:scope}},
+        records:saved.records.filter(r=>r.label==='quotes' || r.label.startsWith(sym+'|'))};
+    }
   } else if (action === 'catalogue') {
     result = JSON.parse(props.getProperty('PILOT_CATALOGUE') || 'null') || {};
   } else if (action === 'status') {
     const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
-    result = {feed:'index-pilot', minute_schedule:props.getProperty('MINUTE_SCHEDULE') || 'after_first_successful_pilot_capture',
+    let schedule = 'after_first_successful_pilot_capture';
+    if (props.getProperty('MINUTE_SCHEDULE') === 'enabled') {
+      schedule = ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='captureSessionMinute') ? 'enabled' : 'missing_trigger';
+    }
+    result = {feed:'index-pilot', minute_schedule:schedule,
       cadence_minutes:1, runtime_limit_minutes:85, runtime_used_ms:runtimeWindow_(props,Date.now()).ms, first:run?.first || null, scheduled:Object.values(run?.slots || {}).sort((a,b) => a-b),
       preflight:run?.preflight || null, observations:(run?.observations || []).map(
       ({target, started, status, elapsed_ms, chains}) => ({target, started, status, elapsed_ms, chains}))};

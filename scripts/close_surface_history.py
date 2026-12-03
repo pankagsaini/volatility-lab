@@ -20,7 +20,7 @@ def close_observation(report, symbol, origin):
         report.get("day") != day
         or cat.get("day") != day
         or report.get("provider") != "Upstox"
-        or report.get("status") != "complete"
+        or (report.get("status") != "complete" and not (report.get("feed") == "index-pilot" and report.get("status") == "partial"))
         or report.get("mode") != "snapshot"
     ):
         return None
@@ -86,6 +86,8 @@ def close_observation(report, symbol, origin):
         "IV": average(pair(atm)),
         "As of": feed.isoformat(),
         "Retrieved at": observed.isoformat(),
+        "Index quote received at": quote_receipt.isoformat(),
+        "Exchange close": origin.isoformat(),
         "AvailableAt": available.isoformat(),
         "available_at": available.isoformat(),
     }
@@ -111,6 +113,8 @@ def reconstruct_close_history(observations, frames, *, clock=None, previous=None
         row["training_sha256"] = sha256(training.to_csv(index=False, lineterminator="\n").encode()).hexdigest()
         old = cached.get((symbol, day.isoformat(), row["Expiry"]), {})
         for model, fit in (("GARCH", expiry_forecast), ("EGARCH", term_structure_forecast)):
+            if row.get("Exchange close") and timestamp(row["Exchange close"]) != origin:
+                continue  # Keep the observed IV when the model calendar has a different close.
             saved = old.get("models", {}).get(model)
             if saved and old.get("training_sha256") == row["training_sha256"] and timestamp(saved["origin"]) == origin:
                 row.update({model + " expiry RV": saved["forecast_pct"], model + " expiry": row["Expiry"],

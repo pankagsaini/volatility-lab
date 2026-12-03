@@ -1,5 +1,6 @@
 """Publish completed daily risk, listed expiries and observed research marks for the secondary feed."""
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from datetime import date, datetime, timedelta
 import gzip
 from hashlib import sha256
@@ -23,7 +24,7 @@ from scripts.publish_index_pilot_history import KEYS
 from scripts.publish_live_state import build_catalog
 from scripts.refresh_forecasts import attach_surface_references, fetch
 from scripts.surface_publication import publication
-from volatility_lab.core.market_calendar import IST, completed_session, session_window
+from volatility_lab.core.market_calendar import IST, completed_session, is_trading_day
 from volatility_lab.core.market_data import candles_to_frame
 from volatility_lab.ingestion.snapshot_risk import closing_risk_history
 from volatility_lab.storage.unified_history import capture_surface
@@ -44,6 +45,7 @@ def exchange_listings(exchange, day):
     response.raise_for_status()
     indices = {symbol: {} for symbol, key in KEYS.items() if key.startswith(exchange + "_")}
     symbols = {KEYS[s]: s for s in indices}
+    invalid = set()
     for row in json.loads(gzip.decompress(response.content)):
         sym = symbols.get(row.get("underlying_key"))
         if not sym or row.get("instrument_type") not in ("CE", "PE"):
@@ -53,17 +55,17 @@ def exchange_listings(exchange, day):
             continue
         spec = {"weekly": row["weekly"], "lot_size": row["lot_size"]}
         if type(spec["weekly"]) != bool or not spec["lot_size"] > 0 or indices[sym].setdefault(expiry, spec) != spec:
-            raise ValueError(f"Inconsistent {sym} listing")
+            invalid.add(sym)
     result = {}
     for sym, contracts in indices.items():
         monthly = sorted(e for e in contracts if not contracts[e]["weekly"])[:3]
-        if not monthly:
-            raise ValueError(f"No monthly contracts for {sym}")
+        if sym in invalid or not monthly:
+            continue
         result[sym] = {e: contracts[e] for e in sorted(contracts) if e <= monthly[-1] and (sym == "SENSEX" or e in monthly)}
     return result
 
 
-def daily_frame(symbol, through, archive):
+def daily_frame(symbol, through, archive, earliest_close=None):
     key = KEYS[symbol]
     if archive:
         manifest = json.loads((archive/"coverage.json").read_bytes())
@@ -80,7 +82,7 @@ def daily_frame(symbol, through, archive):
         candles = saved["candles"]
     else:
         instrument = quote(key, safe="")
-        start = through - timedelta(days=1250)
+        start = (earliest_close or through) - timedelta(days=1250)
         base = "https://api.upstox.com/v3/historical-candle/"
         candles = fetch(f"{base}{instrument}/days/1/{through}/{start}", {})["data"]["candles"]
         if not any(r[0][:10] == str(through) for r in candles):
@@ -92,10 +94,36 @@ def daily_frame(symbol, through, archive):
         raise ValueError(f"Incomplete {symbol} closing history")
     # A gap between actual sessions would turn a multi-day change into one return.
     observed = set(frame.Date)
-    for day in pd.date_range(max(frame.Date.iloc[0], "2025-01-01"), through):
-        if session_window(day.date()) and str(day.date()) not in observed:
+    first = min(frame.Date.iloc[-min(751,len(frame))], max(frame.Date.iloc[0], "2025-01-01"))
+    for day in pd.date_range(first, through):
+        if is_trading_day(day.date(), include_special=True) and str(day.date()) not in observed:
             raise ValueError(f"Missing session {day.date()} in {symbol}")
     return frame
+
+
+def read_mark(name, stamp):
+    report = relay("mark", key=name)
+    day, slot = name.split("_", 1)
+    if (report.get("feed"), report.get("day"), report.get("retrieved_at")) != ("index-pilot", day, stamp) or report.get("status") not in ("complete", "partial"):
+        raise ValueError("Mismatched capture reference")
+    expected = "1515" if slot == "1515" else "close"
+    if report.get("capture_slot") != expected:
+        raise ValueError("Incorrect research minute")
+    rows = {}
+    session = report["exchange_session"]
+    for sym in KEYS:
+        exchange = "BFO" if sym == "SENSEX" else "NFO"
+        if sym not in report["catalogue"]["indices"] or slot not in ("1515", "close", "close_"+exchange):
+            continue
+        if expected == "1515":
+            row = capture_surface(report, sym)
+        else:
+            window = session.get("exchanges", {}).get(exchange, session)
+            origin = datetime.fromtimestamp(window["end"]/1000, IST)
+            row = close_observation(report, sym, origin)
+        if row:
+            rows[sym] = row
+    return {"stamp": stamp, "rows": rows}
 
 
 def refresh_marks(bundle, through):
@@ -104,32 +132,26 @@ def refresh_marks(bundle, through):
     if response.get("feed") != "index-pilot" or not isinstance(response.get("marks"), dict):
         raise ValueError("No verified capture index")
     for name, stamp in sorted(response["marks"].items()):
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_(1515|close)", name) or name[:10] > str(through):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_(1515|close(?:_BFO|_NFO)?)", name) or name[:10] > str(through):
             continue
         if marks.get(name, {}).get("stamp") == stamp:
             continue
-        report = relay("mark", key=name)
-        if (report.get("feed"), report.get("day"), report.get("retrieved_at"), report.get("status")) != (
-                "index-pilot", name[:10], stamp, "complete"):
-            raise ValueError("Mismatched capture reference")
-        rows = {}
-        for sym in KEYS:
-            if name.endswith("_1515"):
-                row = capture_surface(report, sym)
-            else:
-                origin = datetime.fromtimestamp(report["exchange_session"]["end"]/1000, IST)
-                row = close_observation(report, sym, origin)
-            if row:
-                rows[sym] = row
-        marks[name] = {"stamp": stamp, "rows": rows}
+        try:
+            marks[name] = read_mark(name, stamp)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            print("Research mark pending retry:", name, type(exc).__name__)
     cutoff = max("2025-01-01", str(through - timedelta(days=730)))
     bundle["marks"] = {k: v for k, v in marks.items() if k[:10] >= cutoff}
 
 
-def build(output=OUTPUT, archive=None):
+def build(output=OUTPUT, archive=None, checkpoint=None):
     now = datetime.now(IST)
     through = completed_session(now)
     baseline = json.loads(output.read_bytes()) if output.exists() else {"schema": 1, "indices": {}, "marks": {}}
+    if checkpoint and checkpoint.is_file():
+        cached = json.loads(checkpoint.read_bytes())
+        if cached.get("schema") == 1 and set(cached["indices"]) == set(KEYS) and cached["published_at"] > baseline.get("published_at", ""):
+            baseline = cached
     try:
         previous = fetch_json(output.name, 12_000_000)
         if previous["schema"] == 1 and set(previous["indices"]) == set(KEYS) and previous["published_at"] > baseline.get("published_at", ""):
@@ -142,7 +164,10 @@ def build(output=OUTPUT, archive=None):
         print("Retaining dated research marks:", type(exc).__name__)
     with TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=8) as pool:
         data = Path(folder)
-        frames = {s: pool.submit(daily_frame, s, through, archive) for s in KEYS}
+        frames = {}
+        for s in KEYS:
+            dated = [date.fromisoformat(k[:10]) for k, v in baseline["marks"].items() if "_close" in k and s in v["rows"]]
+            frames[s] = pool.submit(daily_frame, s, through, archive, min(dated, default=through))
         yields = {s: pool.submit(dividend, s, now) for s in KEYS}
         markets = {e: pool.submit(exchange_listings, e, now.date().isoformat()) for e in ("NSE", "BSE")}
         for sym, key in KEYS.items():
@@ -153,6 +178,7 @@ def build(output=OUTPUT, archive=None):
                     entry["dividend"] = item
             except Exception as exc:
                 print(sym, "dividend retained:", type(exc).__name__)
+            entry = deepcopy(entry)  # Commit this index only after all of its derived tables succeed.
             try:
                 frame = frames[sym].result()
                 contracts = markets[key[:3]].result()[sym]
@@ -166,39 +192,41 @@ def build(output=OUTPUT, archive=None):
                         raise ValueError("No fitted expiry forecast")
                     entry.update(forecast=dict(forecast, generated_at=datetime.now(IST).isoformat()), training_digest=digest)
                 entry["contracts"] = contracts
+                entry["listing_day"] = now.date().isoformat()
                 start = max("2025-01-01", str(through-timedelta(days=730)))
                 entry["series"] = [[d, r["close"], *(round(r[k], 4) for k in ("hv10", "hv20", "hv30", "ewma"))]
                                    for d, r in closing_risk_history(frame, start, str(through))]
                 marks = baseline["marks"]
                 surfaces = [(sym, v["rows"][sym]) for k, v in marks.items() if k.endswith("_1515") and sym in v["rows"]]
-                closes = [(sym, v["rows"][sym]) for k, v in marks.items() if k.endswith("_close") and sym in v["rows"]]
+                closes = [(sym, v["rows"][sym]) for k, v in marks.items() if "_close" in k and sym in v["rows"]]
                 entry["atm_iv_history"] = daily_chart_history({}, surfaces, [sym])[sym]
                 surface = publication({}, surfaces, data, str(through), now, symbols=[sym]).get(sym, {})
                 prior_close = entry.get("surface", {}).get("close_history")
                 if closes:
-                    last = max(r["Retrieved at"] for _, r in closes)
-                    if prior_close and prior_close["observed_at"] == last and prior_close["observations"] == len(closes):
-                        surface["close_history"] = prior_close
-                    else:
-                        fitted = reconstruct_close_history(closes, {sym: frame}, previous={sym: prior_close or {}})
-                        if sym in fitted:
-                            surface["close_history"] = fitted[sym]
+                    fitted = reconstruct_close_history(closes, {sym: frame}, previous={sym: prior_close or {}})
+                    if sym in fitted:
+                        surface["close_history"] = fitted[sym]
                 entry["surface"] = surface
                 attach_surface_references({"forecasts": {sym: entry["forecast"]}}, {sym: surface} if surfaces else {})
+                baseline["indices"][sym] = entry
                 print(sym, through, len(frame)-1, "returns;", len(contracts), "listed expiries;", len(surfaces), "15:15 marks")
             except Exception as exc:
                 print(sym, "research refresh:", type(exc).__name__, str(exc)[:160])
-                if not entry.get("series"):
+                if not baseline["indices"][sym].get("series"):
                     raise
     baseline["published_at"] = datetime.now(IST).isoformat()
     text = json.dumps(baseline, separators=(",", ":"), allow_nan=False)
     output.with_suffix(".tmp").write_text(text, encoding="utf-8")
     output.with_suffix(".tmp").replace(output)
+    if checkpoint:
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint.write_bytes(output.read_bytes())
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, help="Bootstrap from the existing historical Drive")
+    parser.add_argument("--checkpoint", type=Path, help="Last verified master publication")
     args = parser.parse_args()
-    build(archive=args.archive)
+    build(archive=args.archive, checkpoint=args.checkpoint)
