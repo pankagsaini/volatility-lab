@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics  # noqa: E402
 from volatility_lab.core.vol_lib import rv_snapshot  # noqa: E402
 from volatility_lab.core.market_calendar import session_window  # noqa: E402
-from volatility_lab.forecasting.expiry_forecast import term_structure_forecast  # noqa: E402
+from volatility_lab.forecasting.expiry_forecast import TermStructureForecast  # noqa: E402
 
 
 def build(html, data, as_of=None, catalogue=None):
@@ -46,21 +46,21 @@ def build(html, data, as_of=None, catalogue=None):
         risk = rv_snapshot(frame)
         series = {'training_through': through, 'yang_zhang20': 100 * risk['yang_zhang_rv'], 'expiries': []}
         series['closing_risk'] = prior_close_metrics(frame, date.fromisoformat(through) + timedelta(days=1))
+        forecast = TermStructureForecast(frame, anchor)
         for row in sorted(rows, key=lambda entry: entry['expiry']):
             if row['expiry'] <= through:
                 continue
             point = {'expiry': row['expiry'], 'as_of': anchor.isoformat(), 'training_through': through}
             try:
-                model = term_structure_forecast(frame, row['expiry'], anchor)
+                model = forecast.for_expiry(row['expiry'])
             except ValueError as exc:
                 point['status'] = str(exc)
             else:
                 point['as_of'] = model['Forecast as of']
                 point['status'] = model['EGARCH status']
                 point.update(model=model['Model'], sessions=model['Trading sessions'], training_returns=model['Training returns'], calendar_status=model['Calendar status'], simulations=model['Simulations'], seed=model['Simulation seed'])
-                for key, label in [('egarch', 'EGARCH expiry RV')]:
-                    value = model[label]
-                    point[key] = round(value, 7) if math.isfinite(value) else None
+                value = model['EGARCH expiry RV']
+                point['egarch'] = round(value, 7) if math.isfinite(value) else None
             series['expiries'].append(point)
         state['forecasts'][symbol] = series
         state['sources'][path.name] = hashlib.sha256(path.read_text(encoding='utf-8').encode()).hexdigest()

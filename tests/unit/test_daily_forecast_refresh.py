@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -29,22 +30,24 @@ def test_daily_merge_requires_all_completed_sessions_and_ignores_future():
 
 def test_publisher_uses_new_close_even_when_iv_snapshot_is_older(monkeypatch):
     data = Path(__file__).parents[2] / 'volatility_lab/data'
-    catalog = {'NIFTY':[{'expiry':'2026-11-17','ivCapturedAt':'2026-11-13T13:14:00+05:30'}]}
+    catalog = {'NIFTY': [
+        {'expiry': day, 'ivCapturedAt': '2026-11-13T13:14:00+05:30'}
+        for day in ('2026-11-17', '2026-12-15')
+    ]}
     received = []
 
-    def model(frame, expiry, anchor):
-        received.append(frame.Date.max())
-        return {'Forecast as of': anchor.isoformat(), 'EGARCH status':'Ready', 'Model':'EGARCH',
-                'Trading sessions':2, 'Training returns':750, 'Calendar status':'Sourced',
-                'Simulations':20000, 'Simulation seed':1, 'EGARCH expiry RV':14.0}
+    def model(history):
+        received.append(history.index.max().date().isoformat())
+        return np.full(265, 0.14 ** 2 / 245), 'Ready', 750
 
-    monkeypatch.setattr(publisher, 'term_structure_forecast', model)
+    monkeypatch.setattr('volatility_lab.forecasting.egarch.fit_egarch', model)
     state = publisher.build('var marketCatalog = ' + json.dumps(catalog) + ';', data,
                             as_of=datetime.fromisoformat('2026-11-15T18:00:00+05:30'))
     assert received == ['2026-11-13']
     series = state['forecasts']['NIFTY']
     assert series['training_through'] == '2026-11-13'
-    assert series['expiries'][0]['egarch'] == 14
+    assert [row['egarch'] for row in series['expiries']] == [14, 14]
+    assert series['expiries'][0]['sessions'] < series['expiries'][1]['sessions']
     assert 'ewma' not in series['expiries'][0]
 
 
@@ -99,3 +102,45 @@ def test_daily_refresh_uses_only_the_completed_broker_candle(tmp_path, monkeypat
     monkeypatch.setattr(refresh, 'fetch', lambda url, params: {'status': 'success', 'data': {'candles': []}} if '/intraday/' in url else fake_fetch(url, params))
     with pytest.raises(ValueError, match='missing a completed session'):
         refresh.refresh_daily_candles(tmp_path, expected, as_of)
+
+
+def test_bulk_closing_history_matches_each_prior_close_across_calendar_gaps():
+    from volatility_lab.ingestion.snapshot_risk import closing_risk_history, prior_close_metrics
+
+    days = pd.bdate_range('2025-01-01', periods=210).delete(slice(80, 145))
+    candles = pd.DataFrame({'Date': days.strftime('%Y-%m-%d'), 'Close': [102 + (i % 17) for i in range(len(days))]})
+    start, through = candles.Date.iloc[19], candles.Date.iloc[-8]
+    expected = {}
+    for day in candles.Date:
+        if start <= day <= through:
+            metrics = prior_close_metrics(candles, date.fromisoformat(day) + timedelta(days=1))
+            if metrics:
+                expected[day] = metrics
+    assert dict(closing_risk_history(candles, start, through)) == expected
+
+
+def test_snapshot_is_written_while_candles_are_still_pending(tmp_path, monkeypatch):
+    from threading import Event
+
+    (tmp_path / 'docs').mkdir()
+    (tmp_path / 'docs/index.html').touch()
+    config = tmp_path / 'volatility_lab/cloud/apps_script/sync_config.json'
+    config.parent.mkdir(parents=True)
+    config.write_text('{"web_app_url":"https://example.invalid"}')
+    monkeypatch.setattr(refresh, 'ROOT', tmp_path)
+    saved = Event()
+
+    def delayed_candles(*args):
+        assert saved.wait(timeout=5)
+        raise ValueError('Missing completed candle')
+
+    def write_snapshot(snapshot, path, now):
+        path.write_text(json.dumps(snapshot))
+        saved.set()
+
+    monkeypatch.setattr(refresh, 'fetch', lambda *args: {'id': 1})
+    monkeypatch.setattr(refresh, 'write_public_snapshot', write_snapshot)
+    monkeypatch.setattr(refresh, 'refresh_daily_candles', delayed_candles)
+    with pytest.raises(ValueError, match='Missing completed candle'):
+        refresh.refresh(now=datetime.fromisoformat('2026-11-25T17:00:00+05:30'))
+    assert json.loads((tmp_path / 'docs/latest-snapshot.json').read_bytes()) == {'id': 1}

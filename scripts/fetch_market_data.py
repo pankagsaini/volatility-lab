@@ -15,7 +15,7 @@ from volatility_lab.runtime.health import inspect
 def hydrate_database(settings):
     from volatility_lab.storage.references import initialize_references
     from volatility_lab.storage.collector_support import data_lock
-    from volatility_lab.ingestion.google_archive_sync import validated, import_report
+    from volatility_lab.ingestion.google_archive_sync import validated, import_validated_report
     from volatility_lab.services.expiry_data import db
 
     initialize_references(settings.data_dir)
@@ -41,7 +41,7 @@ def hydrate_database(settings):
                 rejected += 1
                 continue
             if report["mode"] == "snapshot":
-                imported += import_report(report, rate=None, dividend=None, spread=3.0, historical=True)
+                imported += import_validated_report(report, rate=None, dividend=None, spread=3.0)
     return {"archives_examined": len(files), "invalid_archives": rejected, "broker_rows_processed": imported}
 
 

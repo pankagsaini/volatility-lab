@@ -127,6 +127,35 @@ def test_old_capture_can_replay_without_relaxing_live_validation():
         validate_report(old, historical=True)
 
 
+def test_cloud_poll_uses_only_the_last_successful_capture(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import requests
+    from volatility_lab.ingestion import google_archive_sync as sync
+    from volatility_lab.runtime import settings
+
+    latest = report()
+    stamp = latest['retrieved_at']
+    monkeypatch.setattr(sync, 'STORE', tmp_path)
+    monkeypatch.setattr(sync, 'source_folder', lambda: None)
+    monkeypatch.setattr(settings, 'load_settings', lambda: SimpleNamespace(offline=False, cloud_url='https://example.test'))
+    responses = [latest, {'unchanged': True, 'retrieved_at': stamp}, latest,
+                 {'unchanged': True, 'retrieved_at': 'wrong capture'}, latest, latest]
+    fetch = Mock(side_effect=[Mock(status_code=200, json=Mock(return_value=payload)) for payload in responses])
+    monkeypatch.setattr(requests, 'get', fetch)
+    imports = Mock(side_effect=[1, OSError('interrupted write'), 1])
+    monkeypatch.setattr(sync, 'import_validated_report', imports)
+    monkeypatch.setattr(sync, 'data_lock', lambda **kwargs: nullcontext())
+
+    # A legacy endpoint may return the full capture even when given a cursor.
+    assert [sync._sync_once(None, None, 3.) for _ in responses] == [1, 0, 0, 0, 0, 1]
+    assert [req.kwargs['params'] for req in fetch.call_args_list] == [
+        None, {'since': stamp}, {'since': stamp}, {'since': stamp}, None, None
+    ]
+    assert imports.call_count == 3
+
+
 def test_reject_malformed_capture_before_writes():
     invalid = report()
     invalid['records'][1]['data'][0]['call_options'] = []

@@ -64,8 +64,18 @@ r.chain=Array.from({length:21},(_,i)=>{
   }
   return node;
 });
+const solve = web.black76IvDec;
+let solves = 0;
+web.black76IvDec = (...args) => { solves++; return solve(...args); };
 web.enrichItemWithBlack76(r);assert(Math.abs(r.rev25)<1e-5);assert(Math.abs(r.bfly25)<1e-5);
-web.enrichItemWithBlack76(r);assert(Number.isFinite(r.rev25),'Re-render must not discard skew');
+assert.equal(solves,42,'Each of the 21 paired strikes is priced once on arrival');
+web.enrichItemWithBlack76(r,true);assert(Number.isFinite(r.rev25),'Re-render must not discard skew');
+assert.equal(solves,42,'Repainting the same capture reuses its prices');
+web.expiryClock = () => ({tCal:r.dte/365,tVol:r.dte/245,is0Dte:false});
+web.enrichItemWithBlack76(r,true);
+assert.equal(solves,84,'Applying a new exchange clock invalidates the prices');
+web.enrichItemWithBlack76(item(),true);
+assert.equal(solves,86,'A newly arrived row gets priced even with the same expiry clock');
 const source={schema:1,rate:{source:'https://www.rbi.org.in/',sha256:'fixture',checked_at:new Date(now).toISOString(),model_rate:.06},
   dividends:{NIFTY:{source:'https://www.niftyindices.com/Factsheet/ind_nifty50.pdf',sha256:'fixture',as_of:'2026-10-30',model_yield:.0142}}};
 web.pricingInputs=clone(source);assert.equal(web.currentPricingInputs('NIFTY',now).rate,.06);

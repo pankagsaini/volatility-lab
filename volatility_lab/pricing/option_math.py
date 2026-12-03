@@ -112,11 +112,21 @@ def solve_iv(price, spot, strike, years, rate, kind, dividend=0., bounds=(1e-4, 
     upper = spot * df_q if kind == 'CE' else strike * df_r
     if not (np.isfinite(upper) and intrinsic < price < upper):
         return np.nan
+    # Brent only needs prices. Discount factors, log moneyness and maturity
+    # are constant over every trial volatility for this contract.
+    sqrt_t = np.sqrt(years)
+    log_sk = np.log(spot) - np.log(strike)
+    discounted_spot, discounted_strike = spot * df_q, strike * df_r
+    sign = 1 if kind == 'CE' else -1
+
+    def residual(sigma):
+        vol_time = sigma * sqrt_t
+        d1 = (log_sk + (rate - dividend + 0.5 * np.square(sigma)) * years) / vol_time
+        d2 = d1 - vol_time
+        return sign * (discounted_spot * ndtr(sign * d1) - discounted_strike * ndtr(sign * d2)) - price
+
     try:
-        return float(brentq(
-            lambda sigma: price_delta(spot, strike, years, rate, sigma, kind, dividend)[0] - price,
-            lo, hi, xtol=tol, rtol=tol, maxiter=100
-        ))
+        return float(brentq(residual, lo, hi, xtol=tol, rtol=tol, maxiter=100))
     except (ValueError, RuntimeError):
         return np.nan
 
@@ -515,10 +525,24 @@ def _solve_black76_iv_scalar(price, forward, strike, years, rate=0.0, kind='CE',
     if not (np.isfinite(upper) and intrinsic < px < upper):
         return float(np.nan)
 
-    canonical_kind = 'CE' if is_call else 'PE'
+    sqrt_t = np.sqrt(T)
+    log_fk = np.log(F) - np.log(K)
+    sign = 1 if is_call else -1
+    atm_scale = 2 * np.sqrt(2.0)
+
+    def residual(sigma):
+        vol_time = sigma * sqrt_t
+        # Mirror the ATM price in _black76_core, including near expiry.
+        if F == K:
+            return D * F * erf(vol_time / atm_scale) - px
+        d1 = log_fk / vol_time + 0.5 * vol_time
+        d2 = d1 - vol_time
+        premium = D * (sign * (F * ndtr(sign * d1) - K * ndtr(sign * d2)))
+        return np.maximum(0.0, premium) - px
+
     try:
-        f_low = _black76_core(F, K, T, r, low_b, canonical_kind)['price'] - px
-        f_high = _black76_core(F, K, T, r, high_b, canonical_kind)['price'] - px
+        f_low = residual(low_b)
+        f_high = residual(high_b)
         if not (np.isfinite(f_low) and np.isfinite(f_high)):
             return float(np.nan)
         if abs(f_low) <= tol:
@@ -527,14 +551,7 @@ def _solve_black76_iv_scalar(price, forward, strike, years, rate=0.0, kind='CE',
             return high_b
         if f_low * f_high > 0.0:
             return float(np.nan)
-        return float(brentq(
-            lambda sigma: _black76_core(F, K, T, r, sigma, canonical_kind)['price'] - px,
-            low_b,
-            high_b,
-            xtol=tol,
-            rtol=tol,
-            maxiter=100,
-        ))
+        return float(brentq(residual, low_b, high_b, xtol=tol, rtol=tol, maxiter=100))
     except (ValueError, RuntimeError, ZeroDivisionError, OverflowError):
         return float(np.nan)
 

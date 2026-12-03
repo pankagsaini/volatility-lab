@@ -160,6 +160,11 @@ def validated(raw):
     return validate_report(json.loads(body), historical=True)
 
 def import_report(obj,rate,dividend,spread, *, historical=False):
+    return import_validated_report(validate_report(obj, historical=historical), rate, dividend, spread)
+
+
+def import_validated_report(obj, rate, dividend, spread):
+    """Import a report returned by validated() or validate_report()."""
     from upstox_adapter import provider_timestamp
     from upstox_data import INDICES
     from expiry_data import calculation_key,save_observation,load_snapshot,write_snapshot,SCHEMA
@@ -169,7 +174,6 @@ def import_report(obj,rate,dividend,spread, *, historical=False):
     from option_math import reversal_values
     from snapshot_history import save as save_intraday, broker_sourced
     from smile import smile_points,save_smile
-    validate_report(obj, historical=historical)
     stamp=pd.Timestamp(obj['retrieved_at']).tz_convert('Asia/Kolkata')
     try:
         window = session_window(stamp.date())
@@ -228,23 +232,28 @@ def import_report(obj,rate,dividend,spread, *, historical=False):
             archive_quotes(DATA, symbol, e, {'provider': 'Upstox', 'valuation': asof.isoformat(), 'spot': spot,
                                              'broker_received_at': row['Retrieved at'], 'broker_option_chain': raw}, config)
             from expiry_data import db
+            day = asof.date()
             with closing(db()) as con:
                 recorded = con.execute(
                     'SELECT payload FROM intraday_observations WHERE symbol=? AND expiry=? AND config=? '
-                    'AND substr(as_of,1,10)=? ORDER BY as_of DESC', (symbol,e,config,str(asof.date()))
-                ).fetchall()
-            for (payload,) in recorded:
-                try:
-                    previous = json.loads(payload)
-                except (TypeError, ValueError):
-                    continue
-                latest_iv = number(previous.get('IV')) if broker_sourced(previous) else None
-                if latest_iv is not None and latest_iv > 0:
-                    latest_spread = number(previous.get('IV-RV Spread'))
-                    save_observation(symbol,e,config,asof.date(),latest_iv,
-                                     latest_spread if latest_spread is not None else np.nan,
-                                     'Upstox supplied IV (Google Cloud)')
-                    break
+                    'AND as_of>=? AND as_of<? ORDER BY as_of DESC',
+                    (symbol, e, config, str(day), str(day + pd.Timedelta(days=1)))
+                )
+                for (payload,) in recorded:
+                    try:
+                        previous = json.loads(payload)
+                    except (TypeError, ValueError):
+                        continue
+                    latest_iv = number(previous.get('IV')) if broker_sourced(previous) else None
+                    if latest_iv is not None and latest_iv > 0:
+                        latest_spread = number(previous.get('IV-RV Spread'))
+                        break
+                else:
+                    latest_iv = None
+            if latest_iv is not None:
+                save_observation(symbol,e,config,day,latest_iv,
+                                 latest_spread if latest_spread is not None else np.nan,
+                                 'Upstox supplied IV (Google Cloud)')
             rows.append(row);details.append({'Instrument':symbol,'Expiry':e,'Status':'Cloud capture','As of':row['As of'],**align})
     processed = len(rows)
     if rows:
@@ -339,14 +348,15 @@ def import_futures(obj,quotes,stamp):
 
 def reconcile_local_capture_status():
     """Clear stale local warnings only when a complete cloud EOD filled the same futures dates."""
+    state=read_json(STATE/'status.json')
+    if state.get('status') not in ('partial','failed') or not state.get('attempt','')[:10]:return False
     candidates=sorted(STORE.glob('????-??-??_eod_*_complete.json.gz'),reverse=True)
     if not candidates:return False
     try:obj=validated(candidates[0].read_bytes())
     except (OSError,ValueError,KeyError,TypeError):return False
     if obj.get('mode')!='eod' or obj.get('status')!='complete' or obj.get('errors') or obj.get('pending'):return False
     target=obj.get('target_day',obj.get('day'))
-    state=read_json(STATE/'status.json')
-    if state.get('status') not in ('partial','failed') or not state.get('attempt','')[:10] or state['attempt'][:10]>str(target):return False
+    if state['attempt'][:10]>str(target):return False
     recoverable={
         'NIFTY: dated history / quotes: Upstox connection failed or returned an invalid response.',
         'BANKNIFTY: dated history / quotes: Upstox connection failed or returned an invalid response.',
@@ -379,15 +389,23 @@ def _sync_once(rate,dividend,spread,verify_receipt=False):
             import requests
             from volatility_lab.runtime.external import external_reads
             from urllib.error import HTTPError
+            prev_status = read_json(STORE/'status.json', default={}) or {}
+            since = (prev_status.get('updated') if prev_status.get('mode') == 'web_cloud'
+                     and prev_status.get('status') == 'ready' and prev_status.get('source') == web_url else None)
             def read_snapshot():
-                response = requests.get(web_url, timeout=12, allow_redirects=True)
+                response = requests.get(web_url, params={'since': since} if since else None,
+                                        timeout=12, allow_redirects=True)
                 if response.status_code >= 400:
                     raise HTTPError(web_url, response.status_code, 'Cloud read failed', response.headers, None)
                 return response
             resp = external_reads.read('apps_script', read_snapshot)
             if resp.status_code == 200:
                 try:
-                    obj = validate_report(resp.json())
+                    payload = resp.json()
+                    if (since and isinstance(payload, dict) and payload.get('unchanged') is True
+                            and payload.get('retrieved_at') == since):
+                        return 0
+                    obj = validate_report(payload)
                 except (TypeError, ValueError, json.JSONDecodeError) as exc:
                     atomic_json(STORE/'status.json', {
                         'status': 'partial', 'mode': 'web_cloud',
@@ -396,11 +414,10 @@ def _sync_once(rate,dividend,spread,verify_receipt=False):
                     })
                     return 0
                 retrieved_at = str(obj.get('retrieved_at') or '')
-                prev_status = read_json(STORE/'status.json', default={}) or {}
-                if prev_status.get('mode') == 'web_cloud' and prev_status.get('updated') == retrieved_at and retrieved_at:
+                if since and retrieved_at == since:
                     return 0
                 with data_lock(timeout=120):
-                    import_report(obj, rate, dividend, spread)
+                    import_validated_report(obj, rate, dividend, spread)
                 atomic_json(STORE/'status.json',{'status':'ready','mode':'web_cloud','updated':retrieved_at or pd.Timestamp.now(tz='UTC').isoformat(),'total_files':int(prev_status.get('total_files', 0)) + 1,'source':web_url})
                 return 1
         except Exception as exc:
@@ -422,7 +439,7 @@ def _sync_once(rate,dividend,spread,verify_receipt=False):
             dest=STORE/path.name
             temp=dest.with_suffix('.tmp');temp.write_bytes(raw);os.replace(temp,dest)
             if hashlib.sha256(dest.read_bytes()).hexdigest()!=digest:raise ValueError('Local verification failed')
-            with data_lock(timeout=120):import_report(obj,rate,dividend,spread,historical=True)
+            with data_lock(timeout=120):import_validated_report(obj,rate,dividend,spread)
             manifest[path.name]={'import_version':IMPORT_VERSION,'sha256':digest,'size':len(raw),'mtime':info.st_mtime_ns,'saved_at':pd.Timestamp.now(tz='UTC').isoformat()}
             atomic_json(STORE/'manifest.json',manifest);count+=1
             atomic_json(STORE/'status.json',{'status':'syncing','total_files':len(manifest),'updated':pd.Timestamp.now(tz='UTC').isoformat()})

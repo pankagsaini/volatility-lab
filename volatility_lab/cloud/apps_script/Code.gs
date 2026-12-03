@@ -621,6 +621,7 @@ function enrichSnapshotInputs_(report, started, fullDepth) {
   const requests = [];
   const chains = report.records.filter(r => /^(NIFTY|BANKNIFTY)\|\d{4}-\d{2}-\d{2}$/.test(r.label) && Array.isArray(r.data));
   const options = [];
+  const keys = new Set();
   // Widen the front option chain at the frozen entry and scheduled intraday exit clocks.
   const decisionMinute = !fullDepth && [560, 565, 915].includes(minute_(new Date(started)));
   for (const rec of chains) {
@@ -631,19 +632,25 @@ function enrichSnapshotInputs_(report, started, fullDepth) {
       if (selected && !selected.has(Number(row.strike_price))) continue;
       for (const side of ['call_options', 'put_options']) {
         const option = row[side];
-        if (option && option.instrument_key) options.push(option);
-        else report.input_diagnostics.push({ item: rec.label, reason: 'Missing option instrument key' });
+        if (option && option.instrument_key) {
+          options.push(option);
+          keys.add(option.instrument_key);
+        } else report.input_diagnostics.push({ item: rec.label, reason: 'Missing option instrument key' });
       }
     }
   }
-  const keys = Array.from(new Set(options.map(o => o.instrument_key)));
   // Apps Script URLs have a 2 KB limit, tighter than Upstox's 500-key limit.
   let batch = [];
+  let encodedLength = 0;
   keys.forEach(key => {
-    if (batch.length && (batch.length >= 500 || encodeURIComponent(batch.concat([key]).join(',')).length > 1700)) {
+    const keyLength = encodeURIComponent(key).length;
+    // Each comma contributes three URL characters (%2C).
+    if (batch.length && (batch.length >= 500 || encodedLength + 3 + keyLength > 1700)) {
       requests.push({ label: 'option_quotes:' + requests.length, path: '/v2/market-quote/quotes', params: { instrument_key: batch.join(',') } });
       batch = [];
+      encodedLength = 0;
     }
+    encodedLength += (batch.length ? 3 : 0) + keyLength;
     batch.push(key);
   });
   if (batch.length) requests.push({ label: 'option_quotes:' + requests.length, path: '/v2/market-quote/quotes', params: { instrument_key: batch.join(',') } });

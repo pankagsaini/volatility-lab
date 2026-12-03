@@ -1308,17 +1308,23 @@
         var intr = isCall ? Math.max(0.0, D * (fwd - strike)) : Math.max(0.0, D * (strike - fwd));
         var upper = isCall ? (D * fwd) : (D * strike);
         if (!(px > intr && px < upper)) return NaN;
+        const logMoneyness = Math.log(fwd / strike), sqrtT = Math.sqrt(years);
+        function priceResidual(vol) {
+          const volTime = vol * sqrtT;
+          const d1 = (logMoneyness + 0.5 * vol * vol * years) / volTime, d2 = d1 - volTime;
+          const premium = isCall ? fwd * normCdf(d1) - strike * normCdf(d2)
+            : strike * normCdf(-d2) - fwd * normCdf(-d1);
+          return Math.max(0, D * premium) - px;
+        }
         var low = 1e-4, high = 5.0;
-        var fLow = black76Price(fwd, strike, years, rate, low, isCall) - px;
-        var fHigh = black76Price(fwd, strike, years, rate, high, isCall) - px;
-        if (fLow * fHigh > 0) return NaN;
+        var fLow = priceResidual(low);
+        if (fLow * priceResidual(high) > 0) return NaN;
         for (var iter = 0; iter < 60; iter++) {
           var mid = 0.5 * (low + high);
-          var fMid = black76Price(fwd, strike, years, rate, mid, isCall) - px;
+          var fMid = priceResidual(mid);
           if (Math.abs(fMid) < 1e-8 || (high - low) < 1e-8) return mid;
           if (fLow * fMid <= 0) {
             high = mid;
-            fHigh = fMid;
           } else {
             low = mid;
             fLow = fMid;
@@ -1499,17 +1505,18 @@
         setTimeout(() => { checkDeskRollover(); scheduleDeskRollover(); }, Math.max(1, close - Date.now()));
       }
 
-      function enrichItemWithBlack76(item) {
+      function enrichItemWithBlack76(item, reuseSnapshotPricing = false) {
         if (!item || (item.archivedAsOf && !item.snapshotId)) return item;
         if (!Array.isArray(item.chain)) item.chain = [];
         const clock = typeof expiryClock === 'function' ? expiryClock(item.expiry, item.pricingAsOf || item.snapshotId || item.ivCapturedAt) : null;
-        if (clock) {
-          item.is0Dte = clock.is0Dte;
-          item.rawCalendarDays = clock.rawCalendarDays;
-          item.minsLeft = clock.minsLeft;
-          item.tCal = clock.tCal;
-          item.tVol = clock.tVol;
-        }
+        // Each accepted capture creates new rows. A redraw can reuse its prices
+        // unless the newly applied exchange calendar changed the expiry clock.
+        if (reuseSnapshotPricing && item.modelDecision && item.tCal === clock?.tCal && item.tVol === clock?.tVol) return item;
+        item.is0Dte = clock?.is0Dte;
+        item.rawCalendarDays = clock?.rawCalendarDays;
+        item.minsLeft = clock?.minsLeft;
+        item.tCal = clock?.tCal;
+        item.tVol = clock?.tVol;
         const decision = selectOptionPricing(item), T = clock ? clock.tCal : item.dte/365;
         item.modelDecision = decision;
         item.modelForward = decision.forward;
@@ -1689,7 +1696,7 @@
           document.querySelectorAll('#optionsKpis [id], #headerVixVal').forEach(el => { el.textContent = '—'; });
           return;
         }
-        enrichItemWithBlack76(r);
+        enrichItemWithBlack76(r, true);
         const completed = displayedClosingRisk(activeSymbol, r);
         var capturedIv = r.brokerAtmIv > 0 ? r.brokerAtmIv : null;
         var vrp30 = observedSpread(capturedIv, completed.h30);
@@ -1976,8 +1983,6 @@
           };
           regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, chartOpts('%', false));
         }
-
-        regimeChart.update('none');
 
         const latestRisk = fullSeries.filter(pt => Number.isFinite(pt.h30)).at(-1);
         const hv10 = latestRisk?.h10 ?? r.hv10, hv20 = latestRisk?.h20 ?? r.hv20, hv30 = latestRisk?.h30 ?? r.hv30;
@@ -2665,7 +2670,7 @@
           if (subtitle) subtitle.textContent = r ? 'Awaiting the first expiry-session capture.' : 'This desk activates at the market close preceding a listed expiry.';
           return;
         }
-        enrichItemWithBlack76(r);
+        enrichItemWithBlack76(r, true);
         const asOf = istDayAndMinute(r.pricingAsOf)?.day === deskSessionDay ? r.pricingAsOf : captureTime;
         const clock = expiryClock(r.expiry, asOf);
         const spot = Number(r.spot || 0);
@@ -4017,11 +4022,13 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         if (payload.day && payload.day !== sessionDay) throw new Error('Snapshot session date mismatch');
         var catalog = { NIFTY: [], BANKNIFTY: [] };
         var quotesRec = payload.records.find(function(r) { return r.label === 'quotes'; });
-        var quotes = Object.values(quotesRec && quotesRec.data || {});
-        var findQuote = function(key) { return quotes.find(function(q) {
-          var age = captured - liveTimestamp(q.timestamp);
-          return q.instrument_token === key && isFinite(age) && age >= 0 && age <= 120000;
-        }); };
+        const quotes = new Map();
+        for (const quote of Object.values(quotesRec && quotesRec.data || {})) {
+          if (!quote?.instrument_token || quotes.has(quote.instrument_token)) continue;
+          const age = captured - liveTimestamp(quote.timestamp);
+          if (age >= 0 && age <= 120000) quotes.set(quote.instrument_token, quote);
+        }
+        const vixQuote = quotes.get('NSE_INDEX|India VIX');
         var seen = {};
         payload.records.forEach(function(rec) {
           var match = /^(NIFTY|BANKNIFTY)\|(\d{4}-\d{2}-\d{2})$/.exec(rec.label || '');
@@ -4035,7 +4042,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           if (!isFinite(greeksAge) || greeksAge < 0 || greeksAge > 120000) throw new Error('Stale chain Greeks');
           var dte = (TradingSessions.expiryMillis(expiry) - captured) / 86400000;
           if (!(dte > 0)) return;
-          var spotQuote = findQuote(sym === 'NIFTY' ? 'NSE_INDEX|Nifty 50' : 'NSE_INDEX|Nifty Bank');
+          var spotQuote = quotes.get(sym === 'NIFTY' ? 'NSE_INDEX|Nifty 50' : 'NSE_INDEX|Nifty Bank');
           var spot = liveNumber(spotQuote ? spotQuote.last_price : rec.data[0].underlying_spot_price);
           if (!(spot > 0)) throw new Error('Missing underlying price');
           var strikes = {};
@@ -4072,8 +4079,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
             && arrived <= captured && ['available_at', 'retrieved_at'].every(k => !risk[k] || Date.parse(risk[k]) <= captured);
           var metadata = payload.catalogue && payload.catalogue.indices && payload.catalogue.indices[sym];
           var future = metadata && (metadata.futures || []).find(function(f) { return String(f.expiry).slice(0, 10) === expiry; });
-          var futureQuote = future && findQuote(future.instrument_key);
-          var vixQuote = findQuote('NSE_INDEX|India VIX');
+          var futureQuote = future && quotes.get(future.instrument_key);
           var callOi = chain.reduce(function(sum, n) { return sum + (n.cOi || 0); }, 0);
           var putOi = chain.reduce(function(sum, n) { return sum + (n.pOi || 0); }, 0);
           var inputs = currentPricingInputs(sym, asOf);
@@ -4101,10 +4107,11 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
           item.ivCapturedAt = rec.chain_retrieved_at || rec.retrieved_at;
           item.bookCoverage = optionBookCoverage_(rec, sym === 'NIFTY' ? 65 : 30);
           enrichItemWithBlack76(item);
-          var c25 = item.modelAtmIv > 0 ? liveDeltaIv(chain,'c',.25) : capturedDeltaIv(chain,'c',.25);
-          var p25 = item.modelAtmIv > 0 ? liveDeltaIv(chain,'p',-.25) : capturedDeltaIv(chain,'p',-.25);
-          item.rev25 = p25 - c25;
-          item.bfly25 = (p25 + c25) / 2 - liveNumber(item.iv);
+          if (!(item.modelAtmIv > 0)) {
+            const c25 = capturedDeltaIv(chain,'c',.25), p25 = capturedDeltaIv(chain,'p',-.25);
+            item.rev25 = p25 - c25;
+            item.bfly25 = (p25 + c25) / 2 - liveNumber(item.iv);
+          }
           const previous = (marketCatalog[sym] || []).find(x => x.expiry === expiry &&
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
           item.straddleStrike = Number.isFinite(rec.straddle_anchor_strike) && rec.straddle_anchor_strike > 0
@@ -4269,10 +4276,11 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         if (liveSnapshotRequest) return liveSnapshotRequest;
         lastCloudRefresh = {kind:'loading'};
         const since = loadedCloudCapture && liveSnapshotAccepted ? '&since=' + encodeURIComponent(lastSyncedRetrievedAt) : '';
-        liveSnapshotRequest = fetch(CLOUD_EXEC_URL + '?_cb=' + Date.now() + since, {cache:'no-store',
+        const capture = fetch(CLOUD_EXEC_URL + '?_cb=' + Date.now() + since, {cache:'no-store',
           signal:typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(35000) : undefined})
-          .then(function(resp) { if (!resp.ok) throw new Error('Cloud HTTP error'); return resp.json(); })
-          .then(function(payload) {
+          .then(function(resp) { if (!resp.ok) throw new Error('Cloud HTTP error'); return resp.json(); });
+        liveSnapshotRequest = Promise.all([capture, loadPricingInputs()])
+          .then(function([payload]) {
             const integrity = payload.capture_integrity;
             lastCloudRefresh = {kind:'unchanged'};
             const stamp = liveTimestamp(payload.retrieved_at), previous = liveTimestamp(lastSyncedRetrievedAt);
@@ -4418,10 +4426,7 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         const active = cur.isOpen || (session && cur.mins >= session.endMins && cur.mins < session.endMins + 2);
         if ((active || (onReturn && !loadedCloudCapture)) && now-lastMarketPoll >= 30000 && !liveSnapshotRequest) {
           lastMarketPoll = now;
-          loadPricingInputs().then(() => {
-            if (visibleOptions()) return syncLiveCloudSnapshot(true);
-            lastMarketPoll = -Infinity;
-          });
+          syncLiveCloudSnapshot(true);
         }
         if (session && cur.mins >= session.endMins+5 && cur.mins < session.endMins+95 && now-lastClosingPoll >= 120000) {
           lastClosingPoll = now;
@@ -4470,7 +4475,6 @@ var backtestMeta = {"schema":2,"lotSizes":{"NIFTY":65,"BANKNIFTY":30},"chargeMod
         setInterval(pollMarketDesk, 30000);
         if (typeof Chart !== 'undefined') renderActiveOptionsTab();
         else setLiveCaptureIntegrity('Chart library unavailable · verify the current broker book');
-        renderBacktestWorkspace();
       }
 
       if (document.readyState === 'loading') {
