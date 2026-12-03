@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import json
 
 import pytest
 
@@ -52,3 +53,29 @@ def test_one_bad_mark_is_retried_without_blocking_a_later_session(monkeypatch):
     bundle = {"marks":{}}
     research.refresh_marks(bundle,datetime(2026,12,3,tzinfo=IST).date())
     assert list(bundle["marks"]) == [good]
+
+
+def test_pages_retains_dhan_backfill_when_newer_checkpoint_lacks_it(tmp_path, monkeypatch):
+    day = "2026-12-03"
+    output = tmp_path / "index-research.json"
+    cache = tmp_path / "checkpoint.json"
+    indices = {symbol: {"series": [["2026-12-02"]], "atm_iv_history": [
+        ["2026-12-02", 16, "dhan_historical"], [day, 18, "dhan_historical"]]} for symbol in research.KEYS}
+    base = {"schema": 1, "published_at": "a", "indices": indices, "marks": {}}
+    output.write_text(json.dumps(base))
+    row = {"date": day, "expiry": day, "source": "upstox_live", "atm_iv_pct": 52, "next_iv_pct": 21}
+    for entry in indices.values():
+        entry["atm_iv_history"] = []
+    cache.write_text(json.dumps(dict(base, published_at="b", marks={day + "_1515": {"rows": {"SENSEX": row}}})))
+
+    def offline(*args, **kwargs):
+        raise OSError("offline")
+
+    for name in ("daily_frame", "fetch_json", "relay", "dividend", "exchange_listings"):
+        monkeypatch.setattr(research, name, offline)
+    research.build(output, checkpoint=cache)
+    published = json.loads(output.read_bytes())["indices"]
+    assert published["SENSEX"]["atm_iv_history"] == [
+        ["2026-12-02", 16, "dhan_historical"], [day, 21, "upstox_live"]]
+    for symbol in ("FINNIFTY", "MIDCPNIFTY"):
+        assert published[symbol]["atm_iv_history"][-1] == [day, 18, "dhan_historical"]

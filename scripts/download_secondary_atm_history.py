@@ -2,10 +2,12 @@
 from datetime import date, timedelta
 import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import zipfile
 
-import dhan_options_downloader as dhan
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import dhan_options_downloader as dhan
 
 
 START, END = date(2025, 12, 4), date(2026, 12, 4)  # half-open
