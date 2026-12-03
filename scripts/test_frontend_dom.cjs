@@ -101,6 +101,15 @@ const server = http.createServer((request,response) => {
       return chart.getDatasetMeta(0).dataset.segments.map(s=>[iv[s.start],iv[s.end],s.style.borderDash]);
     });
     assert.deepEqual(segments,[[16,21,[2,4]],[21,22,[]]]);
+    await page.locator('[data-metric="spread"]').click();
+    const vrp = await page.evaluate(()=>{
+      const chart = Chart.getChart('regimeMainCanvas');
+      return {labels:chart.data.datasets.map(ds=>ds.label),
+        hv10Dashes:chart.getDatasetMeta(1).dataset.segments.map(s=>s.style.borderDash)};
+    });
+    assert.deepEqual(vrp.labels,['VRP Spread: IV − HV30 (pp)','Spread: IV − HV10 (pp)']);
+    assert.deepEqual(vrp.hv10Dashes,[[2,4],[]]);
+    await page.locator('[data-metric="levels"]').click();
     await page.locator('[data-range="1M"]').click();
 
     for (let cycle=0;cycle<2;cycle++) {

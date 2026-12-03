@@ -625,7 +625,7 @@
           if (!area || area.width < 1) return;
           const unit = chart.options.plugins.directLabelsPlugin.unit || '';
           chart.data.datasets.forEach((ds, dsIdx) => {
-            if (!chart.isDatasetVisible(dsIdx) || ds.label?.startsWith('Reference Threshold')) return;
+            if (!chart.isDatasetVisible(dsIdx)) return;
             const points = chart.getDatasetMeta(dsIdx).data.map((pt,i) => {
               const raw = ds.data[i];
               return {pt, value: typeof raw === 'object' ? raw?.y : raw};
@@ -1517,7 +1517,7 @@
           : datedIv.length ? '15:15 IST · nearest expiry after the session · ' + datedIv.length + ' observations'
           : 'No 15:15 ATM IV observations in this range.');
 
-        var labels = [], ivArr = [], hv10Arr = [], hv30Arr = [], spread30Arr = [], spread10Arr = [], trigArr = [];
+        var labels = [], ivArr = [], hv10Arr = [], hv30Arr = [], spread30Arr = [], spread10Arr = [];
         for (var i = 0; i < slice.length; i++) {
           var pt = slice[i];
           var showYr = !['10D', '1M', '3M'].includes(activeRange);
@@ -1527,7 +1527,6 @@
           hv30Arr.push(chartNumber(pt.h30));
           spread30Arr.push(observedSpread(pt.dailyIv, pt.h30));
           spread10Arr.push(observedSpread(pt.dailyIv, pt.h10));
-          trigArr.push(1.50);
         }
 
         if (rolled && !rolled.alreadyPlotted) {
@@ -1537,7 +1536,6 @@
           hv30Arr.push(null);
           spread10Arr.push(observedSpread(rolled.dailyIv, rolled.h10));
           spread30Arr.push(observedSpread(rolled.dailyIv, rolled.h30));
-          trigArr.push(1.50);
         }
         var totalLabels = labels.length;
         const plottedIv = activeMetric === 'spread' ? [spread30Arr, spread10Arr] : [ivArr];
@@ -1578,23 +1576,12 @@
                 label: 'Spread: IV − HV10 (pp)',
                 data: spread10Arr,
                 borderColor: '#a78bfa',
-                borderDash: [5, 4],
                 borderWidth: 2.1,
                 pointRadius: totalLabels > 80 ? 2 : 3,
                 fill: false,
                 spanGaps: true, segment: gapSegment,
                 showLabels: false,
                 tension: 0
-              },
-              {
-                label: 'Reference Threshold (+1.50 pp)',
-                data: trigArr,
-                borderColor: '#38bdf8',
-                borderDash: [3, 3],
-                borderWidth: 1.5,
-                pointRadius: 0,
-                fill: false,
-                showLabels: false
               }
             ]
           };
