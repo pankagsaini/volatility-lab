@@ -1,0 +1,204 @@
+"""Publish completed daily risk, listed expiries and observed research marks for the secondary feed."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+import gzip
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
+
+import pandas as pd
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.close_surface_history import close_observation, reconstruct_close_history
+from scripts.index_dividends import dividend
+from scripts.public_artifact import fetch_json
+from scripts.publish_chart_history import daily_chart_history
+from scripts.publish_index_pilot_history import KEYS
+from scripts.publish_live_state import build_catalog
+from scripts.refresh_forecasts import attach_surface_references, fetch
+from scripts.surface_publication import publication
+from volatility_lab.core.market_calendar import IST, completed_session, session_window
+from volatility_lab.core.market_data import candles_to_frame
+from volatility_lab.ingestion.snapshot_risk import closing_risk_history
+from volatility_lab.storage.unified_history import capture_surface
+
+OUTPUT = ROOT / "docs/index-research.json"
+FEED = re.search(r"const url = '([^']+)'", (ROOT / "docs/scripts/index-pilot.js").read_text()).group(1)
+
+
+def relay(action, **params):
+    response = requests.get(FEED, params={"action": action, **params}, timeout=(8, 40))
+    response.raise_for_status()
+    return response.json()
+
+
+def exchange_listings(exchange, day):
+    url = f"https://assets.upstox.com/market-quote/instruments/exchange/{exchange}.json.gz"
+    response = requests.get(url, timeout=(8, 40))
+    response.raise_for_status()
+    indices = {symbol: {} for symbol, key in KEYS.items() if key.startswith(exchange + "_")}
+    symbols = {KEYS[s]: s for s in indices}
+    for row in json.loads(gzip.decompress(response.content)):
+        sym = symbols.get(row.get("underlying_key"))
+        if not sym or row.get("instrument_type") not in ("CE", "PE"):
+            continue
+        expiry = datetime.fromtimestamp(row["expiry"]/1000, IST).date().isoformat()
+        if expiry < day:
+            continue
+        spec = {"weekly": row["weekly"], "lot_size": row["lot_size"]}
+        if type(spec["weekly"]) != bool or not spec["lot_size"] > 0 or indices[sym].setdefault(expiry, spec) != spec:
+            raise ValueError(f"Inconsistent {sym} listing")
+    result = {}
+    for sym, contracts in indices.items():
+        monthly = sorted(e for e in contracts if not contracts[e]["weekly"])[:3]
+        if not monthly:
+            raise ValueError(f"No monthly contracts for {sym}")
+        result[sym] = {e: contracts[e] for e in sorted(contracts) if e <= monthly[-1] and (sym == "SENSEX" or e in monthly)}
+    return result
+
+
+def daily_frame(symbol, through, archive):
+    key = KEYS[symbol]
+    if archive:
+        manifest = json.loads((archive/"coverage.json").read_bytes())
+        record, = (r for r in manifest["files"] if r["unit"] == "days" and r["symbol"] == symbol)
+        path = (archive/record["file"].replace("\\", "/")).resolve()
+        if not path.is_relative_to(archive.resolve()):
+            raise ValueError("Archive path outside historical folder")
+        raw = path.read_bytes()
+        if sha256(raw).hexdigest() != record["sha256"]:
+            raise ValueError("Historical archive checksum mismatch")
+        saved = json.loads(gzip.decompress(raw))
+        if (saved["instrument_key"], saved["provider"], saved["unit"], saved["interval"]) != (key, "Upstox", "days", 1):
+            raise ValueError("Incorrect candle source")
+        candles = saved["candles"]
+    else:
+        instrument = quote(key, safe="")
+        start = through - timedelta(days=1250)
+        base = "https://api.upstox.com/v3/historical-candle/"
+        candles = fetch(f"{base}{instrument}/days/1/{through}/{start}", {})["data"]["candles"]
+        if not any(r[0][:10] == str(through) for r in candles):
+            bars = fetch(f"{base}intraday/{instrument}/days/1", {})["data"]["candles"]
+            candles.extend(r for r in bars if r[0][:10] == str(through))
+    frame = candles_to_frame(candles, through)
+    frame.Date = pd.to_datetime(frame.Date).dt.strftime("%Y-%m-%d")
+    if frame.Date.iloc[-1] != str(through) or len(frame) < 501:
+        raise ValueError(f"Incomplete {symbol} closing history")
+    # A gap between actual sessions would turn a multi-day change into one return.
+    observed = set(frame.Date)
+    for day in pd.date_range(max(frame.Date.iloc[0], "2025-01-01"), through):
+        if session_window(day.date()) and str(day.date()) not in observed:
+            raise ValueError(f"Missing session {day.date()} in {symbol}")
+    return frame
+
+
+def refresh_marks(bundle, through):
+    marks = bundle.setdefault("marks", {})
+    response = relay("marks")
+    if response.get("feed") != "index-pilot" or not isinstance(response.get("marks"), dict):
+        raise ValueError("No verified capture index")
+    for name, stamp in sorted(response["marks"].items()):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_(1515|close)", name) or name[:10] > str(through):
+            continue
+        if marks.get(name, {}).get("stamp") == stamp:
+            continue
+        report = relay("mark", key=name)
+        if (report.get("feed"), report.get("day"), report.get("retrieved_at"), report.get("status")) != (
+                "index-pilot", name[:10], stamp, "complete"):
+            raise ValueError("Mismatched capture reference")
+        rows = {}
+        for sym in KEYS:
+            if name.endswith("_1515"):
+                row = capture_surface(report, sym)
+            else:
+                origin = datetime.fromtimestamp(report["exchange_session"]["end"]/1000, IST)
+                row = close_observation(report, sym, origin)
+            if row:
+                rows[sym] = row
+        marks[name] = {"stamp": stamp, "rows": rows}
+    cutoff = max("2025-01-01", str(through - timedelta(days=730)))
+    bundle["marks"] = {k: v for k, v in marks.items() if k[:10] >= cutoff}
+
+
+def build(output=OUTPUT, archive=None):
+    now = datetime.now(IST)
+    through = completed_session(now)
+    baseline = json.loads(output.read_bytes()) if output.exists() else {"schema": 1, "indices": {}, "marks": {}}
+    try:
+        previous = fetch_json(output.name, 12_000_000)
+        if previous["schema"] == 1 and set(previous["indices"]) == set(KEYS) and previous["published_at"] > baseline.get("published_at", ""):
+            baseline = previous
+    except (ValueError, KeyError, OSError, RuntimeError) as exc:
+        print("Prior publication:", type(exc).__name__)
+    try:
+        refresh_marks(baseline, through)
+    except (ValueError, KeyError, OSError, RuntimeError) as exc:
+        print("Retaining dated research marks:", type(exc).__name__)
+    with TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=8) as pool:
+        data = Path(folder)
+        frames = {s: pool.submit(daily_frame, s, through, archive) for s in KEYS}
+        yields = {s: pool.submit(dividend, s, now) for s in KEYS}
+        markets = {e: pool.submit(exchange_listings, e, now.date().isoformat()) for e in ("NSE", "BSE")}
+        for sym, key in KEYS.items():
+            entry = baseline["indices"].setdefault(sym, {})
+            try:
+                item = yields[sym].result()
+                if item["as_of"] >= entry.get("dividend", {}).get("as_of", ""):
+                    entry["dividend"] = item
+            except Exception as exc:
+                print(sym, "dividend retained:", type(exc).__name__)
+            try:
+                frame = frames[sym].result()
+                contracts = markets[key[:3]].result()[sym]
+                csv = frame.to_csv(index=False, lineterminator="\n")
+                (data / (sym.lower()+"_one_year.csv")).write_bytes(csv.encode())
+                digest = sha256(frame.tail(751).to_csv(index=False, lineterminator="\n").encode()).hexdigest()
+                if digest != entry.get("training_digest") or sorted(contracts) != sorted(entry.get("contracts", {})):
+                    catalog = {sym: [{"expiry": d} for d in contracts]}
+                    forecast = build_catalog(catalog, data, now)["forecasts"][sym]
+                    if not any(r.get("egarch") for r in forecast["expiries"]):
+                        raise ValueError("No fitted expiry forecast")
+                    entry.update(forecast=dict(forecast, generated_at=datetime.now(IST).isoformat()), training_digest=digest)
+                entry["contracts"] = contracts
+                start = max("2025-01-01", str(through-timedelta(days=730)))
+                entry["series"] = [[d, r["close"], *(round(r[k], 4) for k in ("hv10", "hv20", "hv30", "ewma"))]
+                                   for d, r in closing_risk_history(frame, start, str(through))]
+                marks = baseline["marks"]
+                surfaces = [(sym, v["rows"][sym]) for k, v in marks.items() if k.endswith("_1515") and sym in v["rows"]]
+                closes = [(sym, v["rows"][sym]) for k, v in marks.items() if k.endswith("_close") and sym in v["rows"]]
+                entry["atm_iv_history"] = daily_chart_history({}, surfaces, [sym])[sym]
+                surface = publication({}, surfaces, data, str(through), now, symbols=[sym]).get(sym, {})
+                prior_close = entry.get("surface", {}).get("close_history")
+                if closes:
+                    last = max(r["Retrieved at"] for _, r in closes)
+                    if prior_close and prior_close["observed_at"] == last and prior_close["observations"] == len(closes):
+                        surface["close_history"] = prior_close
+                    else:
+                        fitted = reconstruct_close_history(closes, {sym: frame}, previous={sym: prior_close or {}})
+                        if sym in fitted:
+                            surface["close_history"] = fitted[sym]
+                entry["surface"] = surface
+                attach_surface_references({"forecasts": {sym: entry["forecast"]}}, {sym: surface} if surfaces else {})
+                print(sym, through, len(frame)-1, "returns;", len(contracts), "listed expiries;", len(surfaces), "15:15 marks")
+            except Exception as exc:
+                print(sym, "research refresh:", type(exc).__name__, str(exc)[:160])
+                if not entry.get("series"):
+                    raise
+    baseline["published_at"] = datetime.now(IST).isoformat()
+    text = json.dumps(baseline, separators=(",", ":"), allow_nan=False)
+    output.with_suffix(".tmp").write_text(text, encoding="utf-8")
+    output.with_suffix(".tmp").replace(output)
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", type=Path, help="Bootstrap from the existing historical Drive")
+    args = parser.parse_args()
+    build(archive=args.archive)

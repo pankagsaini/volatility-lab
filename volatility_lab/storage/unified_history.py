@@ -18,6 +18,10 @@ SYMBOL_SPEC = {
     "NIFTY": ("WEEK", STRIKE_STEP["NIFTY"], "NSE_INDEX|Nifty 50"),
     "BANKNIFTY": ("MONTH", STRIKE_STEP["BANKNIFTY"], "NSE_INDEX|Nifty Bank"),
 }
+# The frozen Dhan seed covers SYMBOL_SPEC. Live captures have their own instrument universe.
+LIVE_SPEC = {**SYMBOL_SPEC, "SENSEX": ("WEEK", 100, "BSE_INDEX|SENSEX"),
+             "FINNIFTY": ("MONTH", 50, "NSE_INDEX|Nifty Fin Service"),
+             "MIDCPNIFTY": ("MONTH", 25, "NSE_INDEX|NIFTY MID SELECT")}
 ANCHOR = time(15, 15)
 SEED_FIRST, SEED_END = "2021-11-27", "2026-11-26"
 
@@ -126,7 +130,7 @@ def _cycle(symbol, cycle):
 
 def _surface(symbol, cycle, day, minute, source, captured_at, legs, expiry, review=None, expiry_source=None):
     """Each leg is (ordinal, returned strike, side, spot, raw IV, Dhan selector or None)."""
-    step = SYMBOL_SPEC[symbol][1]
+    step = LIVE_SPEC[symbol][1]
     sides = defaultdict(set)
     centers = defaultdict(set)
     for ordinal, strike, side, spot, iv, selector in legs:
@@ -196,8 +200,11 @@ def _anchor(day):
 
 def capture_surface(capture, symbol, *, cycle=None):
     """Extract the same daily observation directly from one archived Upstox snapshot."""
-    cycle = _cycle(symbol, cycle)
-    instrument = SYMBOL_SPEC[symbol][2]
+    default_cycle, _, instrument = LIVE_SPEC[symbol]
+    cycle = cycle or default_cycle
+    if cycle not in (default_cycle, "MONTH"):
+        raise ValueError("unsupported expiry cycle")
+    segment = instrument.split("_")[0] + "_FO|"
     if (capture.get("provider"), capture.get("mode")) != ("Upstox", "snapshot") or capture.get("status") not in (
         "complete",
         "partial",
@@ -220,11 +227,13 @@ def capture_surface(capture, symbol, *, cycle=None):
     end = anchor + timedelta(minutes=1)
     scope = catalogue.get("indices", {}).get(symbol, {})
     expiries = scope.get("option_expiries") or []
-    fut = {f.get("expiry") for f in scope.get("futures", []) if str(f.get("instrument_key", "")).startswith("NSE_FO|")}
-    if not fut or expiries != sorted(set(expiries)) or any(e < day for e in expiries):
+    fut = {f.get("expiry") for f in scope.get("futures", []) if str(f.get("instrument_key", "")).startswith(segment)}
+    contracts = scope.get("contracts") or {}
+    monthly = {e for e in expiries if contracts.get(e, {}).get("weekly") is False} if contracts else fut
+    if not (monthly or fut) or expiries != sorted(set(expiries)) or any(e < day for e in expiries):
         return None
     if cycle == "MONTH":
-        expiries = [e for e in expiries if e in fut]
+        expiries = [e for e in expiries if e in monthly]
     obs = defaultdict(list)
     for rec in capture.get("records", []):
         which, _, expiry = rec.get("label", "").partition("|")
@@ -245,7 +254,7 @@ def capture_surface(capture, symbol, *, cycle=None):
                 continue
             for field, side in (("call_options", "CE"), ("put_options", "PE")):
                 leg = item.get(field) or {}
-                if str(leg.get("instrument_key", "")).startswith("NSE_FO|"):
+                if str(leg.get("instrument_key", "")).startswith(segment):
                     record = (
                         ordinal,
                         item.get("strike_price"),

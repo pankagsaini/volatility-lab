@@ -146,13 +146,7 @@ function capturePilotMinute(event) {
       const [timings] = brokerBatch_([{path:'market/timings/' + run.session.day}]);
       const session = commonSession_(timings, run.session.day);
       if (!session || started < session.start || started >= session.end) throw new Error('Exchange session closed');
-      const report = pilotSnapshot_(session);
-      const captured = Date.parse(report.retrieved_at);
-      if (captured >= session.end || captured - started > 55000) throw new Error('Capture exceeded live window');
-      const name = run.session.day + '_snapshot_' + Utilities.formatDate(new Date(started),'Asia/Kolkata','HHmmss') + '_complete.json.gz';
-      const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(report),'application/json'), name);
-      const file = pilotFolder_().createFile(blob);
-      props.setProperty('LATEST_PILOT', JSON.stringify({id:file.getId(), stamp:report.retrieved_at}));
+      const report = saveSessionCapture_(props, session, started);
       observation.status = 'complete';
       observation.chains = report.records.length - 1;
     } catch (err) {
@@ -163,8 +157,87 @@ function capturePilotMinute(event) {
     observation.elapsed_ms = Date.now() - started;
     run.observations.push(observation);
     props.setProperty('PILOT_RUN', JSON.stringify(run));
+    chargeRuntime_(props, started);
+    // The owner already authorized these pilot triggers. Hand over after a successful
+    // capture or the final pilot slot. The worker skips remaining pilot slots.
+    if (observation.status === 'complete' || target === run.first+(PILOT_SAMPLES-1)*60000) enableMinuteCapture_();
     if (observation.status === 'failed') throw new Error(observation.reason);
   } finally { lock.releaseLock(); }
+}
+
+function saveSessionCapture_(props, session, started) {
+  const report = pilotSnapshot_(session);
+  const captured = Date.parse(report.retrieved_at);
+  const close = started >= session.end;
+  if (captured >= session.end + (close ? 60000 : 0) || captured - started > 55000) throw new Error('Capture exceeded observation window');
+  const timed = reportsAt => report.records.filter(r => r.label !== 'quotes')
+    .every(r => Math.floor(Date.parse(r.chain_retrieved_at)/60000) === Math.floor(reportsAt/60000));
+  const anchor = Date.parse(session.day+'T15:15:00+05:30');
+  const mark = close && timed(session.end) ? 'close' : timed(anchor) ? '1515' : null;
+  report.capture_slot = mark || 'minute';
+  const name = session.day + '_snapshot_' + Utilities.formatDate(new Date(started),'Asia/Kolkata','HHmmss') + '_complete.json.gz';
+  const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(report),'application/json'), name);
+  const file = pilotFolder_().createFile(blob);
+  const pointer = JSON.stringify({id:file.getId(), stamp:report.retrieved_at});
+  props.setProperty('LATEST_PILOT', pointer);
+  if (mark) props.setProperty('RESEARCH_MARK_' + session.day + '_' + mark, pointer);
+  return report;
+}
+
+function enableMinuteCapture_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MINUTE_SCHEDULE') === 'enabled') return;
+  if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'captureSessionMinute')) {
+    ScriptApp.newTrigger('captureSessionMinute').timeBased().everyMinutes(1).create();
+  }
+  props.setProperty('MINUTE_SCHEDULE', 'enabled');
+}
+
+function runtimeWindow_(props, now) {
+  const budget = JSON.parse(props.getProperty('MINUTE_RUNTIME') || 'null');
+  return budget && now >= budget.start && now < budget.start + 86400000 ? budget : {start:now, ms:0};
+}
+
+function chargeRuntime_(props, started) {
+  const budget = runtimeWindow_(props, started);
+  budget.ms += Math.max(0,Date.now()-started);
+  props.setProperty('MINUTE_RUNTIME', JSON.stringify(budget));
+}
+
+function captureSessionMinute() {
+  const started = Date.now(), day = pilotDay_(started);
+  const midnight = Date.parse(day+'T00:00:00+05:30');
+  const minute = Math.floor((started-midnight)/60000);
+  if (minute < 420 || minute > 22*60) return;
+  const props = PropertiesService.getScriptProperties();
+  const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
+  if (run && started < run.first + PILOT_SAMPLES*60000) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(100)) return;
+  let charged = false;
+  try {
+    let timing = JSON.parse(props.getProperty('MINUTE_TIMING') || 'null');
+    if (timing?.day !== day) {
+      charged = true;
+      const [rows] = brokerBatch_([{path:'market/timings/'+day}]);
+      timing = {day, session:commonSession_(rows,day)};
+      props.setProperty('MINUTE_TIMING',JSON.stringify(timing));
+    }
+    const session = timing.session;
+    if (!session || started < session.start || started >= session.end+60000) return;
+    const close = Math.floor((session.end-midnight)/60000);
+    const exit = Math.max(Math.floor((session.start-midnight)/60000),Math.min(915,close-15));
+    // Match the primary consumer policy: 85 minutes, protecting 90 seconds for
+    // each later research mark. Do not assume a paid Workspace account.
+    const limit = 85*60000 - (Number(minute<exit)+Number(minute<close))*90000;
+    if (runtimeWindow_(props,started).ms >= limit) return;
+    const last = JSON.parse(props.getProperty('LATEST_PILOT') || 'null');
+    if (last && Math.floor(Date.parse(last.stamp)/60000) === Math.floor(started/60000)) return;
+    charged = true;
+    saveSessionCapture_(props,session,started);
+  } finally {
+    try { if (charged) chargeRuntime_(props,started); } finally { lock.releaseLock(); }
+  }
 }
 
 function pilotSnapshot_(session) {
@@ -176,7 +249,15 @@ function pilotSnapshot_(session) {
   const rows = brokerBatch_(chains.map(({sym,expiry}) => ({path:'option/chain',
     params:{instrument_key:PILOT_INDEX[sym],expiry_date:expiry}})));
   const chainStamp = new Date().toISOString();
-  const keys = new Set(Object.values(PILOT_INDEX));
+  const keys = new Set([...Object.values(PILOT_INDEX), 'NSE_INDEX|India VIX']);
+  const previous = {};
+  if (chains.some(c => c.expiry === session.day)) {
+    const latest = JSON.parse(PropertiesService.getScriptProperties().getProperty('LATEST_PILOT') || 'null');
+    if (latest && pilotDay_(Date.parse(latest.stamp)) === session.day) {
+      const saved = JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString());
+      for (const r of saved.records) if (r.label.endsWith('|' + session.day)) previous[r.label] = r;
+    }
+  }
   for (const scope of Object.values(catalogue.indices)) scope.futures.forEach(f => keys.add(f.instrument_key));
   const records = chains.map(({sym,expiry},i) => {
     const data = rows[i];
@@ -185,9 +266,35 @@ function pilotSnapshot_(session) {
     const strikes = new Set(data.map(r => r.strike_price));
     if (strikes.size !== data.length) throw new Error('Duplicate strike ' + sym);
     const spot = data[0].underlying_spot_price;
-    const atm = data.reduce((a,b) => Math.abs(a.strike_price-spot) <= Math.abs(b.strike_price-spot) ? a : b);
-    for (const side of ['call_options','put_options']) if (atm[side]?.instrument_key) keys.add(atm[side].instrument_key);
-    return {label:sym + '|' + expiry, chain_retrieved_at:chainStamp, data};
+    const sorted = data.slice().sort((a,b) => a.strike_price-b.strike_price);
+    const atm = sorted.reduce((a,b) => Math.abs(a.strike_price-spot) <= Math.abs(b.strike_price-spot) ? a : b);
+    const label = sym + '|' + expiry;
+    const anchor = expiry === session.day ? previous[label]?.straddle_anchor_strike || atm.strike_price : null;
+    const selected = new Set(anchor ? [anchor] : []);
+    const center = sorted.indexOf(atm);
+    for (const offset of [0,1,2,3,4,5,7,10]) {
+      for (const n of [center-offset,center+offset]) if (sorted[n]) selected.add(sorted[n].strike_price);
+    }
+    for (const side of ['call_options','put_options']) {
+      const sign = side === 'call_options' ? 1 : -1;
+      const points = sorted.filter(r => r[side]?.option_greeks?.iv > 0 &&
+        r[side].option_greeks.delta * sign > 0 && r[side].option_greeks.delta * sign < 1);
+      for (const target of [.1,.25]) {
+        for (const group of [points,points.filter(r => (r.strike_price-spot)*sign > 0)]) {
+          let below, above;
+          for (const row of group) {
+            const d = sign * row[side].option_greeks.delta;
+            if (d <= target && (!below || d > sign*below[side].option_greeks.delta)) below = row;
+            if (d >= target && (!above || d < sign*above[side].option_greeks.delta)) above = row;
+          }
+          for (const row of [below,above]) if (row) selected.add(row.strike_price);
+        }
+      }
+    }
+    for (const row of sorted) if (selected.has(row.strike_price)) {
+      for (const side of ['call_options','put_options']) if (row[side]?.instrument_key) keys.add(row[side].instrument_key);
+    }
+    return {label, chain_retrieved_at:chainStamp, straddle_anchor_strike:anchor, data};
   });
   const batches = [];
   let batch = [];
@@ -203,7 +310,7 @@ function pilotSnapshot_(session) {
   const now = Date.parse(stamp);
   for (const key of Object.values(PILOT_INDEX)) {
     const q = byKey.get(key);
-    const age = now - Date.parse(q?.timestamp);
+    const age = now - timestampMillis_(q?.timestamp);
     if (!(q?.last_price > 0 && age >= 0 && age <= 120000)) throw new Error('Missing fresh index quote for ' + key);
   }
   for (const rec of records) {
@@ -216,6 +323,20 @@ function pilotSnapshot_(session) {
       leg.market_data = Object.assign({}, leg.market_data, {bid_price:bid?.price, bid_qty:bid?.quantity,
         ask_price:ask?.price, ask_qty:ask?.quantity, quote_timestamp:q.timestamp, quote_source:'Upstox /v2/market-quote/quotes'});
     }
+    if (rec.straddle_anchor_strike) {
+      const old = previous[rec.label];
+      const point = dualStraddlePoint_(rec, stamp);
+      rec.dual_straddle_history = (old?.dual_straddle_history || []).slice(-449);
+      if (point) rec.dual_straddle_history.push(point);
+      rec.straddle_history = (old?.straddle_history || []).slice(-449);
+      const row = rec.data.find(r => r.strike_price === rec.straddle_anchor_strike);
+      if (row) {
+        const c = row.call_options, p = row.put_options;
+        const iv = c?.option_greeks?.iv > 0 && p?.option_greeks?.iv > 0 ? (c.option_greeks.iv+p.option_greeks.iv)/2 : null;
+        rec.straddle_history.push([Date.parse(chainStamp),now,iv,point?.anchorStrad ?? null,
+          timestampMillis_(c?.market_data?.quote_timestamp),timestampMillis_(p?.market_data?.quote_timestamp)]);
+      }
+    }
   }
   records.push({label:'quotes', retrieved_at:stamp, data:quotes});
   return {schema:1, provider:'Upstox', feed:'index-pilot', mode:'snapshot', status:'complete', day:session.day,
@@ -226,9 +347,22 @@ function doGet(e) {
   const props = PropertiesService.getScriptProperties();
   const latest = JSON.parse(props.getProperty('LATEST_PILOT') || 'null');
   let result = {feed:'index-pilot', status:'awaiting_capture'};
-  if (e?.parameter?.action === 'status') {
+  const action = e?.parameter?.action;
+  if (action === 'marks') {
+    const marks = {};
+    for (const key of props.getKeys().filter(k => /^RESEARCH_MARK_\d{4}-\d{2}-\d{2}_(1515|close)$/.test(k))) {
+      marks[key.slice(14)] = JSON.parse(props.getProperty(key)).stamp;
+    }
+    result = {feed:'index-pilot', marks};
+  } else if (action === 'mark' && /^\d{4}-\d{2}-\d{2}_(1515|close)$/.test(e.parameter.key || '')) {
+    const saved = JSON.parse(props.getProperty('RESEARCH_MARK_' + e.parameter.key) || 'null');
+    if (saved) result = JSON.parse(Utilities.ungzip(DriveApp.getFileById(saved.id).getBlob()).getDataAsString());
+  } else if (action === 'catalogue') {
+    result = JSON.parse(props.getProperty('PILOT_CATALOGUE') || 'null') || {};
+  } else if (action === 'status') {
     const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
-    result = {feed:'index-pilot', first:run?.first || null, scheduled:Object.values(run?.slots || {}).sort((a,b) => a-b),
+    result = {feed:'index-pilot', minute_schedule:props.getProperty('MINUTE_SCHEDULE') || 'after_first_successful_pilot_capture',
+      cadence_minutes:1, runtime_limit_minutes:85, runtime_used_ms:runtimeWindow_(props,Date.now()).ms, first:run?.first || null, scheduled:Object.values(run?.slots || {}).sort((a,b) => a-b),
       preflight:run?.preflight || null, observations:(run?.observations || []).map(
       ({target, started, status, elapsed_ms, chains}) => ({target, started, status, elapsed_ms, chains}))};
   } else if (latest && e?.parameter?.since === latest.stamp) {

@@ -10,7 +10,7 @@ from volatility_lab.forecasting.expiry_forecast import expiry_forecast, term_str
 from volatility_lab.pricing.pricing_policy import number, timestamp
 from volatility_lab.research.surface_norms import close_forecast_norms
 from volatility_lab.storage.close_forecasts import close_quote
-from volatility_lab.storage.unified_history import SYMBOL_SPEC, _center
+from volatility_lab.storage.unified_history import LIVE_SPEC, _center
 
 
 def close_observation(report, symbol, origin):
@@ -24,11 +24,14 @@ def close_observation(report, symbol, origin):
         or report.get("mode") != "snapshot"
     ):
         return None
-    cycle, step, underlying = SYMBOL_SPEC[symbol]
+    cycle, step, underlying = LIVE_SPEC[symbol]
+    segment = underlying.split("_")[0] + "_FO|"
     listing = cat.get("indices", {}).get(symbol, {})
     monthly = {
-        f["expiry"] for f in listing.get("futures", []) if str(f.get("instrument_key", "")).startswith("NSE_FO|")
+        f["expiry"] for f in listing.get("futures", []) if str(f.get("instrument_key", "")).startswith(segment)
     }
+    if listing.get("contracts"):
+        monthly = {e for e, spec in listing["contracts"].items() if spec.get("weekly") is False}
     desk_day = research_session(origin).isoformat()
     expiry = min(
         (e for e in listing.get("option_expiries", []) if e > desk_day and (cycle == "WEEK" or e in monthly)), default=None
@@ -71,7 +74,7 @@ def close_observation(report, symbol, origin):
         return None
     atm = atms[0]
     keys = {(atm.get(side) or {}).get("instrument_key") for side in ("call_options", "put_options")}
-    if len(keys) != 2 or not all(str(k).startswith("NSE_FO|") for k in keys):
+    if len(keys) != 2 or not all(str(k).startswith(segment) for k in keys):
         return None
     row = {
         "Instrument": symbol,
@@ -89,10 +92,12 @@ def close_observation(report, symbol, origin):
     return row if close_quote(row, origin) else None
 
 
-def reconstruct_close_history(observations, frames, *, clock=None):
+def reconstruct_close_history(observations, frames, *, clock=None, previous=None):
     """The model input ends on the observed session. Availability starts after the fit completes."""
     clock = clock or (lambda: datetime.now(IST))
     fitted = defaultdict(list)
+    cached = {(s, r["date"], r["expiry"]): r for s, history in (previous or {}).items()
+              for r in history.get("history", [])}
     for symbol, observation in observations:
         day = timestamp(observation["As of"]).astimezone(IST).date()
         origin = session_window(day)[1]
@@ -101,8 +106,17 @@ def reconstruct_close_history(observations, frames, *, clock=None):
         if training.empty or str(training.Date.iloc[-1]) != day.isoformat():
             continue
         row = dict(observation)
+        if previous is not None:
+            training = training.tail(751)
         row["training_sha256"] = sha256(training.to_csv(index=False, lineterminator="\n").encode()).hexdigest()
+        old = cached.get((symbol, day.isoformat(), row["Expiry"]), {})
         for model, fit in (("GARCH", expiry_forecast), ("EGARCH", term_structure_forecast)):
+            saved = old.get("models", {}).get(model)
+            if saved and old.get("training_sha256") == row["training_sha256"] and timestamp(saved["origin"]) == origin:
+                row.update({model + " expiry RV": saved["forecast_pct"], model + " expiry": row["Expiry"],
+                            model + " as of": saved["origin"], model + " training through": day.isoformat(),
+                            model + " version": saved["version"], model + " available at": saved["available_at"]})
+                continue
             try:
                 result = fit(training, row["Expiry"], origin)
             except (ValueError, RuntimeError, FloatingPointError):

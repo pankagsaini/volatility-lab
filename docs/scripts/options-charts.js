@@ -49,8 +49,8 @@ const OptionsCharts = (() => {
     const captured = Date.parse(row.ivCapturedAt || row.archivedAsOf);
     const forecastAt = Date.parse(record?.as_of);
     const day = stamp => Number.isFinite(stamp) ? new Date(stamp + 19800000).toISOString().slice(0,10) : '';
-    const generated = Date.parse(state?.forecast_update?.generated_at);
-    const seen = state?.forecastObservedAt;
+    const generated = Date.parse(state?.forecasts?.[symbol]?.generated_at || state?.forecast_update?.generated_at);
+    const seen = state?.forecasts?.[symbol]?.observed_at ?? state?.forecastObservedAt;
     // First observation is a conservative upper bound on when this release became available.
     const hasGeneration = !!record && Number.isFinite(generated) && forecastAt <= generated
       && record.training_through <= day(forecastAt);

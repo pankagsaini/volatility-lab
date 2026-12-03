@@ -65,7 +65,8 @@ def recorded_inputs(payload, symbol, as_of):
     rate, div = payload.get('rate_source') or {}, payload.get('dividend_source') or {}
     r, q = number(rate.get('model_rate')), number(div.get('model_yield'))
     checked = timestamp(rate.get('checked_at'))
-    expected = 'https://www.niftyindices.com/Factsheet/' + ('ind_nifty50.pdf' if symbol == 'NIFTY' else 'ind_nifty_bank.pdf')
+    from volatility_lab.pricing.factsheet_sources import factsheet_url
+    expected = factsheet_url(symbol, div.get('as_of'))
     if not (reference and checked and 0 <= (reference-checked).total_seconds() <= 7*86400
             and rate.get('source') == 'https://www.rbi.org.in/' and rate.get('sha256')
             and r is not None and 0 <= r < .30):
@@ -74,7 +75,7 @@ def recorded_inputs(payload, symbol, as_of):
     div_checked = timestamp(div.get('checked_at'))
     if not (reference and published and div_checked and div_checked <= reference
             and 0 <= (reference-published).total_seconds() <= 62*86400
-            and div.get('source') == expected and div.get('sha256') and q is not None and 0 <= q <= .15):
+            and expected and div.get('source') == expected and div.get('sha256') and q is not None and 0 <= q <= .15):
         q = None
     return r, q
 

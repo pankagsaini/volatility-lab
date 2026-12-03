@@ -25,6 +25,10 @@ def build(html, data, as_of=None, catalogue=None):
             if symbol in catalog:
                 known = {row['expiry'] for row in catalog[symbol]}
                 catalog[symbol].extend({'expiry': day} for day in entry.get('option_expiries', []) if day not in known)
+    return build_catalog(catalog, data, as_of)
+
+
+def build_catalog(catalog, data, as_of):
     state = {'schema': 1, 'forecasts': {}, 'sources': {}}
     for symbol, rows in catalog.items():
         path = data / f'{symbol.lower()}_one_year.csv'
