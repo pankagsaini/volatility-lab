@@ -15,7 +15,7 @@ assert.deepEqual(publicState,JSON.parse(fs.readFileSync(path.join(root,'docs/liv
 // The public homepage supplies the same name and description to search and social previews.
 const head = html.slice(0, html.indexOf('</head>'));
 assert.equal(html.match(/<title>([^<]+)<\/title>/)[1],'Volatility Lab | Indian Index Options');
-const description = 'Track NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY options with charts for implied volatility, historical volatility and expiry dates.';
+const description = 'Indian index option volatility by expiry.';
 for (const field of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
   assert(head.includes(field + ' content="' + description + '"'));
 }
@@ -48,6 +48,8 @@ const server = http.createServer((request,response) => {
     const errors = [];
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('https://script.google.com/**',route=>route.abort());
+    await page.route('**/eod-iv-history.json',route=>route.fulfill({json:{schema:1,source:'Dhan closing-minute IV',series:{
+      NIFTY:[['2026-10-26',16],['2026-11-09',21],['2026-11-11',22]]}}}));
     await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
     await page.waitForFunction(()=>window._vlDeskInitialized && window.Chart);
     const brand = await page.evaluate(() => ({
@@ -193,10 +195,9 @@ const server = http.createServer((request,response) => {
     assert(!await page.locator('#regimeHorizonTableBody').textContent().then(t=>t.includes('Yang–Zhang')));
     assert.equal(await page.locator('[data-tab="zerodte"]').evaluate(e=>getComputedStyle(e).color),
       await page.locator('[data-tab="regime"]').evaluate(e=>getComputedStyle(e).color));
-    const near = await page.locator('#smileMainTableBody tr').count();
-    await page.selectOption('#smileRangeSelect','ALL');
+    assert.equal(await page.locator('#smileRangeSelect').count(),0);
     const all = await page.locator('#smileMainTableBody tr').count();
-    assert(all>=near && near>0);
+    assert.equal(all,await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].chain.length));
     await page.locator('[data-tab="term"]').click();
     await page.setViewportSize({width:390,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'Expiry comparison must scroll inside its panel on mobile');
@@ -246,10 +247,14 @@ const server = http.createServer((request,response) => {
       await daily.goto('http://127.0.0.1:'+server.address().port, {waitUntil:'networkidle'});
       for (const [symbol, entry] of Object.entries(ref.indices)) {
         await daily.locator('[data-sym="'+symbol+'"]').click();
-        assert.equal(await daily.locator('#kpiAtmIv').textContent(),'—');
+        assert.match(await daily.locator('#kpiAtmIv').textContent(),/^\d+\.\d{2}%$/);
         assert.match(await daily.locator('#kpiHvAsOf').textContent(),new RegExp(entry.forecast.training_through));
         for (const tab of ['term','smile','zerodte','regime']) {
           await daily.locator('[data-tab="'+tab+'"]').click();
+          if (tab === 'smile') {
+            assert((await daily.locator('#smileMainTableBody tr').count())>10);
+            assert((await daily.evaluate(()=>Chart.getChart('smileMainCanvas').data.datasets[0].data.filter(Number.isFinite).length))>=3);
+          }
           if (tab === 'term') assert.match(await daily.locator('#expiryComparisonBody').textContent(),
             new RegExp(entry.forecast.expiries[0].egarch.toFixed(2)));
         }

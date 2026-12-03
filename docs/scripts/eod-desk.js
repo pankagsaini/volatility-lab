@@ -1,0 +1,92 @@
+// Official traded closing prices. Derived IV stays separate from broker observations.
+function createEodDesk(math) {
+  let files = {}, seed = {}, forecasts = {}, cache = new Map();
+  function setChains(data) {
+    if (data?.schema !== 1 || !data.indices) return;
+    for (const [sym, e] of Object.entries(data.indices)) {
+      if (!e.contracts || !Number.isFinite(e.spot) || e.spot <= 0 || !(Date.parse(e.as_of) <= Date.now()) ||
+          !e.as_of.startsWith(e.day) || e.day < (files[sym]?.day || '')) continue;
+      files[sym] = e;
+    }
+    forecasts = data.forecast_releases || {};
+    cache.clear();
+  }
+  function setHistory(data) {
+    if (data?.schema === 1 && data.source === 'Dhan closing-minute IV') seed = data.series || {};
+  }
+  function history(sym, surface) {
+    const now = Date.now(), today = new Date(now+19800000).toISOString().slice(0,10);
+    const dates = new Map((seed[sym] || []).filter(([day,iv]) =>
+      iv > 0 && (day < today || (day === today && now >= Date.parse(day+'T00:00:00+05:30')+TradingSessions.session(day)?.endMins*60000))
+    ).map(([day,iv]) => [day,[day,iv,'dhan_close']]));
+    for (const r of surface?.eod_observations || []) {
+      if (r.expiry > r.date && r.atm_iv_pct > 0 && Date.parse(r.available_at) <= now)
+        dates.set(r.date,[r.date,r.atm_iv_pct,'upstox_close']);
+    }
+    return Array.from(dates.values()).sort((a,b)=>a[0].localeCompare(b[0]));
+  }
+  function isClose(row) {
+    const t = Date.parse(row?.ivCapturedAt), day = row?.sessionDate;
+    const session = day && TradingSessions.session(day);
+    const start = session && Date.parse(day+'T00:00:00+05:30') + session.endMins*60000;
+    const spot = Date.parse(row?.spotQuoteAt);
+    return !!session && t >= start && t < start+60000 && spot >= start && spot < start+60000 &&
+      t <= Date.now() && spot <= Date.now() && row?.brokerAtmIv > 0;
+  }
+  function closingRow(sym, item) {
+    if (!item) return null;
+    const e = files[sym], spec = e?.contracts[item.expiry];
+    if (isClose(item) && (!e || item.sessionDate >= e.day)) return item;
+    if (!spec || item.expiry <= e.day) return null;
+    const key = sym+'|'+item.expiry;
+    if (cache.has(key)) return cache.get(key);
+    const t = math.clock(item.expiry,e.as_of)?.tCal;
+    const future = Number.isFinite(spec.future) && spec.future > 0 ? spec.future : null;
+    const model = t > 0 && Number.isFinite(e.rate) && (future || Number.isFinite(e.dividend))
+      ? (future ? 'Black-76' : 'BSM') : null;
+    const chain = [], sums = [0,0];
+    for (const [k,cClose,cOi,pClose,pOi] of spec.strikes) {
+      const n = {k,cClose,pClose};
+      sums[0] += cOi || 0; sums[1] += pOi || 0;
+      for (const [side,call,price] of [['Call',true,cClose],['Put',false,pClose]]) {
+        if (!(price > 0) || !model) continue;
+        const vol = future ? math.blackIv(price,future,k,t,e.rate,call) : math.bsmIv(price,e.spot,k,t,e.rate,e.dividend,call);
+        if (!(vol > 0) || !Number.isFinite(vol)) continue;
+        const g = future ? math.black(future,k,t,e.rate,vol,call) : math.bsm(e.spot,k,t,e.rate,e.dividend,vol,call);
+        Object.assign(n,{['close'+side+'Iv']:100*vol,['close'+side+'Delta']:g.delta,
+          ['risk'+side+'Gamma']:g.gamma,['risk'+side+'Vega']:g.vega,['risk'+side+'Theta']:g.thetaDaily});
+      }
+      chain.push(n);
+    }
+    const byDistance = [...chain].sort((a,b)=>Math.abs(a.k-e.spot)-Math.abs(b.k-e.spot));
+    const atm = byDistance[0] && Math.abs(byDistance[0].k-e.spot)!==Math.abs(byDistance[1]?.k-e.spot) ? byDistance[0] : null;
+    const iv = atm?.closeCallIv > 0 && atm?.closePutIv > 0 ? (atm.closeCallIv+atm.closePutIv)/2 : null;
+    const row = {symbol:sym,expiry:item.expiry,kind:item.kind,lotSize:item.lotSize,dte:t*365,
+      eod:true,pricingModel:model,archivedAsOf:e.as_of,sessionDate:e.day,spot:e.spot,fut:future,
+      atm:atm?.k,eodAtmIv:iv,pcr:sums[0]>0?sums[1]/sums[0]:null,chain,intraday:[]};
+    cache.set(key,row);
+    return row;
+  }
+  function comparison(sym, item, state) {
+    const row = closingRow(sym,item);
+    const iv = row?.eod ? row.eodAtmIv : row?.brokerAtmIv;
+    const session = row && TradingSessions.session(row.sessionDate);
+    const cutoff = session && Date.parse(row.sessionDate+'T00:00:00+05:30') + session.endMins*60000;
+    const prior = row && TradingSessions.previous(row.sessionDate);
+    const release = (forecasts[sym] || []).filter(r => r.training === prior &&
+      Date.parse(r.generated_at) <= Date.parse(r.available_at) && Date.parse(r.available_at) <= cutoff &&
+      Number.isFinite(r.values[item.expiry]) && r.values[item.expiry] > 0).sort((a,b)=>Date.parse(b.available_at)-Date.parse(a.available_at))[0];
+    const egarch = release?.values[item.expiry] ?? OptionsCharts.forecast(state,sym,item)?.egarch ?? null;
+    return {iv,egarch,gap:release && iv > 0 ? iv-egarch : null,day:row?.sessionDate, dte:row?.dte, books:row?.bookCoverage,
+      source:row?.eod ? 'Exchange close · '+(row.pricingModel || 'price only') : row ? 'Broker close' : '',
+      training:release?.training, available:release?.available_at};
+  }
+  function displayRow(sym, item) {
+    if (!item) return null;
+    const e = files[sym];
+    if (item.catalogueOnly || (e && Date.parse(item.ivCapturedAt || item.archivedAsOf) < Date.parse(e.as_of)))
+      return closingRow(sym,item) || item;
+    return item;
+  }
+  return {setChains,setHistory,history,closingRow,displayRow,isClose,comparison};
+}

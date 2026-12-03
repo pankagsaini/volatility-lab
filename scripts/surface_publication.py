@@ -62,8 +62,8 @@ def _archived_surface_report(report, name):
     return {**report, "retrieved_at": finish.isoformat(), "available_at": max(available, next_day).isoformat()}
 
 
-def archive_observations(files, read, through, as_of, *, at_close=False):
-    from scripts.close_surface_history import close_observation
+def archive_observations(files, read, through, as_of, *, at_close=False, eod_marks=None):
+    from scripts.close_surface_history import close_observation, front_close_mark
     candidates = defaultdict(dict)
     for item in files:
         match = CAPTURE.fullmatch(item.name)
@@ -102,6 +102,14 @@ def archive_observations(files, read, through, as_of, *, at_close=False):
                 continue
             for symbol in CYCLES:
                 row = close_observation(report, symbol, target) if at_close else capture_surface(report, symbol)
+                if at_close and eod_marks is not None:
+                    mark = front_close_mark(report, symbol, target, row)
+                    if mark and datetime.fromisoformat(mark["available_at"]) <= as_of:
+                        old = eod_marks.setdefault(symbol, {}).get(day)
+                        if old is None or mark["chain_at"] > old["chain_at"]:
+                            eod_marks[symbol][day] = mark
+                        elif mark["chain_at"] == old["chain_at"] and mark["atm_iv_pct"] != old["atm_iv_pct"]:
+                            raise ValueError(f"Conflicting closing IV for {symbol} on {day}")
                 if row is None:
                     continue
                 at = datetime.fromisoformat(row["available_at"])

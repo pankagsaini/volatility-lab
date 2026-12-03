@@ -1,0 +1,164 @@
+"""Publish traded exchange closing prices for dated, per-expiry EOD valuations."""
+import argparse
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+import csv
+from datetime import date, datetime
+from hashlib import sha256
+from io import BytesIO, StringIO
+import json
+from pathlib import Path
+import sys
+from zipfile import ZipFile, BadZipFile
+
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.public_artifact import fetch_json
+from scripts.refresh_pricing_inputs import source_dates
+from volatility_lab.core.market_calendar import IST, completed_session, session_window
+from volatility_lab.pricing.factsheet_sources import factsheet_url
+from volatility_lab.pricing.pricing_policy import number
+from volatility_lab.storage.collector_support import atomic_json
+
+SYMBOLS = {"NSE": {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"}, "BSE": {"SENSEX"}}
+URL = {"NSE": "https://archives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_{}_F_0000.csv.zip",
+       "BSE": "https://www.bseindia.com/download/BhavCopy/Derivative/BhavCopy_BSE_FO_0_0_0_{}_F_0000.CSV"}
+
+
+def exchange_file(exchange, day):
+    url = URL[exchange].format(day.strftime("%Y%m%d"))
+    response = requests.get(url, timeout=(8, 35), headers={"User-Agent": "Mozilla/5.0"})
+    response.raise_for_status()
+    data = response.content
+    if exchange == "NSE":
+        with ZipFile(BytesIO(data)) as archive:
+            name, = archive.namelist()
+            data = archive.read(name)
+    rows = csv.DictReader(StringIO(data.decode("utf-8-sig")))
+    if not {"TckrSymb", "ClsPric", "TtlTradgVol", "FininstrmActlXpryDt"} <= set(rows.fieldnames or []):
+        raise ValueError("Unrecognized exchange closing report")
+    return url, sha256(data).hexdigest(), [r for r in rows if r["TckrSymb"] in SYMBOLS[exchange]
+        and r["TradDt"] == str(day) and r["BizDt"] == str(day) and r["FinInstrmTp"] in ("IDF", "IDO")]
+
+
+def instrument(rows, symbol, day):
+    spots = set()
+    legs = defaultdict(dict)
+    futures = {}
+    for r in rows:
+        if r["TckrSymb"] != symbol:
+            continue
+        expiry = r["FininstrmActlXpryDt"]
+        if expiry <= str(day):
+            continue
+        spot = number(r["UndrlygPric"])
+        if spot and spot > 0:
+            spots.add(spot)
+        close, volume, oi = (number(r[k]) for k in ("ClsPric", "TtlTradgVol", "OpnIntrst"))
+        traded = close if close and close > 0 and volume and volume > 0 else None
+        if r["FinInstrmTp"] == "IDF":
+            if traded:
+                futures[expiry] = traded
+            continue
+        strike, side = number(r["StrkPric"]), r["OptnTp"]
+        if strike and strike > 0 and side in ("CE", "PE"):
+            if (strike, side) in legs[expiry]:
+                raise ValueError("Duplicate closing option contract")
+            legs[expiry][strike, side] = (traded, oi)
+    if len(spots) != 1 or not legs:
+        raise ValueError(f"Missing or inconsistent {symbol} closing series")
+    contracts = {}
+    for expiry, book in sorted(legs.items()):
+        chain = [[k, *book.get((k, "CE"), (None, None)), *book.get((k, "PE"), (None, None))]
+                 for k in sorted({strike for strike, _ in book})]
+        contracts[expiry] = {"future": futures.get(expiry), "strikes": chain}
+    return {"day": str(day), "as_of": session_window(day)[1].isoformat(), "spot": spots.pop(), "contracts": contracts}
+
+
+def remember_forecasts(history, forecasts, generated, seen, source):
+    for symbol, forecast in forecasts.items():
+        training = forecast.get("training_through")
+        stamp = forecast.get("generated_at") or generated
+        if not training or not stamp or datetime.fromisoformat(stamp) > seen:
+            continue
+        values = {p["expiry"]: p["egarch"] for p in forecast.get("expiries", [])
+                  if p.get("training_through") == training and p.get("egarch", 0) and p["egarch"] > 0
+                  and datetime.fromisoformat(p["as_of"]) <= datetime.fromisoformat(stamp)}
+        if values:
+            releases = history.setdefault(symbol, [])
+            if not any(x["generated_at"] == stamp and x["values"] == values for x in releases):
+                releases.append(dict(training=training, generated_at=stamp, available_at=seen.isoformat(),
+                                     source=source, values=values))
+            releases.sort(key=lambda r: datetime.fromisoformat(r["available_at"]))
+            del releases[:-12]
+
+
+def build(output, inputs, research, day):
+    now = datetime.now(IST)
+    prior = json.loads(output.read_bytes()) if output.is_file() else {"schema": 1, "indices": {}}
+    history = prior.setdefault("forecast_releases", {})
+    try:
+        remote = fetch_json(output.name, 4_000_000)
+        if remote["schema"] == 1:
+            for sym, releases in remote.get("forecast_releases", {}).items():
+                existing = history.setdefault(sym, [])
+                existing.extend(r for r in releases if r not in existing)
+            for sym, entry in remote["indices"].items():
+                if entry["day"] > prior["indices"].get(sym, {}).get("day", ""):
+                    prior["indices"][sym] = entry
+    except (OSError, ValueError, KeyError, RuntimeError):
+        pass
+    for filename in ("live_state.json", "index-research.json"):
+        try:
+            state = fetch_json(filename, 12_000_000)
+            forecasts = state["forecasts"] if filename == "live_state.json" else {
+                sym: entry["forecast"] for sym, entry in state["indices"].items()}
+            remember_forecasts(history, forecasts, state.get("forecast_update", {}).get("generated_at"),
+                               datetime.now(IST), "https://volatilitylab.in/"+filename)
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            print(filename, "forecast receipts retained:", type(exc).__name__)
+    checked, _ = source_dates(inputs, now)
+    rate = inputs["rate"] if 0 <= (day - checked.astimezone(IST).date()).days <= 7 else {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fetched = {ex: pool.submit(exchange_file, ex, day) for ex in SYMBOLS}
+        for exchange, names in SYMBOLS.items():
+            try:
+                url, digest, rows = fetched[exchange].result()
+            except (OSError, ValueError, BadZipFile, requests.RequestException) as exc:
+                print(exchange, "closing file pending:", type(exc).__name__)
+                continue
+            for s in sorted(names):
+                try:
+                    e = instrument(rows, s, day)
+                except ValueError as exc:
+                    print(s, exc)
+                    continue
+                div = inputs["dividends"].get(s) or research["indices"][s].get("dividend", {})
+                q = div.get("model_yield") if (div.get("as_of") and
+                    0 <= (day-date.fromisoformat(div["as_of"])).days <= 62 and
+                    div.get("source") == factsheet_url(s, div["as_of"]) and len(div.get("sha256", "")) == 64) else None
+                previous = prior["indices"].get(s, {})
+                if previous.get("day", "") > str(day):
+                    continue
+                same = previous if previous.get("day") == str(day) else {}
+                # An overnight refresh can verify the new day's rate before a new
+                # trading session closes. Keep the rate already verified for this close.
+                e.update(exchange=exchange, source=url, sha256=digest,
+                         rate=rate.get("model_rate", same.get("rate")), rate_source=rate.get("source", same.get("rate_source")),
+                         dividend=q if q is not None else same.get("dividend"),
+                         dividend_source=div.get("source") if q is not None else same.get("dividend_source"))
+                prior["indices"][s] = e
+    if set(prior["indices"]) != set.union(*SYMBOLS.values()):
+        raise ValueError("No verified closing archive for one or more indices")
+    atomic_json(output, prior)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=Path, default=ROOT/"docs/eod-chains.json")
+    p.add_argument("--pricing", type=Path, default=ROOT/"docs/pricing-inputs.json")
+    args = p.parse_args()
+    build(args.output, json.loads(args.pricing.read_bytes()), json.loads((ROOT/"docs/index-research.json").read_bytes()),
+          completed_session(datetime.now(IST)))

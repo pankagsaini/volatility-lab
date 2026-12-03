@@ -1,7 +1,7 @@
 """Offline daily chart observations in Dhan's native IV units (percent)."""
 import argparse
 import csv
-from datetime import date, datetime
+from datetime import date, timedelta
 from hashlib import file_digest, sha256
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from volatility_lab.storage.unified_history import IST, SEED_FIRST, SEED_END, SYMBOL_SPEC, _anchor, _center, positive
+from volatility_lab.storage.unified_history import SEED_FIRST, SEED_END, SYMBOL_SPEC, _anchor, _center, positive
 
 SCHEMA = 'nonexpiring-atm-1515-v2'
 EXPIRIES = Path(__file__).with_name("chart-expiries.csv")
@@ -42,9 +42,22 @@ def window_observations(path, symbol, start, end, expiries):
     return selected_window_observations(path, start, end, expiries, cycle, step, requests)
 
 
-def selected_window_observations(path, start, end, expiries, cycle, step, requests):
+def selected_window_observations(path, start, end, expiries, cycle, step, requests, *, closing=False):
     from scripts import dhan_options_downloader as dhan
 
+    from volatility_lab.core.market_calendar import session_window
+
+    minutes = {}
+    day = date.fromisoformat(start)
+    while day < date.fromisoformat(end):
+        if closing:
+            window = session_window(day)
+            target = window[1] - timedelta(minutes=1) if window else None
+        else:
+            target = _anchor(str(day))
+        if target is not None:
+            minutes[int(target.timestamp())] = str(day)
+        day += timedelta(days=1)
     selected = {f"{cycle}_{ordinal}_ATM_{side}" for ordinal in (1, 2) for side in ("CALL", "PUT")}
     legs = {}
     with zipfile.ZipFile(path) as archive:
@@ -61,11 +74,8 @@ def selected_window_observations(path, start, end, expiries, cycle, step, reques
             data, _ = dhan.normalize_candles(body["response"], endpoint, request)
             observations = {}
             for i, minute in enumerate(data["timestamp"]):
-                if minute % 86400 != 9 * 3600 + 45 * 60:  # 15:15 IST
-                    continue
-                stamp = datetime.fromtimestamp(minute, IST)
-                day = stamp.date().isoformat()
-                if start <= day < end and stamp == _anchor(day):
+                day = minutes.get(minute)
+                if day:
                     if key == "spot":
                         observations[day] = True
                     elif (all(positive(data[k][i]) for k in ("volume", "low", "close", "high"))
@@ -73,7 +83,10 @@ def selected_window_observations(path, start, end, expiries, cycle, step, reques
                         observations[day] = tuple(data[k][i] for k in ("strike", "spot", "iv"))
             legs[key] = observations
 
-    for day in legs["spot"]:
+    # Cash index candles may stop before derivatives close. Each option leg carries
+    # its own underlying spot and must independently confirm the same ATM strike.
+    dates = minutes.values() if closing else legs["spot"]
+    for day in dates:
         ordinal = 2 if day in expiries else 1
         prefix = f"{cycle}_{ordinal}_ATM_"
         value = paired_iv(legs[prefix + "CALL"].get(day), legs[prefix + "PUT"].get(day), step)

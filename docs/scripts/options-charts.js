@@ -4,10 +4,12 @@ const OptionsCharts = (() => {
   function smile(row) {
     const chain = row.chain || [];
     const atm = chain.find(n => n.k === row.atm);
-    const atmIv = atm && positive(atm.uCallIv) && positive(atm.uPutIv) ? (atm.uCallIv + atm.uPutIv) / 2 : null;
+    const prefix = row.eod ? 'close' : 'u';
+    const callIv = atm?.[prefix+'CallIv'], putIv = atm?.[prefix+'PutIv'];
+    const atmIv = positive(callIv) && positive(putIv) ? (callIv+putIv)/2 : null;
     function wing(call, target) {
-      const deltaKey = call ? 'uCallDelta' : 'uPutDelta';
-      const ivKey = call ? 'uCallIv' : 'uPutIv';
+      const deltaKey = prefix+(call?'CallDelta':'PutDelta');
+      const ivKey = prefix+(call?'CallIv':'PutIv');
       const eligible = chain.filter(n => positive(row.spot) && (call ? n.k > row.spot : n.k < row.spot)
         && positive(n[ivKey]) && positive(call ? n[deltaKey] : -n[deltaKey]) && Math.abs(n[deltaKey]) <= 1);
       eligible.sort((a,b) => Math.abs(Math.abs(a[deltaKey]) - target) - Math.abs(Math.abs(b[deltaKey]) - target) || a.k - b.k);
