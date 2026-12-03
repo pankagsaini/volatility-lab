@@ -112,12 +112,13 @@ def main():
     parser.add_argument("--restate-html", action="store_true",
                         help="Restate only legacy archive quantities after raw price reconciliation.")
     args = parser.parse_args()
-    html = (ROOT/"docs/index.html").read_text(encoding="utf-8")
-    archive = json.loads(re.search(r"var tradeArchive = (.*?);\n", html).group(1))
+    ledger_path = ROOT / "archive/backtest/ledger.json"
+    ledger = json.loads(ledger_path.read_bytes())
+    archive = ledger["rows"]
     complete = []
     inputs = {}
     for (symbol, day) in sorted({(r["sym"], r["date"]) for r in archive}):
-        session = json.loads((ROOT/f"docs/replay/{symbol}-{day}.json").read_bytes())
+        session = json.loads((ROOT/f"archive/backtest/replay/{symbol}-{day}.json").read_bytes())
         points = {p["at"][11:19]: p for p in session["points"]}
         raw = {}
         for r in (r for r in archive if r["sym"] == symbol and r["date"] == day):
@@ -170,17 +171,10 @@ def main():
     write_csv(args.output/"freeze-stress.csv",report)
     write_csv(args.output/"freeze-source-hashes.csv",[dict(filename=k,sha256=v) for k,v in sorted(inputs.items())])
     if args.restate_html:
-        path = ROOT / "docs/index.html"
-        data = path.read_bytes().decode()
-        meta_pattern = r"var backtestMeta = (.*?);\r?\n"
-        meta=json.loads(re.search(meta_pattern,data).group(1))
+        meta = ledger["meta"]
         meta.update(schema=2,lotRestatement={"sourceCommit":COHORT_SHA,"units":{"NIFTY":65,"BANKNIFTY":30},
                     "source":"NSE FO contract masters 2026-10-21 and 2026-11-18; raw Upstox endpoints"})
-        for name,obj in [("tradeArchive",archive),("backtestMeta",meta)]:
-            data,count = re.subn("var "+name+r" = [^\n]*?;(?=\r?\n)",
-                lambda _: "var "+name+" = "+json.dumps(obj,ensure_ascii=False,separators=(",",":"))+";",data)
-            assert count == 1
-        path.write_bytes(data.encode())
+        ledger_path.write_text(json.dumps(ledger, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"Reconciled {len(archive)} round trips to {len(inputs)} compressed source captures.")
 
 

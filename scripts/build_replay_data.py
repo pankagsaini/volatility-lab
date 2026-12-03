@@ -118,6 +118,6 @@ def build(archive, output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, default=Path(DEFAULT_ARCHIVE))
-    parser.add_argument('--output', type=Path, default=ROOT/'docs'/'replay')
+    parser.add_argument('--output', type=Path, default=ROOT/'archive'/'backtest'/'replay')
     args = parser.parse_args()
     build(args.archive, args.output)

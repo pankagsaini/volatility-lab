@@ -21,7 +21,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
-    replay = ROOT/"docs/replay"
+    replay = ROOT/"archive/backtest/replay"
     manifest = json.loads((replay/"manifest.json").read_bytes())
     states = {}
     for session in manifest["sessions"]:

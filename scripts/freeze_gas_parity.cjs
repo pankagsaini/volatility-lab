@@ -12,7 +12,7 @@ const folder = process.argv[2];
 if (!folder) throw Error('Provide the private archive directory.');
 const sources = new Map();
 for (const sym of ['NIFTY','BANKNIFTY']) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(root,'docs','replay',sym+'-'+day+'.json')));
+  const manifest = JSON.parse(fs.readFileSync(path.join(root,'archive','backtest','replay',sym+'-'+day+'.json')));
   for (const p of manifest.points) {
     assert(new RegExp('^'+day+'_snapshot_[0-9]{6}_complete[.]json[.]gz$').test(p.source),p.source);
     sources.set(p.source, Date.parse(p.at));

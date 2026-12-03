@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
 const context = {module:{exports:{}}};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/backtest-replay.js'),'utf8'),context);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../archive/backtest/backtest-replay.js'),'utf8'),context);
 const engine = context.module.exports;
 const rates = {opt_exch:0,opt_stt:0,ipft_opt:0,sebi:0,opt_stamp:0};
 const point = (time, price, extras={}) => ({at:'2026-11-18T'+time+':00+05:30',spot:100,atm:100,
@@ -50,7 +50,7 @@ const manifest={geometry:{NIFTY:{S2:geometry}}};
 assert.equal(engine.replay([session([point('09:20',100),point('15:15',120)])],manifest,{...config,weekday:'1'}).rows.length,0);
 
 // Audit every published file and exercise all real sessions with the supported structures.
-const root=path.resolve(__dirname,'..'), folder=path.join(root,'docs/replay');
+const root=path.resolve(__dirname,'..'), folder=path.join(root,'archive/backtest/replay');
 const published=JSON.parse(fs.readFileSync(path.join(folder,'manifest.json')));
 const sessions=published.sessions.map(item=>{
   const raw=fs.readFileSync(path.join(folder,item.file));
@@ -71,4 +71,65 @@ for(const symbol of ['NIFTY','BANKNIFTY']) {
     assert.throws(()=>engine.replay(sessions,published,{...config,symbol,structure}),/Unsupported backtest structure/);
   assert(result.rows.every(r=>r.entryAt<r.exitAt&&Number.isFinite(r.net)&&r.capital>0));
 }
+const {rows:archive, meta:btMeta}=JSON.parse(fs.readFileSync(path.join(root,'archive/backtest/ledger.json'),'utf8'));
+assert(archive.length >= 2*4*15,'Archive covers both indices and the supported structures');
+assert.equal(archive.length,btMeta.counts.structures,'Metadata accounts for every structure');
+assert.equal(new Set(archive.map(r=>r.date)).size,btMeta.counts.sessions);
+assert.equal(archive.filter(r=>r.rulePass).length,btMeta.counts.rulePass,'Rule-pass count matches metadata');
+assert(btMeta.counts.sessions >= 15,'Recorded history is continuous, not a six-session stub');
+assert.equal(archive.filter(r=>r.sym==='NIFTY').length,archive.filter(r=>r.sym==='BANKNIFTY').length,'Both indices replay the same sessions');
+const excludedDates = new Set(btMeta.excluded.map(e=>e.date));
+for(const sym of ['NIFTY','BANKNIFTY']) {
+  for(const strat of ['S1','S2','S4','S5'])
+    assert(archive.some(r=>r.sym===sym&&r.strat===strat),sym+' '+strat+' is replayed');
+}
+assert.equal(new Set(archive.map(r=>r.date+'|'+r.sym+'|'+r.strat)).size,archive.length,'One row per session/index/structure');
+for(const row of archive) {
+  assert(!excludedDates.has(row.date),'Excluded sessions never appear as rows');
+  assert.equal(typeof row.gross,'number');
+  assert.equal(typeof row.charges,'number');
+  assert.equal(typeof row.capital,'number');
+  assert(row.capital>0&&row.charges>0);
+  assert(row.sig && row.sigCalc && row.date && row.exp && row.legs);
+  assert(Number.isFinite(row.iv) && Number.isFinite(row.hv10) && Number.isFinite(row.hv30),'Restated inputs are numeric');
+  assert(row.hvAsOf < row.date,'HV uses completed closes, never the entry session close');
+  assert.equal(row.dte,(Date.parse(row.exp)-Date.parse(row.date))/86400000);
+  assert(Math.abs(row.vrp-(row.iv-row.hv30))<0.011,'VRP follows from recorded IV and restated HV30');
+  assert(Math.abs(row.ivhv10-(row.iv-row.hv10))<0.011,'IV minus HV10 follows from the recorded inputs');
+  assert.equal(typeof row.rulePass,'boolean');
+  assert.equal(typeof row.dteInBand,'boolean','DTE band outcome is recorded');
+  assert(Array.isArray(row.dteBand)&&row.dteBand.length===2);
+  assert(row.expiryKind==='weekly'||row.expiryKind==='monthly');
+  assert(/^\d{2}:\d{2}:\d{2}$/.test(row.entryAt),'Captured entry clock is recorded');
+  assert(/^\d{2}:\d{2}:\d{2}$/.test(row.exitAt),'Captured exit clock is recorded');
+  const eMin = Number(row.entryAt.slice(0,2))*60+Number(row.entryAt.slice(3,5));
+  assert.equal(row.entryMin,eMin-(9*60+15),'Entry clock is measured from the 09:15 open');
+  assert(row.entryMin>=4&&row.entryMin<=17,'Entry clock follows the preset window');
+  const toSec = c => (Number(c.slice(0,2))*3600+Number(c.slice(3,5))*60+Number(c.slice(6,8)));
+  assert.equal(row.holdMin,Math.round((toSec(row.exitAt)-toSec(row.entryAt))/60),'Holding time matches the captured clocks');
+  assert(row.holdMin>300);
+  assert(Number.isFinite(row.maePct)&&row.maePct>=0&&row.maePct<=100);
+  assert(Number.isFinite(row.mfePct)&&row.mfePct>=0);
+  assert(Number.isInteger(row.pathN)&&row.pathN>0);
+  assert(row.pathTotal>=row.pathN,'Missing captures are skipped, never filled');
+  // Gross must reproduce from the displayed leg marks and lot size.
+  let sumRatio = 0, gross = 0;
+  for(const part of row.legs.split(' / ')) {
+    const m = part.match(/^([SB])(\d*) (\d+)(CE|PE) \(([\d.]+)\D+([\d.]+)\)$/);
+    assert(m,'Leg parses: '+part);
+    const ratio = Number(m[2]||1), entry = Number(m[5]), exit = Number(m[6]);
+    sumRatio += ratio;
+    gross += (m[1]==='S'?-1:1)*ratio*(exit-entry);
+  }
+  const lot = row.unitLegs/sumRatio;
+  assert.equal(lot,btMeta.lotSizes[row.sym],'Archived quantity must match the verified contract lot');
+  assert(Math.abs(gross*lot-row.gross) <= 0.11*sumRatio*lot+1,'Gross reproduces from recorded marks');
+}
+const sample = archive.find(r=>r.date==='2026-11-02'&&r.sym==='NIFTY'&&r.strat==='S1');
+assert.equal(sample.gross,78.0,'Known 11-02 S1 gross reproduces');
+assert.equal(sample.capital,22684,'Known 11-02 S1 capital reproduces');
+assert.equal(sample.exp,'2026-11-09');
+assert.equal(sample.hvAsOf,'2026-10-30');
+assert(btMeta.excluded.every(e=>e.reason.length>0),'Every excluded session states why');
+
 console.log('Chronological replay, costs, missing marks and published archive checks passed.');

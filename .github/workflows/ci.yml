@@ -131,7 +131,7 @@ jobs:
           node scripts/test_live_connection.cjs
           node scripts/test_collector_audit.cjs
 
-      - name: Verify chart and scenario regressions
+      - name: Verify research charts and archived replay
         run: node scripts/test_frontend.cjs
 
       - name: Verify model selection and official input guards
@@ -142,7 +142,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/desk-browser" --no-save --ignore-scripts playwright@1.62.1
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/desk-browser/node_modules/playwright" CHROME_PATH="$(command -v google-chrome)" node scripts/test_frontend_dom.cjs
 
-      - name: Check development and preview servers against the published replay
+      - name: Check development and preview servers against the published dashboard
         run: |
           npm install --no-package-lock --ignore-scripts --no-audit --no-fund
           npm run build
@@ -152,8 +152,8 @@ jobs:
             if [ "$mode" = dev ]; then port=5173; fi
             npm run "$mode" -- --host 127.0.0.1 --port "$port" --strictPort &
             curl --fail --silent --show-error --retry-connrefused --retry 10 --retry-delay 1 \
-              "http://127.0.0.1:$port/replay/manifest.json" -o "$RUNNER_TEMP/$mode-manifest.json"
-            cmp docs/replay/manifest.json "$RUNNER_TEMP/$mode-manifest.json"
+              "http://127.0.0.1:$port/live_state.json" -o "$RUNNER_TEMP/$mode-state.json"
+            cmp docs/live_state.json "$RUNNER_TEMP/$mode-state.json"
           done
 
       - name: Verify CNAME Configuration

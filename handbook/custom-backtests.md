@@ -1,6 +1,12 @@
 # Custom backtests
 
-In **Backtest archive**, select **Custom entry & exit rules**, choose S1 or S2, or evaluate both separately. Set the session range and IST clocks, then **Run backtest**. Editing any rule invalidates the displayed custom result until it is run again. The preset archive remains a separate fixed-entry/fixed-exit baseline.
+The Backtest archive is retained on GitHub. The ledger and metadata, per-session replay files, replay engine and research results are in [archive/backtest](../archive/backtest/). Run `node scripts/test_backtest_replay.cjs` to verify the ledger and all session hashes.
+
+For a future Backtest-only restore, use the [last dashboard with the archive](https://github.com/pankagsaini/volatility-lab/blob/6984977910e5f9911b0be213ff7b68eacc918a0e/docs/index.html) as the reference for its workspace, controls and renderer. The former `tradeArchive` and `backtestMeta` values are the `rows` and `meta` fields of `ledger.json`.
+
+## Archived dashboard controls
+
+In the archived Backtest workspace, select **Custom entry & exit rules**, choose S1 or S2, or evaluate both separately. Set the session range and IST clocks, then **Run backtest**. Editing any rule invalidates the displayed custom result until it is run again. The preset archive remains a separate fixed-entry/fixed-exit baseline.
 
 Entry conditions include weekday, calendar DTE, captured ATM IV, prior-close HV10/HV30, IV–HV spreads, IV/HV30, captured 25-delta risk reversal/butterfly, spot change from the previous close, absolute structure delta, minimum leg OI and maximum leg bid/ask spread. Enabled numeric conditions can use AND or OR. Missing metrics fail their condition; a spread requires a timestamped fresh book.
 
@@ -46,6 +52,4 @@ python scripts/build_replay_data.py --archive "PATH_TO_CAPTURE_ARCHIVE"
 node scripts/test_frontend.cjs
 ```
 
-The exporter writes compact per-index/day JSON and a SHA-256 manifest to `docs/replay/`. The local preview serves that same directory. Only strikes needed by the supported structures across observed ATMs are retained. Browser loading is lazy, limited to the requested index/date/weekday, and refuses partial or hash-mismatched downloads. New days require re-export and publication; the public site has no credentials or direct access to private Drive files.
-
-Review and commit both data directories with the normal website PR. No collector, Apps Script deployment, or broker credentials are changed by a replay publication. Tests cover exit ordering, missing marks, fixed strikes, costs, prior-close inputs, data hashes and browser interactions.
+The exporter writes compact per-index/day JSON and a SHA-256 manifest to the repository archive. Rebuild the captured ledger with the same private sources and validate the result before committing. The public site is built from a separate directory.

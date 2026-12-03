@@ -74,10 +74,11 @@ def build(archive, day):
             rows = rec["data"]
             spot = rows[0]["underlying_spot_price"]
             atm = min(rows, key=lambda r: (abs(r["strike_price"]-spot), r["strike_price"]))
-            strike, points = tracks.setdefault(rec["label"], (atm["strike_price"], []))
-            anchor = next((r for r in rows if r["strike_price"] == strike), None)
-            if anchor:
-                points.append(anchor_point(anchor, rec, raw, path))
+            if expiry == day:
+                strike, points = tracks.setdefault(rec["label"], (atm["strike_price"], []))
+                anchor = next((r for r in rows if r["strike_price"] == strike), None)
+                if anchor:
+                    points.append(anchor_point(anchor, rec, raw, path))
             if path != paths[-1]:
                 continue
             risk = (raw.get("risk_metrics") or {}).get(symbol, {})
@@ -103,7 +104,7 @@ def build(archive, day):
             end = expiry_close(expiry)
             opt = {"expiry": expiry, "kind": "Monthly" if future else "Weekly", "sessionDate": day,
                    "dte": (end-timestamp(raw["retrieved_at"])).total_seconds()/86400, "spot": spot, "atm": atm["strike_price"],
-                   "straddleStrike": strike, "intraday": points, "chain": chain, "brokerAtmIv": average(pair(atm)),
+                   "chain": chain, "brokerAtmIv": average(pair(atm)),
                    "iv": average(pair(atm)), "ivSource": SOURCE, "pricingModel": "Captured Upstox IV",
                    "cIv": pair(atm)[0], "pIv": pair(atm)[1], "upstoxCallIv": pair(atm)[0], "upstoxPutIv": pair(atm)[1],
                    "strad": sum(prices) if average(prices) is not None else None,
@@ -112,6 +113,8 @@ def build(archive, day):
                    "pcr": sum(n["pOi"] or 0 for n in chain)/calls if calls else None,
                    "riskAsOf": risk.get("as_of"), **{k:risk.get(k) for k in ("hv10","hv20","hv30","ewma")},
                    "ivCapturedAt": rec.get("chain_retrieved_at", rec["retrieved_at"]), "archiveFile": path.name}
+            if expiry == day:
+                opt.update(straddleStrike=strike, intraday=points)
             catalog[symbol].append(opt)
     if not all(catalog.values()):
         raise ValueError("Latest archive lacks validated broker chains")

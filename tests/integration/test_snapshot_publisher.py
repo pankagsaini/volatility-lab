@@ -30,7 +30,7 @@ def test_publish_keeps_missing_broker_leg_and_unobserved_close_null(tmp_path, mo
     assert history["NIFTY"][0]["c"] is None and history["NIFTY"][0]["iv"] is None
     opt = catalog["BANKNIFTY"][0]
     assert opt["iv"] is None and opt["pIv"] is None and opt["cIv"] == 16
-    assert opt["intraday"][0]["strad"] is None and opt["intraday"][0]["iv"] is None
+    assert "intraday" not in opt and "straddleStrike" not in opt
     assert not (tmp_path / "index.html").exists()
     raw["records"][1]["data"][0]["expiry"] = day
     filename.write_bytes(gzip.compress(json.dumps(raw).encode()))

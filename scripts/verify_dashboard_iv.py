@@ -77,7 +77,7 @@ def verify(archive_dir):
                 raw = raw_chain[node["k"]]
                 for field, side in (("uCallIv", "call_options"), ("uPutIv", "put_options")):
                     assert node[field] == raw[side]["option_greeks"]["iv"]
-            for point in item["intraday"]:
+            for point in item.get("intraday", []):
                 assert point["atm"] == item.get("straddleStrike", item["atm"]) and point["expiry"] == item["expiry"]
                 assert "vwap" not in point
                 intraday.append((symbol,point))
