@@ -18,7 +18,7 @@ vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'formatIv','rolledFrontMark','displayedClosingRisk','renderCloseComparison','regimePlotRows','regimeLookback','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
+  'formatIv','rolledFrontMark','displayedClosingRisk','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
   'syncDeskExpiry','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
@@ -126,7 +126,27 @@ const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
 assert(!html.includes('Calibrated ATM IV observations'));
 assert(!html.includes('id="surfaceChart"'));
 const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
-assert.match(auditRow('Front ATM IV'), /22.00%[\s\S]*?>2<\//);
+assert.match(auditRow('Front ATM IV'), /22.00%[\s\S]*?>1<\//);
+const ivHistory = web.window.VL_PUBLIC_STATE.atm_iv_history.NIFTY;
+function addDay(day, iv, h10, h30) {
+  ivHistory.push([day,iv,'dhan_historical']);
+  historyRows.push({d:day,hvCloseDate:day,h10,h30});
+}
+addDay('2024-12-31',90,80,70);
+addDay('2025-01-01',10,8,9);
+web.renderTab1Regime();
+assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
+for (const [metric, mean] of [['Front ATM IV','15.00%'],['HV10 (','10.00%'],['HV30 (','11.50%'],['VRP Spread','3.50 pp']]) {
+  const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
+  assert.deepEqual(cells.slice(2,5),['2',mean,mean],metric+' uses only the two eligible priors');
+  assert.equal(cells[5],'100%');
+}
+historyRows.splice(-2); ivHistory.splice(-2); web.renderTab1Regime();
+const dated = d => ({d, dailyIv:15});
+const boundary = ['2025-02-27','2025-02-28','2027-02-28'].map(dated);
+assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,null),r=>r.d),['2025-02-28','2027-02-28']);
+assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,dated('2027-03-01')),r=>r.d),['2027-02-28','2027-03-01']);
+assert.equal(web.recordedDistributionRows([dated('2024-12-31')],null).length,0);
 const ranks = element('regimeRankTableBody').innerHTML;
 for (const [range, expected] of [['1Y',[20,22]],['10D',[20,22]]]) {
   web.activeRange=range;web.renderTab1Regime();
