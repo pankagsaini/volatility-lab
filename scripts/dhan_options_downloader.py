@@ -670,8 +670,8 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
     return result
 
 
-def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False):
-    scope = list(series(symbol, start, stop, pilot))
+def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False, *, selectors=None):
+    scope = list(series(symbol, start, stop, pilot) if selectors is None else selectors)
     label = f"{symbol}_{start}_{stop}"
     dest = folder / (label + ".zip")
     plan_hash = digest(json.dumps([VERSION, scope], sort_keys=True).encode())
@@ -1536,10 +1536,10 @@ class DriveMirror:
         "options-cooldown.json",
     )
 
-    def __init__(self, staging_folder_id: str, local_root: Path, creds):
+    def __init__(self, staging_folder_id: str, local_root: Path, creds, *, history_name=None):
         self.staging_id = staging_folder_id
         self.local_root = local_root
-        self.history_name = f"history-v1_{START}_{END}"
+        self.history_name = history_name or f"history-v1_{START}_{END}"
         self.lock = Lock()
         self.unused_file_ids = []
 
