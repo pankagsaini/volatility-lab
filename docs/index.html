@@ -351,7 +351,7 @@
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div class="lg:col-span-7 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
               <div class="px-3.5 py-2 bg-[#111c2d] border-b border-[#24344d] flex justify-between items-center">
-                <span class="text-xs font-bold uppercase text-white">Recorded distribution · 15:15 IV · 5Y</span>
+                <span class="text-xs font-bold uppercase text-white">Recorded distribution · 15:15 IV · up to 2Y</span>
                 <span id="regimeHistoryDates" class="text-xs mono text-slate-400"></span>
               </div>
               <table class="w-full text-left border-collapse text-xs mono">
@@ -1821,12 +1821,24 @@
         }
         if (!rows.length) return [];
         const end = new Date(rows.at(-1).d);
-        const months = { '1M':1, '3M':3, '6M':6, '1Y':12, '5Y':60 }[range] || 1;
+        const months = { '1M':1, '3M':3, '6M':6, '1Y':12, '2Y':24 }[range] || 1;
         const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - months, 1));
         const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth()+1, 0)).getUTCDate();
         start.setUTCDate(Math.min(end.getUTCDate(), lastDay));
         const firstDay = start.toISOString().slice(0,10);
         return rows.filter(row => row.d >= firstDay);
+      }
+
+      function recordedDistributionRows(history, rolled) {
+        const firstDay = '2025-01-01';
+        const rows = history.filter(pt => pt.d >= firstDay &&
+          [pt.dailyIv, pt.h10, pt.h30].some(Number.isFinite));
+        // A rolled front quote can advance the as-of date before the next daily archive arrives.
+        if (rolled && rolled.d >= firstDay && (!rows.length || rolled.d >= rows.at(-1).d)) {
+          if (rolled.d === rows.at(-1)?.d) rows.pop();
+          rows.push(rolled);
+        }
+        return regimeLookback(rows, '2Y');
       }
 
       function rolledFrontMark(symbol, history) {
@@ -1848,7 +1860,7 @@
         var r = currentRow() || {};
         const nativeRows = REAL_HISTORICAL_1Y[activeSymbol] || [];
         const observations = window.VL_PUBLIC_STATE?.atm_iv_history?.[activeSymbol] || [];
-        const fullSeries = regimeLookback(regimePlotRows(nativeRows, observations), '5Y');
+        const fullSeries = regimePlotRows(nativeRows, observations);
         const rolled = rolledFrontMark(activeSymbol, fullSeries);
         const slice = regimeLookback(fullSeries, activeRange, rolled?.d);
         const archived = window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '';
@@ -1889,8 +1901,9 @@
           (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '');
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
           ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
-        document.getElementById('regimeHistoryDates').textContent = fullSeries.length
-          ? fullSeries[0].d + ' – ' + fullSeries[fullSeries.length - 1].d : 'No history';
+        const sample = recordedDistributionRows(fullSeries, rolled);
+        document.getElementById('regimeHistoryDates').textContent = sample.length
+          ? sample[0].d + ' – ' + sample.at(-1).d : 'No eligible observations';
         var ctx = document.getElementById('regimeMainCanvas');
         var labelStep = Math.max(2, Math.floor(totalLabels / 7));
 
@@ -1986,23 +1999,25 @@
 
         const latestRisk = fullSeries.filter(pt => Number.isFinite(pt.h30)).at(-1);
         const hv10 = latestRisk?.h10 ?? r.hv10, hv20 = latestRisk?.h20 ?? r.hv20, hv30 = latestRisk?.h30 ?? r.hv30;
-        const latestIv = rolled || fullSeries.filter(pt => Number.isFinite(pt.dailyIv)).at(-1);
-        const latestPair = rolled || fullSeries.filter(pt => observedSpread(pt.dailyIv, pt.h30) !== null).at(-1);
+        const latestIv = sample.findLast(pt => Number.isFinite(pt.dailyIv));
+        const latestPair = rolled && latestIv === rolled ? rolled : sample.findLast(pt => observedSpread(pt.dailyIv, pt.h30) !== null);
+        const latestH10 = sample.findLast(pt => Number.isFinite(pt.h10));
+        const latestH30 = sample.findLast(pt => Number.isFinite(pt.h30));
         function priorStats(latest, metric, unit) {
-          const prior = latest ? fullSeries.filter(pt => pt.d < latest.d).map(metric) : [];
+          const prior = latest ? sample.filter(pt => pt.d < latest.d).map(metric) : [];
           return distribution(prior, latest ? metric(latest) : null, unit);
         }
         const stIv = priorStats(latestIv, pt => pt.dailyIv, '%');
-        const stH10 = priorStats(latestRisk, pt => pt.h10, '%');
-        const stH30 = priorStats(latestRisk, pt => pt.h30, '%');
+        const stH10 = priorStats(latestH10, pt => pt.h10, '%');
+        const stH30 = priorStats(latestH30, pt => pt.h30, '%');
         const stVrp = priorStats(latestPair, pt => observedSpread(pt.dailyIv, pt.h30), ' pp');
         const allH30 = regimeLookback(fullSeries, '1Y').map(pt => chartNumber(pt.h30));
 
         document.getElementById('regimeRankTableBody').innerHTML = [
-          { m: 'Front ATM IV (%)', s: stIv, date:rolled?.label || latestIv?.d },
-          { m: 'HV10 (10-Day Realized)', s: stH10, date:latestRisk?.d },
-          { m: 'HV30 (30-Day Realized)', s: stH30, date:latestRisk?.d },
-          { m: 'VRP Spread (IV − HV30)', s: stVrp, date:rolled?.label || latestPair?.d }
+          { m: 'Front ATM IV (%)', s: stIv, date:latestIv?.label || latestIv?.d },
+          { m: 'HV10 (10-Day Realized)', s: stH10, date:latestH10?.d },
+          { m: 'HV30 (30-Day Realized)', s: stH30, date:latestH30?.d },
+          { m: 'VRP Spread (IV − HV30)', s: stVrp, date:latestPair?.label || latestPair?.d }
         ].map(function(row) {
           return '<tr class="hover:bg-[#111c2d]">' +
             '<td class="py-2 px-3 font-bold text-white">' + row.m + '</td>' +
