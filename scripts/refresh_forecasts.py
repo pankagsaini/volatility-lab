@@ -1,4 +1,5 @@
 """Refresh completed broker candles and publish the daily EGARCH artifact."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
@@ -52,29 +53,36 @@ def refresh_daily_candles(data, expected, now=None):
     completed = completed_session(now or datetime.now(IST))
     if expected > completed:
         raise ValueError('Cannot publish an unfinished exchange session.')
-    for symbol, key in KEYS.items():
-        name = symbol.lower() + '_one_year.csv'
-        existing = pd.read_csv(ROOT / 'volatility_lab/data' / name)
-        start = pd.Timestamp(existing.Date.max()).date() - timedelta(days=7)
-        instrument = quote(key, safe='')
-        endpoint = f'https://api.upstox.com/v3/historical-candle/{instrument}/days/1/{expected}/{start}'
-        response = fetch(endpoint, {})
-        if response.get('status') != 'success':
-            raise ValueError('Daily candle request failed')
-        payload = response.get('data') or {}
-        candles = list(payload.get('candles') or [])
-        if expected == completed and not any(str(row[0]).startswith(str(expected)) for row in candles):
-            # The historical feed and the current-session feed roll over independently.
-            # Across midnight, accept only the daily candle for the completed exchange session.
-            intraday = fetch(f'https://api.upstox.com/v3/historical-candle/intraday/{instrument}/days/1', {})
-            if intraday.get('status') == 'success':
-                bars = (intraday.get('data') or {}).get('candles') or []
-                if len(bars) == 1:
-                    stamp = pd.Timestamp(bars[0][0])
-                    if stamp.tzinfo is not None and stamp.tz_convert(IST).date() == expected:
-                        candles.append(bars[0])
-        frame = merge_candles(existing, candles, expected)
-        frame.to_csv(data / name, index=False, date_format='%Y-%m-%d')
+    with ThreadPoolExecutor(max_workers=len(KEYS)) as pool:
+        futures = [pool.submit(_refresh_index_candles, data, symbol, key, expected, completed)
+                   for symbol, key in KEYS.items()]
+        for future in futures:
+            future.result()
+
+
+def _refresh_index_candles(data, symbol, key, expected, completed):
+    name = symbol.lower() + '_one_year.csv'
+    existing = pd.read_csv(ROOT / 'volatility_lab/data' / name)
+    start = pd.Timestamp(existing.Date.max()).date() - timedelta(days=7)
+    instrument = quote(key, safe='')
+    endpoint = f'https://api.upstox.com/v3/historical-candle/{instrument}/days/1/{expected}/{start}'
+    response = fetch(endpoint, {})
+    if response.get('status') != 'success':
+        raise ValueError('Daily candle request failed')
+    payload = response.get('data') or {}
+    candles = list(payload.get('candles') or [])
+    if expected == completed and not any(str(row[0]).startswith(str(expected)) for row in candles):
+        # The historical feed and the current-session feed roll over independently.
+        # Across midnight, accept only the daily candle for the completed exchange session.
+        intraday = fetch(f'https://api.upstox.com/v3/historical-candle/intraday/{instrument}/days/1', {})
+        if intraday.get('status') == 'success':
+            bars = (intraday.get('data') or {}).get('candles') or []
+            if len(bars) == 1:
+                stamp = pd.Timestamp(bars[0][0])
+                if stamp.tzinfo is not None and stamp.tz_convert(IST).date() == expected:
+                    candles.append(bars[0])
+    frame = merge_candles(existing, candles, expected)
+    frame.to_csv(data / name, index=False, date_format='%Y-%m-%d')
 
 
 def write_public_snapshot(snapshot, output, now):
@@ -138,22 +146,20 @@ def refresh(now=None, candle_history=None):
         data = Path(temp)
         # Chart history can consume the same verified daily candles when the
         # independent live catalogue or forecast step is unavailable.
-        candle_error = None
-        try:
+        def stage_candles():
             refresh_daily_candles(data, expected, now)
             if candle_history is not None:
                 from scripts.daily_candle_history import write_bundle
                 write_bundle(data, candle_history)
-        except Exception as exc:
-            candle_error = exc
-        snapshot = fetch(url, {})
-        # Publish the same-origin snapshot even when the candle request failed.
-        try:
-            write_public_snapshot(snapshot, ROOT / 'docs/latest-snapshot.json', now)
-        except (KeyError, TypeError, ValueError) as exc:
-            print('Current response cannot supply the saved dashboard snapshot:', exc)
-        if candle_error is not None:
-            raise candle_error
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            candles = pool.submit(stage_candles)
+            snapshot = fetch(url, {})
+            try:
+                write_public_snapshot(snapshot, ROOT / 'docs/latest-snapshot.json', now)
+            except (KeyError, TypeError, ValueError) as exc:
+                print('Current response cannot supply the saved dashboard snapshot:', exc)
+            candles.result()
         catalogue = snapshot.get('catalogue', {}).get('indices', {})
         state = build(html, data, as_of=now, catalogue=catalogue)
         published = json.loads((ROOT / 'docs/live_state.json').read_bytes())

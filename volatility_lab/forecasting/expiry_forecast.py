@@ -1,6 +1,6 @@
 """Expiry variance matching; consistent trading-session horizon annualization (with fast horizon caching)."""
 from datetime import timedelta
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import numpy as np
 import pandas as pd
 from forecast import HORIZON_CAP, fit_garch
@@ -35,8 +35,7 @@ def sessions(start, end):
     return list(_cached_sessions(start_d.isoformat(), end_d.isoformat()))
 
 
-def _prepare_one_year_slice(frame: pd.DataFrame, cutoff_date) -> tuple[pd.DataFrame, object]:
-    """Validate OHLC and extract the 1-year training window once per unique (frame, cutoff_date)."""
+def _completed_history(frame, cutoff_date):
     data = validate_ohlc(frame)
     cutoff_ts = pd.Timestamp(cutoff_date)
     data = data[data.index <= cutoff_ts]
@@ -46,10 +45,19 @@ def _prepare_one_year_slice(frame: pd.DataFrame, cutoff_date) -> tuple[pd.DataFr
     elapsed = sessions(last + timedelta(days=1), cutoff_date)
     if elapsed:
         raise ValueError('Latest completed session is missing; refresh underlying history.')
+    return data
+
+
+def _one_year_window(data):
     data = data[data.index > data.index[-1] - pd.DateOffset(years=1)]
     if len(data) < 201:
         raise ValueError('Expiry models need at least 200 completed returns.')
-    return data, last
+    return data
+
+
+def _prepare_one_year_slice(frame, cutoff_date):
+    data = _one_year_window(_completed_history(frame, cutoff_date))
+    return data, data.index[-1].date()
 
 
 def _get_base_expiry_models(data: pd.DataFrame) -> tuple[float, np.ndarray | None, str]:
@@ -171,57 +179,70 @@ def forecast_restriction(expiry, as_of):
     return ''
 
 
+class TermStructureForecast:
+    """Share one index's completed history and model paths across its expiries."""
+
+    def __init__(self, frame, as_of):
+        quote = pd.Timestamp(as_of)
+        if quote.tzinfo is None:
+            raise ValueError('Quote valuation requires an explicit timezone.')
+        self.quote = quote.tz_convert(IST)
+        self.frame = frame
+
+    @cached_property
+    def _training(self):
+        history = _completed_history(self.frame, completed_cutoff(self.quote))
+        year = _one_year_window(history)
+        last = history.index[-1].date()
+        expected_prior = last_trading_day_on_or_before(self.quote.date() - timedelta(days=1))
+        if last < expected_prior:
+            raise ValueError('Latest completed session is missing; refresh underlying history.')
+        window = session_window(last)
+        if window is None:
+            raise ValueError(f'No verified training close for {last}.')
+        return history.loc[:pd.Timestamp(last)], year, window[1]
+
+    @cached_property
+    def _models(self):
+        from volatility_lab.forecasting.egarch import fit_egarch
+        history, year, _ = self._training
+        try:
+            variances, status, observations = fit_egarch(history)
+        except (ValueError, RuntimeError, FloatingPointError) as error:
+            variances, status, observations = None, str(error), 0
+        ewma_daily = rv_snapshot(year)['ewma_next_session_vol'] ** 2 / 245
+        return variances, status, observations, ewma_daily
+
+    def for_expiry(self, expiry):
+        if same_day(expiry, self.quote):
+            raise ValueError(SAME_DAY_STATUS)
+        _, year, anchor = self._training
+        last = anchor.date()
+        count = len(sessions(last + timedelta(days=1), expiry))
+        if not 0 < count <= HORIZON_CAP:
+            raise ValueError('Unsupported expiry forecast horizon.')
+        from volatility_lab.forecasting.egarch import SIMULATIONS, SEED
+        variances, status, observations, ewma_daily = self._models
+        value = np.nan if variances is None else float(100 * np.sqrt(245 * variances[:count].mean()))
+        ewma_total = float(ewma_daily * count)
+        matched = last == self.quote.date() and self.quote >= anchor
+        return {
+            'Expiry': str(expiry), 'Training through': str(last),
+            'EGARCH expiry RV': value, 'EGARCH status': status,
+            'EWMA expiry RV': float(100 * np.sqrt(245 * ewma_total / count)),
+            'EWMA total variance': ewma_total,
+            'EWMA horizon volatility': float(100 * np.sqrt(ewma_total)),
+            'EWMA training returns': len(year) - 1,
+            'Trading sessions': count, 'Training returns': observations,
+            'Model': 'EGARCH(1,1,1) Gaussian', 'Simulations': SIMULATIONS,
+            'Simulation seed': SEED, 'Version': TERM_VERSION,
+            'Calendar status': 'Provisional future holidays' if pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR else 'Sourced annual calendar',
+            'Forecast as of': anchor.isoformat(),
+            'Quote as of': self.quote.isoformat(),
+            'Comparison ready': matched,
+            'Forecast basis': 'Same close' if matched else 'Previous close · reference',
+        }
+
+
 def term_structure_forecast(frame, expiry, as_of):
-    """Last-close model context, explicitly separate from a newer intraday IV."""
-    quote = pd.Timestamp(as_of)
-    if quote.tzinfo is None:
-        raise ValueError('Quote valuation requires an explicit timezone.')
-    quote = quote.tz_convert(IST)
-    if same_day(expiry, quote):
-        raise ValueError(SAME_DAY_STATUS)
-    cutoff = completed_cutoff(quote)
-    data, last = _prepare_one_year_slice(frame, cutoff)
-    expected_prior = last_trading_day_on_or_before(quote.date() - timedelta(days=1))
-    if last < expected_prior:
-        raise ValueError('Latest completed session is missing; refresh underlying history.')
-    window = session_window(last)
-    if window is None:
-        raise ValueError(f'No verified training close for {last}.')
-    anchor = window[1]
-    from volatility_lab.forecasting.egarch import fit_egarch, SIMULATIONS, SEED
-    dates = sessions(last + timedelta(days=1), expiry)
-    if not dates or len(dates) > HORIZON_CAP:
-        raise ValueError('Unsupported expiry forecast horizon.')
-    full_history = validate_ohlc(frame)
-    full_history = full_history.loc[full_history.index <= pd.Timestamp(last)]
-    value, status, observations = np.nan, 'Unavailable', 0
-    try:
-        variances, status, observations = fit_egarch(full_history)
-        value = float(100 * np.sqrt(245 * variances[:len(dates)].mean()))
-    except (ValueError, RuntimeError, FloatingPointError) as error:
-        status = str(error)
-    # Standard EWMA projects constant conditional daily variance. Accumulate
-    # over the actual expiry horizon before returning annualized volatility.
-    ewma_daily_variance = rv_snapshot(data)['ewma_next_session_vol'] ** 2 / 245
-    ewma_total_variance = float(ewma_daily_variance * len(dates))
-    ewma_expiry_rv = float(100 * np.sqrt(245 * ewma_total_variance / len(dates)))
-    model = {
-        'Expiry': str(expiry), 'Training through': str(last),
-        'EGARCH expiry RV': value, 'EGARCH status': status,
-        'EWMA expiry RV': ewma_expiry_rv,
-        'EWMA total variance': ewma_total_variance,
-        'EWMA horizon volatility': float(100 * np.sqrt(ewma_total_variance)),
-        'EWMA training returns': len(data) - 1,
-        'Trading sessions': len(dates), 'Training returns': observations,
-        'Model': 'EGARCH(1,1,1) Gaussian', 'Simulations': SIMULATIONS,
-        'Simulation seed': SEED, 'Version': TERM_VERSION,
-        'Calendar status': 'Provisional future holidays' if pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR else 'Sourced annual calendar',
-    }
-    matched = last == quote.date() and quote >= anchor
-    model.update({
-        'Forecast as of': anchor.isoformat(),
-        'Quote as of': quote.isoformat(),
-        'Comparison ready': matched,
-        'Forecast basis': 'Same close' if matched else 'Previous close · reference',
-    })
-    return model
+    return TermStructureForecast(frame, as_of).for_expiry(expiry)

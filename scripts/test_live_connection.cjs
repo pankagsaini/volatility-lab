@@ -29,6 +29,7 @@ const web = vm.createContext({ Date: Clock, console, window: {}, B76_RISK_FREE_R
   activeSymbol: 'NIFTY', activeExpiryIdx: 0, lastSyncedRetrievedAt: '', loadedCloudCapture:false, liveSnapshotRequest: null,
   deskSessionDay:'2026-11-13', userSelectedExpiryManually: false,
   CLOUD_EXEC_URL: 'https://example.invalid', updateMarketClock: () => ({isOpen: true}),
+  loadPricingInputs: async () => {},
   populateExpiryDropdown() {}, renderActiveOptionsTab() {}, renderForwardWorkspace() {},
   setLiveCaptureIntegrity(message) { web.message = message; }
 });
@@ -612,8 +613,13 @@ async function main() {
   // Two simultaneous callers share one fetch, and older responses cannot roll state back.
   let fetches = 0;
   web.fetch = async () => {fetches++; return {ok:true, json:async () => next};};
-  await Promise.all([web.syncLiveCloudSnapshot(true), web.syncLiveCloudSnapshot(true)]);
-  assert.equal(fetches, 1);
+  let finishInputs;
+  web.loadPricingInputs = () => new Promise(resolve => { finishInputs = resolve; });
+  const concurrent = [web.syncLiveCloudSnapshot(true), web.syncLiveCloudSnapshot(true)];
+  assert.equal(fetches, 1,'Both callers share the capture request while pricing inputs are pending');
+  finishInputs();
+  await Promise.all(concurrent);
+  web.loadPricingInputs = async () => {};
   web.fetch = async () => ({ok:true, json:async () => report});
   assert.equal(await web.syncLiveCloudSnapshot(true), false);
   assert.equal(web.marketCatalog, savedCatalog);

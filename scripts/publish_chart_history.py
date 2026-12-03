@@ -2,7 +2,7 @@
 
 import argparse
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from io import StringIO
 import json
 from hashlib import sha256
@@ -28,7 +28,7 @@ from scripts.surface_publication import archive_observations, archive_surfaces, 
 from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface, positive
 from volatility_lab.ingestion.capture_archive import CAPTURE, Capture, DriveReader, DriveUnavailable, drive_token, read_report
 from volatility_lab.core.market_calendar import IST, completed_session, research_session, session_window
-from volatility_lab.ingestion.snapshot_risk import prior_close_metrics
+from volatility_lab.ingestion.snapshot_risk import closing_risk_history
 
 SYMBOLS = ("NIFTY", "BANKNIFTY")
 HISTORY = re.compile(r"var REAL_HISTORICAL_1Y = (.*);")
@@ -133,12 +133,9 @@ def publish(bundle_path, archive=None, root=ROOT):
     for symbol in SYMBOLS:
         candles = pd.read_csv(StringIO(bundle["files"][symbol.lower() + "_one_year.csv"]["csv"]))
         frames[symbol] = candles
-        for day in candles.Date:
-            if SEED_FIRST <= day <= through:
-                metrics = prior_close_metrics(candles, date.fromisoformat(day) + timedelta(days=1))
-                if metrics.get("as_of") == day:
-                    row(symbol, day).update(c=metrics["close"], h10=metrics["hv10"], h20=metrics["hv20"],
-                                            h30=metrics["hv30"], ew=metrics["ewma"], hvCloseDate=day)
+        for day, metrics in closing_risk_history(candles, SEED_FIRST, through):
+            row(symbol, day).update(c=metrics["close"], h10=metrics["hv10"], h20=metrics["hv20"],
+                                    h30=metrics["hv30"], ew=metrics["ewma"], hvCloseDate=day)
 
     with tempfile.TemporaryDirectory(prefix="vl-history-") as tmp:
         if archive is None:
