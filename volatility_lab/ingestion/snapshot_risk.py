@@ -25,9 +25,13 @@ def prior_close_metrics(frame, session):
 
 def closing_risk_history(frame, start, through):
     """Yield metrics at each close of a verified, chronologically sorted candle bundle."""
-    days = frame.Date.tolist()
+    yield from closing_risk_series(frame.Date.tolist(), frame.Close.tolist(), start, through)
+
+
+def closing_risk_series(days, closes, start, through):
+    """Calculate closing risk from chronological session dates and closes."""
     stop = bisect_right(days, through)
-    closes = frame.Close.iloc[:stop].tolist()
+    closes = closes[:stop]
     returns = [math.log(b / a) for a, b in zip(closes, closes[1:])]
     first = 0
     for end in range(bisect_left(days, start), stop):

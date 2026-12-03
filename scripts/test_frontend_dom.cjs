@@ -226,6 +226,53 @@ const server = http.createServer((request,response) => {
         assert.equal(await cold.evaluate(s=>window.marketCatalog[s][0].riskAsOf,sym),null);
       }
     } finally { await cold.close(); }
+    // The private pilot and the primary collector can update and fail independently.
+    const pilotPage = await browser.newPage();
+    try {
+      const stamp = '2026-12-04T09:17:00+05:30', day = stamp.slice(0,10), expiry = '2026-12-10';
+      await pilotPage.clock.setFixedTime(new Date(stamp));
+      const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
+      const leg = {option_greeks:{iv:17.25},market_data:{ltp:100,oi:2500}};
+      const row = key => ({underlying_key:key,expiry,strike_price:25000,underlying_spot_price:25000,call_options:leg,put_options:leg});
+      const pilot = {feed:'index-pilot',schema:1,provider:'Upstox',mode:'snapshot',status:'complete',day,retrieved_at:stamp,
+        exchange_session:{day,start:Date.parse(stamp)-120000,end:Date.parse(stamp)+3600000},
+        catalogue:{indices:Object.fromEntries(Object.keys(keys).map(sym=>[sym,{option_expiries:[expiry],
+          contracts:{[expiry]:{lot_size:25,weekly:sym==='SENSEX'}}}]))},
+        records:Object.entries(keys).map(([sym,key])=>({label:sym+'|'+expiry,retrieved_at:stamp,data:[row(key)]}))};
+      const primaryStamp = '2026-12-04T09:16:00+05:30';
+      const primary = {schema:1,provider:'Upstox',mode:'snapshot',status:'complete',day,retrieved_at:primaryStamp,
+        nfo_session_validated:true,records:['NIFTY','BANKNIFTY'].map(sym=>({label:sym+'|'+expiry,
+          retrieved_at:primaryStamp,data:[row(sym)]}))};
+      const pilotUrl = fs.readFileSync(path.join(root,'docs/scripts/index-pilot.js'),'utf8').match(/const url = '([^']+)'/)[1];
+      let corrupt = false;
+      await pilotPage.route('https://script.google.com/**', route => {
+        const payload = route.request().url().startsWith(pilotUrl)
+          ? (corrupt ? {...pilot,records:pilot.records.slice(1)} : pilot) : primary;
+        return route.fulfill({json:payload});
+      });
+      await pilotPage.goto('http://127.0.0.1:'+server.address().port);
+      await pilotPage.waitForFunction(()=>window.IndexPilot?.feed.kind==='updated');
+      assert.equal(await pilotPage.locator('.sym-btn.active').getAttribute('data-sym'),'NIFTY');
+      for (const sym of Object.keys(keys)) {
+        await pilotPage.locator('[data-sym="'+sym+'"]').click();
+        assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Pilot capture.*09:17/);
+        const detail = await pilotPage.evaluate(s => {const item=window.marketCatalog[s][0];
+          return [item.kind,item.lotSize,item.riskAsOf,window.REAL_HISTORICAL_1Y[s].some(r=>r.hvCloseDate==='2026-12-03')];},sym);
+        assert.deepEqual(detail,[sym==='SENSEX'?'Weekly':'Monthly',25,'2026-12-03',true]);
+      }
+      corrupt = true;
+      await pilotPage.evaluate(()=>window.IndexPilot.refresh(true));
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.feed.kind),'unavailable');
+      assert(await pilotPage.evaluate(()=>window.marketCatalog.SENSEX[0].brokerAtmIv===17.25));
+      await pilotPage.locator('[data-sym="NIFTY"]').click();
+      await pilotPage.evaluate(()=>window.syncLiveCloudSnapshot(true));
+      assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Snapshot.*09:16/);
+      assert.equal(await pilotPage.locator('.res-tab-btn').count(),4);
+      assert.equal(await pilotPage.locator('.sym-btn').count(),5);
+      await pilotPage.setViewportSize({width:390,height:844});
+      const bounds = await pilotPage.locator('[data-sym="MIDCPNIFTY"]').boundingBox();
+      assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+    } finally { await pilotPage.close(); }
     for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
       const client = await browser.newContext({viewport, isMobile:viewport.width < 500});
       try {

@@ -129,6 +129,7 @@ jobs:
       - name: Verify collector and browser live connection
         run: |
           node scripts/test_live_connection.cjs
+          node scripts/test_index_pilot.cjs
           node scripts/test_collector_audit.cjs
 
       - name: Verify research charts and archived replay
