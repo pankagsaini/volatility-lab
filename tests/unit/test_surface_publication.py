@@ -234,6 +234,11 @@ def test_close_reconstruction_requires_same_minute_and_closed_training(tmp_path,
     listing = cap["catalogue"]["indices"]["NIFTY"]["option_expiries"]
     listing.insert(0, "2026-11-13")
     assert close.close_observation(cap, "NIFTY", origin)["Expiry"] == expiry
+    assert close.front_close_mark(cap, "NIFTY", origin, close.close_observation(cap, "NIFTY", origin)) is None
+    near = "2026-11-13"
+    cap["records"].append(dict(chain, label="NIFTY|" + near, data=[dict(atm, expiry=near)]))
+    assert close.front_close_mark(cap, "NIFTY", origin, close.close_observation(cap, "NIFTY", origin))["expiry"] == near
+    cap["records"].pop()
     listing.remove(expiry)
     assert close.close_observation(cap, "NIFTY", origin) is None
     listing.append(expiry)

@@ -18,13 +18,15 @@ vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'formatIv','rolledFrontMark','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
+  'formatIv','deskIv','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
   'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
 }
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/eod-desk.js'),'utf8'),web);
+web.eod=vm.runInContext('createEodDesk({clock:expiryClock})',web);
 web.updateOrCreateChart = (prior, ctx, type, data, options) => ({data, options, update(){}});
 const oiStart = html.indexOf('      var OIDATA_MEDIAN_DECAY_POINTS');
 assert(oiStart >= 0, 'OIDATA_MEDIAN_DECAY_POINTS');
@@ -98,9 +100,11 @@ for(const bad of [{iv:null,dte:14},{iv:0,dte:14},{iv:20,dte:7}])
 const chain=Array.from({length:21},(_,i)=>({k:24500+50*i,cLtp:100,pLtp:100,uCallIv:20,uPutIv:20}));
 web.marketCatalog={NIFTY:[{atm:25000,spot:25000,syn:25000,dte:1,expiry:'2026-11-17',chain,iv:20,brokerAtmIv:20,
   hv10:null,hv20:15,hv30:15,intraday:[{...observation,t:'09:15',strad:200,snapshotId:'2026-11-12T03:45:00Z'},{...observation,t:'11:30',iv:null,strad:null,snapshotId:'2026-11-12T06:00:00Z'},{...observation,t:'13:30',iv:19,strad:160,snapshotId:'2026-11-12T08:00:00Z'}]}]};
-web.window.VL_PUBLIC_STATE = {atm_iv_history:{NIFTY:[
+const eodFixture = {NIFTY:[
   ['2022-11-14',16,'dhan_historical'],['2026-11-09',20,'upstox_live'],['2026-11-12',22,'upstox_live']
-], BANKNIFTY:[['2026-11-11',11,'upstox_live']]}};
+], BANKNIFTY:[['2026-11-11',11,'upstox_live']]};
+web.window.VL_PUBLIC_STATE = {};
+web.eod.setHistory({schema:1,source:'Dhan closing-minute IV',series:eodFixture});
 web.REAL_HISTORICAL_1Y={NIFTY:[{...observation,d:'2026-11-09',l:'09 Nov',hvCloseDate:'2026-11-09',h10:12,h30:14},
   {d:'2026-11-11',l:'11 Nov',iv:null,hvCloseDate:'2026-11-09',h10:12,h30:14},
   {...observation,d:'2026-11-12',l:'12 Nov',hvCloseDate:'2026-11-12',iv:22,h10:13,h30:15}]};
@@ -120,7 +124,7 @@ assert(!html.includes('Calibrated ATM IV observations'));
 assert(!html.includes('id="surfaceChart"'));
 const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
 assert.match(auditRow('Front ATM IV'), /22.00%[\s\S]*?>1<\//);
-const ivHistory = web.window.VL_PUBLIC_STATE.atm_iv_history.NIFTY;
+const ivHistory = eodFixture.NIFTY;
 function addDay(day, iv, h10, h30) {
   ivHistory.push([day,iv,'dhan_historical']);
   historyRows.push({d:day,hvCloseDate:day,h10,h30});
@@ -156,7 +160,7 @@ assert.equal(beforeRolledQuote.length,9);
 assert.equal(beforeRolledQuote.at(-1).d,'2026-11-13');
 assert.equal(beforeRolledQuote.at(-1).dailyIv,undefined,'Missing session before the rolled quote stays empty');
 web.activeRange='1M';
-web.window.VL_PUBLIC_STATE.atm_iv_history.NIFTY = [['2026-11-09',20,'upstox_live']];
+eodFixture.NIFTY = [['2026-11-09',20,'upstox_live']];
 historyRows[2].iv=99;
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,null]);
@@ -187,19 +191,10 @@ web.window.VL_PUBLIC_STATE = {forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',a
 web.renderTab2Term();
 assert.equal(web.termChart.data.datasets[1].data[0].y,17);
 const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
-assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,8);
-assert.match(comparisonBody.innerHTML,/Timing unverified/);
-assert.match(comparisonBody.innerHTML,/Unavailable/);
-assert.match(trainingCaption.textContent,/trained through 11 Nov · generation time unavailable/);
-const release = web.window.VL_PUBLIC_STATE, forecasts = release.forecasts.NIFTY.expiries;
-forecasts.push({...forecasts[0],expiry:'2026-12-29',training_through:'2026-11-09'});
-release.forecast_update = {generated_at:'2026-11-12T06:00:00Z'};
-web.renderTab2Term();
-assert.match(trainingCaption.textContent,/training dates by expiry · calculated 12 Nov, 11:30 IST/);
-assert.match(comparisonBody.innerHTML,/Trained through 9 Nov/);
-assert.match(element('expiryComparisonTiming').textContent,/availability at capture is unverified/);
-assert(!comparisonBody.innerHTML.includes('Timing unverified'));
-forecasts.pop();
+assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
+assert.match(comparisonBody.innerHTML,/17.00%/);
+assert.match(trainingCaption.textContent,/Closing chain pending/);
+assert.match(element('expiryComparisonTiming').textContent,/published before the close/);
 assert(element('termMainTableBody').innerHTML.includes('0.000110'),'Total variance must contain numeric annual variance times DTE');
 
 // Phase 1/2: minute-accurate 0DTE clock, expiry roll window and positional gate.
@@ -239,17 +234,19 @@ for (const id of ['termMainTableBody','expiryComparisonBody']) {
 }
 
 // A verified mark in the rolled contract drives the chart endpoint and the latest IV row.
+web.marketCatalog.NIFTY[0].sessionDate='2026-11-16';
+web.marketCatalog.NIFTY[0].expiry='2026-11-16';
 const rolledRow = web.marketCatalog.NIFTY[1];
 web.Date = class extends Date {static now(){return Date.parse('2026-11-17T09:15:00+05:30')}};
-rolledRow.ivCapturedAt = '2026-11-16T15:40:04+05:30';
+rolledRow.sessionDate='2026-11-16';
+rolledRow.spotQuoteAt=rolledRow.ivCapturedAt = '2026-11-16T15:40:04+05:30';
 web.activeMetric='levels';
 web.renderTab1Regime();
-assert.match(web.regimeChart.data.labels.at(-1),/Rolled front.*15:40 IST · expiry 2026-11-24/);
+assert.match(web.regimeChart.data.labels.at(-1),/16 Nov/);
 assert.equal(web.regimeChart.data.datasets[0].data.at(-1),14);
 assert.match(auditRow('Front ATM IV'),/14.00%/);
 assert.match(auditRow('VRP Spread'),/—/);
 rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
-assert.equal(web.rolledFrontMark('NIFTY', []),null,'Older captures cannot masquerade as the rolled session reading');
 // Phase 4: strike GEX uses recorded OI and model gamma only.
 const gammaItem={spot:25000,chain:[
   {k:24900,cOi:10,pOi:30,modelCallGamma:.0004,modelPutGamma:.0004},
@@ -354,6 +351,22 @@ assert.deepEqual(Array.from(sessions.history([{d:'2026-11-06'},{d:'2026-11-12'}]
   ['2026-11-06','2026-11-08','2026-11-09','2026-11-11','2026-11-12']);
 assert.equal(sessions.session('2026-11-13').endMins,940);
 assert.equal(sessions.expiryMillis('2026-12-29'),Date.parse('2026-12-29T15:30:00+05:30'));
+
+// A matched closing spread needs a release already published at that session's close.
+const closeDesk = vm.runInContext('createEodDesk({})',web);
+const closingItem = {expiry:'2026-11-17',sessionDate:'2026-11-13',brokerAtmIv:17,
+  ivCapturedAt:'2026-11-13T15:40:22+05:30',spotQuoteAt:'2026-11-13T15:40:02+05:30'};
+const receipt = {training:'2026-11-12',generated_at:'2026-11-12T19:00:00+05:30',
+  available_at:'2026-11-13T09:00:00+05:30',values:{'2026-11-17':15.5}};
+function checkRelease(change, row=closingItem) {
+  closeDesk.setChains({schema:1,indices:{},forecast_releases:{NIFTY:[{...receipt,...change}]}});
+  return closeDesk.comparison('NIFTY',row,{}).gap;
+}
+assert.equal(checkRelease({}),1.5);
+assert.equal(checkRelease({available_at:'2026-11-13T15:40:10+05:30'}),null);
+assert.equal(checkRelease({training:'2026-11-11'}),null);
+assert.equal(checkRelease({values:{'2026-11-24':14}}),null);
+assert.equal(checkRelease({}, {...closingItem,spotQuoteAt:'2026-11-13T15:15:00+05:30'}),null);
 
 const embedded=JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
 for(const rows of Object.values(embedded)) for(const row of rows) {

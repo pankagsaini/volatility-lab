@@ -37,6 +37,8 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
   'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','syncDeskExpiry']) {
   vm.runInContext(browserFunction(name), web);
 }
+vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/eod-desk.js'),'utf8'),web);
+web.eod = vm.runInContext('createEodDesk({clock:expiryClock})',web);
 web.pricingInputs = {schema:1,rate:{model_rate:.066,source:'https://www.rbi.org.in/',sha256:'fixture',checked_at:new Date(now).toISOString()},
   dividends:Object.fromEntries(['NIFTY','BANKNIFTY'].map((s,i)=>[s,{model_yield:.0142,as_of:'2026-10-30',sha256:'fixture',source:'https://www.niftyindices.com/Factsheet/'+(i?'ind_nifty_bank.pdf':'ind_nifty50.pdf')}]))};
 // Compile every inline script, including the large generated data section.

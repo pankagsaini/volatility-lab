@@ -104,6 +104,8 @@ jobs:
       - name: Retain verified pricing inputs during an official source outage
         if: steps.pricing.outcome == 'failure'
         run: python scripts/refresh_pricing_inputs.py --retain --output docs/pricing-inputs.json
+      - name: Publish official exchange closing option chains
+        run: python scripts/publish_eod_chains.py
       - name: Verify paper data is absent from the Pages artifact
         run: |
           test ! -e docs/paper-ledger.json
@@ -113,7 +115,7 @@ jobs:
         id: state_digest
         working-directory: docs
         run: |
-          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json > release.sha256
+          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json > release.sha256
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4

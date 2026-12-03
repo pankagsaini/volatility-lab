@@ -13,7 +13,7 @@ from volatility_lab.storage.close_forecasts import close_quote
 from volatility_lab.storage.unified_history import LIVE_SPEC, _center
 
 
-def close_observation(report, symbol, origin):
+def close_observation(report, symbol, origin, *, front_at_close=False):
     day = origin.date().isoformat()
     cat = report.get("catalogue", {})
     if (
@@ -32,10 +32,9 @@ def close_observation(report, symbol, origin):
     }
     if listing.get("contracts"):
         monthly = {e for e, spec in listing["contracts"].items() if spec.get("weekly") is False}
-    desk_day = research_session(origin).isoformat()
-    expiry = min(
-        (e for e in listing.get("option_expiries", []) if e > desk_day and (cycle == "WEEK" or e in monthly)), default=None
-    )
+    listed = sorted(e for e in listing.get("option_expiries", []) if e > day and (cycle == "WEEK" or e in monthly))
+    cutoff = day if front_at_close else research_session(origin).isoformat()
+    expiry = next((e for e in listed if e > cutoff), None)
     if expiry is None:
         return None
     records = report["records"]
@@ -78,6 +77,7 @@ def close_observation(report, symbol, origin):
         return None
     row = {
         "Instrument": symbol,
+        "front_after_session": expiry == listed[0],
         "Config": "front_paired_atm_" + cycle,
         "Expiry": expiry,
         "ATM strike": center,
@@ -92,6 +92,14 @@ def close_observation(report, symbol, origin):
         "available_at": available.isoformat(),
     }
     return row if close_quote(row, origin) else None
+
+
+def front_close_mark(report, symbol, origin, rolled):
+    """Record the nearest unexpired contract at the close, including the eve of expiry."""
+    row = rolled if rolled and rolled["front_after_session"] else close_observation(report, symbol, origin, front_at_close=True)
+    if row:
+        return {"date": origin.date().isoformat(), "quote_at": row["As of"], "available_at": row["AvailableAt"],
+                "chain_at": row["Retrieved at"], "expiry": row["Expiry"], "atm_iv_pct": row["IV"]}
 
 
 def reconstruct_close_history(observations, frames, *, clock=None, previous=None):

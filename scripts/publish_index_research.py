@@ -16,7 +16,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.close_surface_history import close_observation, reconstruct_close_history
+from scripts.close_surface_history import close_observation, front_close_mark, reconstruct_close_history
 from scripts.index_dividends import dividend
 from scripts.public_artifact import fetch_json
 from scripts.publish_chart_history import daily_chart_history
@@ -109,7 +109,7 @@ def read_mark(name, stamp):
     expected = "1515" if slot == "1515" else "close"
     if report.get("capture_slot") != expected:
         raise ValueError("Incorrect research minute")
-    rows = {}
+    rows, eod = {}, {}
     session = report["exchange_session"]
     for sym in KEYS:
         exchange = "BFO" if sym == "SENSEX" else "NFO"
@@ -121,9 +121,11 @@ def read_mark(name, stamp):
             window = session.get("exchanges", {}).get(exchange, session)
             origin = datetime.fromtimestamp(window["end"]/1000, IST)
             row = close_observation(report, sym, origin)
+            if mark := front_close_mark(report, sym, origin, row):
+                eod[sym] = mark
         if row:
             rows[sym] = row
-    return {"stamp": stamp, "rows": rows}
+    return {"stamp": stamp, "rows": rows, "eod": eod}
 
 
 def refresh_marks(bundle, through):
@@ -134,7 +136,7 @@ def refresh_marks(bundle, through):
     for name, stamp in sorted(response["marks"].items()):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_(1515|close(?:_BFO|_NFO)?)", name) or name[:10] > str(through):
             continue
-        if marks.get(name, {}).get("stamp") == stamp:
+        if marks.get(name, {}).get("stamp") == stamp and ("_close" not in name or "eod" in marks[name]):
             continue
         try:
             marks[name] = read_mark(name, stamp)
@@ -203,6 +205,7 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 surfaces = [(sym, v["rows"][sym]) for k, v in marks.items() if k.endswith("_1515") and sym in v["rows"]]
                 closes = [(sym, v["rows"][sym]) for k, v in marks.items() if "_close" in k and sym in v["rows"]]
                 surface = publication({}, surfaces, data, str(through), now, symbols=[sym]).get(sym, {})
+                surface["eod_observations"] = [v["eod"][sym] for v in marks.values() if sym in v.get("eod", {})]
                 prior_close = entry.get("surface", {}).get("close_history")
                 if closes:
                     fitted = reconstruct_close_history(closes, {sym: frame}, previous={sym: prior_close or {}})
