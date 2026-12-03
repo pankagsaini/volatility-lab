@@ -25,7 +25,7 @@ const TradingSessions = (() => {
     return day < '2026-08-03' ? 930 : day < '2026-12-07' ? 940 : 945;
   }
   function expiryMillis(day) {
-    const close = day >= '2026-12-07' ? 930 : regularClose(day);
+    const close = special.get(day)?.endMins ?? (day >= '2026-12-07' ? 930 : regularClose(day));
     return Date.parse(day + 'T00:00:00+05:30') + close * 60000;
   }
   function apply(calendar) {

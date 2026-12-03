@@ -1,0 +1,54 @@
+from datetime import datetime, timedelta
+
+import pytest
+
+from scripts import publish_index_research as research
+from scripts.close_surface_history import close_observation
+from volatility_lab.core.market_calendar import IST
+from volatility_lab.storage.unified_history import capture_surface
+
+
+@pytest.mark.parametrize("symbol,step", [("SENSEX",100),("FINNIFTY",50),("MIDCPNIFTY",25)])
+def test_native_marks_require_the_correct_exchange_and_independent_receipts(symbol, step):
+    day = "2026-12-10"
+    expiry = "2026-12-31" if symbol == "SENSEX" else "2026-12-29"
+    key = research.KEYS[symbol]
+    exchange = key[:3]
+    origin = datetime.fromisoformat(day+"T15:45:00+05:30")
+    chain_at = origin + timedelta(seconds=5)
+    spot_at = origin + timedelta(seconds=7)
+    received = origin + timedelta(seconds=9)
+    rows = []
+    for i in range(-5,6):
+        k = 25000+step*i
+        row = {"strike_price":k,"underlying_key":key,"underlying_spot_price":25001,"expiry":expiry}
+        for side, iv in (("call_options",12),("put_options",16)):
+            row[side] = {"instrument_key":f"{exchange}_FO|{k}{side}","option_greeks":{"iv":iv}}
+        rows.append(row)
+    chain = {"label":symbol+"|"+expiry,"chain_retrieved_at":chain_at.isoformat(),"retrieved_at":received.isoformat(),"data":rows}
+    quote = {"instrument_token":key,"timestamp":spot_at.isoformat()}
+    quotes = {"label":"quotes","retrieved_at":received.isoformat(),"data":{"index":quote}}
+    listing = {"option_expiries":[expiry],"contracts":{expiry:{"weekly":False,"lot_size":25}}}
+    report = {"day":day,"feed":"index-pilot","status":"partial","provider":"Upstox","mode":"snapshot",
+              "catalogue":{"day":day,"indices":{symbol:listing}},"records":[chain,quotes],"retrieved_at":received.isoformat()}
+    assert close_observation(report,symbol,origin)["IV"] == 14
+    quote["timestamp"] = (received+timedelta(seconds=1)).isoformat()
+    assert close_observation(report,symbol,origin) is None
+    chain["retrieved_at"] = chain["chain_retrieved_at"] = report["retrieved_at"] = day+"T15:15:05+05:30"
+    surface = capture_surface(report,symbol)
+    assert surface["atm_iv_pct"] == 14 and surface["skew_2_pp"] == 4
+    rows[5]["put_options"]["instrument_key"] = "WRONG_FO|12"
+    assert capture_surface(report,symbol) is None
+
+
+def test_one_bad_mark_is_retried_without_blocking_a_later_session(monkeypatch):
+    failed, good = "2026-12-02_1515", "2026-12-03_close_BFO"
+    monkeypatch.setattr(research,"relay",lambda action:{"feed":"index-pilot","marks":{failed:"a",good:"b"}})
+    def read(key, stamp):
+        if key == failed:
+            raise ValueError("Bad response")
+        return {"stamp":stamp,"rows":{}}
+    monkeypatch.setattr(research,"read_mark",read)
+    bundle = {"marks":{}}
+    research.refresh_marks(bundle,datetime(2026,12,3,tzinfo=IST).date())
+    assert list(bundle["marks"]) == [good]

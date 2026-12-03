@@ -765,7 +765,7 @@
 
       var latestSnapshotDay = '2026-11-13';
 
-      function getMarketSessionState(nowDate) {
+      function getMarketSessionState(nowDate, symbol) {
         var raw = nowDate !== undefined ? nowDate : (window._simulatedNowIST !== undefined ? window._simulatedNowIST : new Date());
         var d = (raw instanceof Date && !isNaN(raw.getTime())) ? raw : new Date(raw);
         if (isNaN(d.getTime())) d = new Date();
@@ -773,7 +773,10 @@
         const isoDay = ist.toISOString().slice(0,10), hmStr = ist.toISOString().slice(11,16);
         const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
         const clockStr = d.toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}) + ' IST';
-        const session = TradingSessions.session(isoDay);
+        const windowMs = globalThis.IndexPilot?.sessionFor?.(symbol,isoDay);
+        const midnight = Date.parse(isoDay+'T00:00:00+05:30');
+        const session = windowMs === undefined ? TradingSessions.session(isoDay) : windowMs &&
+          {startMins:(windowMs.start-midnight)/60000,endMins:(windowMs.end-midnight)/60000};
         const open = !!session && mins >= session.startMins && mins < session.endMins;
         const pre = !!session && mins >= session.startMins - 15 && mins < session.startMins;
         const status = open ? 'LIVE' : pre ? 'PRE-OPEN' : 'MARKET CLOSED';
@@ -785,12 +788,12 @@
       }
 
       function updateMarketClock(nowDate) {
-        var st = getMarketSessionState(nowDate);
+        var st = getMarketSessionState(nowDate,activeSymbol);
         var pill = document.getElementById('marketClockPill');
         var dot = document.getElementById('livePulseDot');
         var txt = document.getElementById('marketClockText');
         if (!pill || !txt) return st;
-        const pilot = window.IndexPilot?.keys[activeSymbol] ? window.IndexPilot.feed : null;
+        const pilot = window.IndexPilot?.keys[activeSymbol] ? window.IndexPilot.statusFor(activeSymbol) : null;
         const stamp = pilot ? pilot.stamp : lastSyncedRetrievedAt;
         var age = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - Date.parse(stamp)) / 1000;
         var fresh = st.isOpen && (pilot ? pilot.verified : liveSnapshotAccepted) && age >= 0 && age <= 120;
@@ -993,9 +996,12 @@
         const date = new Date(div.as_of + 'T00:00:00Z');
         const expected = pdf ? 'https://www.niftyindices.com/Factsheet/' + pdf : symbol === 'SENSEX' && Number.isFinite(+date)
           ? 'https://www.bseindices.com/Downloads/Factsheet/Factsheet_BSESENSEX_' + date.toLocaleString('en-US',{month:'short',timeZone:'UTC'}) + date.getUTCFullYear() + '.pdf' : null;
-        const q = expected && div.source === expected && div.sha256 && divAge >= 0 && divAge <= 62
+        const secondary = Object.hasOwn(globalThis.IndexPilot?.keys || {},symbol);
+        const captured = liveTimestamp(asOf);
+        const verifiedByCapture = !secondary || (liveTimestamp(div.checked_at) <= captured && liveTimestamp(rate.checked_at) <= captured);
+        const q = verifiedByCapture && expected && div.source === expected && div.sha256 && divAge >= 0 && divAge <= 62
           ? liveNumber(div.model_yield) : NaN;
-        return {rate: Number.isFinite(r) && r >= 0 && r < .30 ? r : NaN,
+        return {rate: (!secondary || liveTimestamp(rate.checked_at) <= captured) && Number.isFinite(r) && r >= 0 && r < .30 ? r : NaN,
           dividend: Number.isFinite(q) && q >= 0 && q <= .15 ? q : NaN};
       }
 
@@ -2801,10 +2807,11 @@
         try {
           const pilot = globalThis.IndexPilot?.keys[activeSymbol] ? globalThis.IndexPilot : null;
           const outcomes=await Promise.allSettled([pilot ? pilot.refresh(true) : syncLiveCloudSnapshot(true),refreshPublishedForecasts(),globalThis.IndexPilot?.loadResearch?.()]);
-          const cloud=pilot ? pilot.feed : lastCloudRefresh, forecast=outcomes[1].status==='fulfilled'?outcomes[1].value:null;
+          const cloud=pilot ? pilot.statusFor(activeSymbol) : lastCloudRefresh, forecast=outcomes[1].status==='fulfilled'?outcomes[1].value:null;
           const clock=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})+' IST';
           let message=outcomes[0].status==='rejected'||cloud.kind==='unavailable'
             ? (cloud.timedOut?'Market refresh timed out':'Market refresh failed')+' · showing the dated snapshot.'
+            : pilot && !cloud.verified ? (cloud.stamp ? 'Showing the last verified capture for '+activeSymbol+'.' : 'Awaiting a verified capture for '+activeSymbol+'.')
             : cloud.kind==='updated'?'Market data updated.'
             : cloud.kind==='older'?'No newer usable capture · latest accepted snapshot retained.'
             : 'No newer market capture available.';
@@ -2833,6 +2840,16 @@
           lastClosingPoll = now;
           refreshClosingRisk(cur.day);
         }
+      }
+
+      function mergeResearchListings(sym, entry) {
+        if (!entry) return;
+        const quotes = new Map((marketCatalog[sym] || []).filter(r=>!r.catalogueOnly).map(r=>[r.expiry,r]));
+        const listingDay = entry.listing_day || entry.forecast.training_through;
+        if ([...quotes.values()].some(r=>r.sessionDate >= listingDay)) return;
+        marketCatalog[sym] = Object.entries(entry.contracts).sort(([a],[b])=>a.localeCompare(b)).map(([expiry,spec])=>
+          quotes.get(expiry) || {expiry, kind:spec.weekly ? 'Weekly' : 'Monthly', lotSize:spec.lot_size, catalogueOnly:true,
+            dte:Math.max(0,(TradingSessions.expiryMillis(expiry)-Date.now())/86400000), chain:[], intraday:[]});
       }
 
       function showIndexSelectors(keys) {
@@ -2864,11 +2881,14 @@
             (state.surface_history ||= {})[sym] = entry.surface;
             REAL_HISTORICAL_1Y[sym] ||= [];
             for (const [day, ...values] of entry.series) (closing[day] ||= {})[sym] = values;
-            if (!marketCatalog[sym]?.some(row => !row.catalogueOnly)) {
-              marketCatalog[sym] = Object.entries(entry.contracts).map(([expiry, spec]) => ({
-                expiry, kind:spec.weekly ? 'Weekly' : 'Monthly', lotSize:spec.lot_size, catalogueOnly:true,
-                dte:Math.max(0,(TradingSessions.expiryMillis(expiry)-Date.now())/86400000), chain:[], intraday:[]
-              }));
+            mergeResearchListings(sym, entry);
+            for (const row of marketCatalog[sym] || []) {
+              if (row.catalogueOnly || !row.snapshotId || Number.isFinite(row.dividend)) continue;
+              const inputs = currentPricingInputs(sym,row.snapshotId);
+              if (Number.isFinite(inputs.dividend)) {
+                row.dividend = inputs.dividend; row.rate = inputs.rate;
+                enrichItemWithBlack76(row);
+              }
             }
           }
           applyClosingRisk(REAL_HISTORICAL_1Y, closing);
@@ -2892,6 +2912,7 @@
           const expiry = currentRow()?.expiry;
           Object.assign(marketCatalog, next.catalog);
           Object.assign(REAL_HISTORICAL_1Y, next.history);
+          for (const sym of Object.keys(keys)) mergeResearchListings(sym,window.IndexPilot.research?.indices?.[sym]);
           showIndexSelectors(keys);
           if (keys[activeSymbol]) {
             syncDeskExpiry(expiry);

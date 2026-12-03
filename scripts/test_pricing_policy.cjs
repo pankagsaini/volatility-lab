@@ -87,4 +87,19 @@ web.pricingInputs=clone(source);web.pricingInputs.dividends.NIFTY.as_of='2026-01
 assert(Number.isNaN(web.currentPricingInputs('NIFTY',now).dividend));
 web.pricingInputs.dividends.NIFTY.as_of='2026-12-01';
 assert(Number.isNaN(web.currentPricingInputs('NIFTY',now).dividend));
+web.window=web;
+web.IndexPilot={keys:{SENSEX:true,FINNIFTY:true,MIDCPNIFTY:true},research:{indices:{}}};
+for (const [symbol,url] of Object.entries({
+  SENSEX:'https://www.bseindices.com/Downloads/Factsheet/Factsheet_BSESENSEX_Oct2026.pdf',
+  FINNIFTY:'https://www.niftyindices.com/Factsheet/ind_Nifty_Financial_Services.pdf',
+  MIDCPNIFTY:'https://www.niftyindices.com/Factsheet/Factsheet_NiftyMidcapSelect.pdf'})) {
+  web.pricingInputs=clone(source);
+  const div={source:url,as_of:'2026-10-30',sha256:'test',model_yield:.01,checked_at:new Date(now-100).toISOString()};
+  web.IndexPilot.research.indices[symbol]={dividend:div};
+  assert.equal(web.currentPricingInputs(symbol,now).dividend,.01);
+  div.checked_at=new Date(now+100).toISOString();
+  assert(Number.isNaN(web.currentPricingInputs(symbol,now).dividend));
+  web.pricingInputs.rate.checked_at=new Date(now+100).toISOString();
+  assert(Number.isNaN(web.currentPricingInputs(symbol,now).rate));
+}
 console.log('Pricing policy passed: exact expiry, spread boundary, freshness, sources, BSM inversion/Greeks and immutable broker IV.');

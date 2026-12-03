@@ -76,8 +76,19 @@ jobs:
           UNIFIED_IV_SEED_FILE_ID: ${{ vars.UNIFIED_IV_SEED_FILE_ID }}
           UNIFIED_IV_SEED_SHA256: ${{ vars.UNIFIED_IV_SEED_SHA256 }}
         run: python scripts/publish_chart_history.py --checkpoint "$RUNNER_TEMP/surface-checkpoint"
+      - name: Restore the latest secondary-index publication
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/index-checkpoint
+          key: index-research-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: index-research-v1-
       - name: Refresh SENSEX, FINNIFTY and MIDCPNIFTY research
-        run: python scripts/publish_index_research.py
+        run: python scripts/publish_index_research.py --checkpoint "$RUNNER_TEMP/index-checkpoint/index-research.json"
+      - name: Save the secondary-index publication
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/index-checkpoint
+          key: index-research-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify refreshed publication
         run: node scripts/test_frontend.cjs --published-history
       - name: Save validated aggregate history

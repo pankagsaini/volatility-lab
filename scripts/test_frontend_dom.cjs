@@ -246,6 +246,13 @@ const server = http.createServer((request,response) => {
         }
         assert.equal(await daily.locator('.res-tab-btn').count(),4);
       }
+      const changed=structuredClone(ref);
+      changed.published_at=new Date(Date.parse(ref.published_at)+500).toISOString();
+      changed.indices.SENSEX.series.at(-1)[1]=-1;
+      await daily.route('**/index-research.json', route=>route.fulfill({json:changed}));
+      await daily.evaluate(()=>window.IndexPilot.loadResearch());
+      assert.equal(await daily.evaluate(()=>window.IndexPilot.research.published_at),changed.published_at);
+      assert.equal(await daily.evaluate(()=>window.IndexPilot.research.indices.SENSEX.series.at(-1)[1]),ref.indices.SENSEX.series.at(-1)[1]);
       assert.deepEqual(errors,[]);
     } finally { await daily.close(); }
     // The private pilot and the primary collector can update and fail independently.
@@ -258,18 +265,19 @@ const server = http.createServer((request,response) => {
       const row = key => ({underlying_key:key,expiry,strike_price:25000,underlying_spot_price:25000,call_options:leg,put_options:leg});
       const pilot = {feed:'index-pilot',schema:1,provider:'Upstox',mode:'snapshot',status:'complete',day,retrieved_at:stamp,
         exchange_session:{day,start:Date.parse(stamp)-120000,end:Date.parse(stamp)+3600000},
-        catalogue:{indices:Object.fromEntries(Object.keys(keys).map(sym=>[sym,{option_expiries:[expiry],
+        catalogue:{day,indices:Object.fromEntries(Object.keys(keys).map(sym=>[sym,{option_expiries:[expiry],
           contracts:{[expiry]:{lot_size:25,weekly:sym==='SENSEX'}}}]))},
         records:Object.entries(keys).map(([sym,key])=>({label:sym+'|'+expiry,retrieved_at:stamp,data:[row(key)]}))};
+      pilot.records.push({label:'quotes',retrieved_at:stamp,data:Object.fromEntries(Object.values(keys).map(k=>[k,{instrument_token:k,timestamp:stamp,last_price:25000}]))});
       const primaryStamp = '2026-12-04T09:16:00+05:30';
       const primary = {schema:1,provider:'Upstox',mode:'snapshot',status:'complete',day,retrieved_at:primaryStamp,
         nfo_session_validated:true,records:['NIFTY','BANKNIFTY'].map(sym=>({label:sym+'|'+expiry,
           retrieved_at:primaryStamp,data:[row(sym)]}))};
       const pilotUrl = fs.readFileSync(path.join(root,'docs/scripts/index-pilot.js'),'utf8').match(/const url = '([^']+)'/)[1];
-      let corrupt = false;
+      let corrupt = false, scoped = null;
       await pilotPage.route('https://script.google.com/**', route => {
         const payload = route.request().url().startsWith(pilotUrl)
-          ? (corrupt ? {...pilot,records:pilot.records.slice(1)} : pilot) : primary;
+          ? (corrupt ? {...pilot,records:pilot.records.slice(1)} : scoped || pilot) : primary;
         return route.fulfill({json:payload});
       });
       await pilotPage.goto('http://127.0.0.1:'+server.address().port);
@@ -286,6 +294,15 @@ const server = http.createServer((request,response) => {
       await pilotPage.evaluate(()=>window.IndexPilot.refresh(true));
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.feed.kind),'unavailable');
       assert(await pilotPage.evaluate(()=>window.marketCatalog.SENSEX[0].brokerAtmIv===17.25));
+      corrupt = false;
+      const later = '2026-12-04T09:17:15+05:30';
+      await pilotPage.clock.setFixedTime(new Date(later));
+      scoped = {...pilot,status:'partial',retrieved_at:later,catalogue:{day,indices:{MIDCPNIFTY:pilot.catalogue.indices.MIDCPNIFTY}},
+        records:pilot.records.filter(r=>r.label==='quotes'||r.label.startsWith('MIDCPNIFTY|'))};
+      await pilotPage.evaluate(()=>window.IndexPilot.refresh(true));
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('MIDCPNIFTY').verified),true);
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('FINNIFTY').verified),false);
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('SENSEX').stamp),stamp);
       await pilotPage.locator('[data-sym="NIFTY"]').click();
       await pilotPage.evaluate(()=>window.syncLiveCloudSnapshot(true));
       assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Snapshot.*09:16/);

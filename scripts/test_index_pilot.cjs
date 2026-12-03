@@ -12,20 +12,23 @@ const props = new Map([['CAPTURE_FOLDER_ID','secondary'], ['UPSTOX_TOKEN','fixtu
 const triggers = new Map();
 const files = [];
 const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
-let stale = false;
+let stale = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
+const queried = [];
 const expiry = '2026-12-29';
 function reply(url) {
   const p = new URL(url), key = p.searchParams.get('instrument_key');
   const day = p.pathname.split('/').at(-1);
   if (p.pathname.includes('/market/timings/')) {
-    return ['BFO','NFO'].map(exchange=>({exchange,start_time:Date.parse(day+'T09:15:00+05:30'),end_time:Date.parse(day+'T15:40:00+05:30')}));
+    return ['BFO','NFO'].map(exchange=>({exchange,start_time:Date.parse(day+'T09:15:00+05:30'),end_time:Date.parse(day+(shorterBfo && exchange==='BFO'?'T15:35:00':'T15:40:00')+'+05:30')}));
   }
   if (p.pathname.endsWith('/option/contract')) {
     const monthly = {underlying_key:key,instrument_type:'CE',expiry,lot_size:25,weekly:false};
-    return [monthly,{...monthly,expiry:'2026-12-10',weekly:true}];
+    return [monthly,{...monthly,expiry:expiryToday || '2026-12-10',weekly:true}];
   }
   if (p.pathname.endsWith('/instruments/search')) return [];
   if (p.pathname.endsWith('/option/chain')) {
+    if (key===failedSymbol) return [];
+    queried.push([key,p.searchParams.get('expiry_date')]);
     return [{expiry:p.searchParams.get('expiry_date'),underlying_key:key,strike_price:100,underlying_spot_price:100,
       call_options:{instrument_key:'call-'+key,market_data:{},option_greeks:{iv:14}},put_options:{instrument_key:'put-'+key,market_data:{},option_greeks:{iv:16}}}];
   }
@@ -40,7 +43,7 @@ const context = vm.createContext({
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),getKeys:()=>[...props.keys()]})},
   Session:{getEffectiveUser:()=>owner}, DriveApp:{Access:{PRIVATE:'PRIVATE'},
     getFolderById(id){assert.equal(id,'secondary');return folder;},getFileById:id=>({getBlob:()=>files[Number(id)-1]})},
-  ScriptApp:{getProjectTriggers:()=>[],newTrigger(name){assert(['captureSessionMinute','capturePilotMinute'].includes(name));
+  ScriptApp:{getProjectTriggers:()=>[...triggers.values()].map(t=>({getHandlerFunction:()=>t==='recurring'?'captureSessionMinute':'capturePilotMinute'})),newTrigger(name){assert(['captureSessionMinute','capturePilotMinute'].includes(name));
     return {timeBased(){return this;},everyMinutes(n){assert.equal(n,1);this.time='recurring';return this;},at(d){this.time=+d;return this;},
     create(){const id='trigger-'+triggers.size;triggers.set(id,this.time);return {getUniqueId:()=>id};}};}},
   ContentService:{MimeType:{JSON:'json'},createTextOutput:text=>({setMimeType:()=>JSON.parse(text)})},
@@ -87,4 +90,24 @@ for (const time of ['15:15:03','15:40:03']) {
 assert.equal(files.length,6);
 assert.deepEqual(Object.keys(context.doGet({parameter:{action:'marks'}}).marks),['2026-12-04_1515','2026-12-04_close']);
 now+=120000; context.captureSessionMinute(); assert.equal(files.length,6);
+failedSymbol=keys.FINNIFTY; expiryToday='2026-12-10'; shorterBfo=true;
+now=Date.parse(expiryToday+'T15:29:03+05:30'); context.captureSessionMinute();
+const partial=context.doGet({});
+assert.equal(partial.status,'partial');
+assert.deepEqual(Object.keys(partial.catalogue.indices),['SENSEX','MIDCPNIFTY']);
+assert(queried.some(([key,expiry])=>key===keys.SENSEX && expiry===expiryToday));
+queried.length=0; failedSymbol=null;
+now=Date.parse(expiryToday+'T15:30:03+05:30'); context.captureSessionMinute();
+assert.equal(context.doGet({}).status,'complete');
+assert(!queried.some(([,expiry])=>expiry===expiryToday));
+for (const t of ['15:35:02','15:40:02']) {now=Date.parse(expiryToday+'T'+t+'+05:30'); context.captureSessionMinute();}
+const clockMarks=context.doGet({parameter:{action:'marks'}}).marks;
+assert(clockMarks[expiryToday+'_close_BFO'] && clockMarks[expiryToday+'_close_NFO']);
+assert(!context.doGet({}).catalogue.indices.SENSEX);
+const retained=context.doGet({parameter:{action:'last',symbol:'SENSEX'}});
+assert.deepEqual(Object.keys(retained.catalogue.indices),['SENSEX']);
+assert(retained.retrieved_at < context.doGet({}).retrieved_at);
+const prior=now-23*3600000;
+props.set('MINUTE_RUNTIME',JSON.stringify({buckets:[[prior,30000],[now-25*3600000,90000]]}));
+assert.equal(status().runtime_used_ms,30000);
 console.log('Pilot passed: five market-session slots, all three indices, private archives, duplicate and stale-quote handling.');

@@ -131,7 +131,9 @@ def close_forecast_norms(records, current, as_of):
         supplied = record.get('AvailableAt') or record.get('Available at')
         available = timestamp(supplied) if supplied else receipt
         iv = number(record.get('IV'))
-        if (not quote or not receipt or not available or not quote <= receipt <= cutoff
+        spot_receipt = timestamp(record['Index quote received at']) if 'Index quote received at' in record else receipt
+        if (not quote or not receipt or not available or not spot_receipt or not quote <= spot_receipt <= available
+                or not receipt <= available
                 or available > cutoff or iv is None or iv <= 0):
             return None
         day = quote.astimezone(IST).date()
@@ -141,7 +143,8 @@ def close_forecast_norms(records, current, as_of):
         except (ValueError, TypeError, KeyError):
             return None
         if (not window or expiry <= day or not window[1] <= quote < window[1] + timedelta(minutes=1)
-                or not window[1] <= receipt < window[1] + timedelta(minutes=1)):
+                or not window[1] <= max(receipt, spot_receipt) < window[1] + timedelta(minutes=1)
+                or receipt < window[1]):
             return None
         row = {'date': day.isoformat(), 'expiry': expiry.isoformat(), 'source': 'upstox_live',
                'available_at': max(receipt, available).isoformat()}
