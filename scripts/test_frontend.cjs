@@ -390,8 +390,11 @@ assert.equal(tooltip({dataset:{label:'DTE-matched EGARCH RV (%)'},parsed:{y:17}}
 if (process.argv.includes('--published-history')) {
   const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/live_state.json'),'utf8'));
   if (state.surface_archive_status === 'available' || Object.keys(state.atm_iv_history || {}).length) {
+    web.Date = Date;
     web.marketCatalog = {};
     web.window.VL_PUBLIC_STATE = state;
+    const seed = JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/eod-iv-history.json'),'utf8'));
+    web.eod.setHistory(seed);
     web.REAL_HISTORICAL_1Y = JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
     web.activeRange = '1Y';
     web.activeMetric = 'levels';
@@ -411,14 +414,21 @@ if (process.argv.includes('--published-history')) {
       const total = levels[0].data.filter(Number.isFinite).length;
       assert.equal(levels[0].label,'ATM IV (%)');
       const closes = web.REAL_HISTORICAL_1Y[symbol].filter(row=>row.hvCloseDate===row.d);
-      const latest = [points.at(-1)[0], ...closes.map(row=>row.d)].sort().at(-1);
+      const closingIv = new Map(seed.series[symbol]);
+      assert.equal(closingIv.size,seed.series[symbol].length);
+      for (const obs of state.surface_history?.[symbol]?.eod_observations || []) {
+        assert(obs.expiry > obs.date && obs.atm_iv_pct > 0 && Date.parse(obs.available_at) <= Date.now());
+        closingIv.set(obs.date,obs.atm_iv_pct);
+      }
+      const latest = [...closingIv.keys(), ...closes.map(row=>row.d)].sort().at(-1);
       const cutoff = new Date(latest);
       cutoff.setUTCFullYear(cutoff.getUTCFullYear()-1);
       if (cutoff.getUTCMonth() !== new Date(latest).getUTCMonth()) cutoff.setUTCDate(0);
-      const eligible = points.filter(row => row[0] >= cutoff.toISOString().slice(0,10));
+      const eligible = Array.from(closingIv).filter(([day]) => day >= cutoff.toISOString().slice(0,10))
+        .sort(([a],[b])=>a.localeCompare(b));
       assert.deepEqual(Array.from(levels[0].data).filter(Number.isFinite),eligible.map(row=>row[1]));
       assert(total > 0);
-      console.log(symbol, total, 'daily ATM IV observations in the one-year chart');
+      console.log(symbol, total, 'observed closing ATM IV values in the one-year chart');
     }
   } else {
     assert(['retained','unavailable'].includes(state.surface_archive_status));
