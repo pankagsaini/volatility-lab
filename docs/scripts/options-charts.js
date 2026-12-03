@@ -33,7 +33,6 @@ const OptionsCharts = (() => {
     if (/^Expiring front/.test(name)) return 'IV (0DTE)';
     if (/^VRP Spread/.test(name)) return 'IV − HV30';
     if (/^Spread:/.test(name)) return 'IV − HV10';
-    if (/^Reference Threshold/.test(name)) return 'Threshold';
     if (/^Theoretical/.test(name)) return '√t benchmark';
     if (/^OIData/.test(name)) return 'NSE median';
     if (/^Call-minus-put/.test(name)) return 'Net OI gamma';
