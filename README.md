@@ -42,7 +42,7 @@ Tests live under `tests/unit`, `tests/integration` and `tests/smoke`. CI builds 
 - Model IV remains separate from broker-captured historical IV. Missing observations remain missing.
 - A past capture gap does not disable later complete, fresh snapshots.
 
-Custom replay rules and dataset refresh instructions: [Custom backtests](handbook/custom-backtests.md).
+GitHub Backtest archive, recovery reference and replay instructions: [Custom backtests](handbook/custom-backtests.md).
 
 ## Documentation
 

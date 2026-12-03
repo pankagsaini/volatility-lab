@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Rebuild the backtest archive from recorded Upstox snapshots.
 
-The dashboard must never show a backtest row that was not marked by a real
-captured quote.  This generator reads the private snapshot archive, replays the
+Each archived row requires captured leg quotes. This generator reads the private snapshot archive, replays the
 supported structures for every session that has a complete 09:20-09:25
 entry capture and a complete 15:15 exit capture, and writes the result into
-``docs/index.html``.
+``archive/backtest/ledger.json``.
 
 What it derives, and from where:
 
@@ -38,12 +37,11 @@ import gzip
 import json
 import math
 import os
-import re
 import statistics
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-INDEX = os.path.join(ROOT, 'docs', 'index.html')
+LEDGER = os.path.join(ROOT, 'archive', 'backtest', 'ledger.json')
 DATA = os.path.join(ROOT, 'volatility_lab', 'data')
 DEFAULT_ARCHIVE = r'G:\My Drive\Historical Data\Volatility Lab - private Upstox archive'
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
@@ -65,7 +63,7 @@ PRESETS = {
            'filters': [('vrp', 1.0, 15.0)]},
 }
 
-# Leg geometry in index points, mirrored from buildStrategyLegs_() in index.html.
+# Historical leg geometry in index points.
 GEOMETRY = {
     'NIFTY': {
         'S1': [(-1, 'CE', 200, 1), (-1, 'PE', -200, 1), (1, 'CE', 500, 1), (1, 'PE', -500, 1)],
@@ -304,7 +302,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', nargs='?', default=DEFAULT_ARCHIVE)
     parser.add_argument('--days', default='', help='comma separated session dates to process')
-    parser.add_argument('--out', default='', help='write JSON here instead of index.html')
+    parser.add_argument('--out', default=LEDGER, help='output path for the recorded rows and metadata')
     parser.add_argument('--check', action='store_true', help='verify only, do not write')
     args = parser.parse_args()
 
@@ -563,29 +561,13 @@ def main():
                    'sessions': len({r['date'] for r in rows})},
     }
 
-    if args.out:
-        with open(args.out, 'w', encoding='utf-8', newline='') as handle:
-            json.dump({'rows': rows, 'meta': meta}, handle, indent=1)
-        print('wrote', args.out)
-        return
     if args.check:
-        print('check only: index.html not modified')
+        print('check only: archive not modified')
         return
-
-    with open(INDEX, encoding='utf-8', newline='') as handle:
-        html = handle.read()
-    eol = '\r\n' if '\r\n' in html else '\n'
-    payload = 'var tradeArchive = ' + json.dumps(rows, ensure_ascii=False, separators=(',', ':')) + ';' + eol
-    meta_payload = 'var backtestMeta = ' + json.dumps(meta, ensure_ascii=False, separators=(',', ':')) + ';' + eol
-    updated, replaced = re.subn(r'var tradeArchive = \[.*?\];\r?\n', payload, html, count=1, flags=re.S)
-    if not replaced:
-        sys.exit('tradeArchive literal not found')
-    updated, replaced = re.subn(r'var backtestMeta = \{.*?\};\r?\n', meta_payload, updated, count=1, flags=re.S)
-    if not replaced:
-        updated = updated.replace(payload, payload + meta_payload, 1)
-    with open(INDEX, 'w', encoding='utf-8', newline='') as handle:
-        handle.write(updated)
-    print('updated', INDEX)
+    with open(args.out, 'w', encoding='utf-8') as handle:
+        json.dump({'rows': rows, 'meta': meta}, handle, ensure_ascii=False, separators=(',', ':'))
+        handle.write('\n')
+    print('updated', args.out)
 
 
 if __name__ == '__main__':

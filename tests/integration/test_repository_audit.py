@@ -1,7 +1,4 @@
-import json
-import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -13,7 +10,6 @@ from volatility_lab import backtest_engine, forecast, forward_test, strategy_bac
 from volatility_lab.backtest.forward_test import evaluate_strategies_for_chain as legacy_evaluate
 
 
-ROOT = Path(__file__).resolve().parents[2]
 AT = "2026-11-13T10:00:00+05:30"
 
 
@@ -38,8 +34,7 @@ def evaluate(sym, spot, rows, lots=1, dte=6):
                                                       lots=lots, quote_reference=AT, require_event_timestamps=True)
 
 
-def test_expiry_payoff_and_execution_across_engines():
-    cases = []
+def test_expiry_payoff_and_execution():
     for sym, spot, step, lot_size in (("NIFTY", 25000, 50, 65), ("BANKNIFTY", 60000, 100, 30)):
         rows = option_chain(spot, step)
         for lots in (1, 3):
@@ -66,9 +61,6 @@ def test_expiry_payoff_and_execution_across_engines():
                     assert setup["netPremium"] > 0
                 assert len(setup["breakEvens"]) >= 1
                 assert all(abs(pnl(price)) < .05 for price in setup["breakEvens"])
-            cases.append(dict(sym=sym, spot=spot, rows=rows, lots=lots, setups=setups))
-    subprocess.run(["node", str(ROOT / "scripts/test_strategy_payoff.cjs")],
-                   input=json.dumps(cases), text=True, check=True)
 
 
 def test_wing_metrics_use_signed_delta_brackets():

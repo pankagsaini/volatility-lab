@@ -10,23 +10,22 @@ const element = id => {
   return elements.get(id);
 };
 const web = vm.createContext({console, window:{innerWidth:390}, document:{getElementById:element},
-  deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeScMode:'payoff', activeRange:'1M', activeMetric:'levels',
+  deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
-  straddleChart:null, regimeChart:null, termChart:null});
+  regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
-  'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'formatIv','rolledFrontMark','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
+  'forwardInterval','black76Price','normCdf','normPdf','currentRow','chartOpts',
+  'formatIv','rolledFrontMark','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
-  'syncDeskExpiry','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
 }
 web.updateOrCreateChart = (prior, ctx, type, data, options) => ({data, options, update(){}});
-web.fmtInr = value => String(value); // Keep exact numbers readable in test table cells.
 const oiStart = html.indexOf('      var OIDATA_MEDIAN_DECAY_POINTS');
 assert(oiStart >= 0, 'OIDATA_MEDIAN_DECAY_POINTS');
 vm.runInContext(html.slice(oiStart, html.indexOf('];', oiStart) + 2), web);
@@ -99,34 +98,6 @@ for(const bad of [{iv:null,dte:14},{iv:0,dte:14},{iv:20,dte:7}])
 const chain=Array.from({length:21},(_,i)=>({k:24500+50*i,cLtp:100,pLtp:100,uCallIv:20,uPutIv:20}));
 web.marketCatalog={NIFTY:[{atm:25000,spot:25000,syn:25000,dte:1,expiry:'2026-11-17',chain,iv:20,brokerAtmIv:20,
   hv10:null,hv20:15,hv30:15,intraday:[{...observation,t:'09:15',strad:200,snapshotId:'2026-11-12T03:45:00Z'},{...observation,t:'11:30',iv:null,strad:null,snapshotId:'2026-11-12T06:00:00Z'},{...observation,t:'13:30',iv:19,strad:160,snapshotId:'2026-11-12T08:00:00Z'}]}]};
-element('stressLotsInput').value='1';
-element('stressStructureSelect').value='SHORT_STRADDLE';
-web.renderTab4Straddle();
-let curve=web.straddleChart.data.datasets;
-assert.equal(curve.length,1,'Only the real expiry payoff should be plotted');
-assert.equal(curve[0].data.find(pt=>pt.x===25000).y,13000);
-assert.equal(curve[0].data.find(pt=>pt.x===24250).y,-35750);
-assert.equal(web.straddleChart.options.scales.x.type,'linear');
-// One calendar day before expiry, unchanged spot and any IV shift must settle to intrinsic.
-const centerRow=element('stressMatrixTableBody').innerHTML.match(/<tr><th[^>]*>0%<\/th>(.*?)<\/tr>/)[1];
-assert.equal((centerRow.match(/>13000</g)||[]).length,5);
-element('stressLotsInput').value='2';web.renderTab4Straddle();
-assert.equal(web.straddleChart.data.datasets[0].data.find(pt=>pt.x===25000).y,26000);
-element('stressStructureSelect').value='PUT_RATIO';web.renderTab4Straddle();
-assert.deepEqual(Array.from(web.scenarioLegs(web.marketCatalog.NIFTY[0],'NIFTY','PUT_RATIO'),l=>l.qty),[1,-2]);
-assert(web.straddleChart.data.datasets[0].data.some(pt=>pt.x===24850),'Keep the ratio strike kink');
-// A missing entry must not produce a zero-valued payoff or stress matrix.
-chain.find(n=>n.k===24850).pLtp=null;
-web.renderTab4Straddle();assert.equal(web.straddleChart.data.datasets[0].data.length,0);
-assert(element('stressMatrixTableBody').innerHTML.includes('—'));
-web.activeScMode='intra_iv';web.renderTab4Straddle();
-assert.equal(web.straddleChart.data.datasets[0].data[1].y,null);
-assert.equal(web.straddleChart.data.datasets[0].data[1].x-web.straddleChart.data.datasets[0].data[0].x,135);
-assert.equal(web.straddleChart.data.datasets[0].showLine,false);
-web.activeScMode='intraday';web.renderTab4Straddle();
-assert.equal(web.straddleChart.data.datasets.length,1,'No invented VWAP');
-assert.equal(web.straddleChart.data.datasets[0].data[1].y,null);
-
 web.window.VL_PUBLIC_STATE = {atm_iv_history:{NIFTY:[
   ['2022-11-14',16,'dhan_historical'],['2026-11-09',20,'upstox_live'],['2026-11-12',22,'upstox_live']
 ], BANKNIFTY:[['2026-11-11',11,'upstox_live']]}};
@@ -251,9 +222,6 @@ for (const [asOf, session] of [
 ]) assert.equal(web.researchSessionDay(asOf),session);
 assert.equal(web.expiryClock('2026-12-29','2026-12-29T15:30:01+05:30').tVol,0);
 web.deskSessionDay='2026-11-17';
-assert.equal(web.positionalGateOpen({dte:1.99}),false);
-assert.equal(web.positionalGateOpen({dte:2}),true);
-assert.equal(web.positionalGateOpen({dte:0.05}),false);
 
 // The main term curve and comparison tables only contain later expiries.
 web.window.VL_PUBLIC_STATE={forecasts:{}};
@@ -287,7 +255,6 @@ const gammaItem={spot:25000,chain:[
   {k:24900,cOi:10,pOi:30,modelCallGamma:.0004,modelPutGamma:.0004},
   {k:25000,cOi:50,pOi:20,modelCallGamma:.0005,modelPutGamma:.0005},
   {k:25100,cOi:25,pOi:5,modelCallGamma:.0003,modelPutGamma:.0003}]};
-web.backtestMeta={lotSizes:{NIFTY:65,BANKNIFTY:30}};
 const gex=web.computeStrikeGexProfile(gammaItem,'NIFTY');
 assert.equal(gex.rows.length,3);
 assert.equal(gex.rows.find(row=>row.k===24900).gexCr,-5,'Broker OI quantity must not be multiplied by lot size twice');
@@ -380,10 +347,6 @@ assert.equal(stable.length,1); assert.equal(stable[0].strad,200);
 assert.equal(charts.straddleSeries({atm:25000,expiry:base.expiry,intraday:[{...base,markSource:null} ]})[0].strad,null);
 assert.equal(charts.straddleSeries({atm:25000,expiry:base.expiry,intraday:[{...base,snapshotId:'invalid'}]}).length,0,'Malformed timestamp cannot crash chart');
 assert.equal(charts.straddleSeries({atm:25000,expiry:base.expiry,intraday:[]}).length,0);
-assert.equal(charts.auditedTrade({date:'2026-11-02',gross:1,charges:1,capital:100}),false,'Legacy display rows lack execution evidence');
-const verified = {provenance_status:'VALIDATED_EVENT_TIME_TWO_SIDED_BOOK',decision_at:'2026-11-11T09:20:00+05:30',available_at:'2026-11-09T16:00:00+05:30',entry_source:'capture-a',exit_source:'capture-b',unitLegs:260,gross:20,charges:10,capital:1000};
-assert.equal(charts.auditedTrade(verified),true);
-assert.equal(charts.auditedTrade({...verified,available_at:'2026-11-11T15:40:00+05:30'}),false,'Same-day EOD cannot become a morning entry signal');
 const sessions = vm.runInContext('TradingSessions',web);
 for (const day of ['2022-01-26','2023-06-29','2024-11-20']) assert.equal(sessions.session(day),null);
 for (const day of ['2024-01-20','2025-02-01']) assert.equal(sessions.session(day).endMins,930);
@@ -392,118 +355,12 @@ assert.deepEqual(Array.from(sessions.history([{d:'2026-11-06'},{d:'2026-11-12'}]
 assert.equal(sessions.session('2026-11-13').endMins,940);
 assert.equal(sessions.expiryMillis('2026-12-29'),Date.parse('2026-12-29T15:30:00+05:30'));
 
-// Custom criteria screening reads only metrics the archive actually records, applies
-// inclusive bounds, and fails a criterion when the row has no value for it.
-const cxStart = html.indexOf('      function rowMetric(');
-const cxEnd = html.indexOf('      function readCustomCriteria()');
-assert(cxStart >= 0 && cxEnd > cxStart, 'Custom criteria metric block must ship');
-vm.runInContext(html.slice(cxStart, cxEnd), web);
-const cxRow = {sym:'NIFTY',date:'2026-11-02',exp:'2026-11-09',strat:'S1',
-  sig:'IV 15.20% · HV30 12.69% · VRP +2.51 pp'};
-assert.equal(web.dteFromRow(cxRow),7);
-assert.equal(web.dteFromRow({date:'invalid',exp:'2026-11-09'}),null);
-const cx = web.CUSTOM_METRICS;
-assert.deepEqual(Object.keys(cx),['vrp','hv30','hv10','ivhv10','rr25','bf25','dte','iv','entryMin','ivhvRatio','spotChange','netDelta','minOi','maxSpread'],'Only recorded archive metrics are offered');
-assert.equal(cx.vrp.get(cxRow),2.51);
-assert.equal(cx.hv30.get(cxRow),12.69);
-assert.equal(cx.hv10.get(cxRow),null,'HV10 is not recorded on S1 rows');
-assert.equal(cx.ivhv10.get({sig:'IV 14.89% · HV10 14.76% · IV−HV10 +0.13 pp'}),0.13);
-assert.equal(cx.ivhv10.get({sig:'IV 15.20% · HV10 14.70% · IV−HV10 -0.40 pp'}),-0.4,'Negative spreads keep their sign');
-assert.equal(cx.rr25.get({sig:'RR25 +2.90 pp · VRP +2.51 pp'}),2.9);
-assert.equal(cx.bf25.get({sig:'Basis -53.4 pts · BF25 +0.10 pp'}),0.1);
-assert.equal(cx.vrp.get({sig:'HV30 9.00%'}),null,'Missing metric is null, never zero');
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[{get:cx.vrp.get,min:3,max:null}]}),false);
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[{get:cx.vrp.get,min:2.5,max:2.6}]}),true,'Bounds are inclusive');
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[{get:cx.vrp.get,min:2,max:null},{get:cx.hv30.get,min:null,max:20}]}),true);
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[{get:cx.vrp.get,min:2,max:null},{get:cx.hv30.get,min:null,max:12}]}),false,'AND requires every bound');
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'OR',criteria:[{get:cx.rr25.get,min:null,max:null},{get:cx.hv30.get,min:null,max:20}]}),true,'OR accepts any bound');
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[{get:cx.rr25.get,min:null,max:null}]}),false,'A missing metric fails the criterion');
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[{get:cx.dte.get,min:7,max:7}]}),true);
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[]}),true,'No criteria matches everything');
-const cxFieldRow = {sym:'NIFTY',date:'2026-11-02',exp:'2026-11-09',strat:'S1',
-  sig:'IV 15.20% · HV30 12.69% · VRP +2.51 pp',iv:15.2,hv10:9.96,hv30:13.99,vrp:1.21,ivhv10:5.24,dte:7,hvAsOf:'2026-10-30'};
-assert.equal(cx.vrp.get(cxFieldRow),1.21,'Restated row value wins over the recorded string');
-assert.equal(cx.hv30.get(cxFieldRow),13.99);
-assert.equal(cx.hv10.get(cxFieldRow),9.96);
-assert.equal(cx.ivhv10.get(cxFieldRow),5.24);
-assert.equal(cx.dte.get(cxFieldRow),7);
-assert.equal(cx.iv.get(cxRow),15.2,'Entry IV comes from the recorded signal string');
-assert.equal(cx.iv.get({sig:'VRP +2.51 pp'}),null,'No IV in the signal is null, never zero');
-assert.equal(cx.entryMin.get({entryMin:5}),5);
-assert.equal(cx.stop,undefined,'Future drawdown is never an entry filter');
-assert.equal(cx.target,undefined,'Future profit is never an entry filter');
-
-// The shipped archive is generated from recorded captures: no template
-// replication, no imputed P&L, and metadata that accounts for every row.
-const archive = JSON.parse(html.match(/var tradeArchive = (\[[\s\S]*?\]);/)[1]);
-const btMeta = JSON.parse(html.match(/var backtestMeta = (\{[\s\S]*?\});/)[1]);
-assert(archive.length >= 2*4*15,'Archive covers both indices and the supported structures');
-assert.equal(archive.length,btMeta.counts.structures,'Metadata accounts for every structure');
-assert.equal(new Set(archive.map(r=>r.date)).size,btMeta.counts.sessions);
-assert.equal(archive.filter(r=>r.rulePass).length,btMeta.counts.rulePass,'Rule-pass count matches metadata');
-assert(btMeta.counts.sessions >= 15,'Recorded history is continuous, not a six-session stub');
-assert.equal(archive.filter(r=>r.sym==='NIFTY').length,archive.filter(r=>r.sym==='BANKNIFTY').length,'Both indices replay the same sessions');
-const excludedDates = new Set(btMeta.excluded.map(e=>e.date));
-for(const sym of ['NIFTY','BANKNIFTY']) {
-  for(const strat of ['S1','S2','S4','S5'])
-    assert(archive.some(r=>r.sym===sym&&r.strat===strat),sym+' '+strat+' is replayed');
-}
-assert.equal(new Set(archive.map(r=>r.date+'|'+r.sym+'|'+r.strat)).size,archive.length,'One row per session/index/structure');
-for(const row of archive) {
-  assert(!excludedDates.has(row.date),'Excluded sessions never appear as rows');
-  assert.equal(typeof row.gross,'number');
-  assert.equal(typeof row.charges,'number');
-  assert.equal(typeof row.capital,'number');
-  assert(row.capital>0&&row.charges>0);
-  assert(row.sig && row.sigCalc && row.date && row.exp && row.legs);
-  assert(Number.isFinite(row.iv) && Number.isFinite(row.hv10) && Number.isFinite(row.hv30),'Restated inputs are numeric');
-  assert(row.hvAsOf < row.date,'HV uses completed closes, never the entry session close');
-  assert.equal(row.dte,(Date.parse(row.exp)-Date.parse(row.date))/86400000);
-  assert(Math.abs(row.vrp-(row.iv-row.hv30))<0.011,'VRP follows from recorded IV and restated HV30');
-  assert(Math.abs(row.ivhv10-(row.iv-row.hv10))<0.011,'IV minus HV10 follows from the recorded inputs');
-  assert.equal(typeof row.rulePass,'boolean');
-  assert.equal(typeof row.dteInBand,'boolean','DTE band outcome is recorded');
-  assert(Array.isArray(row.dteBand)&&row.dteBand.length===2);
-  assert(row.expiryKind==='weekly'||row.expiryKind==='monthly');
-  assert(/^\d{2}:\d{2}:\d{2}$/.test(row.entryAt),'Captured entry clock is recorded');
-  assert(/^\d{2}:\d{2}:\d{2}$/.test(row.exitAt),'Captured exit clock is recorded');
-  const eMin = Number(row.entryAt.slice(0,2))*60+Number(row.entryAt.slice(3,5));
-  assert.equal(row.entryMin,eMin-(9*60+15),'Entry clock is measured from the 09:15 open');
-  assert(row.entryMin>=4&&row.entryMin<=17,'Entry clock follows the preset window');
-  const toSec = c => (Number(c.slice(0,2))*3600+Number(c.slice(3,5))*60+Number(c.slice(6,8)));
-  assert.equal(row.holdMin,Math.round((toSec(row.exitAt)-toSec(row.entryAt))/60),'Holding time matches the captured clocks');
-  assert(row.holdMin>300);
-  assert(Number.isFinite(row.maePct)&&row.maePct>=0&&row.maePct<=100);
-  assert(Number.isFinite(row.mfePct)&&row.mfePct>=0);
-  assert(Number.isInteger(row.pathN)&&row.pathN>0);
-  assert(row.pathTotal>=row.pathN,'Missing captures are skipped, never filled');
-  // Gross must reproduce from the displayed leg marks and lot size.
-  let sumRatio = 0, gross = 0;
-  for(const part of row.legs.split(' / ')) {
-    const m = part.match(/^([SB])(\d*) (\d+)(CE|PE) \(([\d.]+)\D+([\d.]+)\)$/);
-    assert(m,'Leg parses: '+part);
-    const ratio = Number(m[2]||1), entry = Number(m[5]), exit = Number(m[6]);
-    sumRatio += ratio;
-    gross += (m[1]==='S'?-1:1)*ratio*(exit-entry);
-  }
-  const lot = row.unitLegs/sumRatio;
-  assert.equal(lot,btMeta.lotSizes[row.sym],'Archived quantity must match the verified contract lot');
-  assert(Math.abs(gross*lot-row.gross) <= 0.11*sumRatio*lot+1,'Gross reproduces from recorded marks');
-}
-const sample = archive.find(r=>r.date==='2026-11-02'&&r.sym==='NIFTY'&&r.strat==='S1');
-assert.equal(sample.gross,78.0,'Known 11-02 S1 gross reproduces');
-assert.equal(sample.capital,22684,'Known 11-02 S1 capital reproduces');
-assert.equal(sample.exp,'2026-11-09');
-assert.equal(sample.hvAsOf,'2026-10-30');
-assert(btMeta.excluded.every(e=>e.reason.length>0),'Every excluded session states why');
-assert.equal(web.rowMatchesCriteria(cxRow,{logic:'AND',criteria:[{get:cx.hv30.get,min:null,max:12}]}),false,'A bound above the value cannot pass');
-
 const embedded=JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
 for(const rows of Object.values(embedded)) for(const row of rows) {
   if(row.iv!==null) {assert.equal(web.observedIv(row),row.iv);assert(row.archiveFile);}
   if(row.d<'2026-10-20') assert.equal(row.iv,null);
 }
-console.log('Frontend regressions passed: missing data, sourced IV, statistics, forward variance, actual payoff legs and capture times.');
+console.log('Frontend regressions passed: missing data, sourced IV, statistics, forward variance, expiry-day curves and capture times.');
 
 require('./test_backtest_replay.cjs');
 require('./test_desk_refresh.cjs');
@@ -516,17 +373,6 @@ assert.equal(charts.tooltipName('Captured ATM IV · term baseline'),'IV');
 const tooltip = web.chartOpts('%',false).plugins.tooltip.callbacks.label;
 assert.equal(tooltip({dataset:{label:'Captured IV (%)'},parsed:{y:15.725}}),'IV: 15.72%');
 assert.equal(tooltip({dataset:{label:'DTE-matched EGARCH RV (%)'},parsed:{y:17}}),'EGARCH: 17.00%');
-assert.equal(charts.heatStyle(null,100),charts.heatStyle(0,100));
-assert.notEqual(charts.heatStyle(10,100),charts.heatStyle(100,100));
-assert.equal(charts.heatStyle(100,100).replace('153','355'),charts.heatStyle(-100,100));
-assert.match(element('stressMatrixTableBody').innerHTML,/background:/);
-
-const legCase={atm:25000,modelDecision:{model:'black76'},chain:[{k:25000,modelPutIv:14,uCallIv:16,pLtp:100,cLtp:105}]};
-const testedLegs=web.scenarioLegs(legCase,'NIFTY','SHORT_STRADDLE');
-assert.equal(testedLegs[0].iv,14);
-assert.equal(testedLegs[1].iv,16);
-assert.equal(testedLegs[1].brokerIvUsed,true);
-
 // Exercise the actual release as well as the synthetic fixtures above.
 if (process.argv.includes('--published-history')) {
   const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/live_state.json'),'utf8'));

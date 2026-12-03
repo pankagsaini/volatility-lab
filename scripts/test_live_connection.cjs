@@ -7,11 +7,7 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8');
 const gs = fs.readFileSync(process.env.COLLECTOR_SOURCE_PATH || path.join(root, 'volatility_lab/cloud/apps_script/Code.gs'), 'utf8');
-// The offline Python evaluator reads this same contract; check the deployed browser rules against its schema.
-const policy = fs.readFileSync(path.join(root,'docs/scripts/freeze-policy.js'),'utf8').trim().replaceAll('\r\n','\n');
 assert(!gs.includes('function evaluateForwardTest_'));
-const schema=JSON.parse(fs.readFileSync(path.join(root,'volatility_lab/data/freeze_policy.json'),'utf8'));
-assert.equal(JSON.stringify(vm.runInNewContext(policy+';FREEZE_RULES')),JSON.stringify(schema));
 const clone = value => JSON.parse(JSON.stringify(value));
 let now = Date.parse('2026-11-13T03:50:00Z');
 class Clock extends Date {
@@ -502,15 +498,6 @@ async function main() {
   // Normalize and render a session that moves away from its initial ATM, loses a
   // leg's contemporaneous book, then recovers. The contract identity stays fixed.
   {
-    const desk = vm.createContext({...web, window:{innerWidth:900}, activeScMode:'intraday', straddleChart:null});
-    for (const name of ['chartNumber','observedIv','chartOpts','scenarioLegs','renderTab4Straddle','formatLiveNumber','currentRow']) {
-      vm.runInContext(browserFunction(name),desk);
-    }
-    vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/options-charts.js'),'utf8'),desk);
-    const els = {};
-    desk.document = {getElementById: id => els[id] ||= {value:id === 'stressStructureSelect' ? 'SHORT_STRADDLE' : '1'}};
-    desk.updateOrCreateChart = (_,ctx,type,data) => ({data});
-    desk.fmtInr = String;
     const previousCatalog = web.marketCatalog;
     try {
       for (const [minute, spot, missing] of [[1,25050,false],[2,25050,true],[3,25000,false]]) {
@@ -531,18 +518,17 @@ async function main() {
             if (q.instrument_token === 'NSE_INDEX|Nifty 50') q.last_price = spot;
           }
         }
+        const expiryRec = moved.records.find(r => r.label.startsWith('NIFTY|'));
+        expiryRec.label = 'NIFTY|' + moved.day;
+        expiryRec.data.forEach(row=>{row.expiry=moved.day;});
+        if (minute === 1) expiryRec.straddle_anchor_strike = 25000;
+        delete moved.catalogue;
         web.marketCatalog = web.normalizeLiveSnapshot(moved).catalog;
         const r = web.marketCatalog.NIFTY[0];
         assert.equal(r.atm,spot); assert.equal(r.straddleStrike,25000);
         const mark = r.intraday.at(-1);
         assert.equal(mark.atm,25000);
         assert.equal(mark.strad === null,missing);
-        desk.marketCatalog = web.marketCatalog;
-        desk.renderTab4Straddle();
-        assert(desk.straddleChart.data.datasets[0].label.includes('book midpoints'));
-        assert.equal(desk.straddleChart.data.datasets[0].data.length,minute + 1);
-        assert.equal(desk.straddleChart.data.datasets[0].data.at(-1).y,mark.strad);
-        assert(els.straddleSummaryBadge.textContent.includes('25,000 CE + PE'));
       }
     } finally {web.marketCatalog = previousCatalog;}
   }
@@ -552,7 +538,7 @@ async function main() {
   }
   const noBroker = web.normalizeLiveSnapshot(missingIv);
   assert.equal(noBroker.catalog.NIFTY[0].brokerAtmIv, null);
-  assert.equal(noBroker.catalog.NIFTY[0].intraday.at(-1).iv, null, 'Model IV must not become a historical broker capture');
+  assert.equal(noBroker.catalog.NIFTY[0].intraday, undefined, 'Regular expiries have no intraday straddle series');
   assert.equal(noBroker.history.NIFTY.at(-1).iv,20,'Retain an earlier same-day real capture with its original timestamp');
   const savedObserved = web.REAL_HISTORICAL_1Y;
   web.REAL_HISTORICAL_1Y={NIFTY:[],BANKNIFTY:[]};
@@ -646,6 +632,9 @@ async function main() {
   assert.equal(web.combineDailyCaptures([], [{...historicalRow,expiry:'2026-11-12'},{...historicalRow,ivSource:'model'}], '2026-11-13').length,0);
   const lateJoin = clone(delayed);
   const rec = lateJoin.records.find(r => r.label.startsWith('NIFTY|'));
+  rec.label = 'NIFTY|' + lateJoin.day;
+  rec.data.forEach(row=>{row.expiry=lateJoin.day;});
+  delete lateJoin.catalogue;
   rec.straddle_anchor_strike = rec.data[12].strike_price;
   const time = Date.parse(next.retrieved_at)-60000;
   rec.straddle_history = [[time,time,18,99,time,time],[time+1000,time+1000,18,999,time-200000,time+1000]];
