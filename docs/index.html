@@ -380,11 +380,12 @@
                   <tr class="border-b border-[#24344d] text-slate-300">
                     <th class="py-2 px-3">Window</th>
                     <th class="py-2 px-3 text-right text-sky-300">Realized HV</th>
-                    <th class="py-2 px-3 text-right" title="Selected expiry captured IV minus realized volatility. Blank when source dates do not align.">IV − HV Spread</th>
+                    <th class="py-2 px-3 text-right" title="Selected expiry’s recorded ATM IV minus annualized realized volatility at the latest eligible close, in percentage points.">IV − HV</th>
                   </tr>
                 </thead>
                 <tbody id="regimeHorizonTableBody" class="divide-y divide-[#1a2639]"></tbody>
               </table>
+              <p id="regimeRiskCapture" class="research-caption px-3 py-2"></p>
             </div>
           </div>
         </div>
@@ -411,7 +412,7 @@
           <section aria-labelledby="expiryComparisonHeading">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 id="expiryComparisonHeading" class="research-heading">Expiry comparison</h2>
-              <span class="research-caption">Annualized volatility · gaps in percentage points</span>
+              <span id="expiryComparisonTraining" class="research-caption"></span>
             </div>
             <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
               <table id="expiryComparisonTable" class="w-full text-right text-xs mono">
@@ -419,14 +420,12 @@
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
                   <th class="py-3 px-3 text-sky-300" scope="col">ATM IV</th>
                   <th class="py-3 px-3 text-violet-300" scope="col">DTE-matched EGARCH</th>
-                  <th class="py-3 px-3" scope="col">IV − EGARCH at capture</th>
-                  <th class="py-3 px-3 text-left" scope="col">Forecast context</th>
                   <th class="py-3 px-3 text-left" scope="col">Option books at capture</th>
                 </tr></thead>
                 <tbody id="expiryComparisonBody" class="divide-y divide-[#1a2639]"></tbody>
               </table>
             </div>
-            <p class="research-caption mt-2">The gap uses a forecast observed by this desk by the IV capture time. Later forecasts remain visible for retrospective comparison.</p>
+            <p id="expiryComparisonTiming" class="research-caption mt-2"></p>
           </section>
           <details class="research-details">
             <summary>Contract details &amp; forward volatility</summary>
@@ -1667,7 +1666,7 @@
       }
 
       // Display comparisons use completed closes. Signal checks use the risk available at capture.
-      function displayedClosingRisk(symbol, item) {
+      function displayedClosingRisk(symbol, item, atCapture = false) {
         const at = istDayAndMinute(item.ivCapturedAt || item.snapshotId || item.archivedAsOf);
         if (!at || at.day !== item.sessionDate) return {};
         const session = TradingSessions.session(at.day);
@@ -1675,7 +1674,9 @@
         const days = [TradingSessions.previous(at.day)];
         if (at.mins >= session.endMins) days.unshift(at.day);
         const history = REAL_HISTORICAL_1Y[symbol] || [];
-        const published = window.VL_PUBLIC_STATE?.forecasts?.[symbol]?.closing_risk;
+        const state = window.VL_PUBLIC_STATE;
+        const published = !atCapture || Date.parse(state?.forecast_update?.generated_at) <= at.ms
+          ? state?.forecasts?.[symbol]?.closing_risk : null;
         for (const day of days) {
           if (!day) continue;
           const row = history.find(row => row.d === day && row.hvCloseDate === day);
@@ -1685,7 +1686,10 @@
           const valid = value => Number.isFinite(value) && value >= 0;
           const h10 = [row?.h10, capture?.hv10, forecast?.hv10].find(valid);
           const h30 = [row?.h30, capture?.hv30, forecast?.hv30].find(valid);
-          if (h10 !== undefined || h30 !== undefined) return {asOf:day, h10, h30};
+          if (atCapture) {
+            const h20 = [row?.h20, capture?.hv20, forecast?.hv20].find(valid);
+            if ([h10, h20, h30].some(valid)) return {asOf:day, h10, h20, h30};
+          } else if (h10 !== undefined || h30 !== undefined) return {asOf:day, h10, h30};
         }
         return {};
       }
@@ -1997,8 +2001,6 @@
           regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, chartOpts('%', false));
         }
 
-        const latestRisk = fullSeries.filter(pt => Number.isFinite(pt.h30)).at(-1);
-        const hv10 = latestRisk?.h10 ?? r.hv10, hv20 = latestRisk?.h20 ?? r.hv20, hv30 = latestRisk?.h30 ?? r.hv30;
         const latestIv = sample.findLast(pt => Number.isFinite(pt.dailyIv));
         const latestPair = rolled && latestIv === rolled ? rolled : sample.findLast(pt => observedSpread(pt.dailyIv, pt.h30) !== null);
         const latestH10 = sample.findLast(pt => Number.isFinite(pt.h10));
@@ -2011,7 +2013,6 @@
         const stH10 = priorStats(latestH10, pt => pt.h10, '%');
         const stH30 = priorStats(latestH30, pt => pt.h30, '%');
         const stVrp = priorStats(latestPair, pt => observedSpread(pt.dailyIv, pt.h30), ' pp');
-        const allH30 = regimeLookback(fullSeries, '1Y').map(pt => chartNumber(pt.h30));
 
         document.getElementById('regimeRankTableBody').innerHTML = [
           { m: 'Front ATM IV (%)', s: stIv, date:latestIv?.label || latestIv?.d },
@@ -2030,16 +2031,44 @@
           '</tr>';
         }).join('');
 
-        document.getElementById('regimeRiskAsOf').textContent='Annualized · '+(latestRisk?.d || r.sessionDate || 'date unavailable');
+        renderRealizedVolatility(r, fullSeries);
+      }
+
+      function shortDeskDate(day) {
+        const ms = Date.parse(day);
+        return Number.isFinite(ms) ? new Date(ms).toLocaleDateString('en-GB', {day:'numeric', month:'short', timeZone:'UTC'}) : '—';
+      }
+
+      function renderRealizedVolatility(r, fullSeries) {
+        const at = istDayAndMinute(r.ivCapturedAt || r.snapshotId || r.archivedAsOf);
+        const completed = displayedClosingRisk(activeSymbol, r, true);
+        const recordedIv = at && at.day === r.sessionDate && r.brokerAtmIv > 0 ? r.brokerAtmIv : null;
+        // If the expected close is missing, the dated HV can stand alone.
+        const risk = completed.asOf ? completed : fullSeries.findLast(pt =>
+          (!at || pt.d < at.day) && [pt.h10, pt.h20, pt.h30].some(Number.isFinite));
+        const riskDay = completed.asOf || risk?.d;
+        const eligible = fullSeries.filter(pt => pt.d < riskDay);
+        if (riskDay) {
+          const end = {d:riskDay, h30:risk.h30};
+          const last = eligible.at(-1);
+          if (last && TradingSessions.previous(riskDay) !== last.d) {
+            eligible.push(...TradingSessions.history([last, end], true).slice(1));
+          } else eligible.push(end);
+        }
+        const allH30 = regimeLookback(eligible, '1Y').map(pt => pt.h30);
+        const spreadIv = completed.asOf ? recordedIv : null;
+        document.getElementById('regimeRiskAsOf').textContent = riskDay ? 'HV through ' + shortDeskDate(riskDay) : 'HV unavailable';
+        document.getElementById('regimeRiskCapture').textContent = (r.expiry ? shortDeskDate(r.expiry) + ' expiry · ' : '') +
+          (recordedIv !== null ? 'IV ' + formatIv(recordedIv) + ' at ' + fmtIstClockMin(at.mins) + ' IST, ' + shortDeskDate(at.day) : 'Recorded IV unavailable');
         var windows = [
-          { w: 'HV10', hv: hv10 }, { w: 'HV20', hv: hv20 }, { w: 'HV30', hv: hv30 },
+          { w: 'HV10', hv: risk?.h10 }, { w: 'HV20', hv: risk?.h20 }, { w: 'HV30', hv: risk?.h30 },
           { w: 'HV30 · 60-session mean', hv: observedMean(allH30.slice(-60)) },
           { w: 'HV30 · 1-year mean', hv: observedMean(allH30) }
         ];
         document.getElementById('regimeHorizonTableBody').innerHTML = windows.map(function(item) {
-          return '<tr><td class="py-2 px-3">' + item.w + (item.date ? '<div class="text-slate-400 text-[11px]">'+item.date+'</div>' : '') + '</td>' +
+          return '<tr><td class="py-2 px-3">' + item.w + '</td>' +
             '<td class="py-2 px-3 text-right">' + formatLiveNumber(item.hv, 2, '%') + '</td>' +
-            '<td class="py-2 px-3 text-right">' + formatLiveNumber((item.date || latestRisk?.d || r.sessionDate) === r.sessionDate ? observedSpread(r.brokerAtmIv, item.hv) : null, 2, ' pp') + '</td></tr>';
+            '<td class="py-2 px-3 text-right">' + formatLiveNumber(observedSpread(spreadIv, item.hv), 2, ' pp') + '</td></tr>';
         }).join('');
       }
 
@@ -2115,16 +2144,34 @@
             '</tr>';
         }
         tbody.innerHTML = rowsHtml;
-        document.getElementById('expiryComparisonBody').innerHTML = list.map(item => {
-          const c = OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, item);
-          const gap = value => value === null ? '—' : (value >= 0 ? '+' : '') + value.toFixed(2) + ' pp';
-          const context = c.context + (c.training ? ' · trained through ' + escapeHtml(c.training) : '');
+        const comparisons = list.map(item => OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, item));
+        const trainingDays = new Set(comparisons.map(c => c.training).filter(Boolean));
+        const sharedTraining = trainingDays.size === 1 ? [...trainingDays][0] : null;
+        const generated = istDayAndMinute(window.VL_PUBLIC_STATE?.forecast_update?.generated_at);
+        document.getElementById('expiryComparisonTraining').textContent = trainingDays.size
+          ? (sharedTraining ? 'EGARCH trained through ' + shortDeskDate(sharedTraining) : 'EGARCH training dates by expiry') +
+            (generated ? ' · calculated ' + shortDeskDate(generated.day) + ', ' + fmtIstClockMin(generated.mins) + ' IST' : ' · generation time unavailable')
+          : 'DTE-matched EGARCH unavailable';
+        const contexts = comparisons.map(c => c.egarch === null ? 'Unavailable' : c.context);
+        const sharedContext = contexts.length && contexts.every(context => context === contexts[0]) ? contexts[0] : null;
+        const timing = {
+          'Timing unverified':'Forecast availability at capture is unverified.',
+          'Generated after capture':'Forecasts were generated after capture.',
+          'Available at capture':'Forecasts were available at capture.',
+          'Stale training session':'Forecasts used an older training session.',
+          'Unavailable':'Forecasts are unavailable for these expiries.'
+        };
+        document.getElementById('expiryComparisonTiming').textContent = comparisons.length
+          ? (timing[sharedContext] || 'Forecast availability is shown by expiry.') + ' Broker IV and EGARCH use unconfirmed annualization conventions.'
+          : 'No listed expiries for this session.';
+        document.getElementById('expiryComparisonBody').innerHTML = list.map((item, i) => {
+          const c = comparisons[i];
+          const detail = [sharedContext ? '' : contexts[i], !sharedTraining && c.training ? 'Trained through ' + shortDeskDate(c.training) : ''].filter(Boolean).join(' · ');
           return '<tr class="' + (item === selected ? 'bg-sky-500/15' : '') + '">' +
             '<td class="text-left"><button type="button" class="expiry-link" data-compare-expiry="' + escapeHtml(item.expiry) + '" aria-label="Inspect smile for ' + escapeHtml(item.expiry) + '">' + escapeHtml(item.expiry) + '</button><div class="text-slate-400">' + formatLiveNumber(item.dte,0) + ' days</div></td>' +
             '<td class="text-sky-300">' + formatLiveNumber(c.iv,2,'%') + '</td>' +
-            '<td class="text-violet-300">' + formatLiveNumber(c.egarch,2,'%') + '</td>' +
-            '<td>' + gap(c.egarchGap) + '</td>' +
-            '<td class="text-left text-slate-400">' + context + '</td>' +
+            '<td class="text-violet-300">' + formatLiveNumber(c.egarch,2,'%') +
+              (detail ? '<div class="text-slate-400">' + escapeHtml(detail) + '</div>' : '') + '</td>' +
             '<td class="text-left">' + (item.bookCoverage
               ? item.bookCoverage.fresh + '/' + item.bookCoverage.sides + ' sides fresh · ' + item.bookCoverage.oneLot + ' with one lot both sides'
               : 'Coverage unavailable') + '</td></tr>';

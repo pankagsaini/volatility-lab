@@ -18,7 +18,7 @@ vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','scenarioLegs','black76Price','normCdf','normPdf','currentRow','chartOpts',
-  'formatIv','rolledFrontMark','displayedClosingRisk','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
+  'formatIv','rolledFrontMark','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab4Straddle','rowMatchesCriteria',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
   'syncDeskExpiry','positionalGateOpen','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
@@ -56,6 +56,28 @@ assert.deepEqual(display('NIFTY',{...riskItem,riskAsOf:prior,hv10:0,hv30:-1}), {
 assert.deepEqual(display('NIFTY',{...riskItem,sessionDate:prior}), {});
 web.REAL_HISTORICAL_1Y.NIFTY = [close('2026-12-24',12,13)];
 assert.equal(display('NIFTY',{sessionDate:'2026-12-28',snapshotId:'2026-12-28T09:15:00+05:30'}).asOf,'2026-12-24');
+// Pair one selected expiry with completed HV and anchor both means at that close.
+const previousRisk = {...close(prior,21.278,16.365),h20:18.173};
+web.REAL_HISTORICAL_1Y.NIFTY = [previousRisk, close(day,98,99)];
+const days = [close('2026-11-30',19,12), previousRisk, close(day,98,99)];
+const selectedRisk = {...riskItem, expiry:'2026-12-08',brokerAtmIv:14.55};
+const riskCells = () => Array.from(element('regimeHorizonTableBody').innerHTML.matchAll(/text-right">([^<]+)<\/td><\/tr>/g), m=>m[1]);
+web.renderRealizedVolatility(selectedRisk, days);
+assert.deepEqual(riskCells(), ['-6.73 pp','-3.62 pp','-1.81 pp','0.37 pp','0.37 pp']);
+assert.equal(element('regimeRiskAsOf').textContent,'HV through 1 Dec');
+assert.equal(element('regimeRiskCapture').textContent,'8 Dec expiry · IV 14.55% at 13:53 IST, 2 Dec');
+for (const partial of [{brokerAtmIv:null}, {sessionDate:prior}, {ivCapturedAt:null}]) {
+  web.renderRealizedVolatility({...selectedRisk,...partial}, days);
+  assert.deepEqual(riskCells(), Array(5).fill('—'));
+}
+web.REAL_HISTORICAL_1Y.NIFTY = [];
+web.window.VL_PUBLIC_STATE.forecasts.NIFTY = {closing_risk:{...bankClose,hv20:22}};
+web.window.VL_PUBLIC_STATE.forecast_update = {generated_at:day+'T14:00:00+05:30'};
+web.renderRealizedVolatility(selectedRisk, []);
+assert.deepEqual(riskCells(), Array(5).fill('—'), 'a later publication cannot supply an earlier comparison');
+web.window.VL_PUBLIC_STATE.forecast_update.generated_at = day+'T12:00:00+05:30';
+web.renderRealizedVolatility(selectedRisk, []);
+assert.equal(riskCells()[1], '-7.45 pp');
 delete web.window.VL_PUBLIC_STATE;
 const observation={iv:20,ivSource:'Upstox option_greeks.iv',snapshotId:'2026-11-12T09:30:00Z',expiry:'2026-11-17',atm:25000,markSource:'paired_book_mid',markAt:'2026-11-12T09:30:00Z',cQuoteAt:'2026-11-12T09:30:00Z',pQuoteAt:'2026-11-12T09:30:00Z'};
 assert.equal(web.observedIv(observation),20);
@@ -193,6 +215,20 @@ assert.equal(web.termChart.data.datasets[1].data[0].y,null,'Missing forecast can
 web.window.VL_PUBLIC_STATE = {forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',egarch:17,ewma:16}]}}};
 web.renderTab2Term();
 assert.equal(web.termChart.data.datasets[1].data[0].y,17);
+const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
+assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,8);
+assert.match(comparisonBody.innerHTML,/Timing unverified/);
+assert.match(comparisonBody.innerHTML,/Unavailable/);
+assert.match(trainingCaption.textContent,/trained through 11 Nov · generation time unavailable/);
+const release = web.window.VL_PUBLIC_STATE, forecasts = release.forecasts.NIFTY.expiries;
+forecasts.push({...forecasts[0],expiry:'2026-12-29',training_through:'2026-11-09'});
+release.forecast_update = {generated_at:'2026-11-12T06:00:00Z'};
+web.renderTab2Term();
+assert.match(trainingCaption.textContent,/training dates by expiry · calculated 12 Nov, 11:30 IST/);
+assert.match(comparisonBody.innerHTML,/Trained through 9 Nov/);
+assert.match(element('expiryComparisonTiming').textContent,/availability at capture is unverified/);
+assert(!comparisonBody.innerHTML.includes('Timing unverified'));
+forecasts.pop();
 assert(element('termMainTableBody').innerHTML.includes('0.000110'),'Total variance must contain numeric annual variance times DTE');
 
 // Phase 1/2: minute-accurate 0DTE clock, expiry roll window and positional gate.
