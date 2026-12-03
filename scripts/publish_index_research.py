@@ -148,6 +148,9 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
     now = datetime.now(IST)
     through = completed_session(now)
     baseline = json.loads(output.read_bytes()) if output.exists() else {"schema": 1, "indices": {}, "marks": {}}
+    # This versioned baseline carries the verified Dhan backfill across Pages rebuilds.
+    historical = {sym: [[day, iv] for day, iv, source in entry.get("atm_iv_history", [])
+                        if source == "dhan_historical"] for sym, entry in baseline["indices"].items()}
     if checkpoint and checkpoint.is_file():
         cached = json.loads(checkpoint.read_bytes())
         if cached.get("schema") == 1 and set(cached["indices"]) == set(KEYS) and cached["published_at"] > baseline.get("published_at", ""):
@@ -199,7 +202,6 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 marks = baseline["marks"]
                 surfaces = [(sym, v["rows"][sym]) for k, v in marks.items() if k.endswith("_1515") and sym in v["rows"]]
                 closes = [(sym, v["rows"][sym]) for k, v in marks.items() if "_close" in k and sym in v["rows"]]
-                entry["atm_iv_history"] = daily_chart_history({}, surfaces, [sym])[sym]
                 surface = publication({}, surfaces, data, str(through), now, symbols=[sym]).get(sym, {})
                 prior_close = entry.get("surface", {}).get("close_history")
                 if closes:
@@ -214,6 +216,10 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 print(sym, "research refresh:", type(exc).__name__, str(exc)[:160])
                 if not baseline["indices"][sym].get("series"):
                     raise
+    captures = [(sym, row) for key, mark in baseline["marks"].items() if key.endswith("_1515")
+                for sym, row in mark["rows"].items() if sym in KEYS]
+    for sym, rows in daily_chart_history(historical, captures, KEYS).items():
+        baseline["indices"][sym]["atm_iv_history"] = rows
     baseline["published_at"] = datetime.now(IST).isoformat()
     text = json.dumps(baseline, separators=(",", ":"), allow_nan=False)
     output.with_suffix(".tmp").write_text(text, encoding="utf-8")

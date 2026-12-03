@@ -38,11 +38,17 @@ def window_observations(path, symbol, start, end, expiries):
     from scripts import dhan_options_downloader as dhan
 
     cycle, step, _ = SYMBOL_SPEC[symbol]
+    requests = dhan.series(symbol, date.fromisoformat(start), date.fromisoformat(end), False)
+    return selected_window_observations(path, start, end, expiries, cycle, step, requests)
+
+
+def selected_window_observations(path, start, end, expiries, cycle, step, requests):
+    from scripts import dhan_options_downloader as dhan
+
     selected = {f"{cycle}_{ordinal}_ATM_{side}" for ordinal in (1, 2) for side in ("CALL", "PUT")}
     legs = {}
     with zipfile.ZipFile(path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
-        requests = dhan.series(symbol, date.fromisoformat(start), date.fromisoformat(end), False)
         for key, endpoint, request in requests:
             if key != "spot" and key not in selected:
                 continue
