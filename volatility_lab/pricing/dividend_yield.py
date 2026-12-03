@@ -17,8 +17,9 @@ _lock=threading.Lock()
 def parse_pdf(raw,symbol,today):
     if not raw.startswith(b'%PDF'):raise ValueError('Source is not a PDF')
     text=PdfReader(io.BytesIO(raw)).pages[0].extract_text(extraction_mode='layout')
-    identity='Nifty 50 index' if symbol=='NIFTY' else 'Nifty Bank Index'
-    if identity.lower() not in text.lower():raise ValueError('Wrong index factsheet')
+    identity={'NIFTY':'Nifty 50 index','BANKNIFTY':'Nifty Bank Index','FINNIFTY':'Nifty Financial Services',
+              'MIDCPNIFTY':'Nifty Midcap Select'}[symbol]
+    if identity.lower() not in ' '.join(text.lower().split()):raise ValueError('Wrong index factsheet')
     date=re.search(r'(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}',text)
     if not date:raise ValueError('Missing publication date')
     published=datetime.strptime(date.group(),'%B %d, %Y').date()

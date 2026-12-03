@@ -24,7 +24,8 @@ def _available(row, cutoff):
     local = mark.astimezone(IST)
     if (local.hour, local.minute, local.second) != (15, 15, 0) or local.date().isoformat() != row.get('date'):
         return False
-    cycles = {'NIFTY': ('WEEK', 'MONTH'), 'BANKNIFTY': ('MONTH',)}
+    cycles = {'NIFTY': ('WEEK', 'MONTH'), 'BANKNIFTY': ('MONTH',), 'SENSEX': ('WEEK', 'MONTH'),
+              'FINNIFTY': ('MONTH',), 'MIDCPNIFTY': ('MONTH',)}
     if row.get('cycle') not in cycles.get(row.get('symbol'), ()):
         return False
     return row.get('source') == 'upstox_live' or (

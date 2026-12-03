@@ -37,10 +37,11 @@ const folder = {isTrashed:()=>false,getOwner:()=>owner,getSharingAccess:()=>'PRI
   getEditors:()=>[],getViewers:()=>[],createFile(blob){files.push(blob);return {getId:()=>String(files.length)};}};
 const context = vm.createContext({
   console, Date:Clock, LockService:{getScriptLock:()=>({waitLock(){},tryLock:()=>true,releaseLock(){}})},
-  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),getKeys:()=>[...props.keys()]})},
   Session:{getEffectiveUser:()=>owner}, DriveApp:{Access:{PRIVATE:'PRIVATE'},
     getFolderById(id){assert.equal(id,'secondary');return folder;},getFileById:id=>({getBlob:()=>files[Number(id)-1]})},
-  ScriptApp:{newTrigger(name){assert.equal(name,'capturePilotMinute'); return {timeBased(){return this;},at(d){this.time=+d;return this;},
+  ScriptApp:{getProjectTriggers:()=>[],newTrigger(name){assert(['captureSessionMinute','capturePilotMinute'].includes(name));
+    return {timeBased(){return this;},everyMinutes(n){assert.equal(n,1);this.time='recurring';return this;},at(d){this.time=+d;return this;},
     create(){const id='trigger-'+triggers.size;triggers.set(id,this.time);return {getUniqueId:()=>id};}};}},
   ContentService:{MimeType:{JSON:'json'},createTextOutput:text=>({setMimeType:()=>JSON.parse(text)})},
   Utilities:{formatDate(d,zone,format){assert.equal(zone,'Asia/Kolkata');const iso=new Date(+d+19800000).toISOString();
@@ -50,6 +51,7 @@ const context = vm.createContext({
     assert.equal(req.headers.Authorization,'Bearer fixture');return {getResponseCode:()=>200,
       getContentText:()=>JSON.stringify({status:'success',data:reply(req.url)})};});}}
 });
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-metrics.js'),'utf8'),context);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../volatility_lab/cloud/index_pilot/Code.gs'),'utf8'),context);
 const status = ()=>context.doGet({parameter:{action:'status'}});
 const first = context.armPilot();
@@ -59,7 +61,7 @@ assert.deepEqual([...triggers.values()],Array.from({length:5},(_,i)=>first+i*600
 assert.deepEqual(status().scheduled,[...triggers.values()]);
 assert.equal(files.length,0);
 assert.equal(context.doGet({}).status,'awaiting_capture');
-for (const [id,time] of triggers) {
+for (const [id,time] of [...triggers]) {
   now = time+2000;
   stale = id==='trigger-2';
   const capture = ()=>context.capturePilotMinute({triggerUid:id});
@@ -76,4 +78,13 @@ assert.equal(latest.catalogue.indices.FINNIFTY.option_expiries.length,1);
 assert.equal(latest.records.length,5);
 assert.equal(context.doGet({parameter:{since:latest.retrieved_at}}).unchanged,true);
 assert(!JSON.stringify(status()).includes('trigger-'));
+assert.equal(status().minute_schedule,'enabled');
+assert.equal([...triggers.values()].filter(t=>t==='recurring').length,1);
+for (const time of ['15:15:03','15:40:03']) {
+  now=Date.parse('2026-12-04T'+time+'+05:30');
+  context.captureSessionMinute(); context.captureSessionMinute();
+}
+assert.equal(files.length,6);
+assert.deepEqual(Object.keys(context.doGet({parameter:{action:'marks'}}).marks),['2026-12-04_1515','2026-12-04_close']);
+now+=120000; context.captureSessionMinute(); assert.equal(files.length,6);
 console.log('Pilot passed: five market-session slots, all three indices, private archives, duplicate and stale-quote handling.');

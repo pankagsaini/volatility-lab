@@ -6,12 +6,37 @@ window.IndexPilot = (() => {
   let handlers;
   let request = null;
   let history;
+  let research, researchRequest;
+  async function loadResearch() {
+    if (researchRequest) return researchRequest;
+    researchRequest = (async () => {
+      const response = await fetch('index-research.json', {cache:'no-cache', signal:AbortSignal.timeout(10000)});
+      if (!response.ok) return;
+      const p = await response.json();
+      const stamp = Date.parse(p.published_at);
+      if (p.schema !== 1 || !Number.isFinite(stamp) || stamp > Date.now() || stamp <= Date.parse(research?.published_at)) return;
+      for (const sym of Object.keys(keys)) {
+        const e = p.indices?.[sym], forecast = e?.forecast;
+        if (!Array.isArray(e?.series) || !e.series.length || !forecast?.expiries?.length ||
+            e.series.at(-1)[0] !== forecast.training_through || !Number.isFinite(Date.parse(forecast.generated_at)) ||
+            Date.parse(forecast.generated_at) > stamp || !forecast.expiries.every(r => e.contracts?.[r.expiry]?.lot_size > 0)) return;
+      }
+      research = p;
+      history = {source:'Upstox daily index closes', series:{}, available_at:{}};
+      for (const sym of Object.keys(keys)) {
+        history.series[sym] = p.indices[sym].series;
+        history.available_at[sym] = p.indices[sym].forecast.generated_at;
+      }
+      handlers.applyResearch(p, keys);
+    })().catch(() => {}).finally(() => { researchRequest = null; });
+    return researchRequest;
+  }
   let lastPoll = -Infinity;
   function accept(payload) {
     if (payload.feed !== 'index-pilot' || payload.provider !== 'Upstox' || payload.schema !== 1 ||
         payload.mode !== 'snapshot' || payload.status !== 'complete' || !Array.isArray(payload.records)) return false;
     const stamp = Date.parse(payload.retrieved_at), session = payload.exchange_session;
-    if (!(stamp <= Date.now() && stamp >= session?.start && stamp < session?.end && session.day === payload.day)) return false;
+    if (!(stamp <= Date.now() && stamp >= session?.start && stamp < session?.end + (payload.capture_slot === 'close' ? 60000 : 0) && session.day === payload.day)) return false;
     const indices = payload.catalogue?.indices;
     if (!indices || Object.keys(indices).length !== Object.keys(keys).length) return false;
     const scope = new Set();
@@ -69,5 +94,5 @@ window.IndexPilot = (() => {
     })();
     return request;
   }
-  return {keys, feed, refresh, setHandlers(value) { handlers = value; }};
+  return {keys, feed, refresh, loadResearch, get research() { return research; }, setHandlers(value) { handlers = value; }};
 })();

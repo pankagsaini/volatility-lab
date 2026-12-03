@@ -14,8 +14,8 @@ const publicState = JSON.parse(html.match(/id="deskPublicState">(.*?)<\/script>/
 assert.deepEqual(publicState,JSON.parse(fs.readFileSync(path.join(root,'docs/live_state.json'),'utf8')));
 // The public homepage supplies the same name and description to search and social previews.
 const head = html.slice(0, html.indexOf('</head>'));
-assert.equal(html.match(/<title>([^<]+)<\/title>/)[1],'Volatility Lab | NIFTY and BANKNIFTY Options');
-const description = 'Track NIFTY and BANKNIFTY options with charts for implied volatility, historical volatility and expiry dates.';
+assert.equal(html.match(/<title>([^<]+)<\/title>/)[1],'Volatility Lab | Indian Index Options');
+const description = 'Track NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY options with charts for implied volatility, historical volatility and expiry dates.';
 for (const field of ['name="description"', 'property="og:description"', 'name="twitter:description"']) {
   assert(head.includes(field + ' content="' + description + '"'));
 }
@@ -53,7 +53,7 @@ const server = http.createServer((request,response) => {
     const brand = await page.evaluate(() => ({
       title:document.title, canonical:document.querySelector('link[rel="canonical"]').href,
       icon:document.querySelector('link[rel="icon"][sizes="192x192"]').getAttribute('href')}));
-    assert.equal(brand.title,'Volatility Lab | NIFTY and BANKNIFTY Options');
+    assert.equal(brand.title,'Volatility Lab | Indian Index Options');
     assert.equal(brand.canonical,'https://volatilitylab.in/');
     assert.equal(brand.icon,'/favicon-192.png');
     // Playwright request interception can cancel favicon fetches from the page,
@@ -226,6 +226,28 @@ const server = http.createServer((request,response) => {
         assert.equal(await cold.evaluate(s=>window.marketCatalog[s][0].riskAsOf,sym),null);
       }
     } finally { await cold.close(); }
+    // Each additional desk can open all four tabs before its first broker capture.
+    const daily = await browser.newPage();
+    try {
+      const ref = JSON.parse(fs.readFileSync(path.join(root,'docs/index-research.json'),'utf8'));
+      await daily.clock.setFixedTime(new Date(Date.parse(ref.published_at)+1000));
+      await daily.route('https://script.google.com/**', route => route.abort());
+      const errors = [];
+      daily.on('pageerror', err => errors.push(err.message));
+      await daily.goto('http://127.0.0.1:'+server.address().port, {waitUntil:'networkidle'});
+      for (const [symbol, entry] of Object.entries(ref.indices)) {
+        await daily.locator('[data-sym="'+symbol+'"]').click();
+        assert.equal(await daily.locator('#kpiAtmIv').textContent(),'—');
+        assert.match(await daily.locator('#kpiHvAsOf').textContent(),new RegExp(entry.forecast.training_through));
+        for (const tab of ['term','smile','zerodte','regime']) {
+          await daily.locator('[data-tab="'+tab+'"]').click();
+          if (tab === 'term') assert.match(await daily.locator('#expiryComparisonBody').textContent(),
+            new RegExp(entry.forecast.expiries[0].egarch.toFixed(2)));
+        }
+        assert.equal(await daily.locator('.res-tab-btn').count(),4);
+      }
+      assert.deepEqual(errors,[]);
+    } finally { await daily.close(); }
     // The private pilot and the primary collector can update and fail independently.
     const pilotPage = await browser.newPage();
     try {

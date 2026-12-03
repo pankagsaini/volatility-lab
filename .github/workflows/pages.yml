@@ -31,6 +31,7 @@ jobs:
         run: |
           node scripts/test_live_connection.cjs
           node scripts/test_collector_audit.cjs
+          node scripts/test_index_pilot.cjs
           node scripts/test_frontend.cjs
           node scripts/test_pricing_policy.cjs
       - name: Install locked publishing and forecasting dependencies
@@ -75,6 +76,8 @@ jobs:
           UNIFIED_IV_SEED_FILE_ID: ${{ vars.UNIFIED_IV_SEED_FILE_ID }}
           UNIFIED_IV_SEED_SHA256: ${{ vars.UNIFIED_IV_SEED_SHA256 }}
         run: python scripts/publish_chart_history.py --checkpoint "$RUNNER_TEMP/surface-checkpoint"
+      - name: Refresh SENSEX, FINNIFTY and MIDCPNIFTY research
+        run: python scripts/publish_index_research.py
       - name: Verify refreshed publication
         run: node scripts/test_frontend.cjs --published-history
       - name: Save validated aggregate history
@@ -99,7 +102,7 @@ jobs:
         id: state_digest
         working-directory: docs
         run: |
-          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json > release.sha256
+          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json > release.sha256
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
@@ -138,7 +141,7 @@ jobs:
                  fetch_release robots.txt &&
                  python -c "from urllib.robotparser import RobotFileParser; from pathlib import Path; r = RobotFileParser(); r.parse(Path('robots.txt').read_text().splitlines()); assert 'https://volatilitylab.in/sitemap.xml' in (r.site_maps() or []) and r.can_fetch('Googlebot', '/') and r.can_fetch('Googlebot-Image', '/favicon-192.png')" &&
                  curl --silent --show-error --fail --max-time 15 "https://volatilitylab.in/?release=$GITHUB_RUN_ID" -o homepage.html &&
-                 grep -Fq '<title>Volatility Lab | NIFTY and BANKNIFTY Options</title>' homepage.html &&
+                 grep -Fq '<title>Volatility Lab | Indian Index Options</title>' homepage.html &&
                  grep -Fq 'href="/favicon-192.png"' homepage.html; then exit 0; fi
             fi
             sleep 10

@@ -90,9 +90,9 @@ def archive_marks(files, read, start, through):
 CHART_CUTOVER = "2026-10-20"
 
 
-def daily_chart_history(seed, captures):
+def daily_chart_history(seed, captures, symbols=SYMBOLS):
     by_day = {symbol: {day: [day, iv, "dhan_historical"] for day, iv in seed.get(symbol, [])}
-              for symbol in SYMBOLS}
+              for symbol in symbols}
     for symbol, row in captures:
         day, expiry = row["date"], row["expiry"]
         if day < CHART_CUTOVER or row["source"] != "upstox_live" or not expiry or expiry < day:

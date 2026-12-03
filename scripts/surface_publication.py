@@ -122,8 +122,8 @@ def archive_surfaces(files, read, through, as_of):
     return archive_observations(files, read, through, as_of)
 
 
-def publication(seed, captures, data, through, as_of):
-    by_symbol = {symbol: {} for symbol in CYCLES}
+def publication(seed, captures, data, through, as_of, *, symbols=CYCLES):
+    by_symbol = {symbol: {} for symbol in symbols}
     for symbol, rows in seed.items():
         calibrations = {r["calibration_id"] for r in rows if r["source"] == "dhan_historical"}
         if len(calibrations) > 1:

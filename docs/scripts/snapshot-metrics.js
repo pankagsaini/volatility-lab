@@ -33,7 +33,7 @@ function dualStraddlePoint_(rec, stamp) {
   const markAt = timestampMillis_(stamp);
   if (!Number.isFinite(markAt) || !Array.isArray(rec.data) || !rec.data.length) return null;
   const sym = String(rec.label || '').split('|')[0];
-  if (sym !== 'NIFTY' && sym !== 'BANKNIFTY') return null;
+  if (!['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY'].includes(sym)) return null;
   const spot = Number(rec.data[0].underlying_spot_price);
   const listed = rec.data.map(row => Number(row.strike_price)).filter(k => Number.isFinite(k) && k > 0);
   if (!(spot > 0) || !listed.length) return null;
