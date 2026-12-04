@@ -1,5 +1,5 @@
 // Load recorded prices when the Backtest tab is opened.
-function initBacktestWorkspace(chartOpts, drawChart) {
+function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
   const asset=document.querySelector('script[src*="scripts/backtest-workspace.js"]');
   const replayVersion=asset ? new URL(asset.src).search : '';
   const el = id => document.getElementById(id);
@@ -22,8 +22,21 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     return date>=el('cxFrom').value && date<=el('cxTo').value &&
       (weekday==='ALL'||new Date(date+'T12:00:00Z').getUTCDay()===Number(weekday));
   }
+  function refreshExpiries() {
+    if (!manifest) return;
+    const symbol=el('btSymbolSelect').value, select=el('btExpirySelect');
+    const previous=select.value;
+    const recorded=new Set(recordings().filter(s=>inRange(s.date)).flatMap(s=>s.expiries || []));
+    const listed=listedExpiries(symbol).map(row=>row.expiry);
+    const dates=[...new Set([...recorded,...listed])].sort();
+    select.replaceChildren(new Option('Default recorded expiry each day',''),
+      ...dates.map(expiry=>new Option(dayLabel(expiry)+(recorded.has(expiry)?'':' · no recording in range'),expiry)));
+    if (dates.includes(previous)) select.value=previous;
+    if (select.value!==previous) { priceDay(); invalidate(); }
+  }
   function selectedDays() {
-    return recordings().filter(s=>inRange(s.date));
+    const expiry=el('btExpirySelect').value;
+    return recordings().filter(s=>inRange(s.date) && (!expiry || s.expiries?.includes(expiry)));
   }
   function invalidate() {
     version++;
@@ -32,11 +45,19 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     el('cxReplayStatus').textContent='';
     if (manifest && selectedDays().some(s=>s.source==='Dhan traded minute close'))
       el('cxReplayStatus').textContent='Older Dhan recordings follow the nearest strike. Other strikes, spreads and skew are unavailable. An open trade can lose its recorded price when the nearest strike changes.';
+    if (el('btExpirySelect').value && !selectedDays().length)
+      el('cxReplayStatus').textContent='No recorded prices for this expiry in the selected dates.';
     el('runBacktestBtn').disabled=!el('btLegs').childElementCount;
   }
   function priceDay() {
     const item=history?.[el('btSymbolSelect').value]?.[el('btPriceDate').value];
     if (!item) return;
+    const requested=el('btExpirySelect').value;
+    if (requested && requested!==item.expiry) {
+      el('btPricePair').textContent='No closing readings for this expiry on the selected day.';
+      el('btPriceResult').textContent=item.indexClose ? 'Index close '+item.indexClose.toLocaleString('en-IN') : '';
+      return;
+    }
     const readings=[];
     for (const clock of ['09:25','15:15']) {
       const mark=item.marks[clock];
@@ -66,7 +87,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     const older=history[symbol];
     el('btPriceHistory').hidden=!older;
     el('btPriceDate').replaceChildren(...Object.keys(older||{}).sort().reverse().map(d=>new Option(dayLabel(d),d)));
-    priceDay(); invalidate();
+    refreshExpiries(); priceDay(); invalidate();
   }
   function newLeg() {
     const row=document.createElement('div');
@@ -148,12 +169,13 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     event.preventDefault();invalidate();
     const current=version, status=el('cxReplayStatus');
     try {
+      const expiry=el('btExpirySelect').value;
       const c=config(); RecordedReplay.validate(c);
       const selected=selectedDays();
       const recorded=new Set(selected.map(s=>s.date));
       const missing=Object.entries(history[c.symbol] || {}).filter(([date,day])=>
         day.indexClose>0 && inRange(date) && !recorded.has(date)).map(([date])=>({
-          date,strat:c.structure,incomplete:true,unclosed:false,reason:'The index traded, but its option recording is missing'}));
+          date,strat:c.structure,incomplete:true,unclosed:false,reason:'The index traded, but this option recording is missing'}));
       el('runBacktestBtn').disabled=true; status.textContent='Loading recorded prices…';
       let next=0,done=0; const outcomes=new Array(selected.length);
       const workers=await Promise.allSettled(Array.from({length:Math.min(4,selected.length)},async()=>{
@@ -171,7 +193,9 @@ function initBacktestWorkspace(chartOpts, drawChart) {
           if (session.schema!==1 || session.symbol!==item.symbol || session.date!==item.date || session.expiry<session.date ||
               session.points?.length!==item.points || session.points[0]?.at!==item.first || session.points.at(-1)?.at!==item.last)
             throw new Error('The archived session does not match the index and recording listed. Reload the page to retry.');
-          outcomes[i]=RecordedReplay.replay([session],manifest,c);
+          const contract=expiry && expiry!==session.expiry ? session.otherExpiries?.[expiry] : session;
+          if (!contract || (expiry && contract.expiry!==expiry)) throw new Error('Expiry does not match the recorded contract.');
+          outcomes[i]=RecordedReplay.replay([contract],manifest,c);
           if(current===version)status.textContent='Loaded '+(++done)+' of '+selected.length+' trading days…';
         }
       }));
@@ -225,8 +249,11 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   el('btForm').addEventListener('input',invalidate);
   el('btForm').addEventListener('change',invalidate);
   el('btSymbolSelect').addEventListener('change',selectIndex);
+  for (const id of ['cxFrom','cxTo','cxWeekday']) el(id).addEventListener('change',refreshExpiries);
+  window.addEventListener('listed-expiries-updated', refreshExpiries);
   el('btAddLeg').addEventListener('click',newLeg);
   el('btPriceDate').addEventListener('change',priceDay);
+  el('btExpirySelect').addEventListener('change',priceDay);
   el('downloadBtCsvBtn').addEventListener('click',download);
   el('btRetry').addEventListener('click',workspace);
   window.addEventListener('hashchange',workspace);

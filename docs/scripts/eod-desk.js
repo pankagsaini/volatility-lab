@@ -11,6 +11,25 @@ function createEodDesk(math) {
     forecasts = data.forecast_releases || {};
     cache.clear();
   }
+  function withContractMonths(symbol, rows, sessionDay) {
+    const entry = files[symbol];
+    const byExpiry = new Map(rows.filter(row => !row.exchangeListing).map(row => [row.expiry,row]));
+    for (const expiry of Object.keys(entry?.contracts || {})) {
+      if (!byExpiry.has(expiry)) byExpiry.set(expiry, {
+        expiry, kind:'Listed', catalogueOnly:true, exchangeListing:true, chain:[], intraday:[]
+      });
+    }
+    const ordered = [...byExpiry.values()].sort((a,b) => a.expiry.localeCompare(b.expiry));
+    const first = ordered.find(row => row.expiry >= sessionDay);
+    if (!first || !sessionDay) return ordered.filter(row => !row.exchangeListing);
+    const end = new Date(first.expiry.slice(0,7)+'-01T00:00:00Z');
+    const nextMonth = new Date(sessionDay.slice(0,7)+'-01T00:00:00Z');
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth()+1);
+    if (end > nextMonth) end.setTime(nextMonth.getTime());
+    end.setUTCMonth(end.getUTCMonth()+3);
+    return ordered.filter(row => row.expiry < end.toISOString().slice(0,10) &&
+      (!row.exchangeListing || row.expiry >= sessionDay));
+  }
   function setHistory(data) {
     if (data?.schema === 1 && data.source === 'Dhan closing-minute IV') seed = data.series || {};
   }
@@ -88,5 +107,5 @@ function createEodDesk(math) {
       return closingRow(sym,item) || item;
     return item;
   }
-  return {setChains,setHistory,history,closingRow,displayRow,isClose,comparison};
+  return {setChains,withContractMonths,setHistory,history,closingRow,displayRow,isClose,comparison};
 }
