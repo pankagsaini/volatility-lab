@@ -73,7 +73,7 @@ def merge(target, batch, ledger_path):
     manifest['sessions'] = [existing[key] for key in sorted(existing)]
     for item in addition['excluded']:
         if item not in manifest['excluded']: manifest['excluded'].append(item)
-    manifest['source'] = 'Upstox option snapshots and Dhan traded one-minute closes. Each replay holds the original strike and expiry.'
+    manifest['source'] = 'Upstox option snapshots and traded one-minute closes from Upstox and Dhan. Each replay holds the original strike and expiry.'
     if (batch/'historical-prices.json').exists():
         shutil.copyfile(batch/'historical-prices.json',target/'historical-prices.json')
     write(target/'ledger.json',ledger)

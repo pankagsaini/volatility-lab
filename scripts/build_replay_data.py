@@ -39,12 +39,16 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                 stamp = dt.datetime.fromisoformat(doc['retrieved_at'].replace('Z', '+00:00')).astimezone(IST)
                 if doc.get('provider') != 'Upstox' or doc.get('status') not in ('complete', 'partial') or stamp.date().isoformat() != day:
                     continue
-                for rec in doc.get('records', []):
+                option_only = doc.get('option_only', {}) if doc.get('feed') == 'index-pilot' else {}
+                records = doc.get('records', []) + option_only.get('records', [])
+                catalogue = dict(doc.get('catalogue') or {})
+                catalogue['indices'] = {**option_only.get('indices', {}), **catalogue.get('indices', {})}
+                for rec in records:
                     label = rec.get('label', '')
                     sym, _, exp = label.partition('|')
                     if sym not in snapshots or not isinstance(rec.get('data'), list):
                         continue
-                    if sym in SECONDARY and (sym not in (doc.get('catalogue') or {}).get('indices', {})
+                    if sym in SECONDARY and (sym not in catalogue['indices']
                                              or doc.get('feed') != 'index-pilot'
                                              or any(row.get('underlying_key') != SPOT_TOKENS[sym]
                                                     or row.get('expiry') != exp for row in rec['data'])):
@@ -52,16 +56,19 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                     if (dt.date.fromisoformat(exp) - stamp.date()).days < 2:
                         continue
                     if sym not in expiry:
-                        available = sorted(r['label'].split('|')[1] for r in doc['records']
+                        available = sorted(r['label'].split('|')[1] for r in records
                                            if r.get('label', '').startswith(sym+'|')
                                            and (dt.date.fromisoformat(r['label'].split('|')[1])-stamp.date()).days >= 2)
                         expiry[sym] = available[0]
                     if exp != expiry[sym]:
                         continue
-                    session_catalogues.setdefault(sym, doc.get('catalogue'))
+                    session_catalogues.setdefault(sym, catalogue)
                     rows = rec['data']
                     spot = number(rows[0].get('underlying_spot_price')) if rows else None
-                    if not spot or spot <= 0:
+                    price_only = sym in option_only.get('indices', {})
+                    if price_only:
+                        spot = None
+                    elif not spot or spot <= 0:
                         continue
                     chain = []
                     full = {}
@@ -87,8 +94,8 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                         full[k] = (cell[1], cell[2], cell[3], cell[6], cell[7], cell[8])
                     if not chain:
                         continue
-                    atm = min(full, key=lambda k: (abs(k-spot), k))
-                    rr, bf = skew(full, atm)
+                    atm = min(full, key=lambda k: (abs(k-spot), k)) if spot else None
+                    rr, bf = skew(full, atm) if atm is not None else (None, None)
                     snapshots[sym].append({'at': stamp.isoformat(), 'spot': spot, 'atm': atm,
                                            'rr25': rr, 'bf25': bf, 'chain': chain,
                                            'source': Path(path).name})
