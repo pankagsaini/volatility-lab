@@ -796,7 +796,7 @@
         var fresh = st.isOpen && (pilot ? pilot.verified : liveSnapshotAccepted) && age >= 0 && age <= 120;
         const closingView = currentRow()?.eod ? currentRow() : null;
         if (closingView) setLiveCaptureIntegrity(closingView.pricingModel ? 'EOD valuation · '+closingView.pricingModel : 'Exchange closing prices', 'text-slate-300', true);
-        else if (pilot) setLiveCaptureIntegrity(!stamp ? 'Awaiting first option capture' : fresh ? 'Latest pilot capture' : 'Last recorded pilot capture', 'text-slate-300', true);
+        else if (pilot) setLiveCaptureIntegrity(!stamp ? 'Awaiting first option capture' : fresh ? 'Latest broker capture' : 'Last recorded pilot capture', 'text-slate-300', true);
         txt.textContent = st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
         const asOf = document.getElementById('snapshotAsOf');
         if (asOf) {
