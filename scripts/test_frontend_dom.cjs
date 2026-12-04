@@ -136,6 +136,9 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#btLedgerBody tr').count(),defaultRows);
     assert.equal(await page.locator('#btAdvanced').getAttribute('open'),null);
     assert(await page.locator('#btSimpleAmount').isVisible());
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Backtest fits a phone');
+    await page.setViewportSize({width:1440,height:1000});
     for (const symbol of ['SENSEX','FINNIFTY','MIDCPNIFTY']) {
       await page.locator('#btSymbolSelect').selectOption(symbol);
       assert(await page.locator('#btLatest').textContent().then(t=>t.includes('trading days')));

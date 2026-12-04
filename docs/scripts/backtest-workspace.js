@@ -500,7 +500,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       : ARCHIVE_MODE==='rules' ? 'No recorded trade met this strategy’s entry rules.'
       : 'A result needs recorded prices for the same options at entry and exit.';
     cxById('btSimpleBasis').textContent = (custom?'Your rules':ARCHIVE_MODE==='rules'?'Only days that met the entry rules':'Every day with a recorded entry and exit')+
-      ' · '+lots+(lots===1?' lot':' lots')+' · simulated using recorded prices.';
+      ' · '+lots+(lots===1?' lot':' lots')+' · simulated using recorded prices. Days with missing entry or exit prices are skipped.';
     const recent = cxById('btRecent');
     recent.replaceChildren();
     if (rows.length) {
