@@ -220,3 +220,71 @@ archives.splice(0, archives.length, ...Array.from({length: 65}, (_, i) => {
 blankPages = 0;
 const days = response({action: 'list_days'}).days;
 assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
+
+// Run the primary capture handler on either side of the December expiry cutoff.
+{
+  const day='2026-12-08', next='2026-12-15';
+  let now;
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const collector=vm.createContext({Date:Clock,console:{log(){}},Utilities:{formatDate:()=>'154500'}});
+  vm.runInContext(source,collector);
+  collector.day_=()=>day;
+  collector.marketClosed_=()=>false;
+  collector.marketWindow_=()=>({special:false});
+  collector.props_=()=>({getProperty:()=>null,setProperty(){}});
+  collector.save_=()=>'archive';
+  collector.attachStraddleAnchors_=()=>{};
+  collector.enrichSnapshotInputs_=report=>{report.input_diagnostics=[];};
+  collector.catalogue_=()=>({day,indices:{NIFTY:{option_expiries:[day,next],option_lot_sizes:{[day]:65,[next]:65},
+    futures:[{expiry:day,instrument_key:'old'},{expiry:next,instrument_key:'later'}]}}});
+  collector.apiAll_=requests=>requests.map(req=>({...req,data:req.label==='quotes'
+    ? Object.fromEntries(req.params.instrument_key.split(',').map(k=>[k,{instrument_token:k}]))
+    : [{expiry:req.params.expiry_date,underlying_spot_price:100}]}));
+  for (const [clock,expired] of [['15:29:59',false],['15:30:00',true],['15:45:02',true]]) {
+    now=Date.parse(day+'T'+clock+'+05:30');
+    const report=collector.capture_('snapshot');
+    assert.equal(report.status,'complete');
+    assert(report.records.some(r=>r.label==='NIFTY|'+next));
+    assert.equal(report.records.some(r=>r.label==='NIFTY|'+day),!expired);
+    assert.equal(Object.hasOwn(report.records[0].data,'old'),!expired);
+    assert.equal(Object.hasOwn(report.catalogue.indices.NIFTY.option_lot_sizes,day),!expired);
+  }
+}
+
+// Reinstallation preserves the existing collector, removes legacy and duplicate
+// jobs, and a surviving watchdog restores a lost minute worker exactly once.
+{
+  const trigger=name=>({getHandlerFunction:()=>name});
+  const worker=trigger('scheduledCapture'), unrelated=trigger('unrelated');
+  const jobs=new Set([worker,trigger('scheduledCapture'),trigger('weeklyCleanup'),unrelated]);
+  const created=[];
+  cloud.ScriptApp={getProjectTriggers:()=>[...jobs],deleteTrigger:t=>jobs.delete(t),
+    newTrigger(handler){let interval;return {timeBased(){return this;},everyMinutes(n){interval=n;return this;},
+      create(){created.push([handler,interval]);jobs.add(trigger(handler));}};}};
+  cloud.ensureCaptureTriggers_(); cloud.ensureCaptureTriggers_();
+  assert(jobs.has(worker) && jobs.has(unrelated));
+  assert.equal(jobs.size,3);
+  assert.deepEqual(created,[['scheduledWatchdog',30]]);
+  jobs.delete(worker);
+  values.set('SCHEDULE_MODE','intraday');
+  cloud.minute_=()=>570;
+  cloud.marketWindow_=()=>({closed:false,startMins:555,endMins:945});
+  cloud.scheduledWatchdog(); cloud.scheduledWatchdog();
+  assert.deepEqual(created,[['scheduledWatchdog',30],['scheduledCapture',1]]);
+  assert.match(values.get('COLLECTOR_STATUS'),/stale/,'a day without any successful capture produces an alert');
+}
+
+// A prior-year holiday response cannot verify a weekday in an unsourced new year.
+{
+  const calendar=vm.createContext({Date,Utilities:{formatDate:(d,z,f)=>f==='u'?'1':'2027-01-04'},
+    UrlFetchApp:{fetch:()=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'success',
+      data:[{date:'2026-12-25',holiday_type:'TRADING_HOLIDAY',closed_exchanges:['NFO']}]})})}});
+  vm.runInContext(source,calendar);
+  const data=new Map();
+  calendar.props_=()=>({getProperty:k=>data.get(k),setProperty:(k,v)=>data.set(k,v)});
+  assert.equal(calendar.marketWindow_(new Date('2027-01-04T09:15:00+05:30')).label,'Market calendar unavailable');
+  assert(!data.has('MARKET_CALENDAR'));
+}

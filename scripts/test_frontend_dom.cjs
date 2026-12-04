@@ -48,11 +48,20 @@ const server = http.createServer((request,response) => {
     await page.clock.setFixedTime(baselineTime);
     const errors = [];
     page.on('pageerror',error=>errors.push(error.message));
+    await page.addInitScript(() => document.addEventListener('securitypolicyviolation',
+      event => console.error('Dashboard policy violation ' + event.violatedDirective)));
+    page.on('console', msg => {if (msg.text().startsWith('Dashboard policy violation')) errors.push(msg.text());});
     await page.route('https://script.google.com/**',route=>route.abort());
     await page.route('**/eod-iv-history.json',route=>route.fulfill({json:{schema:1,source:'Dhan closing-minute IV',series:{
       NIFTY:[['2026-10-26',16],['2026-11-09',21],['2026-11-11',22]]}}}));
     await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
     await page.waitForFunction(()=>window._vlDeskInitialized && window.Chart);
+    assert.equal(await page.evaluate(() => window.Chart.version), '4.4.1');
+    assert(await page.evaluate(() => !!document.querySelector('link[href^="vendor/dashboard.css"]').sheet));
+    assert(await page.evaluate(async () => {
+      const fonts = await Promise.all(['JetBrains Mono', 'Plus Jakarta Sans'].map(f => document.fonts.load('16px "' + f + '"')));
+      return fonts.every(faces => faces.length && faces.every(face => face.status === 'loaded'));
+    }));
     const brand = await page.evaluate(() => ({
       title:document.title, canonical:document.querySelector('link[rel="canonical"]').href,
       icon:document.querySelector('link[rel="icon"][sizes="192x192"]').getAttribute('href')}));
@@ -141,6 +150,13 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#btLegs [data-leg]').count(),1);
     const kinds=page.locator('[data-field="kind"]');
     await kinds.first().selectOption('PE');
+    await page.locator('#btSymbolSelect').selectOption('FINNIFTY');
+    await page.locator('#cxFrom').fill('2026-03-30');
+    await page.locator('#cxTo').fill('2026-03-30');
+    await page.locator('#runBacktestBtn').click();
+    await page.locator('#btResults').waitFor();
+    assert.match(await page.locator('#cxSkipped').textContent(),/option recording is missing/);
+    assert.match(await page.locator('#btSimpleTrades').textContent(),/Days with incomplete entry data: 1/);
     for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
       await page.locator('#btSymbolSelect').selectOption(symbol);
       assert((await page.locator('#btLatest').textContent()).includes('trading days'));
@@ -151,12 +167,15 @@ const server = http.createServer((request,response) => {
         await page.locator('#btResults').waitFor();
         assert.equal(await page.locator('#btSimpleAmount').textContent(),'No completed trades',
           'The opening 14325 put had no traded closing bar');
+        assert.match(await page.locator('#btSimpleTrades').textContent(),/Unresolved exits: 1/);
+        assert(await page.locator('#btChartFrame').isHidden());
         await page.locator('#cxExit').fill('15:15');
       }
       await page.locator('#runBacktestBtn').click();
       await page.locator('#btResults').waitFor();
       assert.equal(await page.locator('#btLedgerBody tr').count(),1,symbol+' closes a user-defined put from observed marks');
       assert((await page.locator('#btLedgerBody').textContent()).includes('PE'));
+      assert.match(await page.locator('#btLedgerBody').textContent(),/expiry .+units per lot/);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Result fits a phone');
     }
     await page.locator('#btPriceHistory summary').click();
@@ -171,6 +190,20 @@ const server = http.createServer((request,response) => {
     const downloaded=page.waitForEvent('download');
     await page.locator('#downloadBtCsvBtn').click();
     assert.equal((await downloaded).suggestedFilename(),'volatility_lab_midcpnifty_custom_backtest.csv');
+    if (await page.locator('#cxTo').inputValue()==='2026-12-04') {
+      await page.locator('#cxFrom').fill('2026-12-03');
+      assert.match(await page.locator('#cxReplayStatus').textContent(),/Dhan recordings follow the nearest strike/);
+      await page.locator('#runBacktestBtn').click();
+      await page.locator('#btResults').waitFor();
+      assert.equal(await page.locator('#btSimpleAmount').textContent(),'Incomplete price history');
+      assert.match(await page.locator('#btSimpleTrades').textContent(),/Total profit and win rate are unavailable/);
+      assert(await page.locator('#btChartFrame').isHidden());
+      assert.equal(await page.locator('#btTotals').textContent(),'');
+      const csvDone=page.waitForEvent('download');
+      await page.locator('#downloadBtCsvBtn').click();
+      const csv=fs.readFileSync(await (await csvDone).path(),'utf8');
+      assert(csv.includes('"Completed"') && csv.includes('"Incomplete entry"'));
+    }
     await kinds.nth(1).selectOption('PE');
     await page.locator('#runBacktestBtn').click();
     assert((await page.locator('#cxReplayStatus').textContent()).includes('repeated options'));
@@ -228,7 +261,10 @@ const server = http.createServer((request,response) => {
     await page.route('**/live_state.json', route => route.fulfill({json:refreshed}));
     await page.locator('#syncDesk').click();
     await page.waitForFunction(()=>window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch === 12.34);
-    assert((await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'));
+    assert(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data.some(p=>p.y===12.34)),
+      'The updated forecast appears on the term chart');
+    assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
+      'The historical close cannot use a forecast published after it');
     assert.equal(await page.locator('#panel-term details').getAttribute('open'),null);
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
@@ -315,8 +351,14 @@ const server = http.createServer((request,response) => {
             assert((await daily.locator('#smileMainTableBody tr').count())>10);
             assert((await daily.evaluate(()=>Chart.getChart('smileMainCanvas').data.datasets[0].data.filter(Number.isFinite).length))>=3);
           }
-          if (tab === 'term') assert.match(await daily.locator('#expiryComparisonBody').textContent(),
-            new RegExp(entry.forecast.expiries[0].egarch.toFixed(2)));
+          if (tab === 'term') {
+            const series = await daily.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data);
+            for (const point of series) {
+              const record=entry.forecast.expiries.find(r=>r.expiry===point.expiry);
+              const sourced=await daily.evaluate(expiry=>Number.isFinite(TradingSessions.expiryMillis(expiry)),point.expiry);
+              assert.equal(point.y,sourced ? record?.egarch ?? null : null);
+            }
+          }
         }
         assert.equal(await daily.locator('.res-tab-btn').count(),4);
       }

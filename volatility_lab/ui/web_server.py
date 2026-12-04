@@ -47,16 +47,15 @@ app = FastAPI(
     version="2.0.0"
 )
 
+LOCAL_BROWSER_ORIGINS = tuple(
+    f"http://{host}:{port}"
+    for host in ("localhost", "127.0.0.1")
+    for port in (8000, 3000, 5173)
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=LOCAL_BROWSER_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -175,6 +174,10 @@ def api_backtest_summary():
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """Real-time market ticks, live IST clock, and market status streaming."""
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in LOCAL_BROWSER_ORIGINS:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     try:
         while True:

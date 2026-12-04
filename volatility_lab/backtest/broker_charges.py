@@ -1,9 +1,10 @@
-"""Historical and current statutory + broker transaction charge schedules for NSE F&O."""
+"""Dated statutory and broker transaction charge schedules for NSE and BSE F&O."""
 from volatility_lab.runtime.settings import data_dir as runtime_data_dir
 from volatility_lab import PACKAGE_ROOT
 from datetime import date, datetime, timezone
 from pathlib import Path
 import json
+from volatility_lab.storage.unified_history import LIVE_SPEC
 
 ROOT = PACKAGE_ROOT
 STORE = runtime_data_dir() / 'charges' / 'upstox'
@@ -24,13 +25,19 @@ REGIMES = [
 ]
 
 
+def exchange_for_symbol(symbol):
+    return LIVE_SPEC[symbol][2].split('_', 1)[0]
+
+
 def rates(day=None, *, exchange="NSE"):
     if exchange == "BSE":
         if not day or str(day)[:10] < "2024-10-01":
             raise ValueError("No verified BSE archive fee schedule for this date")
         # Upstox's published BSE options charge including IPFT is 0.0325% of premium.
         nse = rates(day)
-        return {**nse, "opt_exch": .000325, "exch_opt": .000325, "ipft_opt": 0.0}
+        # Upstox's Equity Futures schedule lists BSE turnover charges as nil.
+        return {**nse, "opt_exch": .000325, "exch_opt": .000325, "ipft_opt": 0.0,
+                "fut_exch": 0.0, "exch_fut": 0.0, "ipft_fut": 0.0, "ipft": 0.0}
     if exchange != "NSE":
         raise ValueError("Unknown exchange")
     if not day:

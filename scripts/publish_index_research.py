@@ -21,10 +21,11 @@ from scripts.index_dividends import dividend
 from scripts.public_artifact import fetch_json
 from scripts.publish_chart_history import daily_chart_history
 from scripts.publish_index_pilot_history import KEYS
-from scripts.publish_live_state import build_catalog
+from scripts.publish_live_state import build_catalog, verify_forecast_availability, withhold_provisional_forecasts
 from scripts.refresh_forecasts import attach_surface_references, fetch
 from scripts.surface_publication import publication
-from volatility_lab.core.market_calendar import IST, completed_session, is_trading_day
+from volatility_lab.core.market_calendar import IST, LAST_SOURCED_HOLIDAY_YEAR, completed_session, is_trading_day
+from volatility_lab.forecasting.expiry_forecast import TERM_VERSION
 from volatility_lab.core.market_data import candles_to_frame
 from volatility_lab.ingestion.snapshot_risk import closing_risk_history
 from volatility_lab.storage.unified_history import capture_surface
@@ -190,12 +191,13 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 csv = frame.to_csv(index=False, lineterminator="\n")
                 (data / (sym.lower()+"_one_year.csv")).write_bytes(csv.encode())
                 digest = sha256(frame.tail(751).to_csv(index=False, lineterminator="\n").encode()).hexdigest()
-                if digest != entry.get("training_digest") or sorted(contracts) != sorted(entry.get("contracts", {})):
+                if (digest != entry.get("training_digest") or sorted(contracts) != sorted(entry.get("contracts", {}))
+                        or entry.get("forecast_version") != [TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR]):
                     catalog = {sym: [{"expiry": d} for d in contracts]}
                     forecast = build_catalog(catalog, data, now)["forecasts"][sym]
-                    if not any(r.get("egarch") for r in forecast["expiries"]):
-                        raise ValueError("No fitted expiry forecast")
-                    entry.update(forecast=dict(forecast, generated_at=datetime.now(IST).isoformat()), training_digest=digest)
+                    verify_forecast_availability(forecast["expiries"])
+                    entry.update(forecast=dict(forecast, generated_at=datetime.now(IST).isoformat()), training_digest=digest,
+                                 forecast_version=[TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR])
                 entry["contracts"] = contracts
                 entry["listing_day"] = now.date().isoformat()
                 start = max("2025-01-01", str(through-timedelta(days=730)))
@@ -223,6 +225,9 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 for sym, row in mark["rows"].items() if sym in KEYS]
     for sym, rows in daily_chart_history(historical, captures, KEYS).items():
         baseline["indices"][sym]["atm_iv_history"] = rows
+    # Retained publications may predate the sourced-calendar requirement.
+    for entry in baseline["indices"].values():
+        withhold_provisional_forecasts(entry.get("forecast", {}).get("expiries", []))
     baseline["published_at"] = datetime.now(IST).isoformat()
     text = json.dumps(baseline, separators=(",", ":"), allow_nan=False)
     output.with_suffix(".tmp").write_text(text, encoding="utf-8")

@@ -16,7 +16,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from backtest_common import is_blacklisted_future, record_skip
-from broker_charges import charge
+from broker_charges import charge, exchange_for_symbol
+from volatility_lab.backtest.contract_units import positive_units
 from market_calendar import last_trading_day_on_or_before
 
 ROOT = runtime_data_dir()
@@ -68,18 +69,18 @@ def load(symbol: str, start: str, end: str) -> pd.DataFrame:
     return df.loc[mask].reset_index(drop=True)
 
 
-def broker_lot_size(contract: dict[str, Any] | int | None, default: int = 65) -> int:
-    if isinstance(contract, int) and contract > 0:
-        return contract
-    if isinstance(contract, dict) and int(contract.get("lot_size", 0)) > 0:
-        return int(contract["lot_size"])
-    return default
+def broker_lot_size(contract: dict[str, Any] | int | None, default: int | None = None) -> int:
+    value = contract.get("lot_size") if isinstance(contract, dict) else contract
+    size = positive_units(default if value is None else value)
+    if size is None:
+        raise ValueError("Missing or invalid dated futures lot size")
+    return size
 
 
 def contract_lot_sizes(symbol: str) -> dict[str, int]:
     path = ROOT / "futures_lots" / f"{symbol}.json"
     if path.exists():
-        return {k: int(v) for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
+        return {k: broker_lot_size(v) for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
     return {}
 
 
@@ -88,7 +89,7 @@ def roll_schedule(
     start: str,
     end: str,
     pair: tuple[int, int] = (0, 1),
-    lot_size: int = 65,
+    lot_size: int | None = None,
 ) -> pd.DataFrame:
     try:
         from futures_rolling import roll_calendar
@@ -101,8 +102,8 @@ def roll_schedule(
         near_exp, far_exp = item["near_expiry"], item["far_expiry"]
         rows.append({
             **item,
-            "near_lot_size": lots.get(near_exp, lot_size),
-            "far_lot_size": lots.get(far_exp, lot_size),
+            "near_lot_size": broker_lot_size(lots.get(near_exp), lot_size),
+            "far_lot_size": broker_lot_size(lots.get(far_exp), lot_size),
         })
     return pd.DataFrame(rows)
 
@@ -120,19 +121,27 @@ def simulate(
     lots: int | None = None,
     contracts: dict[str, Any] | None = None,
     auto_roll_on_expiry: bool = False,
+    symbol: str | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     """Simulate futures calendar spread strategy with executable expiry-day open exits/rolls."""
     contracts = contracts or {}
+    symbols = set(bars["symbol"].dropna()) if "symbol" in bars else set()
+    if len(symbols) > 1 or (symbol and symbols and symbols != {symbol}):
+        raise ValueError("Futures bars must match the selected index")
+    exchange = exchange_for_symbol(symbol or next(iter(symbols), "NIFTY"))
+    size = positive_units(lots if lots is not None else quantity)
+    if size is None:
+        raise ValueError("Futures lots or fixed units must be positive integers")
     skips: list[dict[str, str]] = []
     trades: list[dict[str, Any]] = []
     position: dict[str, Any] | None = None
 
     def leg_quantities(exps: tuple[str, str]) -> tuple[int, int]:
-        if lots is not None and int(lots) > 0:
-            ln = broker_lot_size(contracts.get(exps[0]), default=int(quantity))
-            lf = broker_lot_size(contracts.get(exps[1]), default=int(quantity))
-            return int(lots) * ln, int(lots) * lf
-        return int(quantity), int(quantity)
+        if lots is not None:
+            ln = broker_lot_size(contracts.get(exps[0]))
+            lf = broker_lot_size(contracts.get(exps[1]))
+            return size * ln, size * lf
+        return size, size
 
     def prices(day_str: str, exps: tuple[str, str], idx: int = 0) -> tuple[float, float] | None:
         col = "open" if idx == 0 and "open" in bars.columns else "close"
@@ -152,8 +161,8 @@ def simulate(
         ff = px[1] * (1.0 + s_far * slip_bps / 10000.0)
         act_near = "buy" if s_near > 0 else "sell"
         act_far = "buy" if s_far > 0 else "sell"
-        c_near = sum(charge(day_str, "Futures", fn, qn, act_near, brokerage_per_order).values())
-        c_far = sum(charge(day_str, "Futures", ff, qf, act_far, brokerage_per_order).values())
+        c_near = sum(charge(day_str, "Futures", fn, qn, act_near, brokerage_per_order, exchange=exchange).values())
+        c_far = sum(charge(day_str, "Futures", ff, qf, act_far, brokerage_per_order, exchange=exchange).values())
         return fn, ff, float(c_near + c_far)
 
     def mark_position(day_str: str) -> dict[str, Any] | None:

@@ -10,7 +10,8 @@ from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR
 from volatility_lab.backtest.margin import estimate_exchange_margin, finite_nonnegative as _finite_nonnegative
 from volatility_lab.backtest.contract_units import contract_units, positive_units
 from volatility_lab.backtest.scenario_presets import PRESETS, settings as preset_settings
-from broker_charges import CHARGE_MODEL_VERSION, charge
+from broker_charges import CHARGE_MODEL_VERSION, charge, exchange_for_symbol
+from volatility_lab.storage.unified_history import LIVE_SPEC
 
 EXECUTION_ASSUMPTION_VERSION = 'completed-minute-close-proxy-v3'
 MARGIN_ASSUMPTION_VERSION = 'scenario-margin-proxy-v2'
@@ -193,7 +194,8 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
         s = {**preset, **s, "dte": preset["dte"], "expiry_rank": preset["expiry_rank"],
              "entry": preset["entry"], "filters": preset["filters"] + extra}
     symbol = s.get('symbol', 'NIFTY')
-    spot_key = s.get('spot_key', 'NSE_INDEX|Nifty 50' if symbol == 'NIFTY' else 'NSE_INDEX|Nifty Bank')
+    spot_key = s.get('spot_key', LIVE_SPEC[symbol][2])
+    exchange = exchange_for_symbol(symbol)
     entry_time = s.get('entry', '09:20')
     exit_time = s.get('exit', '15:15')
     slip_bps = _finite_nonnegative(s.get('slip_bps', 5.0), 'Slippage (bps)')
@@ -279,12 +281,10 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
 
         active_legs = []
         skip_reason = None
-        lots_mult = max(1, int(s.get('lots', 1)))
+        lots_mult = _positive_int(s.get('lots', 1), 'Lots')
         selected_keys = set()
         for spec in legs_spec:
             raw_off = float(spec.get('offset', 0.0))
-            if symbol == 'BANKNIFTY' and raw_off % 100 != 0:
-                raw_off = round(raw_off / 50.0) * 100.0
             target_k = spot_px + (raw_off if spec['kind'] == 'CE' else -raw_off)
             contract = pick_contract(spec['kind'], target_k)
             if not contract:
@@ -352,43 +352,46 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             record_skip(skips, day, 'Insufficient allocated capital for configured margin assumption')
             continue
 
-        # Precompute fixed entry fee once outside the 1-minute monitoring loop
+        monitor = stop_loss is not None or profit_target is not None
         entry_fee_total = 0.0
-        for leg in active_legs:
-            if use_upstox_fees:
+        if monitor:
+            for leg in active_legs:
                 act = 'buy' if leg['side'] > 0 else 'sell'
-                entry_fee_total += sum(charge(day, 'Options', leg['entry'], leg['quantity'], act).values())
-            else:
-                entry_fee_total += order_fee
+                entry_fee_total += sum(charge(day, 'Options', leg['entry'], leg['quantity'], act,
+                                              exchange=exchange).values()) if use_upstox_fees else order_fee
 
-        cursor = datetime.fromisoformat(entry_stamp)
+        entry_dt = datetime.fromisoformat(entry_stamp)
+        cursor = entry_dt
         end_dt = datetime.fromisoformat(f'{day} {exit_time}')
         exit_dt = end_dt
         exit_reason = 'Scheduled time exit'
-
-        while cursor <= end_dt:
+        missing_monitor = None
+        while monitor and cursor < end_dt:
             cursor_str = cursor.strftime('%Y-%m-%d %H:%M')
-            unreal_gross = 0.0
+            marked_net = -entry_fee_total
             for leg in active_legs:
                 b = ticks.get(leg['key'], {}).get(cursor_str)
-                if valid_price(b, 3, fill=True):
-                    leg['last_close'] = float(b[3])
-                    leg['last_close_at'] = cursor_str
-                elif valid_price(b, 0, fill=True):
-                    leg['last_close'] = float(b[0])
-                    leg['last_close_at'] = cursor_str
-                mark_px = leg['last_close']
-                est_exit = mark_px * (1.0 - leg['side'] * slip_bps / 10000.0)
-                unreal_gross += leg['side'] * (est_exit - leg['entry']) * leg['quantity']
-            if cursor < end_dt:
-                approx_net = unreal_gross - 2.0 * entry_fee_total
-                if (stop_loss is not None and approx_net <= -abs(float(stop_loss))) or (
-                    profit_target is not None and approx_net >= abs(float(profit_target))
-                ):
-                    exit_dt = cursor + timedelta(minutes=1)
-                    exit_reason = 'Stop loss' if (stop_loss is not None and approx_net <= -abs(float(stop_loss))) else 'Profit target'
+                if not valid_price(b, 3, fill=True):
+                    missing_monitor = cursor_str
                     break
+                est_exit = float(b[3]) * (1.0 - leg['side'] * slip_bps / 10000.0)
+                marked_net += leg['side'] * (est_exit - leg['entry']) * leg['quantity']
+                action = 'sell' if leg['side'] > 0 else 'buy'
+                marked_net -= sum(charge(day, 'Options', est_exit, leg['quantity'], action,
+                                         exchange=exchange).values()) if use_upstox_fees else order_fee
+            if missing_monitor:
+                break
+            stop_hit = stop_loss is not None and marked_net <= -float(stop_loss)
+            if stop_hit or (profit_target is not None and marked_net >= float(profit_target)):
+                exit_dt = cursor + timedelta(minutes=1)
+                exit_reason = 'Stop loss' if stop_hit else 'Profit target'
+                break
             cursor += timedelta(minutes=1)
+        if missing_monitor:
+            unresolved_since = day
+            skips.append({'Date': day, 'Status': 'UNKNOWN_EXIT_PATH', 'Expiry': exp,
+                          'Reason': f'Missing monitoring close at {missing_monitor}. Stop or target timing unknown.'})
+            continue
 
         # Search for an executable exit; carried last_close values remain marks and are never treated as fills.
         fill_dt = exit_dt
@@ -400,6 +403,16 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
                 break
             fill_dt += timedelta(minutes=1)
         else:
+            # Look for previous marks only when a scheduled or triggered exit failed.
+            for leg in active_legs:
+                mark_time = end_dt
+                while mark_time >= entry_dt:
+                    stamp = mark_time.strftime('%Y-%m-%d %H:%M')
+                    bar = ticks[leg['key']].get(stamp)
+                    if valid_price(bar, 3, fill=True):
+                        leg.update(last_close=float(bar[3]), last_close_at=stamp)
+                        break
+                    mark_time -= timedelta(minutes=1)
             mark_gross = sum(
                 leg['side'] * (leg['last_close'] - leg['raw_entry']) * leg['quantity']
                 for leg in active_legs
@@ -435,7 +448,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             slippage += (leg['raw_entry'] + raw_exit) * (slip_bps / 10000.0) * qty
             if use_upstox_fees:
                 for px, act in [(leg['entry'], 'buy' if side > 0 else 'sell'), (fill_exit, 'sell' if side > 0 else 'buy')]:
-                    for k_fee, v_fee in charge(day, 'Options', px, qty, act).items():
+                    for k_fee, v_fee in charge(day, 'Options', px, qty, act, exchange=exchange).items():
                         cost_parts[k_fee] = cost_parts.get(k_fee, 0.0) + v_fee
             fills_out.append({
                 'contract': leg['contract'],
@@ -474,7 +487,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             'Exit mark available': (fill_dt + timedelta(minutes=1)).isoformat(),
             'Eligible for live promotion': False,
             'Execution assumption version': EXECUTION_ASSUMPTION_VERSION,
-            'Charge model version': CHARGE_MODEL_VERSION if use_upstox_fees else 'per-order-fee-proxy',
+            'Charge model version': ('upstox-bse-options-0.0325pct' if exchange == 'BSE' else CHARGE_MODEL_VERSION) if use_upstox_fees else 'per-order-fee-proxy',
             'Charges': charges_total,
             'Cost': total_cost_val,
             'Net': net_pnl,
@@ -485,7 +498,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
         })
     results = pd.DataFrame(trades)
     results.attrs['candle_marks_only'] = True
-    results.attrs['unresolved_positions'] = sum(row.get('Status') == 'UNFILLED_EXIT' for row in skips)
+    results.attrs['unresolved_positions'] = sum(row.get('Status') in ('UNFILLED_EXIT', 'UNKNOWN_EXIT_PATH') for row in skips)
     return results, pd.DataFrame(skips)
 
 

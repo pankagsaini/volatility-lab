@@ -10,16 +10,20 @@ class Clock extends Date {
 }
 const props = new Map([['CAPTURE_FOLDER_ID','secondary'], ['UPSTOX_TOKEN','fixture']]);
 const triggers = new Map();
+let nextTrigger = 0;
 const files = [];
 const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
 let stale = false, staleCash = false, lockedBooks = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
+let staleOptionTrades = false;
 const queried = [];
+let timingExchanges = ['BFO','NFO'], timingReads = 0;
 const expiry = '2026-12-29';
 function reply(url) {
   const p = new URL(url), key = p.searchParams.get('instrument_key');
   const day = p.pathname.split('/').at(-1);
   if (p.pathname.includes('/market/timings/')) {
-    return ['BFO','NFO'].map(exchange=>({exchange,start_time:Date.parse(day+'T09:15:00+05:30'),end_time:Date.parse(day+(shorterBfo && exchange==='BFO'?'T15:35:00':'T15:40:00')+'+05:30')}));
+    timingReads++;
+    return timingExchanges.map(exchange=>({exchange,start_time:Date.parse(day+'T09:15:00+05:30'),end_time:Date.parse(day+(shorterBfo && exchange==='BFO'?'T15:35:00':'T15:40:00')+'+05:30')}));
   }
   if (p.pathname.endsWith('/option/contract')) {
     const monthly = {underlying_key:key,instrument_type:'CE',expiry,lot_size:25,weekly:false};
@@ -35,23 +39,29 @@ function reply(url) {
   assert(p.pathname.endsWith('/market-quote/quotes'));
   return Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,
     timestamp:new Date(now-(stale || (staleCash && Object.values(keys).includes(k))?121000:0)).toISOString(),last_price:100,
+    last_trade_time:new Date(now-(staleOptionTrades?180000:1000)).toISOString(),
     depth:{buy:[{price:10,quantity:25}],sell:[{price:lockedBooks?10:12,quantity:25}]}}]));
 }
 const owner = {getEmail:()=> 'owner@example.invalid'};
 const folder = {isTrashed:()=>false,getOwner:()=>owner,getSharingAccess:()=>'PRIVATE',
-  getEditors:()=>[],getViewers:()=>[],createFile(blob){files.push(blob);return {getId:()=>String(files.length)};}};
+  getEditors:()=>[],getViewers:()=>[],createFile(blob){files.push(blob.text);return {getId:()=>String(files.length),getSize:()=>blob.getBytes().length};}};
 const context = vm.createContext({
   console, Date:Clock, LockService:{getScriptLock:()=>({waitLock(){},tryLock:()=>true,releaseLock(){}})},
-  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),getKeys:()=>[...props.keys()]})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),
+    setProperties:entries=>Object.entries(entries).forEach(([k,v])=>props.set(k,v)),deleteProperty:k=>props.delete(k),getKeys:()=>[...props.keys()]})},
   Session:{getEffectiveUser:()=>owner}, DriveApp:{Access:{PRIVATE:'PRIVATE'},
     getFolderById(id){assert.equal(id,'secondary');return folder;},getFileById:id=>({getBlob:()=>files[Number(id)-1]})},
-  ScriptApp:{getProjectTriggers:()=>[...triggers.values()].map(t=>({getHandlerFunction:()=>t==='recurring'?'captureSessionMinute':'capturePilotMinute'})),newTrigger(name){assert(['captureSessionMinute','capturePilotMinute'].includes(name));
-    return {timeBased(){return this;},everyMinutes(n){assert.equal(n,1);this.time='recurring';return this;},at(d){this.time=+d;return this;},
-    create(){const id='trigger-'+triggers.size;triggers.set(id,this.time);return {getUniqueId:()=>id};}};}},
+  ScriptApp:{getProjectTriggers:()=>[...triggers].map(([id,t])=>({getUniqueId:()=>id,getHandlerFunction:()=>
+    t==='recurring'?'captureSessionMinute':t==='watchdog'?'recoverPilotSchedule':'capturePilotMinute'})),
+    deleteTrigger:t=>triggers.delete(t.getUniqueId()),
+    newTrigger(name){assert(['captureSessionMinute','capturePilotMinute','recoverPilotSchedule'].includes(name));
+      return {timeBased(){return this;},everyMinutes(n){assert.equal(n,name==='recoverPilotSchedule'?30:1);
+        this.time=n===1?'recurring':'watchdog';return this;},at(d){this.time=+d;return this;},
+      create(){const id='trigger-'+nextTrigger++;triggers.set(id,this.time);return {getUniqueId:()=>id};}};}},
   ContentService:{MimeType:{JSON:'json'},createTextOutput:text=>({setMimeType:()=>JSON.parse(text)})},
   Utilities:{formatDate(d,zone,format){assert.equal(zone,'Asia/Kolkata');const iso=new Date(+d+19800000).toISOString();
     return format==='yyyy-MM-dd'?iso.slice(0,10):iso.slice(11,19).replaceAll(':','');},
-    newBlob:text=>text,gzip:x=>x,ungzip:text=>({getDataAsString:()=>text})},
+    newBlob:text=>text,gzip:text=>({text,getBytes:()=>Buffer.from(text)}),ungzip:text=>({getDataAsString:()=>text})},
   UrlFetchApp:{fetchAll(requests){return requests.map(req=>{assert(req.url.startsWith('https://api.upstox.com/v2/'));
     assert.equal(req.headers.Authorization,'Bearer fixture');return {getResponseCode:()=>200,
       getContentText:()=>JSON.stringify({status:'success',data:reply(req.url)})};});}}
@@ -97,6 +107,7 @@ assert.equal(latest.records.length,5);
 assert.equal(context.doGet({parameter:{since:latest.retrieved_at}}).unchanged,true);
 assert(!JSON.stringify(status()).includes('trigger-'));
 assert.equal(status().minute_schedule,'enabled');
+assert.equal(status().watchdog_installed,true);
 assert.equal([...triggers.values()].filter(t=>t==='recurring').length,1);
 for (const time of ['15:15:03','15:40:03']) {
   now=Date.parse('2026-12-04T'+time+'+05:30');
@@ -106,6 +117,13 @@ assert.equal(files.length,6);
 assert.deepEqual(Object.keys(context.doGet({parameter:{action:'marks'}}).marks),['2026-12-04_1515','2026-12-04_close']);
 now+=120000; context.captureSessionMinute(); assert.equal(files.length,6);
 const nextDay='2026-12-07';
+props.set('RESEARCH_MARK_2026-06-01_close','old');
+now=Date.parse(nextDay+'T15:22:08+05:30');
+folder.getSharingAccess=()=>'ANYONE';
+assert.throws(()=>context.captureSessionMinute(),/folder unavailable/);
+assert.equal(status().last_error.reason,'archive_folder');
+assert.equal(props.has('RESEARCH_MARK_2026-06-01_close'),false);
+folder.getSharingAccess=()=>'PRIVATE';
 for (let m=23;m<=40;m++) {
   now=Date.parse(nextDay+'T15:'+m+':08+05:30');
   staleCash = m>=32;
@@ -121,6 +139,8 @@ for (let m=23;m<=40;m++) {
   }
 }
 assert.equal(files.length,24);
+assert.equal(status().last_success.at,new Date(now).toISOString());
+assert.deepEqual(status().last_success.option_only.sort(),Object.keys(keys).sort());
 assert.equal(context.doGet({parameter:{action:'marks'}}).marks[nextDay+'_close'],new Date(now).toISOString());
 staleCash=false;
 failedSymbol=keys.FINNIFTY; expiryToday='2026-12-10'; shorterBfo=true;
@@ -153,4 +173,42 @@ assert(retained.retrieved_at < context.doGet({}).retrieved_at);
 const prior=now-23*3600000;
 props.set('MINUTE_RUNTIME',JSON.stringify({buckets:[[prior,30000],[now-25*3600000,90000]]}));
 assert.equal(status().runtime_used_ms,30000);
+// An empty pre-open response can recover in the same day.
+timingExchanges=[];
+now=Date.parse('2026-12-11T09:15:04+05:30');
+const readsBefore=timingReads, sizeBefore=files.length;
+context.captureSessionMinute();
+timingExchanges=['BFO','NFO'];
+now+=60000; context.captureSessionMinute();
+assert.equal(timingReads,readsBefore+1);
+assert.equal(files.length,sizeBefore);
+now+=4*60000; context.captureSessionMinute();
+assert.equal(timingReads,readsBefore+2);
+assert.equal(files.length,sizeBefore+1);
+assert.deepEqual(status().last_success.missing_symbols,[]);
+// An incomplete Drive write must preserve every last-success pointer.
+const create=folder.createFile, lastSuccess=status().last_success;
+folder.createFile=blob=>({getId:()=>'incomplete',getSize:()=>blob.getBytes().length-1});
+now+=60000;
+assert.throws(()=>context.captureSessionMinute(),/archive write/);
+assert.equal(status().last_error.reason,'archive_write');
+assert.deepEqual(status().last_success,lastSuccess);
+folder.createFile=create;
+context.captureSessionMinute();
+assert.equal(status().last_success.at,new Date(now).toISOString());
+assert.equal(status().last_error.reason,'archive_write','a past error retains its own time');
+assert.equal(status().research_mark_count,Object.keys(context.doGet({parameter:{action:'marks'}}).marks).length);
+now+=60000; staleCash=true; staleOptionTrades=true;
+context.captureSessionMinute();
+const quoteOnly=context.doGet({}).option_only.records[0].data[0].call_options.market_data;
+assert.equal(quoteOnly.ltp,null,'A current book cannot give yesterday or an earlier trade a new timestamp');
+assert.deepEqual([quoteOnly.bid_price,quoteOnly.ask_price],[10,12]);
+now+=60000; lockedBooks=true;
+assert.throws(()=>context.captureSessionMinute(),/fresh index quote or option quote/);
+assert.equal(status().last_error.reason,'stale_quotes');
+for (const [id,type] of triggers) if (type==='recurring') triggers.delete(id);
+assert.equal(status().minute_schedule,'missing_trigger');
+context.recoverPilotSchedule(); context.recoverPilotSchedule();
+assert.equal(status().minute_schedule,'enabled');
+assert.equal([...triggers.values()].filter(t=>t==='recurring').length,1);
 console.log('Pilot passed: five market-session slots, all three indices, private archives, duplicate and stale-quote handling.');

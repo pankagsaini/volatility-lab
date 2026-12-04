@@ -3,7 +3,7 @@
   'use strict';
   const finite = x => typeof x === 'number' && Number.isFinite(x);
   const round = x => Math.round(x * 100) / 100;
-  const minute = at => Number(at.slice(11,13))*60 + Number(at.slice(14,16)) + Number(at.slice(17,19))/60;
+  const minute = at => Number(at.slice(11,13))*60 + Number(at.slice(14,16)) + Number(at.slice(17,-6))/60;
   const clock = v => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? Number(v.slice(0,2))*60+Number(v.slice(3,5)) : NaN;
   const structures = Object.freeze(['S1','S2']);
   function validate(c) {
@@ -50,14 +50,16 @@
     return Math.round(qty('CE')<0||qty('PE')<0 ? Math.max(worst+.02*spot*shortQty,.05*spot*shortQty)
       : shortQty===0 ? Math.max(0,-credit) : Math.max(worst,.015*spot*shortQty));
   }
-  function marks(point,legs) {
-    const chain=new Map(point.chain.map(x=>[x[0],x]));
+  function marks(chain,legs) {
     const values=legs.map(l=>chain.get(l.strike)?.[l.kind==='CE'?1:6]);
     return values.every(x=>finite(x)&&x>0)?values:null;
   }
-  function metrics(session,p,legs) {
-    const chain=new Map(p.chain.map(x=>[x[0],x])), atm=chain.get(p.atm);
-    const iv=atm&&atm[2]>0&&atm[7]>0?(atm[2]+atm[7])/2:null;
+  function atmIv(chain,strike) {
+    const atm=chain.get(strike);
+    return atm&&atm[2]>0&&atm[7]>0?(atm[2]+atm[7])/2:null;
+  }
+  function metrics(session,p,legs,chain) {
+    const iv=atmIv(chain,p.atm);
     const deltas=legs.map(l=>chain.get(l.strike)?.[l.kind==='CE'?3:8]);
     const oi=legs.map(l=>chain.get(l.strike)?.[l.kind==='CE'?4:9]);
     const spreads=legs.map(l=>chain.get(l.strike)?.[l.kind==='CE'?5:10]);
@@ -73,8 +75,13 @@
       maxSpread:spreads.every(x=>finite(x)&&x>=0)?Math.max(...spreads):null};
   }
   function matches(m,c) {
-    const results=(c.criteria||[]).map(f=>finite(m[f.key])&&(f.min===null||m[f.key]>=f.min)&&(f.max===null||m[f.key]<=f.max));
-    return !results.length || (c.logic==='OR'?results.some(Boolean):results.every(Boolean));
+    const results=(c.criteria||[]).map(f=>finite(m[f.key])
+      ? (f.min===null||m[f.key]>=f.min)&&(f.max===null||m[f.key]<=f.max)
+      : null);
+    if (!results.length) return true;
+    const decisive=c.logic==='OR';
+    if (results.includes(decisive)) return decisive;
+    return results.includes(null)?null:!decisive;
   }
   function pnl(session,legs,exit,c) {
     let gross=0,cost=0;
@@ -90,33 +97,57 @@
   function sessionTrade(s,code,geometry,c) {
     if (code!=='CUSTOM' && !structures.includes(code)) throw new Error('Unsupported backtest structure.');
     if (s.hvAsOf && s.hvAsOf>=s.date) throw new Error('Historical volatility must precede the entry session.');
-    const points=s.points.slice().sort((a,b)=>a.at.localeCompare(b.at));
+    if (!Number.isSafeInteger(s.lot) || s.lot<=0 ||
+      !['opt_exch','ipft_opt','opt_stt','sebi','opt_stamp'].every(k=>finite(s.rates?.[k]) && s.rates[k]>=0))
+      throw new Error('The session has an invalid contract size or fee schedule.');
+    const points=s.points.slice().sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+    const first=clock(c.start), last=clock(c.end), exit=clock(c.exit);
+    let previousSlot=first-1;
+    let unknownEntry=false;
     let entry=null;
     for (let i=0;i<points.length;i++) {
       const p=points[i],t=minute(p.at);
-      if (t<clock(c.start) || t>clock(c.end)+.999999 || !(p.atm>0 && p.spot>0)) continue;
+      if (t<first) continue;
+      if (t>=last+1) break;
+      const slot=Math.floor(t);
+      if (slot>previousSlot+1) unknownEntry=true;
+      previousSlot=slot;
+      if (!(p.atm>0 && p.spot>0)) { unknownEntry=true; continue; }
       const legs=geometry.map(([side,kind,offset,ratio])=>({side,kind,strike:p.atm+offset,ratio,quantity:s.lot*ratio}));
-      const prices=marks(p,legs);
-      if (!prices) continue;
-      const m=metrics(s,p,legs);
-      if (!matches(m,c)) continue;
+      const chain=new Map(p.chain.map(x=>[x[0],x]));
+      const m=metrics(s,p,legs,chain);
+      const rule=matches(m,c);
+      if (rule===false) continue;
+      const prices=marks(chain,legs);
+      if (rule===null || !prices) { unknownEntry=true; continue; }
       legs.forEach((l,j)=>{l.entry=prices[j];});
       entry={i,p,legs,m};break;
     }
-    if (!entry) return {skip:'No qualifying entry'};
+    if (!entry) {
+      if (unknownEntry || previousSlot<last) return {skip:'Entry times, prices or rule inputs are missing',incomplete:true};
+      return {skip:'No qualifying entry'};
+    }
+    if (unknownEntry) return {skip:'An earlier entry could not be evaluated from the recorded data',incomplete:true};
     const {i,p,legs,m}=entry,cap=capital(legs,p.spot,s.symbol)*c.lots;
-    if (!(cap>0)) return {skip:'Capital unavailable'};
-    const deadline=Math.min(clock(c.exit),c.hold===null?Infinity:minute(p.at)+c.hold);
+    if (!(cap>0)) return {skip:'Capital unavailable',incomplete:true};
+    const deadline=Math.min(exit,c.hold===null?Infinity:minute(p.at)+c.hold);
+    const conditional=[c.stop,c.target,c.trail,c.spotMove,c.ivMove].some(v=>v!==null);
     let peak=0,low=0,high=0,used=0,total=0,maxGap=0,lastTime=Date.parse(p.at);
     for (const q of points.slice(i+1)) {
       if (minute(q.at)>deadline+5) break;
+      if (conditional && Math.floor(Date.parse(q.at)/60000)-Math.floor(lastTime/60000)>1)
+        return {skip:'Missing observation minutes while a conditional exit was active',open:true};
       total++;
-      const values=marks(q,legs);
-      if (!values) continue;
+      const chain=new Map(q.chain.map(x=>[x[0],x]));
+      const values=marks(chain,legs);
+      if (!values) {
+        if (conditional)
+          return {skip:'Missing contract prices while a conditional exit was active',open:true};
+        continue;
+      }
       used++;const at=Date.parse(q.at);maxGap=Math.max(maxGap,(at-lastTime)/60000);lastTime=at;
       const result=pnl(s,legs,values,c);
       peak=Math.max(peak,result.net);low=Math.min(low,result.net);high=Math.max(high,result.net);
-      const qm=metrics(s,q,legs);
       // All rules act on this same observed mark. Never fill at a threshold or
       // infer which unseen intrabar level was touched first.
       const reasons=[];
@@ -124,12 +155,15 @@
       if (c.target!==null && result.net>=c.target*c.lots) reasons.push('Profit target');
       if (c.trail!==null && peak>0 && peak-result.net>=c.trail*c.lots) reasons.push('Trailing stop');
       if (c.spotMove!==null && q.spot>0 && 100*Math.abs(q.spot/p.spot-1)>=c.spotMove) reasons.push('Spot move');
-      if (c.ivMove!==null && finite(qm.iv)&&finite(m.iv)&&Math.abs(qm.iv-m.iv)>=c.ivMove) reasons.push('ATM IV change');
-      if (minute(q.at)>=deadline) reasons.push(deadline<clock(c.exit)?'Maximum holding time':'Time exit');
+      const iv=c.ivMove!==null?atmIv(chain,q.atm):null;
+      if (c.ivMove!==null && finite(iv)&&finite(m.iv)&&Math.abs(iv-m.iv)>=c.ivMove) reasons.push('ATM IV change');
+      if (minute(q.at)>=deadline) reasons.push(deadline<exit?'Maximum holding time':'Time exit');
+      if (!reasons.length && ((c.spotMove!==null && !(q.spot>0)) || (c.ivMove!==null && !(finite(iv) && finite(m.iv)))))
+        return {skip:'Missing spot or volatility required to test the exit',open:true};
       if (!reasons.length) continue;
       const legText=legs.map((l,j)=>(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')').join(' / ');
       return {row:{...m,...result,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,
-        capital:cap,roc:100*result.net/cap,entryAt:p.at.slice(11,19),exitAt:q.at.slice(11,19),
+        capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,slipTicks:c.slip,entryAt:p.at.slice(11,19),exitAt:q.at.slice(11,19),
         holdMin:round((at-Date.parse(p.at))/60000),entrySpot:p.spot,hvAsOf:s.hvAsOf,
         pathN:used,pathTotal:total,maePct:round(-low/cap*100),mfePct:round(high/cap*100),
         exitReason:reasons.join(' + '),maxGap:round(maxGap),entrySource:p.source,exitSource:q.source,
@@ -150,7 +184,7 @@
       for (const code of codes) {
         const g=code==='CUSTOM'?c.legs:manifest.geometry[s.symbol]?.[code];if(!g) throw new Error('Unknown structure');
         const out=sessionTrade(s,code,g,c);
-        if(out.row)rows.push(out.row);else skips.push({date:s.date,strat:code,reason:out.skip,unclosed:!!out.open});
+        if(out.row)rows.push(out.row);else skips.push({date:s.date,strat:code,reason:out.skip,unclosed:!!out.open,incomplete:!!(out.incomplete||out.open)});
       }
     }
     rows.sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)||a.strat.localeCompare(b.strat));

@@ -8,6 +8,8 @@ from collections import OrderedDict
 from contextlib import closing
 import pandas as pd
 from backtest_common import record_skip
+from volatility_lab.storage.unified_history import LIVE_SPEC
+from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR
 
 ROOT = runtime_data_dir() / 'backtest_1minute'
 DATA_DIR = runtime_data_dir()
@@ -71,8 +73,7 @@ def _fallback_from_monitor_sqlite(symbol, start, end):
     archive_dir = DATA_DIR / 'google_archive'
     contracts = {}
     series = {}
-    spot_key = 'NSE_INDEX|Nifty 50' if symbol == 'NIFTY' else 'NSE_INDEX|Nifty Bank'
-    step = 50 if symbol == 'NIFTY' else 100
+    _, step, spot_key = LIVE_SPEC[symbol]
     from volatility_lab.backtest.contract_units import contract_units
     start_s = str(start)[:10]
     end_s = str(end)[:10]
@@ -262,7 +263,7 @@ def load(symbol, start, end):
         except Exception:
             pass
 
-    spot_key = 'NSE_INDEX|Nifty 50' if symbol == 'NIFTY' else 'NSE_INDEX|Nifty Bank'
+    spot_key = LIVE_SPEC[symbol][2]
     series = {k: v for k, v in series.items() if v}
     if contracts and series.get(spot_key):
         return list(contracts.values()), series, len(conflicts)
@@ -273,6 +274,7 @@ def load(symbol, start, end):
 def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offset=0,wings=0,quantity=1,slip_bps=5,order_fee=25,turnover_bps=0,min_dte=1,max_dte=35,use_upstox_fees=True,signal_rows=None,filters=()):
  if entry>=exit or not 0<=slip_bps<10000 or quantity<=0 or offset<0 or wings<0:raise ValueError('Invalid strategy settings')
  trades=[];skips=[];spot=series.get(spotkey,{})
+ exchange = 'BSE' if spotkey == LIVE_SPEC['SENSEX'][2] else 'NSE'
  captured_days={s[:10] for s in spot if str(start)<=s[:10]<=str(end)}
  days=_expected_trading_days(start,end,captured_days)
  first_seen = {key: min(bars) for key, bars in series.items() if bars}
@@ -286,7 +288,7 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
   except (IndexError, KeyError, TypeError, ValueError, OverflowError):
    price=math.nan
   if not math.isfinite(price) or price<=0:record_skip(skips,day,'Missing preceding spot minute');continue
-  eligible=[r for r in contracts if first_seen.get(r['instrument_key'],'9999') <= day+' '+entry and min_dte<=(pd.Timestamp(r['expiry'])-pd.Timestamp(day)).days<=max_dte]
+  eligible=[r for r in contracts if first_seen.get(r['instrument_key'],'9999') <= day+' '+entry and pd.Timestamp(r['expiry']).year <= LAST_SOURCED_HOLIDAY_YEAR and min_dte<=(pd.Timestamp(r['expiry'])-pd.Timestamp(day)).days<=max_dte]
   if not eligible:record_skip(skips,day,'No eligible expiry in catalogue');continue
   exp=min(r['expiry'] for r in eligible)
   signal_evidence = {}
@@ -322,7 +324,7 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
    if use_upstox_fees:
     from broker_charges import charge
     for px,action in [(buy_a,'buy' if side==1 else 'sell'),(sell_b,'sell' if side==1 else 'buy')]:
-     for label,value in charge(day,'Options',px,quantity,action).items():cost_parts[label]=cost_parts.get(label,0)+value
+     for label,value in charge(day,'Options',px,quantity,action,exchange=exchange).items():cost_parts[label]=cost_parts.get(label,0)+value
    fills.append({'contract':r['trading_symbol'],'key':r['instrument_key'],'side':side,'entry':buy_a,'exit':sell_b,'quantity':quantity})
   if reason:record_skip(skips,day,reason);continue
   charges=sum(cost_parts.values()) if use_upstox_fees else 2*len(legs)*order_fee+turnover*turnover_bps/10000

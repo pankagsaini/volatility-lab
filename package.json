@@ -4,14 +4,20 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "predev": "node scripts/stage_backtest.cjs",
-    "prebuild": "node scripts/stage_backtest.cjs",
+    "assets": "node scripts/dashboard-assets.cjs",
+    "predev": "node scripts/dashboard-assets.cjs --seal && node scripts/stage_backtest.cjs",
+    "prebuild": "node scripts/dashboard-assets.cjs --seal && node scripts/stage_backtest.cjs",
     "dev": "vite docs",
     "build": "node -e \"const fs = require('node:fs'); fs.rmSync('dist', {recursive: true, force: true}); fs.cpSync('docs', 'dist', {recursive: true})\"",
     "preview": "vite preview"
   },
   "devDependencies": {
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@fontsource-variable/plus-jakarta-sans": "5.3.0",
+    "chart.js": "4.4.1",
     "playwright": "1.62.1",
+    "postcss": "8.5.34",
+    "tailwindcss": "3.4.17",
     "vite": "^5.4.11"
   }
 }

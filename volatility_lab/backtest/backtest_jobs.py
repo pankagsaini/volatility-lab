@@ -4,10 +4,7 @@ import pandas as pd
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import threading
-try:
-    from upstox_archive import INDICES
-except ImportError:
-    INDICES = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank'}
+from volatility_lab.storage.unified_history import LIVE_SPEC
 from strategy_backtest import simulate as simulate_options
 
 SLOT = '_active_backtest_task'
@@ -24,7 +21,7 @@ def _options(task):
     callback = task.get('callback')
     s = dict(settings)
     symbol = s.get('symbol', 'NIFTY')
-    s.setdefault('spot_key', INDICES.get(symbol, 'NSE_INDEX|Nifty 50'))
+    s.setdefault('spot_key', LIVE_SPEC[symbol][2])
     return simulate_options(s, contracts, series, signals, callback=callback)
 
 
@@ -34,27 +31,9 @@ def _run_ui_job(kind: str, settings: dict, task_obj):
     end = settings.get('end', '2024-10-31')
     if kind == 'Futures':
         task_obj.phase = 'Loading dated futures candles'
-        from futures_backtest import load as load_futures_bars, simulate as simulate_futures, contract_lot_sizes
         from backtest_report import save_run
-        symbol = settings.get('symbol', 'NIFTY')
-        start = settings.get('start')
-        end = settings.get('end')
-        bars = settings.get('bars') if isinstance(settings.get('bars'), pd.DataFrame) else load_futures_bars(symbol, start, end)
-        task_obj.phase = 'Simulating dated futures carry'
-        trades, skips, coverage = simulate_futures(
-            bars=bars,
-            pair=tuple(settings.get('pair', (0, 1))),
-            entry_carry=float(settings.get('entry_carry', 8.0)),
-            target_carry=float(settings.get('target_carry', 2.0)),
-            quantity=int(settings.get('quantity', 65 if symbol == 'NIFTY' else 30)),
-            near_side=int(settings.get('near_side', 1)),
-            slip_bps=float(settings.get('slip_bps', 5.0)),
-            max_hold_days=settings.get('max_hold_days'),
-            brokerage_per_order=float(settings.get('brokerage_per_order', 20.0)),
-            lots=settings.get('lots'),
-            contracts=settings.get('contracts') or contract_lot_sizes(symbol),
-            auto_roll_on_expiry=bool(settings.get('auto_roll_on_expiry', True)),
-        )
+        result = _futures({'settings': settings, 'bars': settings.get('bars')}, task_obj)
+        trades, skips, coverage = result['trades'], result['skips'], result['coverage']
         save_run(settings, trades, skips, coverage)
         return (trades, skips, settings, coverage)
     task_obj.phase = 'Loading 1-minute option candles & signals'
@@ -70,12 +49,10 @@ def _run_ui_job(kind: str, settings: dict, task_obj):
         'series': series,
         'signals': signals,
     })
-    coverage = {
-        'download_state_at_run': 'finished_available_requests',
-        'conflicts': conflicts,
-        'confirmed_sessions_missing_minutes': 0,
-        'unverified_dates': 0,
-    }
+    from volatility_lab.storage.archive_coverage import daily_sessions, session_report
+    spot_key = settings.get('spot_key', LIVE_SPEC[symbol][2])
+    coverage = session_report(series.get(spot_key, {}), start, end, daily_sessions(spot_key, start, end))
+    coverage['conflicts'] = conflicts
     save_run(settings, trades, skips, coverage)
     gc.collect()
     return (trades, skips, settings, coverage)
@@ -163,23 +140,26 @@ def collect(state, key=None):
     return fut.result()
 
 
-def _futures(task):
+def _futures(task, task_obj=None):
     s = task.get('settings', task)
     from futures_backtest import load as load_futures_bars, simulate as simulate_futures, contract_lot_sizes
     symbol = s.get('symbol', 'NIFTY')
     bars = task.get('bars') if isinstance(task.get('bars'), pd.DataFrame) else load_futures_bars(symbol, s.get('start'), s.get('end'))
+    if task_obj is not None:
+        task_obj.phase = 'Simulating dated futures carry'
     trades, skips, coverage = simulate_futures(
         bars=bars,
         pair=tuple(s.get('pair', (0, 1))),
         entry_carry=float(s.get('entry_carry', 8.0)),
         target_carry=float(s.get('target_carry', 2.0)),
-        quantity=int(s.get('quantity', 65 if symbol == 'NIFTY' else 30)),
+        quantity=s.get('quantity', 1),
+        symbol=symbol,
         near_side=int(s.get('near_side', 1)),
         slip_bps=float(s.get('slip_bps', 5.0)),
         max_hold_days=s.get('max_hold_days'),
         brokerage_per_order=float(s.get('brokerage_per_order', 20.0)),
-        lots=s.get('lots'),
-        contracts=task.get('contracts') or contract_lot_sizes(symbol),
+        lots=s.get('lots', None if 'quantity' in s else 1),
+        contracts=task.get('contracts') or s.get('contracts') or contract_lot_sizes(symbol),
         auto_roll_on_expiry=bool(s.get('auto_roll_on_expiry', True)),
     )
     return {'kind': 'futures', 'settings': s, 'trades': trades, 'skips': skips, 'coverage': coverage}

@@ -16,7 +16,7 @@ const web = vm.createContext({console, window:{innerWidth:390}, document:{getEle
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
-for (const name of ['chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
+for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','normCdf','normPdf','currentRow','chartOpts',
   'formatIv','deskIv','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
@@ -34,6 +34,7 @@ vm.runInContext(html.slice(oiStart, html.indexOf('];', oiStart) + 2), web);
 
 for(const missing of [null,undefined,'', '  ',false,NaN,Infinity]) assert.equal(web.chartNumber(missing),null);
 assert.equal(web.chartNumber(0),0);
+assert.equal(web.escapeHtml('A & B <close>'), 'A &amp; B &lt;close&gt;');
 assert.equal(web.observedSpread(15,null),null);
 assert.equal(web.observedMean([null,NaN]),null);
 // A capture can be opened days later. Select HV by the exchange session of its IV.
@@ -197,7 +198,7 @@ web.renderTab2Term();
 assert.equal(web.termChart.data.datasets[1].data[0].y,17);
 const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
 assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
-assert.match(comparisonBody.innerHTML,/17.00%/);
+assert.doesNotMatch(comparisonBody.innerHTML,/17.00%/,'The current forecast belongs in the term chart until a dated closing pair exists');
 assert.match(trainingCaption.textContent,/Closing chain pending/);
 assert.match(element('expiryComparisonTiming').textContent,/published before the close/);
 assert(element('termMainTableBody').innerHTML.includes('0.000110'),'Total variance must contain numeric annual variance times DTE');
@@ -360,7 +361,7 @@ assert.equal(sessions.session('2027-01-05'),null);
 assert(Number.isNaN(sessions.expiryMillis('2027-01-05')));
 assert.equal(sessions.expiryMillis('2026-12-29'),Date.parse('2026-12-29T15:30:00+05:30'));
 
-// A matched closing spread needs a release already published at that session's close.
+// Closing IV and the prior-close forecast cover different horizons.
 const closeDesk = vm.runInContext('createEodDesk({})',web);
 const closingItem = {expiry:'2026-11-17',sessionDate:'2026-11-13',brokerAtmIv:17,
   ivCapturedAt:'2026-11-13T15:40:22+05:30',spotQuoteAt:'2026-11-13T15:40:02+05:30'};
@@ -368,11 +369,16 @@ const receipt = {training:'2026-11-12',generated_at:'2026-11-12T19:00:00+05:30',
   available_at:'2026-11-13T09:00:00+05:30',values:{'2026-11-17':15.5}};
 function checkRelease(change, row=closingItem) {
   closeDesk.setChains({schema:1,indices:{},forecast_releases:{NIFTY:[{...receipt,...change}]}});
-  return closeDesk.comparison('NIFTY',row,{}).gap;
+  const result=closeDesk.comparison('NIFTY',row);
+  assert(!Object.hasOwn(result,'gap'));
+  return result.egarch;
 }
-assert.equal(checkRelease({}),1.5);
+assert.equal(checkRelease({}),15.5);
 assert.equal(checkRelease({available_at:'2026-11-13T15:40:10+05:30'}),null);
 assert.equal(checkRelease({training:'2026-11-11'}),null);
+assert.equal(closeDesk.comparison('NIFTY',closingItem,{forecasts:{NIFTY:{expiries:[{
+  expiry:closingItem.expiry, training_through:'2026-11-13', as_of:closingItem.ivCapturedAt, egarch:99
+}]}}}).egarch,null,'An older close cannot borrow an unpublished or later forecast');
 assert.equal(checkRelease({values:{'2026-11-24':14}}),null);
 assert.equal(checkRelease({}, {...closingItem,spotQuoteAt:'2026-11-13T15:15:00+05:30'}),null);
 

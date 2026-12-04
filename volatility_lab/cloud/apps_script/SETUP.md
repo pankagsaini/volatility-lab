@@ -7,7 +7,7 @@ Private archive: https://drive.google.com/drive/folders/1SCNVxgK3WAbEyQDRzbb-t0P
 
 The single one-minute `scheduledCapture` trigger records the configured NIFTY and BANKNIFTY option chains, broker IV and Greeks, spot and futures quotes, and selected timestamped option books. Each minute is stored as a private gzip archive. The Lab reads these files for chart history and replay. The website reads the most recent complete snapshot using the existing web app URL.
 
-Save `Code.gs` in the existing project to update the trigger code. Edit the existing web app deployment and choose a new version to retain its URL. Check `?action=status` for `capture_profile: minute_snapshots_only`, `interval: 1`, and the `scheduledCapture` trigger. An existing minute trigger can be reused. Run `installIntradaySchedule` to replace duplicate or legacy collector triggers when needed.
+Save `Code.gs` in the existing project to update the trigger code. Edit the existing web app deployment and choose a new version to retain its URL. Check `?action=status` for the `minute_snapshots_only` profile, one-minute interval, and both `scheduledCapture` and `scheduledWatchdog`. Existing minute workers check the installation daily. The watchdog checks every 30 minutes and restores a missing minute worker. Running `installIntradaySchedule` reconciles the triggers immediately.
 
 Keep the Upstox token in the existing private script properties. Calendar and catalogue reads support regular and special sessions. Capture skips overlapping executions. `LAST_SNAPSHOT_SLOT` and `snapshot_gap` track collector slots; Drive filenames and broker timestamps remain the source for historical verification.
 

@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       manifest_sha256: ${{ steps.state_digest.outputs.sha256 }}
+      dashboard_script: ${{ steps.state_digest.outputs.dashboard_script }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v5
@@ -116,7 +117,17 @@ jobs:
         id: state_digest
         working-directory: docs
         run: |
-          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json > release.sha256
+          node ../scripts/dashboard-assets.cjs --seal
+          echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
+          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
+          python - <<'PY' >> release.sha256
+          import json
+          from pathlib import Path
+          sessions = json.loads(Path('backtest-data/replay/manifest.json').read_bytes())['sessions']
+          for symbol in ('NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY'):
+              latest = max((s for s in sessions if s['symbol'] == symbol), key=lambda s: s['date'])
+              print(latest['sha256'], ' backtest-data/replay/' + latest['file'])
+          PY
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
@@ -138,10 +149,12 @@ jobs:
       - name: Verify the dashboard data served by the custom domain
         env:
           MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
+          DASHBOARD_SCRIPT: ${{ needs.build.outputs.dashboard_script }}
         run: |
           cd "$RUNNER_TEMP"
           fetch_release() {
-            curl --silent --show-error --fail --max-time 15 \
+            mkdir -p "$(dirname -- "$1")"
+            curl --silent --show-error --fail --max-time 35 \
               "https://volatilitylab.in/$1?release=$GITHUB_RUN_ID" -o "$1"
           }
           for attempt in {1..12}; do
@@ -155,6 +168,7 @@ jobs:
                  fetch_release robots.txt &&
                  python -c "from urllib.robotparser import RobotFileParser; from pathlib import Path; r = RobotFileParser(); r.parse(Path('robots.txt').read_text().splitlines()); assert 'https://volatilitylab.in/sitemap.xml' in (r.site_maps() or []) and r.can_fetch('Googlebot', '/') and r.can_fetch('Googlebot-Image', '/favicon-192.png')" &&
                  curl --silent --show-error --fail --max-time 15 "https://volatilitylab.in/?release=$GITHUB_RUN_ID" -o homepage.html &&
+                 test -n "$DASHBOARD_SCRIPT" && grep -Fq "$DASHBOARD_SCRIPT" homepage.html &&
                  grep -Fq '<title>Volatility Lab | Indian Index Options</title>' homepage.html &&
                  grep -Fq 'href="/favicon-192.png"' homepage.html; then exit 0; fi
             fi

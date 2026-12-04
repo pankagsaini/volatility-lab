@@ -51,8 +51,8 @@ def forecast_fields(state, now):
                       "calendar_status", "simulations", "seed", "egarch")
             points.append({key: row[key] for key in fields if key in row})
             expiries.add(expiry)
-        if not any(row.get("egarch") is not None for row in points):
-            raise ValueError("Missing usable expiry forecast")
+        publish_live_state.withhold_provisional_forecasts(points)
+        publish_live_state.verify_forecast_availability(points)
         forecasts[symbol] = {"training_through": through.isoformat(), "yang_zhang20": series["yang_zhang20"], "expiries": points}
         if "closing_risk" in series:
             risk = series["closing_risk"]
@@ -74,8 +74,11 @@ def retain(now=None):
     if rank > local_rank:
         state.update(forecasts=forecasts, forecast_update=update)
         state["sources"].update(sources)
-        html = (root / "docs/index.html").read_text(encoding="utf-8")
-        publish_live_state.write_state(html, state)
+    else:
+        for series in state["forecasts"].values():
+            publish_live_state.withhold_provisional_forecasts(series["expiries"])
+    html = (root / "docs/index.html").read_text(encoding="utf-8")
+    publish_live_state.write_state(html, state)
     print("Retained dated EGARCH forecasts trained through", state["forecast_update"]["completed_session"])
 
 

@@ -13,7 +13,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.publish_live_state import build, write_state  # noqa: E402
+from scripts.publish_live_state import build, verify_forecast_availability, write_state  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
 from volatility_lab.core.market_data import IST, candles_to_frame  # noqa: E402
 from volatility_lab.core.market_calendar import completed_session, expiry_close  # noqa: E402
@@ -21,6 +21,7 @@ from volatility_lab.ingestion.google_archive_sync import validate_report  # noqa
 from volatility_lab.core.vol_lib import validate_ohlc  # noqa: E402
 from volatility_lab.storage.references import text_digest  # noqa: E402
 from volatility_lab.forecasting.expiry_forecast import sessions  # noqa: E402
+from volatility_lab.forecasting.egarch import TRAINING_RETURNS  # noqa: E402
 
 KEYS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank'}
 
@@ -31,7 +32,9 @@ def merge_candles(existing, candles, expected):
     merged = pd.concat([existing.reset_index(), incoming]).drop_duplicates('Date', keep='last')
     merged = validate_ohlc(merged)
     merged = merged.loc[merged.index <= pd.Timestamp(expected)]
-    required = sessions(existing.index[-1].date() + timedelta(days=1), expected)
+    # An internal gap would turn a multi-session move into one daily model return.
+    first = merged.tail(TRAINING_RETURNS + 1).index[0].date()
+    required = sessions(min(first, existing.index[-1].date() + timedelta(days=1)), expected)
     if merged.index[-1].date() != expected or any(pd.Timestamp(day) not in merged.index for day in required):
         raise ValueError('Broker history is missing a completed session; retaining dated forecasts.')
     return merged.reset_index()
@@ -161,6 +164,8 @@ def refresh(now=None, candle_history=None):
                 print('Current response cannot supply the saved dashboard snapshot:', exc)
             candles.result()
         catalogue = snapshot.get('catalogue', {}).get('indices', {})
+        if not str(expected) <= (snapshot.get('catalogue') or {}).get('day', '') <= now.astimezone(IST).date().isoformat():
+            raise ValueError('No broker expiry catalogue for the completed session or later.')
         state = build(html, data, as_of=now, catalogue=catalogue)
         published = json.loads((ROOT / 'docs/live_state.json').read_bytes())
         prior = published.get('surface_history')
@@ -171,8 +176,7 @@ def refresh(now=None, candle_history=None):
         for series in state['forecasts'].values():
             if series['training_through'] != str(expected):
                 raise ValueError('Forecast training date does not match the latest completed session.')
-            if not any(row.get('egarch') for row in series['expiries']):
-                raise ValueError('No eligible EGARCH forecasts produced.')
+            verify_forecast_availability(series['expiries'])
         state['forecast_update'] = {'completed_session': str(expected), 'generated_at': datetime.now(IST).isoformat(),
                                     'provider': 'Upstox daily candles', 'status': 'complete'}
         for symbol in KEYS:

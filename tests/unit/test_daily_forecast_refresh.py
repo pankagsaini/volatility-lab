@@ -51,6 +51,37 @@ def test_publisher_uses_new_close_even_when_iv_snapshot_is_older(monkeypatch):
     assert 'ewma' not in series['expiries'][0]
 
 
+def test_missing_session_inside_preexisting_training_history_is_rejected():
+    frame = pd.DataFrame([[day, 100, 102, 99, 101] for day in ('2026-11-11', '2026-11-13')],
+                         columns=['Date', 'Open', 'High', 'Low', 'Close'])
+    final = [['2026-11-16T00:00:00+05:30', 100, 102, 99, 101, 0]]
+    with pytest.raises(ValueError, match='missing a completed session'):
+        refresh.merge_candles(frame, final, date(2026, 11, 16))
+
+
+def test_live_catalogue_supersedes_static_and_rejects_missing_index(monkeypatch):
+    html = 'var marketCatalog = {"NIFTY":[{"expiry":"2026-12-14"}],"BANKNIFTY":[]};'
+    monkeypatch.setattr(publisher, 'build_catalog', lambda catalog, data, as_of: catalog)
+    actual = {'NIFTY': {'option_expiries': ['2026-12-15']}, 'BANKNIFTY': {'option_expiries': ['2026-12-29']}}
+    assert publisher.build(html, None, catalogue=actual)['NIFTY'] == [{'expiry': '2026-12-15'}]
+    del actual['BANKNIFTY']
+    with pytest.raises(ValueError, match='BANKNIFTY'):
+        publisher.build(html, None, catalogue=actual)
+
+
+def test_current_risk_can_publish_when_all_listed_expiries_await_calendar():
+    data = Path(__file__).parents[2] / 'volatility_lab/data'
+    as_of = datetime.fromisoformat('2026-11-17T17:00:00+05:30')
+    catalog = {'BANKNIFTY': [{'expiry': '2027-01-25'}]}
+    series = publisher.build_catalog(catalog, data, as_of)['forecasts']['BANKNIFTY']
+    assert series['closing_risk']['as_of'] == '2026-11-17'
+    assert series['expiries'][0]['status'] == 'Awaiting sourced exchange calendar'
+    assert 'egarch' not in series['expiries'][0]
+    publisher.verify_forecast_availability(series['expiries'])
+    with pytest.raises(ValueError, match='No eligible EGARCH'):
+        publisher.verify_forecast_availability([{'expiry': '2026-12-29', 'egarch': None}, *series['expiries']])
+
+
 def test_snapshot_risk_uses_prior_dated_closes_only():
     from volatility_lab.ingestion.snapshot_risk import prior_close_metrics
     import math

@@ -43,7 +43,8 @@ const OptionsCharts = (() => {
   function forecast(state, symbol, row) {
     const record = state?.forecasts?.[symbol]?.expiries?.find(item => item.expiry === row.expiry);
     // Forecast context is never copied into broker IV or historical observations.
-    return record && Number.isFinite(Date.parse(record.as_of)) && record.training_through ? record : null;
+    return record && record.calendar_status !== 'Provisional future holidays' &&
+      Number.isFinite(TradingSessions.expiryMillis(row.expiry)) && Number.isFinite(Date.parse(record.as_of)) && record.training_through ? record : null;
   }
   function comparison(state, symbol, row) {
     const record = forecast(state, symbol, row);
