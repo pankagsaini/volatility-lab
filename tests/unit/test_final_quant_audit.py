@@ -35,7 +35,7 @@ def chain():
         for kind in ('CE', 'PE'):
             price = om.black76_greeks(forward, strike, .2, .06, .3, kind)['price']
             rows.append({'strike': strike, 'option_type': kind, 'expiry': '2026-12-01',
-                         'bid': price * .999, 'ask': price * 1.001,
+                         'bid_qty': 100, 'ask_qty': 100, 'bid': price * .999, 'ask': price * 1.001,
                          'timestamp': observed, 'iv': .9, 'delta': .5 if kind == 'CE' else -.5})
     return pd.DataFrame(rows), observed
 

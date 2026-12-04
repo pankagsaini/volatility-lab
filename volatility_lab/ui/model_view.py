@@ -1,4 +1,5 @@
 """Honest horizon comparison: past-window YZ versus forward variance models."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 import numpy as np
 import pandas as pd
 from forecast import fit_garch
@@ -8,8 +9,8 @@ from vol_lib import rv_snapshot
 def model_tables(frame,horizons=(5,10,20,30,60)):
     forecasts,diag,_,_=fit_garch(frame,horizons=horizons,min_observations=200)
     annual_ewma=rv_snapshot(frame,20)['ewma_next_session_vol']*100
-    forecasts['GARCH period %']=forecasts['GARCH forecast %']*np.sqrt(forecasts.Sessions/245)
-    forecasts['EWMA period %']=annual_ewma*np.sqrt(forecasts.Sessions/245)
+    forecasts['GARCH period %']=forecasts['GARCH forecast %']*np.sqrt(forecasts.Sessions/TRADING_SESSIONS_PER_YEAR)
+    forecasts['EWMA period %']=annual_ewma*np.sqrt(forecasts.Sessions/TRADING_SESSIONS_PER_YEAR)
     forecasts=forecasts.rename(columns={'Sessions':'Forward sessions','GARCH forecast %':'GARCH annualized %'})
     realized=pd.DataFrame([{'Trailing sessions':h,'Yang–Zhang RV %':rv_snapshot(frame,h)['yang_zhang_rv']*100} for h in horizons])
     return forecasts,realized,annual_ewma,diag
@@ -28,7 +29,7 @@ def fit_candidates(frame,horizons=(5,10,20,30,60)):
             if not fit.convergence_flag:
                 variance=fit.forecast(horizon=max(horizons),reindex=False).variance.iloc[-1].to_numpy()/10000
                 for h in horizons:
-                    ann=float(np.sqrt(max(0.,variance[:h].mean())*245)*100)
+                    ann=float(np.sqrt(max(0.,variance[:h].mean())*TRADING_SESSIONS_PER_YEAR)*100)
                     results[(name,h)]=ann
         except Exception:
             pass

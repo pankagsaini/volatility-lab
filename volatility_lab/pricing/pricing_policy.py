@@ -5,6 +5,7 @@ Spreads are percentages of each leg's midpoint; both must be strictly below 3%.
 """
 from datetime import datetime, timezone
 import math
+from volatility_lab.core.option_book import book_issue
 
 
 def number(value):
@@ -50,11 +51,8 @@ def book(quote, as_of, max_age=120):
         return None
     bid = number(buy.get('price', quote.get('bid_price', quote.get('bid'))))
     ask = number(sell.get('price', quote.get('ask_price', quote.get('ask'))))
-    if bid is None or ask is None or bid <= 0 or ask < bid:
+    if book_issue(bid, ask, buy.get("quantity", quote.get("bid_qty")), sell.get("quantity", quote.get("ask_qty"))):
         return None
-    for qty in [buy.get('quantity', quote.get('bid_qty')), sell.get('quantity', quote.get('ask_qty'))]:
-        if qty is not None and (number(qty) is None or number(qty) <= 0):
-            return None
     mid = (bid+ask)/2
     return {'mid': mid, 'spread': 100*(ask-bid)/mid, 'timestamp': timestamp(stamp)}
 

@@ -1,7 +1,10 @@
 """Replay timestamped options captures in memory for historical strategy research."""
 from __future__ import annotations
 
+from volatility_lab.backtest.contract_units import contract_units, positive_units, recorded_units
+from volatility_lab.backtest.backtest_common import dated_lot_size
 import copy
+from volatility_lab.core.option_book import book_issue
 from volatility_lab.core.freeze_policy import RULES, entry_decision
 from volatility_lab.core.freeze_policy import entry_allowed as entry_allowed
 import re
@@ -215,13 +218,11 @@ def _executable_quote(
         node.get(prefix + "QuoteTimestamp"), reference_timestamp
     ):
         return 0.0
-    bid, ask = float(node.get(prefix + "Bid", 0.0)), float(node.get(prefix + "Ask", 0.0))
-    bid_qty = float(node.get(prefix + "BidQty", 0.0))
-    ask_qty = float(node.get(prefix + "AskQty", 0.0))
-    if not all(np.isfinite(value) for value in (bid, ask, bid_qty, ask_qty)):
+    bid, ask = node.get(prefix + "Bid"), node.get(prefix + "Ask")
+    bid_qty, ask_qty = node.get(prefix + "BidQty"), node.get(prefix + "AskQty")
+    if book_issue(bid, ask, bid_qty, ask_qty):
         return 0.0
-    if not (bid > 0.0 and ask >= bid and bid_qty > 0 and ask_qty > 0):
-        return 0.0
+    bid, ask, bid_qty, ask_qty = map(float, (bid, ask, bid_qty, ask_qty))
     is_buy = (side < 0) if is_exit else (side > 0)
     depth = ask_qty if is_buy else bid_qty
     return ask if is_buy and depth >= quantity else bid if not is_buy and depth >= quantity else 0.0
@@ -230,7 +231,6 @@ def _executable_quote(
 # partial second copy that can silently open an exchange holiday.
 NSE_HOLIDAYS: set[str] = {day.isoformat() for day in CALENDAR_HOLIDAYS}
 
-LOT_SIZES: dict[str, int] = {"NIFTY": 65, "BANKNIFTY": 30}
 
 STRATEGY_CAPITAL_PER_LOT: dict[str, dict[str, int]] = {
     "NIFTY": {"S1": 28037, "S2": 56074, "S3": 28037, "S4": 56074, "S5": 28037, "S6": 56074},
@@ -428,9 +428,13 @@ def sanitize_forward_ledger(raw_ledger: dict[str, Any] | None) -> dict[str, Any]
     return base
 
 
-def compute_position_charges(day: str, symbol: str, legs: list[dict[str, Any]], lots: int = 1, include_exit: bool = True, exit_day: str | None = None) -> float:
+def compute_position_charges(day: str, symbol: str, legs: list[dict[str, Any]], lots: int = 1, include_exit: bool = True, exit_day: str | None = None, *, lot_size: int | None = None) -> float:
     """Compute exact Upstox statutory + brokerage charges for a multi-leg option position."""
-    lot_qty = (65 if str(symbol).upper() == "NIFTY" else 30) * max(1, int(lots))
+    # Legacy standalone fee calls accepted a date without an expiry. Engine calls pass the entry size.
+    units = positive_units(lot_size) if lot_size is not None else dated_lot_size(symbol, day)
+    if units is None:
+        raise ValueError("Invalid option contract lot size")
+    lot_qty = units * max(1, int(lots))
     total = 0.0
     for leg in legs:
         mult = int(leg.get("mult", 1))
@@ -568,12 +572,13 @@ def evaluate_strategies_for_chain(
     require_event_timestamps: bool = False,
     decision_minute: int | None = None,
     calendar_dte: float | None = None,
+    catalogue: dict | None = None,
     decision_rows: dict[str, dict] | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate all 6 quantitative strategies (S1-S6) on a real Upstox option chain."""
     sym = str(symbol).upper()
     step = 50 if sym == "NIFTY" else 100
-    lot_qty = (65 if sym == "NIFTY" else 30) * max(1, int(lots))
+    units, unit_source = contract_units(sym, expiry, date_str, catalogue)
     if not np.isfinite(float(spot)) or float(spot) <= 0:
         return []
     K = int(np.floor(float(spot) / step + 0.5) * step)
@@ -665,6 +670,11 @@ def evaluate_strategies_for_chain(
             is_trig = outcome == "qualified"
             if receipt is not None:
                 receipt.update(outcome=outcome, reason=reason)
+        if units is None:
+            if is_trig and receipt is not None:
+                receipt.update(outcome="inputs_unavailable", reason="contract_lot_size_unavailable")
+            continue
+        lot_qty = units * max(1, int(lots))
         legs = build_strategy_legs(sym, K, s_code)
         has_missing_quote = False
         for l in legs:
@@ -699,7 +709,7 @@ def evaluate_strategies_for_chain(
             continue
         cap = max(cap_base, -premium)
 
-        chg = compute_position_charges(date_str, sym, legs, lots=lots, include_exit=True)
+        chg = compute_position_charges(date_str, sym, legs, lots=lots, include_exit=True, lot_size=units)
         results.append({
             "id": f"OPEN-{date_str.replace('-', '')}-{sym[:3]}-{expiry.replace('-', '')[4:]}-{s_code}",
             "date": date_str,
@@ -720,6 +730,8 @@ def evaluate_strategies_for_chain(
             "capital": cap,
             **payoff,
             "lots": max(1, int(lots)),
+            "lot_size": units,
+            "lot_size_source": unit_source,
             "maxCredit": max(0.0, premium),
             "entryIv": iv,
             "entry_vrp_pp": float(vrp30) if hv30_valid else None,
@@ -847,7 +859,15 @@ def mark_open_positions_to_market(
             pos.update(provenance_status="GAP_AFFECTED", path_status="INCOMPLETE_CAPTURE_PATH")
             pos.setdefault("unobserved_path_since", deadline.isoformat())
         position_lots = int(pos.get("lots", 1))
-        lot_qty = LOT_SIZES[sym] * position_lots
+        units = recorded_units(pos)
+        if units is None:
+            pos.update(freshness="STALE", staleReason="Entry contract lot size unavailable",
+                       manual_reconciliation_required=True)
+            still_open.append(pos)
+            continue
+        if "lot_size" not in pos:
+            pos.update(lot_size=units, lot_size_source=contract_units(sym, exp, pos.get("date") or pos.get("triggerTime"))[1])
+        lot_qty = units * position_lots
         key = f"{sym}|{exp}"
         chain_rows = live_chains.get(key) or live_chains.get((sym, exp)) or []  # type: ignore
         strike_map = _build_strike_quote_map(chain_rows)
@@ -902,7 +922,7 @@ def mark_open_positions_to_market(
                 qty = lot_qty * int(leg.get("mult", 1))
                 gross += (e_px - cur_px) * qty if int(leg["side"]) < 0 else (cur_px - e_px) * qty
             pos["grossMtm"] = round(gross, 2)
-            pos["estCharges"] = compute_position_charges(pos.get("date", MIN_FORWARD_DATE), sym, pos["legs"], lots=position_lots, include_exit=True,
+            pos["estCharges"] = compute_position_charges(pos.get("date", MIN_FORWARD_DATE), sym, pos["legs"], lots=position_lots, include_exit=True, lot_size=units,
                                                        exit_day=stamp.date().isoformat() if stamp else None)
             pos["netMtm"] = round(pos["grossMtm"] - pos["estCharges"], 2)
             pos["markedAt"] = current_time_ist
@@ -1196,6 +1216,7 @@ def process_live_upstox_snapshot(
                 calendar_dte=seconds_to_expiry / 86400.0,
                 require_event_timestamps=True,
                 decision_rows=rows,
+                catalogue=payload.get("catalogue"),
             )
             quote_map = _build_strike_quote_map(chain_rows)
             for setup in eval_setups:
@@ -1210,7 +1231,7 @@ def process_live_upstox_snapshot(
                         if row is not None:
                             row.update(outcome="entry_ineligible", reason="exit_deadline_elapsed")
                         continue
-                    claims = basket_depth_claims(sym, exp, setup["legs"], LOT_SIZES[sym] * lots,
+                    claims = basket_depth_claims(sym, exp, setup["legs"], setup["lot_size"] * lots,
                                                 quote_map, False, snap_dt, used_depth)
                     if claims is None:
                         if row is not None:
@@ -1336,10 +1357,14 @@ def simulate_forward_portfolio(
         if strat_filter != "ALL" and pos["strat"] != strat_filter:
             continue
         p = copy.deepcopy(pos)
+        units = recorded_units(p)
+        if units is None:
+            excluded_records.append(dict(p, scenario_status="Entry contract lot size unavailable"))
+            continue
         scale = lots / p.get("lots", 1)
         p["simCapital"] = round(float(p["capital"]) * scale, 2)
         p["simGrossMtm"] = round(float(p["grossMtm"]) * scale, 2)
-        p["simCharges"] = compute_position_charges(p.get("date", MIN_FORWARD_DATE), p["sym"], p["legs"], lots=lots, include_exit=True)
+        p["simCharges"] = compute_position_charges(p.get("date", MIN_FORWARD_DATE), p["sym"], p["legs"], lots=lots, include_exit=True, lot_size=units)
         p["simNetMtm"] = round(p["simGrossMtm"] - p["simCharges"], 2)
         p["simRocPct"] = round((p["simNetMtm"] / p["simCapital"]) * 100.0, 2) if p["simCapital"] > 0 else 0.0
         open_list.append(p)
@@ -1356,12 +1381,16 @@ def simulate_forward_portfolio(
         if scope_filter == "FRONT" and tr.get("frontScope") is not True:
             continue
         t = copy.deepcopy(tr)
+        units = recorded_units(t)
+        if units is None:
+            excluded_records.append(dict(t, scenario_status="Entry contract lot size unavailable"))
+            continue
         scale = lots / t.get("lots", 1)
         cap = float(t["capital"]) * scale
-        bounds = expiry_payoff(t["legs"], LOT_SIZES[t["sym"]] * lots)
+        bounds = expiry_payoff(t["legs"], units * lots)
         max_cr = max(0, bounds["netPremium"])
         max_loss = bounds["maxLoss"]
-        chg = compute_position_charges(t.get("date", MIN_FORWARD_DATE), t["sym"], t["legs"], lots=lots, include_exit=True, exit_day=t.get("exit_session_date"))
+        chg = compute_position_charges(t.get("date", MIN_FORWARD_DATE), t["sym"], t["legs"], lots=lots, include_exit=True, lot_size=units, exit_day=t.get("exit_session_date"))
 
         sl_thresh, tp_thresh = exit_thresholds(t["strat"], cap, max_cr, max_loss, sl_rule, tp_rule)
 
@@ -1384,13 +1413,13 @@ def simulate_forward_portfolio(
                     break
                 exit_legs = [dict(leg, exitPx=px) for leg, px in zip(t["legs"], prices)]
                 gross = sum((leg["exitPx"] - leg["entryPx"]) * leg["side"] * leg.get("mult", 1)
-                            for leg in exit_legs) * LOT_SIZES[t["sym"]] * lots
+                            for leg in exit_legs) * units * lots
                 stopped = sl_thresh is not None and gross <= sl_thresh
                 targeted = tp_thresh is not None and gross >= tp_thresh
                 if stopped or targeted:
                     raw_gross = round(gross, 2)
                     exit_mark_day = str(times[0])[:10] if times else t.get("exit_session_date")
-                    chg = compute_position_charges(t["date"], t["sym"], exit_legs, lots=lots, exit_day=exit_mark_day)
+                    chg = compute_position_charges(t["date"], t["sym"], exit_legs, lots=lots, lot_size=units, exit_day=exit_mark_day)
                     exit_time = str(pt["t"]) if "IST" in str(pt["t"]) else f"{pt['t']} IST"
                     exit_reason = f"SL Hit ({sl_rule})" if stopped else f"Target Hit ({tp_rule})"
                     break

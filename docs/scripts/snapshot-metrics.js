@@ -6,7 +6,7 @@ function pairedBookMid_(rec, strike, referenceStamp) {
     const time = timestampMillis_(md.quote_timestamp);
     const bid = Number(md.bid_price), ask = Number(md.ask_price);
     if (!captureQuoteFresh_(time, referenceStamp) || ![bid,ask].every(Number.isFinite)
-        || !(bid > 0 && ask >= bid && md.bid_qty > 0 && md.ask_qty > 0)) return null;
+        || !(bid > 0 && ask > bid && md.bid_qty > 0 && md.ask_qty > 0)) return null;
     return {time, mid:(bid + ask) / 2};
   });
   const matched = books[0] && books[1] && Math.abs(books[0].time - books[1].time) <= 30000;
@@ -22,8 +22,8 @@ function optionBookCoverage_(record, lotSize) {
           !captureQuoteFresh_(book.quote_timestamp, record.retrieved_at)) continue;
       coverage.fresh++;
       if ([book.bid_price, book.ask_price, book.bid_qty, book.ask_qty].every(Number.isFinite)
-          && book.bid_price > 0 && book.ask_price >= book.bid_price
-          && Math.min(book.bid_qty, book.ask_qty) >= lotSize) coverage.oneLot++;
+          && book.bid_price > 0 && book.ask_price > book.bid_price
+          && Number.isInteger(lotSize) && lotSize > 0 && Math.min(book.bid_qty, book.ask_qty) >= lotSize) coverage.oneLot++;
     }
   }
   return coverage;

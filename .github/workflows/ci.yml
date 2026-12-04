@@ -104,13 +104,13 @@ jobs:
           from pathlib import Path
           import sysconfig
           import volatility_lab
-          from volatility_lab.forward_test import LOT_SIZES
+          from volatility_lab.backtest.contract_units import contract_units
           from volatility_lab.market_calendar import is_trading_day
           from volatility_lab.backtest.forward_test import evaluate_strategies_for_chain as compat
           from volatility_lab.forward_test import evaluate_strategies_for_chain
           assert compat is evaluate_strategies_for_chain
           assert Path(volatility_lab.__file__).resolve().is_relative_to(Path(sysconfig.get_path('purelib')).resolve())
-          assert LOT_SIZES['NIFTY'] == 65, 'Bad NIFTY lot size'
+          assert contract_units('NIFTY', '2026-11-23', '2026-11-18')[0] == 65
           print('Installed wheel clean-env smoke test passed successfully!')
           "
 
@@ -126,6 +126,9 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Install locked browser tools
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Verify collector and browser live connection
         run: |
           node scripts/test_live_connection.cjs
@@ -140,12 +143,10 @@ jobs:
 
       - name: Exercise the published desk in Chrome
         run: |
-          npm install --prefix "$RUNNER_TEMP/desk-browser" --no-save --ignore-scripts playwright@1.62.1
-          PLAYWRIGHT_MODULE="$RUNNER_TEMP/desk-browser/node_modules/playwright" CHROME_PATH="$(command -v google-chrome)" node scripts/test_frontend_dom.cjs
+          CHROME_PATH="$(command -v google-chrome)" node scripts/test_frontend_dom.cjs
 
       - name: Check development and preview servers against the published dashboard
         run: |
-          npm install --no-package-lock --ignore-scripts --no-audit --no-fund
           npm run build
           diff -qr docs dist
           for mode in dev preview; do

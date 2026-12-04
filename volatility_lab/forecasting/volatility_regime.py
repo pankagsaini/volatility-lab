@@ -1,4 +1,5 @@
 """Descriptive HV regime; fixed thresholds, strictly prior reference values."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from datetime import time, timedelta
 import numpy as np
 import pandas as pd
@@ -36,7 +37,7 @@ def regime_summary(frame,as_of):
     returns=np.log(data.Close/data.Close.shift())
     records=[]
     for window in (10,30):
-        hv=returns.rolling(window).std(ddof=1)*np.sqrt(245)*100
+        hv=returns.rolling(window).std(ddof=1)*np.sqrt(TRADING_SESSIONS_PER_YEAR)*100
         current=float(hv.iloc[-1])
         prior=hv[(hv.index>=start)&(hv.index<end)].dropna()
         percentile=None

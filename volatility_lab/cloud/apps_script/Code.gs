@@ -389,7 +389,19 @@ function catalogue_(now) {
     if (!dates.length) {
       throw new Error('No option expiries for ' + symbol);
     }
+    const lotSizes = {};
+    for (const contract of contracts) {
+      const expiry = String(contract.expiry).slice(0, 10);
+      if (!dates.includes(expiry)) continue;
+      const size = contract.lot_size;
+      if (!Number.isInteger(size) || size <= 0 || (expiry in lotSizes && lotSizes[expiry] !== size)) {
+        lotSizes[expiry] = null;
+      } else {
+        lotSizes[expiry] = size;
+      }
+    }
     catalogue.indices[symbol] = {
+      option_lot_sizes: lotSizes,
       futures: futures,
       option_expiries: dates
     };

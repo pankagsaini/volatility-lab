@@ -1,10 +1,15 @@
 """Multi-leg options strategy backtest using explicit fills and marked-only missing-minute carry-forward."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from datetime import datetime, timedelta
 import json
 import math
 import numpy as np
 import pandas as pd
-from backtest_common import record_skip, dated_lot_size
+from backtest_common import record_skip
+from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR
+from volatility_lab.backtest.margin import estimate_exchange_margin, finite_nonnegative as _finite_nonnegative
+from volatility_lab.backtest.contract_units import contract_units, positive_units
+from volatility_lab.backtest.scenario_presets import PRESETS, settings as preset_settings
 from broker_charges import CHARGE_MODEL_VERSION, charge
 
 EXECUTION_ASSUMPTION_VERSION = 'completed-minute-close-proxy-v3'
@@ -38,44 +43,20 @@ TEMPLATES = {
         {'Side': 'Buy', 'Type': 'CE', 'Offset': 500, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 500, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'PE', 'Offset': 500, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 500, 'ratio': 1},
     ],
-    'Scenario 1 · VRP Harvest Iron Condor (Calm HV)': [
+    PRESETS["S1"]["name"]: [
         {'Side': 'Sell', 'Type': 'CE', 'Offset': 200, 'Ratio': 1, 'kind': 'CE', 'side': -1, 'offset': 200, 'ratio': 1},
         {'Side': 'Sell', 'Type': 'PE', 'Offset': 200, 'Ratio': 1, 'kind': 'PE', 'side': -1, 'offset': 200, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'CE', 'Offset': 500, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 500, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'PE', 'Offset': 500, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 500, 'ratio': 1},
     ],
-    'Scenario 2 · Gamma Expansion Long Straddle (Compressed IV)': [
+    PRESETS["S2"]["name"]: [
         {'Side': 'Buy', 'Type': 'CE', 'Offset': 0, 'Ratio': 1, 'kind': 'CE', 'side': 1, 'offset': 0, 'ratio': 1},
         {'Side': 'Buy', 'Type': 'PE', 'Offset': 0, 'Ratio': 1, 'kind': 'PE', 'side': 1, 'offset': 0, 'ratio': 1},
     ],
 }
 
-SCENARIO_PRESETS = {
-    'Scenario 1 · VRP Harvest Iron Condor (Calm HV)': {
-        'hypothesis': 'Sell defined-risk wings when Volatility Radar shows RICH VOLATILITY (IV-RV Spread ≥ +2.0 pp) while trailing HV30 sits in a calm/normal regime (8%–16%) and IV trades above GARCH FRV.',
-        'signal_description': '◈ Volatility Radar: RICH VOLATILITY · Vol Regime: IV-RV Spread ≥ +2.0 pp & DTE Rank ≥ 75%ile · Term Structure: IV - GARCH FRV ≥ +2.0 pp · Parity Normal',
-        'entry': '09:20',
-        'exit': '15:15',
-        'dte': (2, 10),
-        'expiry_rank': 'Nearest',
-        'bias': 'Neutral',
-        'stop': 3000.0,
-        'target': 4500.0,
-        'filters': [('IV-RV Spread', 2.0, 15.0), ('HV30', 8.0, 16.0)],
-    },
-    'Scenario 2 · Gamma Expansion Long Straddle (Compressed IV)': {
-        'hypothesis': 'Buy ATM gamma convexity when Volatility Radar shows COMPRESSED VOLATILITY (IV-RV Spread ≤ -1.5 pp) and Term Structure shows IV discounted below the GARCH/EWMA forward variance floor.',
-        'signal_description': '◈ Volatility Radar: COMPRESSED VOLATILITY · Term Structure: IV - GARCH FRV ≤ -2.0 pp · Intraday Straddle: Breakeven ±% < 1.15%',
-        'entry': '09:25',
-        'exit': '15:15',
-        'dte': (3, 7),
-        'expiry_rank': 'Nearest',
-        'bias': 'Neutral',
-        'stop': 2200.0,
-        'target': 5500.0,
-        'filters': [('IV-RV Spread', -15.0, -1.5)],
-    },
-}
+SCENARIO_PRESETS = {rule["name"]: preset_settings(code) for code, rule in PRESETS.items()}
+
 
 
 def _normalize_leg(leg: dict) -> dict:
@@ -113,7 +94,7 @@ def template(name):
 
 def scenario_preset(name):
     """Return scenario metadata + default filter/timing configuration when `name` is a supported trade scenario."""
-    return dict(SCENARIO_PRESETS[name]) if name in SCENARIO_PRESETS else None
+    return next((preset_settings(code) for code, rule in PRESETS.items() if rule["name"] == name), None)
 
 
 
@@ -126,15 +107,6 @@ def _positive_int(value, label: str = "Value") -> int:
         raise ValueError(f"{label} must be a positive integer")
     return ivalue
 
-
-def _finite_nonnegative(value, label: str) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError(f"{label} must be finite and non-negative") from exc
-    if not math.isfinite(number) or number < 0.0:
-        raise ValueError(f"{label} must be finite and non-negative")
-    return number
 
 
 def sizing(s: dict) -> tuple[str, int]:
@@ -211,53 +183,15 @@ def valid_price(bar, index=0, fill=False, quantity=None):
         return False
 
 
-def estimate_exchange_margin(
-    legs, spot_price, symbol='NIFTY', *, short_option_floor_rate=0.05,
-    exposure_add_rate=0.02, spread_floor_rate=0.015,
-):
-    """Return a scenario capital proxy; default rates are hypotheses, not exchange margin rules."""
-    rates = tuple(_finite_nonnegative(rate, 'Margin proxy rate') for rate in (
-        short_option_floor_rate, exposure_add_rate, spread_floor_rate
-    ))
-    if not math.isfinite(float(spot_price)) or float(spot_price) <= 0:
-        raise ValueError('Spot and margin proxy rates must be finite and non-negative')
-    short_option_floor_rate, exposure_add_rate, spread_floor_rate = rates
-    spot_price = float(spot_price)
-    psr = 0.08 if symbol == 'NIFTY' else 0.10
-    shifts = [-0.15, -psr, -psr / 2.0, 0.0, psr / 2.0, psr, 0.15]
-    test_spots = {spot_price * (1.0 + s) for s in shifts} | {float(leg['strike']) for leg in legs}
-    net_credit = sum(-leg['side'] * float(leg['entry']) * int(leg['quantity']) for leg in legs)
-    worst_loss = 0.0
-    for s_px in test_spots:
-        payoff = 0.0
-        for leg in legs:
-            intr = max(s_px - float(leg['strike']), 0.0) if leg['kind'] == 'CE' else max(float(leg['strike']) - s_px, 0.0)
-            payoff += leg['side'] * intr * int(leg['quantity'])
-        loss = max(0.0, -(payoff + net_credit))
-        if loss > worst_loss:
-            worst_loss = loss
-    net_calls = sum(leg['side'] * int(leg['quantity']) for leg in legs if leg['kind'] == 'CE')
-    net_puts = sum(leg['side'] * int(leg['quantity']) for leg in legs if leg['kind'] == 'PE')
-    short_qty = max(
-        sum(int(leg['quantity']) for leg in legs if leg['kind'] == 'CE' and leg['side'] < 0),
-        sum(int(leg['quantity']) for leg in legs if leg['kind'] == 'PE' and leg['side'] < 0),
-        0,
-    )
-    if net_calls < 0 or net_puts < 0:
-        # Calibration defaults only; actual clearing requirements are not calculated here.
-        som_floor = float(short_option_floor_rate) * spot_price * short_qty
-        exposure_add = float(exposure_add_rate) * spot_price * short_qty
-        return float(max(worst_loss + exposure_add, som_floor))
-    if short_qty == 0:
-        # Pure long option structure: capital required is the net entry debit paid
-        return float(max(0.0, -net_credit))
-    # Calibration default only; actual clearing requirements are not calculated here.
-    spread_floor = float(spread_floor_rate) * spot_price * short_qty
-    return float(max(worst_loss, spread_floor))
-
 
 def simulate(s, contracts, ticks, signals=None, callback=None):
     """Simulate options with marked-only carry-forward; slippage and margin defaults are calibration hypotheses."""
+    preset = scenario_preset(s.get("template", s.get("name")))
+    if preset:
+        # A named scenario always includes its declared gates. Custom filters may narrow it.
+        extra = [tuple(f) for f in (s.get("filters") or ()) if tuple(f) not in preset["filters"]]
+        s = {**preset, **s, "dte": preset["dte"], "expiry_rank": preset["expiry_rank"],
+             "entry": preset["entry"], "filters": preset["filters"] + extra}
     symbol = s.get('symbol', 'NIFTY')
     spot_key = s.get('spot_key', 'NSE_INDEX|Nifty 50' if symbol == 'NIFTY' else 'NSE_INDEX|Nifty Bank')
     entry_time = s.get('entry', '09:20')
@@ -311,6 +245,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
 
         entry_stamp = f'{day} {entry_time}'
         eligible = [c for c in contracts if first_seen.get(c['instrument_key'], '9999') <= entry_stamp
+                    and pd.Timestamp(c['expiry']).year <= LAST_SOURCED_HOLIDAY_YEAR
                     and min_dte <= (pd.Timestamp(c['expiry']) - pd.Timestamp(day)).days <= max_dte]
         if not eligible:
             record_skip(skips, day, 'No eligible expiry in catalogue')
@@ -332,6 +267,10 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
                 record_skip(skips, day, sig_reason)
                 continue
 
+        if preset:
+            signal_evidence["expiry"] = dict(value=exp, rank=s["expiry_rank"],
+                                            dte=(pd.Timestamp(exp) - pd.Timestamp(day)).days,
+                                            minimum=min_dte, maximum=max_dte)
         chain = [c for c in eligible if c['expiry'] == exp]
 
         def pick_contract(kind, target_strike):
@@ -358,7 +297,16 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
             selected_keys.add(key)
             eb = ticks.get(key, {}).get(entry_stamp)
             side = int(spec['side'])
-            qty = int(contract.get('lot_size') or s.get('quantity') or dated_lot_size(symbol, exp)) * int(spec.get('ratio', 1)) * lots_mult
+            if s.get("sizing_mode") == "fixed_units" or ("quantity" in s and "lots" not in s and "sizing_mode" not in s):
+                units = positive_units(s.get("quantity", 1))
+            elif "lot_size" in contract and contract["lot_size"] is not None:
+                units = positive_units(contract["lot_size"])
+            else:
+                units, _ = contract_units(symbol, exp, day)
+            if units is None:
+                skip_reason = "Missing or invalid contract lot size"
+                break
+            qty = units * int(spec.get("ratio", 1)) * lots_mult
             if not valid_price(eb, 3, fill=True, quantity=qty):
                 skip_reason = 'Missing exact entry minute or insufficient traded volume'
                 break
@@ -371,6 +319,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
                 'strike': float(contract['strike_price']),
                 'side': side,
                 'quantity': qty,
+                'units_per_leg_ratio': units,
                 'raw_entry': raw_entry,
                 'entry': fill_entry,
                 'last_close': float(eb[3]) if valid_price(eb, 3, fill=True) else raw_entry,
@@ -498,6 +447,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
                 'entry': leg['entry'],
                 'exit': fill_exit,
                 'quantity': qty,
+                'units_per_leg_ratio': leg['units_per_leg_ratio'],
             })
         charges_total = sum(cost_parts.values()) if use_upstox_fees else 2.0 * len(active_legs) * order_fee
         net_pnl = gross - slippage - charges_total
@@ -543,7 +493,7 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
 RISK_METRIC_VERSION = 'daily-capital-return-v2'
 
 
-def summarize_performance(trades: pd.DataFrame, annualization: float = 245.0) -> dict:
+def summarize_performance(trades: pd.DataFrame, annualization: float = TRADING_SESSIONS_PER_YEAR) -> dict:
     """Withhold full-path drawdown for hypothetical candle-mark histories."""
     result = _closed_trade_statistics(trades, annualization)
     if trades is not None and (trades.attrs.get('candle_marks_only') or 'Eligible for live promotion' in trades):

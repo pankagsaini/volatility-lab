@@ -21,10 +21,17 @@ const TradingSessions = (() => {
     ['2026-11-08', {startMins:860, endMins:940, label:'MUHURAT'}],
     ['2025-10-21', {startMins:825, endMins:885, label:'MUHURAT'}]
   ]);
+  // Advance only after the annual exchange schedule is incorporated.
+  const lastSourcedYear = 2026;
+  function sourced(day) {
+    return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)
+      && Number(day.slice(0, 4)) <= lastSourcedYear;
+  }
   function regularClose(day) {
     return day < '2026-08-03' ? 930 : day < '2026-12-07' ? 940 : 945;
   }
   function expiryMillis(day) {
+    if (!sourced(day)) return NaN;
     const close = special.get(day)?.endMins ?? (day >= '2026-12-07' ? 930 : regularClose(day));
     return Date.parse(day + 'T00:00:00+05:30') + close * 60000;
   }
@@ -45,12 +52,14 @@ const TradingSessions = (() => {
     }
   }
   function session(day) {
+    if (!sourced(day)) return null;
     if (special.has(day)) return special.get(day);
     const weekday = new Date(day + 'T00:00:00Z').getUTCDay();
     return weekday > 0 && weekday < 6 && !holidays.has(day)
       ? {startMins:555, endMins:regularClose(day)} : null;
   }
   function previous(day) {
+    if (!sourced(day)) return null;
     for (let i = 1; i <= 14; i++) {
       const stamp = Date.parse(day) - i * 86400000;
       if (!Number.isFinite(stamp)) return null;

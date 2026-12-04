@@ -248,7 +248,7 @@ assert.match(auditRow('Front ATM IV'),/14.00%/);
 assert.match(auditRow('VRP Spread'),/—/);
 rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
 // Phase 4: strike GEX uses recorded OI and model gamma only.
-const gammaItem={spot:25000,chain:[
+const gammaItem={spot:25000,lotSize:65,chain:[
   {k:24900,cOi:10,pOi:30,modelCallGamma:.0004,modelPutGamma:.0004},
   {k:25000,cOi:50,pOi:20,modelCallGamma:.0005,modelPutGamma:.0005},
   {k:25100,cOi:25,pOi:5,modelCallGamma:.0003,modelPutGamma:.0003}]};
@@ -256,6 +256,7 @@ const gex=web.computeStrikeGexProfile(gammaItem,'NIFTY');
 assert.equal(gex.rows.length,3);
 assert.equal(gex.rows.find(row=>row.k===24900).gexCr,-5,'Broker OI quantity must not be multiplied by lot size twice');
 assert.equal(gex.lot,65);
+assert.equal(web.computeStrikeGexProfile({...gammaItem,lotSize:null},"NIFTY").lot,null);
 assert.equal(gex.pin.k,25000);
 assert.equal(gex.flip,24953);
 assert.equal(web.computeStrikeGexProfile({spot:25000,chain:[{k:25000}]},'NIFTY').rows.length,0);
@@ -350,6 +351,8 @@ for (const day of ['2024-01-20','2025-02-01']) assert.equal(sessions.session(day
 assert.deepEqual(Array.from(sessions.history([{d:'2026-11-06'},{d:'2026-11-12'}]),r=>r.d),
   ['2026-11-06','2026-11-08','2026-11-09','2026-11-11','2026-11-12']);
 assert.equal(sessions.session('2026-11-13').endMins,940);
+assert.equal(sessions.session('2027-01-05'),null);
+assert(Number.isNaN(sessions.expiryMillis('2027-01-05')));
 assert.equal(sessions.expiryMillis('2026-12-29'),Date.parse('2026-12-29T15:30:00+05:30'));
 
 // A matched closing spread needs a release already published at that session's close.

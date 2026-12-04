@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from typing import Any
+from volatility_lab.core.option_book import book_issue
 import numpy as np
 import pandas as pd
 from option_math import (
@@ -67,7 +68,7 @@ def _book_mid(value):
         bid, ask = float(bid), float(ask)
     except (TypeError, ValueError):
         return None
-    if not np.isfinite(bid) or not np.isfinite(ask) or bid <= 0 or ask < bid:
+    if book_issue(bid, ask, bid_row.get("quantity", value.get("bid_qty", value.get("BidQty"))), ask_row.get("quantity", value.get("ask_qty", value.get("AskQty")))):
         return None
     return (bid + ask) / 2.0
 

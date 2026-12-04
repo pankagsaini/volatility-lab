@@ -1901,7 +1901,7 @@
       }
 
       function computeStrikeGexProfile(item, sym) {
-        const lot = item.lotSize ?? {NIFTY:65, BANKNIFTY:30}[sym] ?? null;
+        const lot = Number.isInteger(item.lotSize) && item.lotSize > 0 ? item.lotSize : null;
         const S = Number(item.spot || item.syn || 0);
         const rows = (item.chain || []).map(node => {
           const callGamma = chartNumber(node.modelCallGamma), putGamma = chartNumber(node.modelPutGamma);
@@ -2309,7 +2309,7 @@
       function liveBookValid(node, prefix, reference) {
         var age = liveTimestamp(reference) - liveTimestamp(node[prefix + 'QuoteAt']);
         return isFinite(age) && age >= 0 && age <= 120000
-          && node[prefix + 'Bid'] > 0 && node[prefix + 'Ask'] >= node[prefix + 'Bid']
+          && node[prefix + 'Bid'] > 0 && node[prefix + 'Ask'] > node[prefix + 'Bid']
           && node[prefix + 'BidQty'] > 0 && node[prefix + 'AskQty'] > 0;
       }
 
@@ -2456,7 +2456,7 @@
             && arrived <= captured && ['available_at', 'retrieved_at'].every(k => !risk[k] || Date.parse(risk[k]) <= captured);
           var metadata = payload.catalogue && payload.catalogue.indices && payload.catalogue.indices[sym];
           const spec = metadata?.contracts?.[expiry];
-          const lot = spec?.lot_size ?? {NIFTY:65, BANKNIFTY:30}[sym];
+          const lot = metadata?.option_lot_sizes?.[expiry] ?? spec?.lot_size ?? null;
           var future = metadata && (metadata.futures || []).find(function(f) { return String(f.expiry).slice(0, 10) === expiry; });
           var futureQuote = future && quotes.get(future.instrument_key);
           var callOi = chain.reduce(function(sum, n) { return sum + (n.cOi || 0); }, 0);

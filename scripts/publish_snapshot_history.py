@@ -44,7 +44,7 @@ def anchor_point(row, rec, raw, path):
     mark_at = timestamp(raw["retrieved_at"])
     def valid(book):
         bid, ask = book.get("bid_price"), book.get("ask_price")
-        return (book.get("quote_timestamp") and bid and ask and ask >= bid > 0
+        return (book.get("quote_timestamp") and bid and ask and ask > bid > 0
                 and (book.get("bid_qty") or 0) > 0 and (book.get("ask_qty") or 0) > 0
                 and 0 <= (mark_at-timestamp(book["quote_timestamp"])).total_seconds() <= 120)
     valid_pair = all(valid(b) for b in books) and abs((timestamp(books[0]["quote_timestamp"])

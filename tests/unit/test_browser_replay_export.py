@@ -15,12 +15,12 @@ from volatility_lab.backtest.broker_charges import charge, rates
 def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
     day = '2026-11-18'
     stamp = day + 'T09:20:00+05:30'
-    record = {'label': 'NIFTY|2026-11-24', 'data': [{
+    record = {'label': 'NIFTY|2026-11-23', 'data': [{
         'strike_price': 25000, 'underlying_spot_price': 25001,
         'call_options': {'market_data': {'ltp': 100, 'bid_price': 99, 'ask_price': 101,
-                                        'quote_timestamp': stamp, 'oi': 10}},
+                                        'bid_qty': 100, 'ask_qty': 100, 'quote_timestamp': stamp, 'oi': 10}},
         'put_options': {'market_data': {'ltp': 90, 'bid_price': 89, 'ask_price': 91,
-                                       'quote_timestamp': day+'T09:10:00+05:30'}},
+                                       'bid_qty': 100, 'ask_qty': 100, 'quote_timestamp': day+'T09:10:00+05:30'}},
     }]}
     document = {'provider': 'Upstox', 'status': 'complete', 'retrieved_at': stamp, 'records': [record]}
     source = tmp_path / '2026-11-18_snapshot_092000_complete.json.gz'

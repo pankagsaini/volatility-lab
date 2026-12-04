@@ -18,7 +18,8 @@ def chain_from_response(raw,expiry):
             if not valid:continue
             records.append(dict(strike=strike,option_type=kind,iv=iv/100,delta=delta,source='Upstox supplied IV',
                 gamma=number(g.get('gamma')),theta=number(g.get('theta')),vega=number(g.get('vega')),
-                bid=number(m.get('bid_price')),ask=number(m.get('ask_price')),ltp=number(m.get('ltp')),
+                bid=number(m.get('bid_price')),ask=number(m.get('ask_price')),
+                bid_qty=number(m.get('bid_qty')),ask_qty=number(m.get('ask_qty')),ltp=number(m.get('ltp')),
                 volume=m.get('volume'),oi=m.get('oi'),instrument_key=leg.get('instrument_key')))
     frame=pd.DataFrame(records,columns=['strike','option_type','iv','delta','source','gamma','theta','vega','bid','ask','ltp','volume','oi','instrument_key'])
     frame.attrs['quote_quality']=audit

@@ -1,6 +1,7 @@
 """Deterministic quote selection; no network or IV calculation."""
 import math
 import pandas as pd
+from volatility_lab.core.option_book import book_issue
 from market_data import IST
 
 VERSION='quote-quality-v3-feed60s'
@@ -53,19 +54,18 @@ def assess_quote(quote,now,max_spread,closing=False):
     bid,ask=top('buy'),top('sell')
     b,a=number(bid.get('price')),number(ask.get('price'))
     result.update(bid=b,ask=a)
-    book_reason='missing_or_empty_depth'
-    if b is not None and a is not None and b>0 and a>0:
-        if b>a:return reject('crossed_book')
-        if b==a:return reject('locked_book')
-        mid=(a+b)/2;spread=100*(a-b)/mid
-        result.update(mid=mid,spread_pct=spread)
-        if (number(bid.get('quantity')) or 0)<=0 or (number(ask.get('quantity')) or 0)<=0:
-            book_reason='zero_depth_quantity'
-        elif spread>max_spread:book_reason='wide_spread'
-        else:
-            result.update(accepted=True,premium=mid,source='Bid/ask midpoint',
-                          reason='closing_midpoint_estimate' if closing else 'valid_midpoint')
+    book_reason = book_issue(b, a, bid.get("quantity"), ask.get("quantity"))
+    if book_reason in ("crossed_book", "locked_book"):
+        return reject(book_reason)
+    if book_reason is None:
+        mid = (a + b) / 2
+        spread = 100 * (a - b) / mid
+        result.update(mid=mid, spread_pct=spread)
+        if spread <= max_spread:
+            result.update(accepted=True, premium=mid, source="Bid/ask midpoint",
+                          reason="closing_midpoint_estimate" if closing else "valid_midpoint")
             return result
+        book_reason = "wide_spread"
     if not closing:return reject(book_reason)
     try:
         traded=timestamp(quote.get('last_trade_time'))
