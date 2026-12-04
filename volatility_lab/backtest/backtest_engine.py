@@ -73,7 +73,7 @@ def _fallback_from_monitor_sqlite(symbol, start, end):
     series = {}
     spot_key = 'NSE_INDEX|Nifty 50' if symbol == 'NIFTY' else 'NSE_INDEX|Nifty Bank'
     step = 50 if symbol == 'NIFTY' else 100
-    lot_size = 65 if symbol == 'NIFTY' else 30
+    from volatility_lab.backtest.contract_units import contract_units
     start_s = str(start)[:10]
     end_s = str(end)[:10]
 
@@ -129,7 +129,7 @@ def _fallback_from_monitor_sqlite(symbol, start, end):
                                     'instrument_type': kind,
                                     'strike_price': float(k),
                                     'expiry': exp_str,
-                                    'lot_size': lot_size,
+                                    'lot_size': contract_units(symbol, exp_str, stamp_key[:10], obj.get('catalogue'))[0],
                                 }
                             # Snapshot volume is cumulative/session-level, not minute execution volume.
                             option_mark = _nontradable_mark_bar(ltp)
@@ -193,7 +193,7 @@ def _fallback_from_monitor_sqlite(symbol, start, end):
                         'instrument_type': kind,
                         'strike_price': float(k),
                         'expiry': exp_str,
-                        'lot_size': lot_size,
+                        'lot_size': contract_units(symbol, exp_str, str(snaps[0][0])[:10])[0],
                     }
 
         # Keep only observed timestamps; never extrapolate or interpolate quote bars.

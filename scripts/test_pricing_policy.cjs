@@ -46,6 +46,8 @@ r.chain[0].pBid=203;assert.equal(web.selectOptionPricing(r).model,'bsm','Crossed
 r.spotQuoteAt=new Date(now-121000).toISOString();assert.equal(web.selectOptionPricing(r).model,null);
 r=item();r.dte=0;assert.equal(web.selectOptionPricing(r).model,null);
 r=item();r.dte=.01;web.enrichItemWithBlack76(r);assert(r.modelAtmIv>0,'Sub-day time is preserved');
+r=item();delete r.futureBook;r.chain[0].cAsk=r.chain[0].cBid;
+assert.equal(web.selectOptionPricing(r).source,'spot','A locked ATM call cannot supply parity');
 for (const call of [true,false]) {
   const S=25000,K=25200,T=30/365,rate=.058,q=.0142,vol=.22,F=S*Math.exp((rate-q)*T);
   const g=web.bsmGreeks(S,K,T,rate,q,vol,call);

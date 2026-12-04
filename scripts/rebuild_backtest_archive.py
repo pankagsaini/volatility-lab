@@ -41,22 +41,24 @@ import statistics
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR  # noqa: E402
+from volatility_lab.backtest.margin import estimate_exchange_margin  # noqa: E402
+from volatility_lab.backtest.contract_units import contract_units  # noqa: E402
+from volatility_lab.backtest.scenario_presets import archive_definition  # noqa: E402
 LEDGER = os.path.join(ROOT, 'archive', 'backtest', 'ledger.json')
 DATA = os.path.join(ROOT, 'volatility_lab', 'data')
 DEFAULT_ARCHIVE = r'G:\My Drive\Historical Data\Volatility Lab - private Upstox archive'
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
-LOT_SIZES = {'NIFTY': 65, 'BANKNIFTY': 30}
+SUPPORTED_INDICES = ('NIFTY', 'BANKNIFTY')
 SPOT_TOKENS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank'}
 HV_SOURCE = {'NIFTY': 'nifty_one_year.csv', 'BANKNIFTY': 'banknifty_one_year.csv'}
 
-# Entry clocks, DTE windows and recordable filters, mirrored from
-# SCENARIO_PRESETS in volatility_lab/backtest/strategy_backtest.py.
 PRESETS = {
-    'S1': {'name': 'VRP Harvest Iron Condor', 'entry': '09:20', 'dte': (2, 10),
-           'filters': [('vrp', 2.0, 15.0), ('hv30', 8.0, 16.0)]},
-    'S2': {'name': 'Gamma Expansion Long Straddle', 'entry': '09:25', 'dte': (3, 7),
-           'filters': [('vrp', -15.0, -1.5)]},
+    'S1': archive_definition('S1'),
+    'S2': archive_definition('S2'),
     'S4': {'name': 'Steep Put Skew Ratio Spread', 'entry': '09:20', 'dte': (3, 14),
            'filters': [('rr25', 2.5, 12.0), ('vrp', 1.0, 15.0)]},
     'S5': {'name': 'Intraday Theta Decay Iron Butterfly', 'entry': '09:20', 'dte': (1, 6),
@@ -87,6 +89,10 @@ EXIT_EARLIEST = '151000'
 EXIT_LATEST = '151559'
 
 
+def archive_lot_size(symbol, expiry, day, catalogue=None):
+    return contract_units(symbol, expiry, day, catalogue)[0]
+
+
 def clock(ts):
     return datetime.datetime.fromisoformat(ts.replace('Z', '+00:00')).astimezone(IST)
 
@@ -114,7 +120,7 @@ def realised_vol(closes, as_of, returns_count):
     if len(window) < returns_count + 1 or any(close <= 0 for close in window):
         return None
     returns = [math.log(window[i] / window[i - 1]) for i in range(1, len(window))]
-    return round(statistics.stdev(returns) * math.sqrt(245) * 100, 2)
+    return round(statistics.stdev(returns) * math.sqrt(TRADING_SESSIONS_PER_YEAR) * 100, 2)
 
 
 def prior_session(closes, day):
@@ -123,30 +129,7 @@ def prior_session(closes, day):
 
 
 def estimate_margin(legs, spot, symbol):
-    """Mirror of estimate_exchange_margin() (scenario-margin-proxy-v2)."""
-    psr = 0.08 if symbol == 'NIFTY' else 0.10
-    shifts = [-0.15, -psr, -psr / 2.0, 0.0, psr / 2.0, psr, 0.15]
-    test_spots = {spot * (1.0 + shift) for shift in shifts} | {float(leg['strike']) for leg in legs}
-    net_credit = sum(-leg['side'] * leg['entry'] * leg['quantity'] for leg in legs)
-    worst_loss = 0.0
-    for level in test_spots:
-        payoff = 0.0
-        for leg in legs:
-            intrinsic = max(level - leg['strike'], 0.0) if leg['kind'] == 'CE' else max(leg['strike'] - level, 0.0)
-            payoff += leg['side'] * intrinsic * leg['quantity']
-        worst_loss = max(worst_loss, max(0.0, -(payoff + net_credit)))
-    net_calls = sum(leg['side'] * leg['quantity'] for leg in legs if leg['kind'] == 'CE')
-    net_puts = sum(leg['side'] * leg['quantity'] for leg in legs if leg['kind'] == 'PE')
-    short_qty = max(
-        sum(leg['quantity'] for leg in legs if leg['kind'] == 'CE' and leg['side'] < 0),
-        sum(leg['quantity'] for leg in legs if leg['kind'] == 'PE' and leg['side'] < 0),
-        0,
-    )
-    if net_calls < 0 or net_puts < 0:
-        return round(max(worst_loss + 0.02 * spot * short_qty, 0.05 * spot * short_qty))
-    if short_qty == 0:
-        return round(max(0.0, -net_credit))
-    return round(max(worst_loss, 0.015 * spot * short_qty))
+    return round(estimate_exchange_margin(legs, spot, symbol))
 
 
 def load_capture(path, labels=None):
@@ -190,7 +173,7 @@ def load_capture(path, labels=None):
                     pg.get('iv'),
                     pg.get('delta'),
                 )
-    return {'at': retrieved, 'spot': spot, 'chains': catalogue}
+    return {'at': retrieved, 'spot': spot, 'chains': catalogue, 'contract_master': doc.get('catalogue')}
 
 
 def strikes_of(chain):
@@ -250,17 +233,21 @@ def build_legs(symbol, strategy, atm):
             for side, kind, offset, ratio in layout]
 
 
-def evaluate_rule(row):
+def evaluate_rule(row, *, evidence=None):
     failures = []
     for key, low, high in PRESETS[row['strat']]['filters']:
         value = row.get(key)
+        if evidence is not None:
+            evidence[key] = dict(value=value, minimum=low, maximum=high, entry=row.get('entryAt'))
         if value is None:
             failures.append(f"{key.upper()} not recorded")
         elif not (low <= value <= high):
             failures.append(f"{key.upper()} {value:+.2f} outside {low:+.2f}..{high:+.2f}")
-    if row.get('dteInBand') is False:
-        low, high = PRESETS[row['strat']]['dte']
-        failures.append(f"DTE {row['dte']} outside {low}-{high}")
+    low, high = PRESETS[row['strat']]['dte']
+    if evidence is not None:
+        evidence["dte"] = dict(value=row.get("dte"), minimum=low, maximum=high)
+    if row.get("dte") is None or not low <= row["dte"] <= high:
+        failures.append(f"DTE {row.get('dte')} outside {low}-{high}")
     return (not failures), '; '.join(failures) if failures else ''
 
 
@@ -315,7 +302,7 @@ def main():
     if not grouped:
         sys.exit('no snapshot sessions found')
 
-    closes = {symbol: load_closes(symbol) for symbol in LOT_SIZES}
+    closes = {symbol: load_closes(symbol) for symbol in SUPPORTED_INDICES}
     rows, sessions, excluded, skips, unreadable_files = [], [], [], [], []
 
     for day in sorted(grouped):
@@ -353,7 +340,7 @@ def main():
         available = {}
         for label in head[0][1]['chains']:
             symbol, _, expiry = label.partition('|')
-            if symbol in LOT_SIZES and expiry:
+            if symbol in SUPPORTED_INDICES and expiry:
                 available.setdefault(symbol, []).append(expiry)
 
         expiry_kind, expiry_choice = {}, {}
@@ -383,7 +370,6 @@ def main():
         unreadable_files.extend(unreadable)
 
         for symbol in ('NIFTY', 'BANKNIFTY'):
-            lot = LOT_SIZES[symbol]
             day_had_structure = False
             for code, preset in PRESETS.items():
                 entry_clock = preset['entry'].replace(':', '') + '00'
@@ -436,6 +422,11 @@ def main():
                 if not entry:
                     skips.append({'date': day, 'sym': symbol, 'strat': code,
                                   'reason': f'no complete capture within {ENTRY_WINDOW_MIN} min of {preset["entry"]}'})
+                    continue
+
+                lot, lot_source = contract_units(symbol, expiry_date, day, entry[1]["contract_master"])
+                if lot is None:
+                    skips.append(dict(date=day, sym=symbol, strat=code, reason="Missing dated contract lot size"))
                     continue
 
                 exit_ = None
@@ -501,6 +492,7 @@ def main():
                 row = {
                     'sym': symbol, 'date': day, 'exp': expiry_date, 'strat': code,
                     'capital': capital, 'gross': gross, 'charges': charges,
+                    'lot_size': lot, 'lot_size_source': lot_source,
                     'unitLegs': lot * sum(leg['ratio'] for leg in entry_state['legs']),
                     'iv': round(iv, 2) if iv is not None else None,
                     'hv10': hv10, 'hv30': hv30,
@@ -521,7 +513,8 @@ def main():
                 row['legs'] = fmt_legs(entry_state['legs'], entry_state['marks'], exit_marks)
                 row['sig'] = fmt_signal(row)
                 row['sigCalc'] = row['sig']
-                row['rulePass'], row['ruleFail'] = evaluate_rule(row)
+                row['ruleEvidence'] = {}
+                row['rulePass'], row['ruleFail'] = evaluate_rule(row, evidence=row['ruleEvidence'])
                 rows.append(row)
                 day_had_structure = True
 
@@ -547,7 +540,7 @@ def main():
 
     meta = {
         'schema': 1,
-        'lotSizes': LOT_SIZES,
+        'lotSizeBasis': 'Dated contract master at entry; see each row',
         'chargeModel': CHARGE_MODEL_VERSION,
         'capitalModel': 'scenario-margin-proxy-v2 (documented proxy, not broker margin)',
         'hvModel': 'sample sigma of the last 10/30 log returns x sqrt(245)',

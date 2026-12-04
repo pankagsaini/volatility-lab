@@ -100,9 +100,9 @@ class TestQuantAuditFixes(unittest.TestCase):
         epoch_ms = int(pd.Timestamp(as_of).timestamp() * 1000)
         rows = [
             {'expiry': '2026-11-17', 'strike': 25000, 'option_type': 'CE',
-             'bid': 239.0, 'ask': 241.0, 'timestamp': epoch_ms},
+             'bid': 239.0, 'ask': 241.0, 'timestamp': epoch_ms, 'bid_qty': 100, 'ask_qty': 100},
             {'expiry': '2026-11-17', 'strike': 25000, 'option_type': 'PE',
-             'bid': 209.0, 'ask': 211.0, 'timestamp': epoch_ms},
+             'bid': 209.0, 'ask': 211.0, 'timestamp': epoch_ms, 'bid_qty': 100, 'ask_qty': 100},
         ]
         result = synthetic_future.calculate(
             rows, spot=25005.0, rate=.06, years=7 / 365, expiry='2026-11-17',

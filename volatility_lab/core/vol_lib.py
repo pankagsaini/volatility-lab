@@ -3,6 +3,7 @@
 All results are decimal annualized volatilities unless named variance.
 Windows and annualization use trading sessions, not calendar days.
 """
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 import numpy as np
 import pandas as pd
 
@@ -35,7 +36,7 @@ def validate_ohlc(frame):
     return out
 
 
-def rolling_rv_suite(frame, window=20, lam=0.94, ann_factor=245):
+def rolling_rv_suite(frame, window=20, lam=0.94, ann_factor=TRADING_SESSIONS_PER_YEAR):
     """Vectorized rolling volatility estimators; EWMA uses zero-mean squared log returns."""
     if isinstance(window, bool) or not isinstance(window, int) or window < 2:
         raise ValueError('window must be an integer of at least 2 sessions')
@@ -72,7 +73,7 @@ def rolling_rv_suite(frame, window=20, lam=0.94, ann_factor=245):
     }, index=df.index)
 
 
-def rv_snapshot(frame, window=20, lam=0.94, ann_factor=245):
+def rv_snapshot(frame, window=20, lam=0.94, ann_factor=TRADING_SESSIONS_PER_YEAR):
     suite = rolling_rv_suite(frame, window=window, lam=lam, ann_factor=ann_factor)
     last = suite.iloc[-1]
     return {

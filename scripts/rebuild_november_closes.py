@@ -1,4 +1,5 @@
 """Reproduce the November closing-HV update and the two explicitly approved IV estimates."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR  # noqa: E402
 import argparse
 import gzip
 import json
@@ -119,7 +120,7 @@ def build(archive):
             if idx >= 30:
                 row["c"] = observed[day]
                 for n in (10,20,30):
-                    row[f"h{n}"] = statistics.stdev(returns[idx-n:idx])*math.sqrt(245)*100
+                    row[f"h{n}"] = statistics.stdev(returns[idx-n:idx])*math.sqrt(TRADING_SESSIONS_PER_YEAR)*100
                 row["hvCloseDate"] = day
             if day in SESSIONS:
                 row["closingEstimate"] = estimate(archive,symbol,day,observed[day],minutes,pricing)

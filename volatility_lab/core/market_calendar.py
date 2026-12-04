@@ -14,7 +14,7 @@ ANNUAL CALENDAR MAINTENANCE PROTOCOL:
       from https://www.nseindia.com/resources/exchange-communication-circulars
    b. Add newly declared trading holidays to `HOLIDAYS` set with date(YYYY, MM, DD).
    c. Add special trading sessions (e.g. Diwali Laxmi Pujan / Muhurat Trading) to `SPECIAL_SESSIONS`.
-   d. Bump `MAX_SUPPORTED_YEAR` when the next annual schedule is codified.
+   d. Advance LAST_SOURCED_HOLIDAY_YEAR only after checking the annual circular and special sessions.
    e. Run `python test_audit_remediations.py` to assert calendar continuity and leap-year rules.
 ================================================================================
 """
@@ -131,20 +131,28 @@ def _coerce_date(value) -> date:
     return date.fromisoformat(str(value)[:10])
 
 
-def is_trading_day(d, include_special: bool = False) -> bool:
+def require_sourced(d):
+    cur = _coerce_date(d)
+    if cur.year > LAST_SOURCED_HOLIDAY_YEAR:
+        raise CalendarHorizonError(f"Provisional NSE calendar for {cur}; last sourced year is {LAST_SOURCED_HOLIDAY_YEAR}.")
+
+
+def is_trading_day(d, include_special: bool = False, *, allow_provisional=False) -> bool:
     cur = _coerce_date(d)
     if cur.year < MIN_SUPPORTED_YEAR or cur.year > MAX_SUPPORTED_YEAR:
         raise CalendarHorizonError(f"Date {cur} falls outside configured NSE holiday calendar horizon ({MIN_SUPPORTED_YEAR}-{MAX_SUPPORTED_YEAR}).")
+    if not allow_provisional:
+        require_sourced(cur)
     if include_special and cur in SPECIAL_SESSIONS:
         return True
     return cur.weekday() < 5 and cur not in HOLIDAYS
 
 
-def last_trading_day_on_or_before(d, include_special: bool = False) -> date:
+def last_trading_day_on_or_before(d, include_special: bool = False, *, allow_provisional=False) -> date:
     cur = _coerce_date(d)
     if cur.year < MIN_SUPPORTED_YEAR or cur.year > MAX_SUPPORTED_YEAR:
         raise CalendarHorizonError(f"Date {cur} falls outside configured NSE holiday calendar horizon ({MIN_SUPPORTED_YEAR}-{MAX_SUPPORTED_YEAR}).")
-    while not is_trading_day(cur, include_special=include_special):
+    while not is_trading_day(cur, include_special=include_special, allow_provisional=allow_provisional):
         cur -= timedelta(days=1)
     return cur
 
@@ -154,7 +162,7 @@ def check_horizon_warning(as_of_date: date | datetime | None = None) -> str | No
     ref_d = (
         as_of_date.date() if isinstance(as_of_date, datetime) else (as_of_date or date.today())
     )
-    horizon_end = date(MAX_SUPPORTED_YEAR, 12, 31)
+    horizon_end = date(LAST_SOURCED_HOLIDAY_YEAR, 12, 31)
     days_left = (horizon_end - ref_d).days
     if days_left <= 0:
         return f"CRITICAL: NSE calendar horizon expired on {horizon_end}. Update market_calendar.py immediately."

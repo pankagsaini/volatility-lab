@@ -1,4 +1,5 @@
 """Expiry variance matching; consistent trading-session horizon annualization (with fast horizon caching)."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from datetime import timedelta
 from functools import cached_property, lru_cache
 import numpy as np
@@ -18,21 +19,21 @@ CALENDAR_SOURCE = 'https://nsearchives.nseindia.com/content/circulars/FAOP71777.
 
 
 @lru_cache(maxsize=128)
-def _cached_sessions(start_iso: str, end_iso: str) -> tuple:
+def _cached_sessions(start_iso: str, end_iso: str, allow_provisional: bool) -> tuple:
     start_d = pd.Timestamp(start_iso).date()
     end_d = pd.Timestamp(end_iso).date()
     if start_d > end_d:
         return ()
     return tuple(day.date() for day in pd.date_range(start_d, end_d)
-                 if is_trading_day(day.date(), include_special=True))
+                 if is_trading_day(day.date(), include_special=True, allow_provisional=allow_provisional))
 
 
-def sessions(start, end):
+def sessions(start, end, *, allow_provisional=False):
     start_d = pd.Timestamp(start).date()
     end_d = pd.Timestamp(end).date()
     if start_d > end_d:
         return []
-    return list(_cached_sessions(start_d.isoformat(), end_d.isoformat()))
+    return list(_cached_sessions(start_d.isoformat(), end_d.isoformat(), allow_provisional))
 
 
 def _completed_history(frame, cutoff_date):
@@ -68,7 +69,7 @@ def _get_base_expiry_models(data: pd.DataFrame) -> tuple[float, np.ndarray | Non
     garch_status = 'Ready'
     try:
         _, diagnostics, path, _ = fit_garch(data, (HORIZON_CAP,), min_observations=200)
-        garch_vars = (path['Daily conditional vol %'].to_numpy(dtype=float) / 100.0) ** 2 / 245.0
+        garch_vars = (path['Daily conditional vol %'].to_numpy(dtype=float) / 100.0) ** 2 / TRADING_SESSIONS_PER_YEAR
         garch_status = '; '.join(diagnostics['warnings']) or 'Ready'
     except (ValueError, RuntimeError, FloatingPointError, ImportError) as error:
         garch_status = str(error)
@@ -120,7 +121,7 @@ def expiry_forecast(frame, expiry, as_of, iv=None):
     if garch_vars is not None and len(garch_vars) >= len(dates):
         variances = garch_vars[:len(dates)]
         mean_session_var = float(np.mean(variances))
-        result['GARCH expiry RV'] = float(100.0 * np.sqrt(mean_session_var * 245.0))
+        result['GARCH expiry RV'] = float(100.0 * np.sqrt(mean_session_var * TRADING_SESSIONS_PER_YEAR))
 
     for model in ('GARCH', 'EWMA'):
         # Native broker IV has no attested variance clock.
@@ -152,12 +153,14 @@ def eligible_history(frame):
     stamps = pd.to_datetime(out['As of'], format='ISO8601', utc=True).dt.tz_convert(IST)
     expiries = pd.to_datetime(out['Expiry']).dt.date
     same_day_mask = stamps.dt.date == expiries
-    intraday_mask = (~same_day_mask) & stamps.map(lambda stamp: completed_cutoff(stamp) != stamp.date())
-    mask = same_day_mask | intraday_mask
+    intraday_mask = (~same_day_mask) & stamps.map(lambda stamp: stamp.year <= LAST_SOURCED_HOLIDAY_YEAR and completed_cutoff(stamp) != stamp.date())
+    provisional = expiries.map(lambda d: d.year > LAST_SOURCED_HOLIDAY_YEAR)
+    mask = same_day_mask | intraday_mask | provisional
 
     reasons = pd.Series('', index=out.index, dtype=object)
     reasons.loc[intraday_mask] = 'Withheld: expiry RV comparison requires a completed-session snapshot; no validated intraday allocation.'
     reasons.loc[same_day_mask] = SAME_DAY_STATUS
+    reasons.loc[provisional] = "Withheld: provisional NSE expiry calendar."
 
     for field in FORECAST_FIELDS:
         if field in out:
@@ -172,6 +175,8 @@ def forecast_restriction(expiry, as_of):
     if stamp.tzinfo is None:
         raise ValueError('Quote valuation requires an explicit timezone.')
     stamp = stamp.tz_convert(IST)
+    if pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR:
+        return "Withheld: provisional NSE expiry calendar."
     if same_day(expiry, stamp):
         return SAME_DAY_STATUS
     if completed_cutoff(stamp) != stamp.date():
@@ -210,10 +215,12 @@ class TermStructureForecast:
             variances, status, observations = fit_egarch(history)
         except (ValueError, RuntimeError, FloatingPointError) as error:
             variances, status, observations = None, str(error), 0
-        ewma_daily = rv_snapshot(year)['ewma_next_session_vol'] ** 2 / 245
+        ewma_daily = rv_snapshot(year)['ewma_next_session_vol'] ** 2 / TRADING_SESSIONS_PER_YEAR
         return variances, status, observations, ewma_daily
 
     def for_expiry(self, expiry):
+        from volatility_lab.core.market_calendar import require_sourced
+        require_sourced(expiry)
         if same_day(expiry, self.quote):
             raise ValueError(SAME_DAY_STATUS)
         _, year, anchor = self._training
@@ -223,13 +230,13 @@ class TermStructureForecast:
             raise ValueError('Unsupported expiry forecast horizon.')
         from volatility_lab.forecasting.egarch import SIMULATIONS, SEED
         variances, status, observations, ewma_daily = self._models
-        value = np.nan if variances is None else float(100 * np.sqrt(245 * variances[:count].mean()))
+        value = np.nan if variances is None else float(100 * np.sqrt(TRADING_SESSIONS_PER_YEAR * variances[:count].mean()))
         ewma_total = float(ewma_daily * count)
         matched = last == self.quote.date() and self.quote >= anchor
         return {
             'Expiry': str(expiry), 'Training through': str(last),
             'EGARCH expiry RV': value, 'EGARCH status': status,
-            'EWMA expiry RV': float(100 * np.sqrt(245 * ewma_total / count)),
+            'EWMA expiry RV': float(100 * np.sqrt(TRADING_SESSIONS_PER_YEAR * ewma_total / count)),
             'EWMA total variance': ewma_total,
             'EWMA horizon volatility': float(100 * np.sqrt(ewma_total)),
             'EWMA training returns': len(year) - 1,

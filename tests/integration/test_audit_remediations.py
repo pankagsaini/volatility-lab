@@ -520,12 +520,12 @@ class TestTrack5SecondaryModulesAndClassicModernUI(unittest.TestCase):
         import market_calendar as mc
         import expiry_forecast as ef
 
-        # 1. Verify 2027 and 2028 calendar horizon works without CalendarHorizonError
-        d_2027 = mc.last_trading_day_on_or_before(date(2027, 11, 15))
+        # 1. Provisional calendar previews require explicit opt-in.
+        d_2027 = mc.last_trading_day_on_or_before(date(2027, 11, 15), allow_provisional=True)
         self.assertLessEqual(d_2027, date(2027, 11, 15))
-        s_2027 = ef.sessions("2027-01-01", "2027-12-31")
+        s_2027 = ef.sessions("2027-01-01", "2027-12-31", allow_provisional=True)
         self.assertGreater(len(s_2027), 235)
-        s_2028 = ef.sessions("2028-01-01", "2028-03-31")
+        s_2028 = ef.sessions("2028-01-01", "2028-03-31", allow_provisional=True)
         self.assertGreater(len(s_2028), 55)
 
         # 2. Verify smile.load_smile (with config fallback) and smile.load_latest_smile
@@ -701,9 +701,9 @@ class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
         import expiry_forecast
         import forecast
         # 2027-04-15 (Ram Navami Thursday) and 2027-04-14 (Ambedkar Jayanti Wednesday) roll back to Tuesday 2027-04-13
-        self.assertEqual(market_calendar.last_trading_day_on_or_before(date(2027, 4, 15)), date(2027, 4, 13))
+        self.assertEqual(market_calendar.last_trading_day_on_or_before(date(2027, 4, 15), allow_provisional=True), date(2027, 4, 13))
         # 2028-11-02 (Guru Nanak Jayanti Thursday in Leap Year 2028) rolls back to Wednesday 2028-11-01
-        self.assertEqual(market_calendar.last_trading_day_on_or_before(date(2028, 11, 2)), date(2028, 11, 1))
+        self.assertEqual(market_calendar.last_trading_day_on_or_before(date(2028, 11, 2), allow_provisional=True), date(2028, 11, 1))
         self.assertGreaterEqual(getattr(expiry_forecast, "HORIZON_CAP", 245), 260)
 
     def test_v9_option_math_t_zero_and_mixed_kind_vec(self):
@@ -1196,10 +1196,10 @@ class TestTrack10DataIntegrityAndPackaging(unittest.TestCase):
             is_trading_day(datetime.date(2029, 1, 1))
 
         # 2. Horizon warning check returns None for normal active years
-        self.assertIsNone(check_horizon_warning(datetime.date(2026, 11, 10)))
+        self.assertIsNone(check_horizon_warning(datetime.date(2025, 11, 10)))
 
-        # 3. Horizon warning returns alert when within 365 days of 2028-12-31
-        warn = check_horizon_warning(datetime.date(2028, 6, 1))
+        # 3. Warn before the last sourced year ends.
+        warn = check_horizon_warning(datetime.date(2026, 6, 1))
         self.assertIsNotNone(warn)
         self.assertIn("WARNING", warn)
         self.assertIn("expires in", warn)
@@ -1323,7 +1323,7 @@ class TestTrack10DataIntegrityAndPackaging(unittest.TestCase):
         expiry = '2026-11-17'
         res_fut = determine_forward(
             [], spot=25000.0, rate=0.06,
-            future_quote={'expiry': expiry, 'timestamp': quote_time, 'bid_price': 25034.0, 'ask_price': 25036.0},
+            future_quote={'expiry': expiry, 'timestamp': quote_time, 'bid_qty': 100, 'ask_qty': 100, 'bid_price': 25034.0, 'ask_price': 25036.0},
             expiry=expiry, as_of=quote_time, spot_timestamp=quote_time,
         )
         self.assertEqual(res_fut['source'], 'listed_future')
@@ -1336,8 +1336,8 @@ class TestTrack10DataIntegrityAndPackaging(unittest.TestCase):
             {
                 'expiry': expiry,
                 'strike_price': 25000,
-                'call_options': {'market_data': {'timestamp': quote_time, 'ltp': 240.0, 'bid_price': 239.0, 'ask_price': 241.0}},
-                'put_options': {'market_data': {'timestamp': quote_time, 'ltp': 210.0, 'bid_price': 209.0, 'ask_price': 211.0}},
+                'call_options': {'market_data': {'timestamp': quote_time, 'ltp': 240.0, 'bid_qty': 100, 'ask_qty': 100, 'bid_price': 239.0, 'ask_price': 241.0}},
+                'put_options': {'market_data': {'timestamp': quote_time, 'ltp': 210.0, 'bid_qty': 100, 'ask_qty': 100, 'bid_price': 209.0, 'ask_price': 211.0}},
             }
         ]
         res_syn = determine_forward(mock_chain, spot=25005.0, r=0.06, dte_days=7.0, expiry=expiry, as_of=quote_time, spot_timestamp=quote_time)
@@ -1444,8 +1444,8 @@ class TestV20Black76AndQuotaOptimizations(unittest.TestCase):
 
         # Verify synthetic_future and market_table helpers
         chain_df = pd.DataFrame([
-            {"expiry": expiry, "strike": 25050.0, "option_type": "CE", "bid": 231.0, "ask": 233.3, "ltp": 232.15, "timestamp": quote_time, "iv": 16.01},
-            {"expiry": expiry, "strike": 25050.0, "option_type": "PE", "bid": 268.0, "ask": 270.4, "ltp": 269.20, "timestamp": quote_time, "iv": 17.90},
+            {"expiry": expiry, "strike": 25050.0, "option_type": "CE", "bid_qty": 100, "ask_qty": 100, "bid": 231.0, "ask": 233.3, "ltp": 232.15, "timestamp": quote_time, "iv": 16.01},
+            {"expiry": expiry, "strike": 25050.0, "option_type": "PE", "bid_qty": 100, "ask_qty": 100, "bid": 268.0, "ask": 270.4, "ltp": 269.20, "timestamp": quote_time, "iv": 17.90},
         ])
         syn_res = synthetic_future.calculate(chain_df, spot=25044.65, rate=rate, years=years, expiry=expiry, as_of=quote_time, spot_timestamp=quote_time)
         self.assertIn("Black-76", syn_res["Pricing model"])
@@ -1594,8 +1594,8 @@ class TestIndependentQuantitativeAuditRegressions(unittest.TestCase):
 
         as_of = '2026-11-10T09:20:00+05:30'
         valid_rows = [
-            {'expiry': '2026-11-17', 'strike': 25000, 'option_type': 'CE', 'bid': 239.0, 'ask': 241.0, 'timestamp': as_of},
-            {'expiry': '2026-11-17', 'strike': 25000, 'option_type': 'PE', 'bid': 209.0, 'ask': 211.0, 'timestamp': as_of},
+            {'expiry': '2026-11-17', 'strike': 25000, 'option_type': 'CE', 'bid_qty': 100, 'ask_qty': 100, 'bid': 239.0, 'ask': 241.0, 'timestamp': as_of},
+            {'expiry': '2026-11-17', 'strike': 25000, 'option_type': 'PE', 'bid_qty': 100, 'ask_qty': 100, 'bid': 209.0, 'ask': 211.0, 'timestamp': as_of},
         ]
         good = calculate(valid_rows, 25005.0, rate=.06, years=7 / 365, expiry='2026-11-17', as_of=as_of, spot_timestamp=as_of)
         self.assertIsNotNone(good['Synthetic future'])
@@ -1615,7 +1615,7 @@ class TestIndependentQuantitativeAuditRegressions(unittest.TestCase):
         unmatched_future = calculate(
             valid_rows, 25005.0, years=7 / 365, expiry='2026-11-17', as_of=as_of,
             spot_timestamp=as_of,
-            future_quote={'expiry': '2026-12-31', 'timestamp': as_of, 'bid': 25030.0, 'ask': 25032.0},
+            future_quote={'expiry': '2026-12-31', 'timestamp': as_of, 'bid_qty': 100, 'ask_qty': 100, 'bid': 25030.0, 'ask': 25032.0},
             future_contract={'expiry': '2026-11-26'},
         )
         self.assertIsNone(unmatched_future['Month future LTP'])

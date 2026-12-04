@@ -17,8 +17,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from volatility_lab.backtest.contract_units import contract_units  # noqa: E402
+from volatility_lab.core.option_book import book_issue  # noqa: E402
 from volatility_lab.backtest.broker_charges import charge  # noqa: E402
-from scripts.rebuild_backtest_archive import estimate_margin  # noqa: E402
+from scripts.rebuild_backtest_archive import PRESETS, evaluate_rule, estimate_margin  # noqa: E402
 
 TICKS = (0, 1, 2, 5)
 SPLIT = "2026-11-06"  # final third of the 18 published days; no parameter fitting.
@@ -53,8 +55,7 @@ def sides(doc, row, legs, entry):
         size = md.get("ask_qty" if buy else "bid_qty") or 0
         q = timestamp(md.get("quote_timestamp"))
         ok = (q and decision and 0 <= decision-q <= 120 and size >= qty and
-              (md.get("bid_qty") or 0)>0 and (md.get("ask_qty") or 0)>0 and
-              0 < bid <= ask and md.get("quote_source") == "Upstox /v2/market-quote/quotes")
+              not book_issue(bid, ask, md.get("bid_qty"), md.get("ask_qty")) and md.get("quote_source") == "Upstox /v2/market-quote/quotes")
         books.append((ask if buy else bid) if ok else None)
     return ltps, books
 
@@ -116,15 +117,13 @@ def main():
     ledger = json.loads(ledger_path.read_bytes())
     archive = ledger["rows"]
     complete = []
+    trade_rows = []
     inputs = {}
     for (symbol, day) in sorted({(r["sym"], r["date"]) for r in archive}):
         session = json.loads((ROOT/f"archive/backtest/replay/{symbol}-{day}.json").read_bytes())
         points = {p["at"][11:19]: p for p in session["points"]}
         raw = {}
         for r in (r for r in archive if r["sym"] == symbol and r["date"] == day):
-            legs = [(1 if side == "B" else -1, int(ratio or 1)*session["lot"], int(k), kind)
-                    for side, ratio, k, kind in LEG.findall(r["legs"])]
-            assert legs
             endpoints = []
             for flag,key in [(True,"entryAt"), (False,"exitAt")]:
                 point = points[r[key]]
@@ -134,13 +133,28 @@ def main():
                     raw[name] = json.loads(gzip.decompress(content))
                     assert raw[name]["status"] == "complete" and raw[name]["provider"] == "Upstox"
                     inputs[name] = sha256(content).hexdigest()
+                if flag:
+                    units, unit_source = contract_units(symbol, r["exp"], day, raw[name].get("catalogue"))
+                    if units is None:
+                        raise ValueError(f"Cannot verify contract units for {symbol} {r['exp']} at {day}")
+                    legs = [(1 if side == "B" else -1, int(ratio or 1)*units, int(k), kind)
+                            for side, ratio, k, kind in LEG.findall(r["legs"])]
+                    assert legs
                 endpoints.append(sides(raw[name], r, legs, flag))
+            rule_pass = evaluate_rule(r)[0] if r["strat"] in PRESETS else r["rulePass"]
+            trade_row = dict(date=day,symbol=symbol,expiry=r["exp"],strategy=r["strat"],entry=r["entryAt"],
+                             exit=r["exitAt"],lot_size=units,source=unit_source,eligible=rule_pass,
+                             ltp_gross=None,ltp_fees=None,ltp_net=None,book_gross=None,book_fees=None,book_net=None)
+            trade_rows.append(trade_row)
             for mode, index in (("LTP",0), ("qualified_L1",1)):
                 opens, closes = [end[index] for end in endpoints]
                 if any(x is None for x in opens+closes):
                     continue
                 for ticks in TICKS:
                     gross, charges = outcome(r,legs,opens,closes,ticks)
+                    if ticks == 0:
+                        prefix = "ltp" if mode == "LTP" else "book"
+                        trade_row.update({prefix+"_gross":gross,prefix+"_fees":charges,prefix+"_net":round(gross-charges,2)})
                     if mode == "LTP" and ticks == 0:
                         ratio = r["unitLegs"]/sum(l[1] for l in legs)
                         assert abs(gross*ratio-r["gross"]) < .011, (r["date"],symbol,r["strat"],gross,r["gross"])
@@ -152,7 +166,7 @@ def main():
                         capital = estimate_margin(sizes,r["entrySpot"],symbol)
                         if args.restate_html and ratio != 1:
                             r.update(unitLegs=sum(l[1] for l in legs),capital=capital,gross=gross,charges=charges)
-                    complete.append(dict(date=day,symbol=symbol,code=r["strat"],rule=r["rulePass"],
+                    complete.append(dict(date=day,symbol=symbol,code=r["strat"],rule=rule_pass,
                                          mode=mode,ticks=ticks,gross=gross,charges=charges,capital=capital))
     report = []
     for mode in ("LTP","qualified_L1"):
@@ -168,11 +182,12 @@ def main():
                             report.append(dict(prices=mode,population=population,code=code,ticks=ticks,
                                                symbol=symbol,period=period,**summarize(rows)))
     args.output.mkdir(exist_ok=True,parents=True)
+    write_csv(args.output/"freeze-trades.csv",trade_rows)
     write_csv(args.output/"freeze-stress.csv",report)
     write_csv(args.output/"freeze-source-hashes.csv",[dict(filename=k,sha256=v) for k,v in sorted(inputs.items())])
     if args.restate_html:
         meta = ledger["meta"]
-        meta.update(schema=2,lotRestatement={"sourceCommit":COHORT_SHA,"units":{"NIFTY":65,"BANKNIFTY":30},
+        meta.update(schema=2,lotRestatement={"sourceCommit":COHORT_SHA,"basis":"Dated exchange or archived broker contract masters",
                     "source":"NSE FO contract masters 2026-10-21 and 2026-11-18; raw Upstox endpoints"})
         ledger_path.write_text(json.dumps(ledger, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"Reconciled {len(archive)} round trips to {len(inputs)} compressed source captures.")

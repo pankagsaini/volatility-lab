@@ -1,4 +1,5 @@
 """GARCH(1,1) forecasts: zero mean, normal innovations, daily returns (with LRU-cached MLE)."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from functools import lru_cache
 import hashlib
 import warnings
@@ -105,7 +106,7 @@ def _cached_garch_mle(returns_digest: str, returns_bytes: bytes, n_obs: int):
         return _scipy_garch11_fallback(r_arr, max_h)
 
 
-def fit_garch(frame, horizons=(5, 10, 20, 30, 60), ann_factor=245, min_observations=250):
+def fit_garch(frame, horizons=(5, 10, 20, 30, 60), ann_factor=TRADING_SESSIONS_PER_YEAR, min_observations=250):
     if not horizons or any(isinstance(h, bool) or not isinstance(h, int) or not 1 <= h <= HORIZON_CAP for h in horizons):
         raise ValueError(f'Forecast horizons must be integers from 1 to {HORIZON_CAP} sessions.')
     if not np.isfinite(ann_factor) or ann_factor <= 0:
@@ -163,7 +164,7 @@ def fit_garch(frame, horizons=(5, 10, 20, 30, 60), ann_factor=245, min_observati
     return forecasts, diagnostics, path, history
 
 
-def rolling_rv(frame, window=20, lam=.94, ann_factor=245):
+def rolling_rv(frame, window=20, lam=.94, ann_factor=TRADING_SESSIONS_PER_YEAR):
     suite = rolling_rv_suite(frame, window=window, lam=lam, ann_factor=ann_factor)
     return pd.DataFrame({
         'Date': suite.index,

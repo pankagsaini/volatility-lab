@@ -15,7 +15,7 @@ class TestPricingSelection(unittest.TestCase):
         book = dict(bid_price=198, ask_price=202, bid_qty=100, ask_qty=100, timestamp=self.stamp)
         self.chain = [dict(expiry=self.expiry, strike_price=25000,
                            call_options={'market_data':deepcopy(book)}, put_options={'market_data':deepcopy(book)})]
-        self.future = dict(expiry=self.expiry, bid=25019, ask=25021, timestamp=self.stamp)
+        self.future = dict(expiry=self.expiry, bid=25019, ask=25021, bid_qty=100, ask_qty=100, timestamp=self.stamp)
 
     def test_exact_expiry_precedence(self):
         selection = select_model(self.chain, **self.args, future_quote=self.future)

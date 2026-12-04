@@ -1,9 +1,11 @@
 """Independently tie newly recorded paper prices to the archived option books."""
 
 from math import isfinite
+from volatility_lab.backtest.contract_units import contract_units, recorded_units
+from volatility_lab.core.option_book import book_issue
 
 from volatility_lab.backtest.forward_test import (
-    LOT_SIZES, _parse_aware_timestamp, _quote_timestamp_is_fresh, compute_position_charges,
+    _parse_aware_timestamp, _quote_timestamp_is_fresh, compute_position_charges,
 )
 
 
@@ -54,6 +56,13 @@ def verify_execution_evidence(report, trade, endpoint, *, used_depth=None):
         lots = _number(trade["lots"])
         if not lots.is_integer() or lots <= 0 or not trade["legs"]:
             raise ExecutionEvidenceError("Paper execution lacks a valid lot count or legs")
+        units = recorded_units(trade)
+        if endpoint == "entry":
+            expected, _ = contract_units(symbol, expiry, observed.date(), report.get("catalogue"))
+            if expected is None or units != expected:
+                raise ExecutionEvidenceError("Entry lot size differs from archived contract master")
+        if not units:
+            raise ExecutionEvidenceError("Entry contract lot size unavailable")
         gross = 0.0
         consumed = {}
         quote_times = []
@@ -66,10 +75,10 @@ def verify_execution_evidence(report, trade, endpoint, *, used_depth=None):
             side, mult = _number(leg["side"]), _number(leg.get("mult", 1))
             if side not in (-1, 1) or mult <= 0 or not mult.is_integer():
                 raise ExecutionEvidenceError("Paper execution has invalid contract quantities")
-            if bid <= 0 or ask < bid or min(bid_qty, ask_qty) <= 0:
+            if book_issue(bid, ask, bid_qty, ask_qty):
                 raise ExecutionEvidenceError("Paper execution lacks an uncrossed two-sided archive book")
             price, size = (ask, ask_qty) if (side == 1) == (endpoint == "entry") else (bid, bid_qty)
-            quantity = int(lots * LOT_SIZES[symbol] * mult)
+            quantity = int(lots * units * mult)
             if stamp is None:
                 raise ExecutionEvidenceError("Missing quote event time")
             book_side = "Ask" if (side == 1) == (endpoint == "entry") else "Bid"
@@ -93,7 +102,7 @@ def verify_execution_evidence(report, trade, endpoint, *, used_depth=None):
                     or trade["exit_session_date"] != observed.date().isoformat()):
                 raise ExecutionEvidenceError("Paper close has inconsistent entry or exit dates")
             fees = compute_position_charges(trade["session_date"], symbol, trade["legs"], lots=int(lots),
-                                            include_exit=True, exit_day=trade["exit_session_date"])
+                                            include_exit=True, lot_size=units, exit_day=trade["exit_session_date"])
             gross = round(gross, 2)
             if any(_number(trade[key]) != value for key, value in (
                 ("gross", gross), ("charges", fees), ("net", round(gross - fees, 2))

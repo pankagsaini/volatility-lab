@@ -64,7 +64,7 @@ def legacy_records(obj, name, symbol, expiry, stats, kind):
             and feed <= captured
             and feed // 60000000 == captured // 60000000
         ):
-            if None not in (bid, ask, bq, aq) and 0 < bid <= ask and min(bq, aq) > 0:
+            if None not in (bid, ask, bq, aq) and 0 < bid < ask and min(bq, aq) > 0:
                 yield symbol, listed, key, feed, captured, bid, ask, name
         if kind == "quotes" and side in ("CE", "PE") and (valid_number(c.get("strike")) or 0) > 0:
             yield (

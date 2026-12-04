@@ -47,7 +47,11 @@ def initialize_references(destination, source=REFERENCE_DIR):
             temporary.write(raw)
         try:
             try:
-                os.link(temp, path)
+                if os.name == "nt":
+                    # Windows rename is atomic and refuses an existing destination.
+                    os.rename(temp, path)
+                else:
+                    os.link(temp, path)
             except FileExistsError:
                 pass
         finally:

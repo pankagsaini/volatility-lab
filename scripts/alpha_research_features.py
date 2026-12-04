@@ -11,6 +11,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.alpha_research_extract import STAGING
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR  # noqa: E402
 from volatility_lab.research.experimental_models import har_forecast, candidate_forecasts
 from volatility_lab.research.forecast_validation import ValidationConfig
 from volatility_lab.forecasting.volatility_regime import classify
@@ -48,7 +49,7 @@ def features(symbol, until, *, fit_forecasts=True):
         days.append((day, bars.open.iloc[0], bars.high.max(), bars.low.min(), bars.close.iloc[-1], rv))
     df = pd.DataFrame(days, columns=["Date", "Open", "High", "Low", "Close", "RV"]).set_index("Date")
     r = np.log(df.Close).diff()
-    hv = r.rolling(30).std() * np.sqrt(245) * 100
+    hv = r.rolling(30).std() * np.sqrt(TRADING_SESSIONS_PER_YEAR) * 100
     results = []
     fitted_week = None
     model = {}
@@ -66,10 +67,10 @@ def features(symbol, until, *, fit_forecasts=True):
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     fitted = candidate_forecasts(history.reset_index(), ValidationConfig(horizons=(1, 5)))
-                model = {name: np.sqrt(fitted[name, 5][0] * 245) * 100 for name in ("GARCH", "EGARCH")}
+                model = {name: np.sqrt(fitted[name, 5][0] * TRADING_SESSIONS_PER_YEAR) * 100 for name in ("GARCH", "EGARCH")}
         rv = prior.RV.to_numpy()
         try:
-            har = np.sqrt(har_forecast(rv, 1) * 245) * 100 if fit_forecasts else np.nan
+            har = np.sqrt(har_forecast(rv, 1) * TRADING_SESSIONS_PER_YEAR) * 100 if fit_forecasts else np.nan
         except ValueError:
             har = np.nan
         current = hv.iloc[i - 1]

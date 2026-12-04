@@ -1,4 +1,5 @@
 """Compute dated prior-close risk inputs outside the minute collector."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
 import math
@@ -47,7 +48,7 @@ def _metrics(last, close, returns):
     variance = returns[0] ** 2
     for value in returns[1:]:
         variance = 0.94 * variance + 0.06 * value ** 2
-    scale = math.sqrt(245) * 100
+    scale = math.sqrt(TRADING_SESSIONS_PER_YEAR) * 100
     return {
         "as_of": last, "units": "annualized_percent", "close": close,
         "source": "Lab daily close history", "ewma": math.sqrt(variance) * scale,

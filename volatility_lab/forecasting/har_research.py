@@ -1,4 +1,5 @@
 """HAR evaluation requires genuine daily realized variance and availability times."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 import io
 import numpy as np
 import pandas as pd
@@ -53,9 +54,9 @@ def har_components_summary(frame):
     clean=validate_ohlc(frame)
     log_ret=np.log(clean.Close/clean.Close.shift(1)).dropna()
     daily_var=(log_ret**2)
-    rv_day=np.sqrt(daily_var*245)*100
-    rv_week=np.sqrt(daily_var.rolling(5).mean()*245)*100
-    rv_month=np.sqrt(daily_var.rolling(22).mean()*245)*100
+    rv_day=np.sqrt(daily_var*TRADING_SESSIONS_PER_YEAR)*100
+    rv_week=np.sqrt(daily_var.rolling(5).mean()*TRADING_SESSIONS_PER_YEAR)*100
+    rv_month=np.sqrt(daily_var.rolling(22).mean()*TRADING_SESSIONS_PER_YEAR)*100
     dates=clean.index[1:]
     date_str=dates.strftime('%Y-%m-%d') if hasattr(dates,'strftime') else dates.astype(str)
     df=pd.DataFrame({

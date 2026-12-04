@@ -1,4 +1,5 @@
 """As-known-at-entry signal loader and point-in-time filter evaluator (strict AvailableAt <= DecisionTime)."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from volatility_lab.runtime.settings import data_dir as runtime_data_dir
 from volatility_lab import PACKAGE_ROOT
 from bisect import bisect_right
@@ -67,7 +68,7 @@ def load_signals(symbol, path=None, start=None, end=None, *, history_rows=None):
             df_c = pd.read_csv(csv_path).sort_values('Date')
             closes = pd.to_numeric(df_c['Close'], errors='coerce')
             ret = np.log(closes / closes.shift(1))
-            hv_s = (ret.rolling(30).std(ddof=1) * math.sqrt(245.0) * 100.0).shift(1)
+            hv_s = (ret.rolling(30).std(ddof=1) * math.sqrt(TRADING_SESSIONS_PER_YEAR) * 100.0).shift(1)
             for d_val, hv_val in zip(df_c['Date'], hv_s):
                 if pd.notna(hv_val) and math.isfinite(float(hv_val)):
                     hv_map[str(d_val)[:10]] = float(hv_val)
@@ -186,12 +187,16 @@ def decide(rows, expiry, day, entry, filters, *, evidence=None):
         else:
             canon = _METRIC_ALIASES.get(metric, metric)
             v = r.get(metric, r.get(canon))
+            details[metric] = {"value": v, "minimum": low, "maximum": high,
+                               "available_at": max(candidates, key=lambda item: item[0])[0].isoformat()}
         try:
             v = float(v)
         except (TypeError, ValueError):
             return False, 'Missing ' + metric
         if not pd.notna(v) or not math.isfinite(v):
             return False, 'Missing ' + metric
+        if metric in details and not metric.startswith("prior_"):
+            details[metric]["value"] = v
         if not low <= v <= high:
             return False, metric + ' outside entry range'
     if evidence is not None:

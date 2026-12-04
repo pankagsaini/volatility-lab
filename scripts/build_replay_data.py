@@ -11,9 +11,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.rebuild_backtest_archive import (  # noqa: E402
-    DEFAULT_ARCHIVE, GEOMETRY, IST, LOT_SIZES, load_closes, prior_session,
+    DEFAULT_ARCHIVE, GEOMETRY, IST, SUPPORTED_INDICES, archive_lot_size, load_closes, prior_session,
     realised_vol, session_files, skew,
 )
+from volatility_lab.core.option_book import book_issue  # noqa: E402
 from volatility_lab.backtest.broker_charges import rates, CHARGE_MODEL_VERSION  # noqa: E402
 
 
@@ -23,11 +24,12 @@ def number(value):
 
 def build(archive, output):
     output.mkdir(parents=True, exist_ok=True)
-    closes = {sym: load_closes(sym) for sym in LOT_SIZES}
+    closes = {sym: load_closes(sym) for sym in SUPPORTED_INDICES}
     manifest = {'schema': 1, 'geometry': GEOMETRY, 'sessions': [], 'excluded': [],
                 'chargeModel': CHARGE_MODEL_VERSION, 'source': 'Captured Upstox LTP; research marks, not execution fills'}
     for day, paths in sorted(session_files(str(archive), set()).items()):
-        snapshots = {sym: [] for sym in LOT_SIZES}
+        snapshots = {sym: [] for sym in SUPPORTED_INDICES}
+        session_catalogues = {}
         expiry = {}
         bad = 0
         for path in paths:
@@ -50,6 +52,7 @@ def build(archive, output):
                         expiry[sym] = available[0]
                     if exp != expiry[sym]:
                         continue
+                    session_catalogues.setdefault(sym, doc.get('catalogue'))
                     rows = rec['data']
                     spot = number(rows[0].get('underlying_spot_price')) if rows else None
                     if not spot or spot <= 0:
@@ -68,7 +71,7 @@ def build(archive, output):
                             spread = None
                             try:
                                 quoted = dt.datetime.fromisoformat(str(md['quote_timestamp']).replace('Z', '+00:00'))
-                                if bid and ask and 0 < bid <= ask and 0 <= (stamp-quoted).total_seconds() <= 120:
+                                if not book_issue(bid, ask, md.get("bid_qty"), md.get("ask_qty")) and 0 <= (stamp-quoted).total_seconds() <= 120:
                                     spread = 200 * (ask-bid)/(ask+bid)
                             except (KeyError, TypeError, ValueError):
                                 pass
@@ -98,7 +101,11 @@ def build(archive, output):
                 p['chain'] = [c for c in p['chain'] if c[0] in strikes]
             prior = prior_session(closes[sym], day)
             prev = next((c for d, c in closes[sym] if d == prior), None)
-            payload = {'schema': 1, 'symbol': sym, 'date': day, 'expiry': expiry[sym], 'lot': LOT_SIZES[sym],
+            lot = archive_lot_size(sym, expiry[sym], day, session_catalogues.get(sym))
+            if lot is None:
+                manifest['excluded'].append({'date': day, 'symbol': sym, 'reason': 'Missing dated contract lot size'})
+                continue
+            payload = {'schema': 1, 'symbol': sym, 'date': day, 'expiry': expiry[sym], 'lot': lot,
                        'hvAsOf': prior, 'hv10': realised_vol(closes[sym], prior, 10) if prior else None,
                        'hv30': realised_vol(closes[sym], prior, 30) if prior else None,
                        'previousClose': prev, 'rates': rates(day), 'points': points}

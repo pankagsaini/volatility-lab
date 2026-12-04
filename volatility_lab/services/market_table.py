@@ -1,5 +1,6 @@
 """Market table, ATM Black-76 & broker IV extraction, and historical volatility alignment."""
 from __future__ import annotations
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from volatility_lab.runtime.settings import data_dir as runtime_data_dir
 from volatility_lab import PACKAGE_ROOT
 
@@ -82,8 +83,8 @@ def historical_vol(frame: pd.DataFrame) -> pd.DataFrame:
     df['Date'] = pd.to_datetime(df['Date']).dt.tz_localize(None).dt.normalize()
     df = df.sort_values('Date').reset_index(drop=True)
     log_ret = np.log(df['Close'] / df['Close'].shift(1))
-    hv10 = log_ret.rolling(10).std(ddof=1) * np.sqrt(245.0) * 100.0
-    hv30 = log_ret.rolling(30).std(ddof=1) * np.sqrt(245.0) * 100.0
+    hv10 = log_ret.rolling(10).std(ddof=1) * np.sqrt(TRADING_SESSIONS_PER_YEAR) * 100.0
+    hv30 = log_ret.rolling(30).std(ddof=1) * np.sqrt(TRADING_SESSIONS_PER_YEAR) * 100.0
     return pd.DataFrame({
         'Date': df['Date'],
         'Historical vol 10D': hv10,

@@ -135,8 +135,7 @@ web.renderTab1Regime();
 assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
 for (const [metric, mean] of [['Front ATM IV','15.00%'],['HV10 (','10.00%'],['HV30 (','11.50%'],['VRP Spread','3.50 pp']]) {
   const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
-  assert.deepEqual(cells.slice(2,5),['2',mean,mean],metric+' uses only the two eligible priors');
-  assert.equal(cells[5],'100%');
+  assert.deepEqual(cells.slice(2,6),[mean,mean,'100%','2'],metric+' displays the percentile beside its eligible sample size');
 }
 historyRows.splice(-2); ivHistory.splice(-2); web.renderTab1Regime();
 const dated = d => ({d, dailyIv:15});
@@ -174,6 +173,12 @@ web.renderCloseComparison();
 assert.match(element('closeForecastNorms').innerHTML,/1.75 pp/);
 web.activeSymbol='BANKNIFTY';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[11]);
+eodFixture.FINNIFTY = [['2026-11-09',12],['2026-11-11',14],['2026-11-12',13]];
+web.window.VL_PUBLIC_STATE.atm_iv_history = {FINNIFTY:['2026-11-09','2026-11-10','2026-11-11','2026-11-12']
+  .map(day=>[day,20,'dhan_historical'])};
+web.activeSymbol='FINNIFTY';web.renderTab1Regime();
+const finCells = Array.from(auditRow('Front ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
+assert.deepEqual(finCells.slice(4,6),['50%','2'],'FINNIFTY percentile uses strictly prior closing IV observations');
 web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,null]);
 assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));
@@ -248,7 +253,7 @@ assert.match(auditRow('Front ATM IV'),/14.00%/);
 assert.match(auditRow('VRP Spread'),/—/);
 rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
 // Phase 4: strike GEX uses recorded OI and model gamma only.
-const gammaItem={spot:25000,chain:[
+const gammaItem={spot:25000,lotSize:65,chain:[
   {k:24900,cOi:10,pOi:30,modelCallGamma:.0004,modelPutGamma:.0004},
   {k:25000,cOi:50,pOi:20,modelCallGamma:.0005,modelPutGamma:.0005},
   {k:25100,cOi:25,pOi:5,modelCallGamma:.0003,modelPutGamma:.0003}]};
@@ -256,6 +261,7 @@ const gex=web.computeStrikeGexProfile(gammaItem,'NIFTY');
 assert.equal(gex.rows.length,3);
 assert.equal(gex.rows.find(row=>row.k===24900).gexCr,-5,'Broker OI quantity must not be multiplied by lot size twice');
 assert.equal(gex.lot,65);
+assert.equal(web.computeStrikeGexProfile({...gammaItem,lotSize:null},"NIFTY").lot,null);
 assert.equal(gex.pin.k,25000);
 assert.equal(gex.flip,24953);
 assert.equal(web.computeStrikeGexProfile({spot:25000,chain:[{k:25000}]},'NIFTY').rows.length,0);
@@ -350,6 +356,8 @@ for (const day of ['2024-01-20','2025-02-01']) assert.equal(sessions.session(day
 assert.deepEqual(Array.from(sessions.history([{d:'2026-11-06'},{d:'2026-11-12'}]),r=>r.d),
   ['2026-11-06','2026-11-08','2026-11-09','2026-11-11','2026-11-12']);
 assert.equal(sessions.session('2026-11-13').endMins,940);
+assert.equal(sessions.session('2027-01-05'),null);
+assert(Number.isNaN(sessions.expiryMillis('2027-01-05')));
 assert.equal(sessions.expiryMillis('2026-12-29'),Date.parse('2026-12-29T15:30:00+05:30'));
 
 // A matched closing spread needs a release already published at that session's close.

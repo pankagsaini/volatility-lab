@@ -53,12 +53,12 @@ class ChainQuoteValidationTests(unittest.TestCase):
             {
                 "expiry": "2026-12-11", "strike": 100, "option_type": "CE",
                 "ltp": 999.0, "bid_price": call - 0.01, "ask_price": call + 0.01,
-                "quote_timestamp": self.as_of,
+                "quote_timestamp": self.as_of, "bid_qty": 100, "ask_qty": 100,
             },
             {
                 "expiry": "2026-12-11", "strike": 100, "option_type": "PE",
                 "ltp": 999.0, "bid_price": put - 0.01, "ask_price": put + 0.01,
-                "quote_timestamp": self.as_of,
+                "quote_timestamp": self.as_of, "bid_qty": 100, "ask_qty": 100,
             },
         ])
 

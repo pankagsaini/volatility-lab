@@ -9,6 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.publish_index_research import KEYS, daily_frame
 from scripts.public_artifact import fetch_json
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR  # noqa: E402
 from volatility_lab.core.market_calendar import session_window
 from volatility_lab.forecasting.expiry_forecast import TermStructureForecast
 
@@ -19,7 +20,7 @@ def audit(symbol, through, archive):
     returns = np.log(frame.Close).diff()
     history = {r[0]: r for r in entry["series"] if r[0] <= str(through)}
     for horizon, column in [(10, 2), (30, 4)]:
-        hv = (returns.rolling(horizon).std(ddof=1) * (245**.5) * 100)
+        hv = (returns.rolling(horizon).std(ddof=1) * (TRADING_SESSIONS_PER_YEAR**.5) * 100)
         error = max(abs(hv[i]-history[d][column]) for i, d in enumerate(frame.Date) if d in history)
         print(f"{symbol} HV{horizon}: {len(history)} dates, max absolute difference {error:.6f} pp")
         assert error <= .000051
@@ -37,11 +38,11 @@ def audit(symbol, through, archive):
     for i in origins:
         assert i >= 500
         model = TermStructureForecast(frame.iloc[:i+1], session_window(frame.Date[i])[1])
-        prior = float(returns.iloc[i-29:i+1].std() * np.sqrt(245) * 100)
+        prior = float(returns.iloc[i-29:i+1].std() * np.sqrt(TRADING_SESSIONS_PER_YEAR) * 100)
         for horizon, rows in errors.items():
             forecast = model.for_expiry(frame.Date[i+horizon])
             assert forecast["Training through"] == frame.Date[i] and forecast["Trading sessions"] == horizon
-            realized = np.sqrt(245 * np.mean(returns.iloc[i+1:i+1+horizon] ** 2)) * 100
+            realized = np.sqrt(TRADING_SESSIONS_PER_YEAR * np.mean(returns.iloc[i+1:i+1+horizon] ** 2)) * 100
             value = forecast["EGARCH expiry RV"]
             assert np.isfinite(value) and np.isfinite(realized)
             rows.append((value-realized, prior-realized))

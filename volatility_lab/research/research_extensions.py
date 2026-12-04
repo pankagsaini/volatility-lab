@@ -1,4 +1,5 @@
 """Events, volatility-of-volatility and aligned cross-index diagnostics."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 import io
 from datetime import time,timedelta
 import numpy as np
@@ -19,7 +20,7 @@ def completed(frame,as_of):
 def vol_of_vol(frame,as_of):
     data=completed(frame,as_of)
     r=np.log(data.Close/data.Close.shift())
-    hv=r.rolling(30).std()*np.sqrt(245)*100
+    hv=r.rolling(30).std()*np.sqrt(TRADING_SESSIONS_PER_YEAR)*100
     change=hv.diff()
     out=pd.DataFrame({'Date':data.index,'HV30 %':hv.values,
         'VoV20 · pp per session':change.rolling(20).std().values,

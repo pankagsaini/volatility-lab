@@ -1,4 +1,5 @@
 """Offline, rolling one-year forecast validation. Variances use decimal returns."""
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from dataclasses import asdict, dataclass
 import json
 import numpy as np
@@ -14,7 +15,7 @@ MODELS = ('GARCH', 'EWMA', 'HV30')
 class ValidationConfig:
     horizons: tuple = (5, 10, 20, 30)
     min_returns: int = 200
-    annualization: int = 245
+    annualization: int = TRADING_SESSIONS_PER_YEAR
     ewma_lambda: float = .94
 
     def __post_init__(self):

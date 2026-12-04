@@ -1,12 +1,15 @@
 """Read-only short-volatility diagnostics. No order routing or trade recommendations."""
 from __future__ import annotations
 
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 import json
 import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from volatility_lab.core.option_book import book_issue
+from volatility_lab.pricing.pricing_policy import timestamp
 import numpy as np
 import pandas as pd
 
@@ -97,7 +100,7 @@ def option_book(
             "Vega": float(item.get("vega", item.get("Vega", 0.0))),
             "Spread %": rel_spread,
             "SpreadPct": rel_spread,
-            "Liquid": rel_spread <= max_spread,
+            "Liquid": not book_issue(bid, ask, item.get("bid_qty"), item.get("ask_qty")) and rel_spread <= max_spread,
         })
 
     df = pd.DataFrame(rows)
@@ -108,12 +111,13 @@ def option_book(
     else:
         atm_strike = float(spot)
 
-    stamp = payload.get("asof") or payload.get("stamp") or payload.get("retrieved_at") or datetime.now(timezone.utc).isoformat()
+    stamp = payload.get("asof") or payload.get("stamp")
     return {
         "spot": spot,
         "strike": atm_strike,
         "stamp": stamp,
         "asof": stamp,
+        "spot_timestamp": payload.get("spot_timestamp"),
         "expiry": expiry,
         "tte_days": tte,
         "years": max(tte / 365.0, 1e-6),
@@ -173,27 +177,23 @@ class _FreshnessResult(str):
 
 
 def freshness(context: dict[str, Any], now: datetime | None = None, spot_quote: Any = None) -> _FreshnessResult:
-    current = now or datetime.now(timezone.utc)
-    asof = context.get("asof") or context.get("stamp") or current
-    if isinstance(asof, str):
-        try:
-            asof = datetime.fromisoformat(asof.replace("Z", "+00:00"))
-        except Exception:
-            asof = current
-    if isinstance(asof, datetime) and isinstance(current, datetime):
-        if asof.tzinfo is None and current.tzinfo is not None:
-            asof = asof.replace(tzinfo=current.tzinfo)
-        elif asof.tzinfo is not None and current.tzinfo is None:
-            current = current.replace(tzinfo=asof.tzinfo)
-        age_sec = max(0.0, (current - asof).total_seconds())
-    else:
-        age_sec = 0.0
-    spot_age = 0.0
-    if isinstance(spot_quote, datetime) and isinstance(current, datetime):
-        spot_age = max(0.0, (current - spot_quote).total_seconds())
-    is_fresh = age_sec <= 60.0 and spot_age <= 60.0
-    meta = {"chain_age_seconds": age_sec, "spot_age_seconds": spot_age, "fresh": is_fresh}
-    label = f"{'Fresh' if is_fresh else 'Stale'} ({int(age_sec)}s old)"
+    current = timestamp(now or datetime.now(timezone.utc))
+    def age(value):
+        observed = timestamp(value)
+        if observed is None or current is None:
+            return None
+        return (current - observed).total_seconds()
+
+    chain_stamp = context.get("asof") or context.get("stamp")
+    spot_stamp = spot_quote if spot_quote is not None else context.get("spot_timestamp")
+    ages = {"chain": age(chain_stamp), "spot": age(spot_stamp)}
+    problems = {source: ("missing_or_invalid_timestamp" if seconds is None else
+                         "future_timestamp" if seconds < 0 else "stale")
+                for source, seconds in ages.items() if seconds is None or not 0 <= seconds <= 60}
+    meta = {"chain_age_seconds": ages["chain"], "spot_age_seconds": ages["spot"],
+            "fresh": not problems, "reasons": problems}
+    label = ("Stale (" + ", ".join(f"{k}: {v}" for k, v in problems.items()) + ")"
+             if problems else f"Fresh ({int(ages['chain'])}s old)")
     return _FreshnessResult(label, meta)
 
 
@@ -204,9 +204,9 @@ def historical_volatility_context(
     window: int = 30,
 ) -> dict[str, float]:
     return {
-        "rv_daily": float(daily_moves.tail(window).std(ddof=1) * np.sqrt(252)),
-        "rv_intraday": float(intraday_moves.tail(window).std(ddof=1) * np.sqrt(252)),
-        "rv_gap": float(gap_moves.tail(window).std(ddof=1) * np.sqrt(252)),
+        "rv_daily": float(daily_moves.tail(window).std(ddof=1) * np.sqrt(TRADING_SESSIONS_PER_YEAR)),
+        "rv_intraday": float(intraday_moves.tail(window).std(ddof=1) * np.sqrt(TRADING_SESSIONS_PER_YEAR)),
+        "rv_gap": float(gap_moves.tail(window).std(ddof=1) * np.sqrt(TRADING_SESSIONS_PER_YEAR)),
     }
 
 
@@ -250,7 +250,24 @@ def gap_summary(frame: pd.DataFrame, as_of: Any = None) -> pd.DataFrame:
     """Historical overnight gap distributions for underlying spot."""
     if frame is None or frame.empty:
         return pd.DataFrame(columns=["Statistic", "Value"])
-    moves = frame["Close"].pct_change().dropna() if "Close" in frame.columns else pd.Series(dtype=float)
+    if not {"Open", "Close"}.issubset(frame):
+        return pd.DataFrame(columns=["Statistic", "Value"])
+    frame = frame.copy()
+    dated = "Date" in frame or not pd.api.types.is_numeric_dtype(frame.index)
+    if as_of is not None and not dated:
+        return pd.DataFrame(columns=["Statistic", "Value"])
+    if dated:
+        dates = frame["Date"] if "Date" in frame else frame.index
+        frame.index = pd.to_datetime(dates, errors="coerce")
+        frame = frame.loc[frame.index.notna()].sort_index()
+        if frame.index.has_duplicates:
+            raise ValueError("Duplicate daily bars in gap history")
+        if as_of is not None:
+            cutoff = pd.Timestamp(as_of)
+            frame = frame.loc[frame.index.date <= cutoff.date()]
+    opens = pd.to_numeric(frame["Open"], errors="coerce")
+    prior = pd.to_numeric(frame["Close"], errors="coerce").shift()
+    moves = (opens / prior - 1).where((opens > 0) & (prior > 0)).replace([np.inf, -np.inf], np.nan).dropna()
     if moves.empty:
         return pd.DataFrame(columns=["Statistic", "Value"])
     return pd.DataFrame([

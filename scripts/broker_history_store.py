@@ -529,7 +529,7 @@ def forward_records(obj, source):
                 and feed <= received
                 and bid
                 and ask
-                and 0 < bid <= ask
+                and 0 < bid < ask
                 and (valid_number(buy.get("quantity")) or 0) > 0
                 and (valid_number(sell.get("quantity")) or 0) > 0
             ):

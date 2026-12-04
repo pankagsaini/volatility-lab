@@ -20,7 +20,7 @@ def audit(db, entries, expiries, target):
                    make_timestamp(captured_us)+interval '330 minutes' AS observed
             FROM quotes
             WHERE NOT received_only AND capture_status='complete' AND captured_us-book_time_us BETWEEN 0 AND 2000000
-              AND bid>0 AND ask>=bid AND strftime(observed,'%H:%M') IN ('09:20','12:32','15:15')
+              AND bid>0 AND ask>bid AND strftime(observed,'%H:%M') IN ('09:20','12:32','15:15')
             ORDER BY captured_us
         """).fetchall()
     books = defaultdict(dict)

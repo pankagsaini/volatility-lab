@@ -3,6 +3,7 @@
 Passing verifies ingestion/arithmetic, not the broker's IV model or quote freshness.
 No network calls or modifications to market history.
 """
+from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 import math
 import statistics
 import pandas as pd
@@ -66,7 +67,7 @@ def check_row(row,payload,prices):
         closes=pd.to_numeric(selected.Close,errors='coerce').tail(31).tolist()
         if len(closes)==31 and all(finite(v) and v>0 for v in closes) and selected.Date.iloc[-1]==cutoff:
             returns=[math.log(b/a) for a,b in zip(closes,closes[1:])]
-            hv=statistics.stdev(returns)*math.sqrt(245)*100
+            hv=statistics.stdev(returns)*math.sqrt(TRADING_SESSIONS_PER_YEAR)*100
     check('HV30 %',row.get('HV30'),hv)
     check('IV − HV30 · pp',row.get('IV-RV Spread'),mean-hv if mean is not None and hv is not None else None)
     expiry = str(row.get('Expiry') or '')[:10]
@@ -114,6 +115,7 @@ def check_row(row,payload,prices):
                 'strike':strike,
                 'option_type':kind,
                 'bid':market.get('bid_price'),
+                'bid_qty':market.get('bid_qty'), 'ask_qty':market.get('ask_qty'),
                 'ask':market.get('ask_price'),
                 'timestamp':market.get('quote_timestamp') or market.get('timestamp'),
             })

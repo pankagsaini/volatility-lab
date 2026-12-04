@@ -17,7 +17,7 @@ def main():
                 SELECT *, make_timestamp(captured_us) + interval '330 minutes' AS local_time
                 FROM quotes
                 WHERE NOT received_only AND capture_status='complete' AND captured_us-book_time_us BETWEEN 0 AND 2000000
-                  AND bid>0 AND ask>=bid AND bid_qty>=CASE WHEN symbol='NIFTY' THEN 65 ELSE 30 END
+                  AND bid>0 AND ask>bid AND bid_qty>=CASE WHEN symbol='NIFTY' THEN 65 ELSE 30 END
                   AND ask_qty>=CASE WHEN symbol='NIFTY' THEN 65 ELSE 30 END
                   AND abs(strike/NULLIF(spot,0)-1)<=0.02
             ), clocks AS (
