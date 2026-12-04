@@ -69,6 +69,13 @@ assert.throws(() => cloud.capture_('eod'), /Unsupported capture mode/);
 // The expiry desk accepts only paired two-sided books at the fixed anchor and
 // the nearest listed strike to spot; no LTP fallback and no distance synthesis.
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-metrics.js'),'utf8'),cloud);
+// Apps Script and Pages deploy separately. Compare the shipped functions in isolated runtimes.
+const pilotMetrics = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../volatility_lab/cloud/index_pilot/SnapshotMetrics.gs'),'utf8'),pilotMetrics);
+for (const name of ['pairedBookMid_', 'dualStraddlePoint_', 'timestampMillis_', 'captureQuoteFresh_']) {
+  assert.equal(String(pilotMetrics[name]).replaceAll('\r\n','\n'),String(cloud[name]).replaceAll('\r\n','\n'),
+    name+' differs between the collector and dashboard');
+}
 const quoteAt = new Date().toISOString();
 const leg = (bid, ask) => ({market_data: {quote_source: 'Upstox /v2/market-quote/quotes', quote_timestamp: quoteAt,
   bid_price: bid, ask_price: ask, bid_qty: 75, ask_qty: 75}, option_greeks: {iv: 24}});

@@ -326,7 +326,7 @@
             <p id="closeForecastAsOf" class="text-xs text-slate-400 my-2"></p>
             <div class="overflow-x-auto">
               <table class="w-full text-right text-xs mono">
-                <thead><tr><th class="text-left">Close comparison</th><th>Latest</th><th>Rank</th><th>Percentile</th><th>Z-score</th><th>Prior sessions</th></tr></thead>
+                <thead><tr><th class="text-left">Close comparison</th><th>Latest</th><th>Rank</th><th>Percentile</th><th>Prior sessions</th><th>Z-score</th></tr></thead>
                 <tbody id="closeForecastNorms"></tbody>
               </table>
             </div>
@@ -344,10 +344,10 @@
                   <tr class="border-b border-[#24344d] text-slate-300">
                     <th class="py-2 px-3">Metric</th>
                     <th class="py-2 px-3 text-right">Latest recorded</th>
-                    <th class="py-2 px-3 text-right">Prior observations</th>
                     <th class="py-2 px-3 text-right">Median</th>
                     <th class="py-2 px-3 text-right">Mean</th>
                     <th class="py-2 px-3 text-right">Percentile</th>
+                    <th class="py-2 px-3 text-right">Prior observations</th>
                     <th class="py-2 px-3 text-right">Z-Score</th>
                   </tr>
                 </thead>
@@ -1444,7 +1444,7 @@
         function statCells(stat, unit) {
           const percentile = stat.status === 'insufficient_history' ? stat.n + ' / ' + (stat.min_sessions || 20) + ' sessions' : formatLiveNumber(stat.percentile, 1, '%');
           return [formatLiveNumber(stat.value, 2, unit), formatLiveNumber(stat.rank, 1, '%'), percentile,
-            formatLiveNumber(stat.z_score, 2)];
+            formatLiveNumber(stat.n, 0), formatLiveNumber(stat.z_score, 2)];
         }
         const closeNorms = close?.norms?.[horizon];
         document.getElementById('closeForecastDetails').hidden = !closeNorms;
@@ -1455,7 +1455,7 @@
             ' · expiry ' + close.expiry + ' · model estimates reconstructed ' + ist(close.calculated_at);
           document.getElementById('closeForecastNorms').innerHTML = ['GARCH', 'EGARCH'].map(model => {
             const stat = closeNorms['iv_minus_' + model.toLowerCase() + '_pp'] || {};
-            const cells = [...statCells(stat, ' pp'), formatLiveNumber(stat.n, 0)];
+            const cells = statCells(stat, ' pp');
             return '<tr class="border-t border-[#1a2639]"><th class="py-1 text-left">IV − ' + model + '</th>' +
               cells.map(value => '<td class="px-1">' + value + '</td>').join('') + '</tr>';
           }).join('');
@@ -1661,10 +1661,10 @@
           return '<tr class="hover:bg-[#111c2d]">' +
             '<td class="py-2 px-3 font-bold text-white">' + row.m + '</td>' +
             '<td class="py-2 px-3 text-right font-bold text-sky-300">' + row.s.c + '<div class="text-slate-400 text-[11px] font-normal">' + (row.date || '—') + '</div></td>' +
-            '<td class="py-2 px-3 text-right text-slate-300">' + row.s.count + '</td>' +
             '<td class="py-2 px-3 text-right text-slate-300">' + row.s.med + '</td>' +
             '<td class="py-2 px-3 text-right text-slate-300">' + row.s.mean + '</td>' +
             '<td class="py-2 px-3 text-right font-bold text-sky-300">' + row.s.p + '</td>' +
+            '<td class="py-2 px-3 text-right text-slate-300">' + row.s.count + '</td>' +
             '<td class="py-2 px-3 text-right text-emerald-300">' + row.s.z + '</td>' +
           '</tr>';
         }).join('');

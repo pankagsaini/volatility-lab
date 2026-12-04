@@ -1,6 +1,6 @@
 # One-minute index capture pilot
 
-Deploy this folder as a standalone Apps Script project on the capture account. Set `CAPTURE_FOLDER_ID` to a private folder owned by that account (or supply `DEPLOYED_CAPTURE_FOLDER` in an untracked project file). Save the Upstox Analytics token as the private script property `UPSTOX_TOKEN`.
+Deploy `Code.gs`, `SnapshotMetrics.gs`, and `appsscript.json` from this folder as a standalone Apps Script project on the capture account. Set `CAPTURE_FOLDER_ID` to a private folder owned by that account (or supply `DEPLOYED_CAPTURE_FOLDER` in an untracked project file). Save the Upstox Analytics token as the private script property `UPSTOX_TOKEN`.
 
 Run `armPilot` as the project owner. It checks the broker's option-chain access for all three indices, finds the next shared BFO and NFO session and installs five one-time triggers, one minute apart. Re-running during the scheduled pilot returns its original start. The owner can inspect broker errors in the execution log. A delayed trigger records its actual start time and skips a missed minute.
 

@@ -135,8 +135,7 @@ web.renderTab1Regime();
 assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
 for (const [metric, mean] of [['Front ATM IV','15.00%'],['HV10 (','10.00%'],['HV30 (','11.50%'],['VRP Spread','3.50 pp']]) {
   const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
-  assert.deepEqual(cells.slice(2,5),['2',mean,mean],metric+' uses only the two eligible priors');
-  assert.equal(cells[5],'100%');
+  assert.deepEqual(cells.slice(2,6),[mean,mean,'100%','2'],metric+' displays the percentile beside its eligible sample size');
 }
 historyRows.splice(-2); ivHistory.splice(-2); web.renderTab1Regime();
 const dated = d => ({d, dailyIv:15});
@@ -174,6 +173,12 @@ web.renderCloseComparison();
 assert.match(element('closeForecastNorms').innerHTML,/1.75 pp/);
 web.activeSymbol='BANKNIFTY';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[11]);
+eodFixture.FINNIFTY = [['2026-11-09',12],['2026-11-11',14],['2026-11-12',13]];
+web.window.VL_PUBLIC_STATE.atm_iv_history = {FINNIFTY:['2026-11-09','2026-11-10','2026-11-11','2026-11-12']
+  .map(day=>[day,20,'dhan_historical'])};
+web.activeSymbol='FINNIFTY';web.renderTab1Regime();
+const finCells = Array.from(auditRow('Front ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
+assert.deepEqual(finCells.slice(4,6),['50%','2'],'FINNIFTY percentile uses strictly prior closing IV observations');
 web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,null]);
 assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));

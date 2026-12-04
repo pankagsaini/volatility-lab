@@ -12,7 +12,7 @@ const props = new Map([['CAPTURE_FOLDER_ID','secondary'], ['UPSTOX_TOKEN','fixtu
 const triggers = new Map();
 const files = [];
 const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
-let stale = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
+let stale = false, lockedBooks = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
 const queried = [];
 const expiry = '2026-12-29';
 function reply(url) {
@@ -33,7 +33,9 @@ function reply(url) {
       call_options:{instrument_key:'call-'+key,market_data:{},option_greeks:{iv:14}},put_options:{instrument_key:'put-'+key,market_data:{},option_greeks:{iv:16}}}];
   }
   assert(p.pathname.endsWith('/market-quote/quotes'));
-  return Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,timestamp:new Date(now-(stale?121000:0)).toISOString(),last_price:100}]));
+  return Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,
+    timestamp:new Date(now-(stale?121000:0)).toISOString(),last_price:100,
+    depth:{buy:[{price:10,quantity:25}],sell:[{price:lockedBooks?10:12,quantity:25}]}}]));
 }
 const owner = {getEmail:()=> 'owner@example.invalid'};
 const folder = {isTrashed:()=>false,getOwner:()=>owner,getSharingAccess:()=>'PRIVATE',
@@ -54,8 +56,10 @@ const context = vm.createContext({
     assert.equal(req.headers.Authorization,'Bearer fixture');return {getResponseCode:()=>200,
       getContentText:()=>JSON.stringify({status:'success',data:reply(req.url)})};});}}
 });
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-metrics.js'),'utf8'),context);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../volatility_lab/cloud/index_pilot/Code.gs'),'utf8'),context);
+const project = path.join(__dirname,'../volatility_lab/cloud/index_pilot');
+for (const file of fs.readdirSync(project).filter(name=>name.endsWith('.gs')).sort()) {
+  vm.runInContext(fs.readFileSync(path.join(project,file),'utf8'),context,{filename:file});
+}
 const status = ()=>context.doGet({parameter:{action:'status'}});
 const first = context.armPilot();
 assert.equal(first,Date.parse('2026-12-04T09:16:00+05:30'));
@@ -91,12 +95,22 @@ assert.equal(files.length,6);
 assert.deepEqual(Object.keys(context.doGet({parameter:{action:'marks'}}).marks),['2026-12-04_1515','2026-12-04_close']);
 now+=120000; context.captureSessionMinute(); assert.equal(files.length,6);
 failedSymbol=keys.FINNIFTY; expiryToday='2026-12-10'; shorterBfo=true;
+now=Date.parse(expiryToday+'T15:28:03+05:30'); context.captureSessionMinute();
+const expiring = 'SENSEX|'+expiryToday;
+const goodCapture = context.doGet({});
+const straddle = goodCapture.records.find(r=>r.label===expiring).dual_straddle_history.at(-1);
+assert.equal(straddle.rollStrad,22);
+assert.equal(straddle.anchorStrad,22);
+lockedBooks=true;
 now=Date.parse(expiryToday+'T15:29:03+05:30'); context.captureSessionMinute();
 const partial=context.doGet({});
+const locked = partial.records.find(r=>r.label===expiring);
+assert.equal(locked.straddle_history.at(-1)[3],null,'Locked quotes with positive depth cannot mark the straddle');
+assert.deepEqual(locked.dual_straddle_history.at(-1),straddle,'The last good point retains its original timestamp');
 assert.equal(partial.status,'partial');
 assert.deepEqual(Object.keys(partial.catalogue.indices),['SENSEX','MIDCPNIFTY']);
 assert(queried.some(([key,expiry])=>key===keys.SENSEX && expiry===expiryToday));
-queried.length=0; failedSymbol=null;
+queried.length=0; failedSymbol=null; lockedBooks=false;
 now=Date.parse(expiryToday+'T15:30:03+05:30'); context.captureSessionMinute();
 assert.equal(context.doGet({}).status,'complete');
 assert(!queried.some(([,expiry])=>expiry===expiryToday));
