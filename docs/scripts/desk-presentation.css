@@ -61,7 +61,7 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 @media(max-width:640px){.lab-shell{padding:16px 12px 32px}.lab-header{gap:16px;padding-bottom:18px}.brand-caption{display:none}.lab-brand{font-size:18px;gap:8px}.lab-brand svg{width:30px;height:30px}.header-actions{gap:8px}.header-actions #marketClockPill{display:none}.workspace-intro{padding-top:22px}.workspace-intro p{font-size:14px}.context-controls{width:100%;gap:8px}.context-controls select{width:100%;font-family:var(--font-sans)}.data-status-bar{padding-bottom:16px;font-size:12px}.kpi-card{padding:14px 12px}.kpi-card>.text-lg{font-size:22px}.kpi-card>:first-child{font-size:12px!important}#kpiHvGarch,#kpiSkew25{font-size:18px}.desk-panel{padding:14px}#researchTabs{gap:18px}#researchTabs .seg-btn{font-size:14px}.refresh-button{min-height:40px;padding:8px 10px}main .overflow-x-auto{overscroll-behavior-x:contain}.research-caption{font-size:13px}#panel-regime .risk-table{font-size:12px!important}#regimeHistoryDates{white-space:normal;text-align:right;max-width:150px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
-#btContent>section+section,#btContent>details{margin-top:14px}
+#btContent>*+*{margin-top:14px}
 .bt-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 24px;max-width:100%}
 .bt-picker label,.bt-recordings label{display:block;margin-bottom:6px;font-weight:650}
 .bt-picker select{width:100%;min-height:44px}.bt-picker p{grid-column:1/-1;margin:0}
@@ -79,5 +79,5 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .bt-form fieldset{border:0;padding:0;margin:18px 0}.bt-form legend{font-size:18px;margin-bottom:8px}
 .bt-form details{margin:14px 0}.bt-form [type=submit]{padding:10px 20px;font-size:15px}
 .bt-leg{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:8px 0}.bt-leg label{font-size:13px;flex:1 1 100px}
-.bt-leg input,.bt-leg select{display:block;width:100%;margin-top:4px}.bt-form input,.bt-form select,.bt-form button{min-height:38px}
+.bt-leg input,.bt-leg select{display:block;width:100%;margin-top:4px}.bt-form input,.bt-form select,.bt-form button{box-sizing:border-box;max-width:100%;min-width:0;min-height:38px}
 .bt-trade-details summary{cursor:pointer;margin:14px 0}.bt-trade-details td,.bt-trade-details th{padding:7px;text-align:left}
