@@ -81,3 +81,49 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .bt-leg{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:8px 0}.bt-leg label{font-size:13px;flex:1 1 100px}
 .bt-leg input,.bt-leg select{display:block;width:100%;margin-top:4px}.bt-form input,.bt-form select,.bt-form button{box-sizing:border-box;max-width:100%;min-width:0;min-height:38px}
 .bt-trade-details summary{cursor:pointer;margin:14px 0}.bt-trade-details td,.bt-trade-details th{padding:7px;text-align:left}
+
+/* Phone layouts share the same workspaces and controls as the wider desk. */
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+  .lab-shell {
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
+  }
+  .lab-shell :is(.seg-btn, .refresh-button, .desk-select, .desk-input, summary),
+  .bt-form :is(input:not([type=checkbox]), select, button) { min-height: 44px; }
+  .lab-shell .seg-btn { min-width: 44px; }
+  .lab-shell :is(.desk-input, .desk-select) { font-size: 16px; }
+  .research-caption, .kpi-card, .data-status-bar, .bt-outcome { overflow-wrap: anywhere; }
+  .bt-form fieldset, .bt-picker > *, .bt-leg label { min-width: 0; }
+  .desk-panel .overflow-x-auto { max-width: 100%; overscroll-behavior-x: contain; }
+  #workspaceOptions .relative:has(> canvas) { max-height: clamp(240px, 52svh, 340px); }
+}
+
+@media (max-width: 640px) {
+  .lab-header { gap: 12px; }
+  .workspace-nav, #researchTabs, #symbolSegmented, .bt-leg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .workspace-nav a { display: grid; place-items: center; }
+  #symbolSegmented { grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); }
+  #symbolSegmented .seg-btn, #researchTabs .seg-btn { padding-inline: 5px; }
+  #researchTabs { gap: 4px 10px; overflow: visible; }
+  #researchTabs button { white-space: normal; }
+  #tab1Controls, #tab1Controls .seg-group { width: 100%; }
+  #tab1Controls .seg-btn { flex: 1 1 0; padding-inline: 4px; }
+  .bt-form > label { display: block; }
+  .bt-form > label > select, .bt-recordings select, #runBacktestBtn { width: 100%; }
+  .bt-leg { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .bt-leg button { grid-column: 2; }
+  .workspace-footnote { flex-direction: column; gap: 4px; }
+}
+
+@media (min-width: 641px) and (max-width: 900px) and (max-height: 500px) {
+  .lab-header { gap: 12px; padding-bottom: 12px; }
+  .workspace-intro { gap: 12px; padding-top: 14px; }
+  .context-controls { max-width: 100%; }
+  #researchTabs { flex-wrap: wrap; gap: 4px 16px; }
+}

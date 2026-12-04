@@ -2,8 +2,8 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-i02yQg2s7ux/aRAO8SwPR7e6mK4bltFkEMYS1ygs8HE='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eDmrc43kjLmI5GfDg5Mek3i71lucy705XnQpUFaPOWc='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
   <link rel="canonical" href="https://volatilitylab.in/" />
@@ -202,7 +202,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=20261204-custom" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=20261204-mobile" />
 </head>
 <body class="min-h-screen">
 
@@ -1379,7 +1379,7 @@
         sel.innerHTML = list.map(function(item, idx) {
           if (!selectableExpiry(item.expiry,deskSessionDay)) return '';
           const shown = eod.displayRow(activeSymbol,item);
-          var dteLabel = (item.expiry === deskSessionDay || shown.is0Dte || shown.rawCalendarDays === 0) ? '0DTE · expiry day' : Number.isFinite(shown.dte) ? shown.dte.toFixed(0) + ' DTE' : Math.round((Date.parse(item.expiry)-Date.parse(deskSessionDay))/86400000) + ' calendar days';
+          var dteLabel = (item.expiry === deskSessionDay || shown.is0Dte || shown.rawCalendarDays === 0) ? '0DTE · expiry day' : Number.isFinite(shown.dte) ? shown.dte.toFixed(0) + ' DTE' : Math.round((Date.parse(item.expiry)-Date.parse(deskSessionDay))/86400000) + ' DTE';
           return '<option value="' + idx + '"' + (idx === activeExpiryIdx ? ' selected' : '') + '>' + escapeHtml(item.expiry) + ' · ' + escapeHtml(item.kind) + ' (' + dteLabel + ')</option>';
         }).join('');
 

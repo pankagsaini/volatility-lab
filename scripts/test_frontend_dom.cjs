@@ -4,7 +4,7 @@ const fs = require('node:fs');
 require('./stage_backtest.cjs');
 const path = require('node:path');
 const http = require('node:http');
-const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname,'..');
 const html = fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
 assert(!/#(?:d4af37|eab308)/i.test(html));
@@ -373,7 +373,7 @@ const server = http.createServer((request,response) => {
       assert.deepEqual(errors,[]);
     } finally { await daily.close(); }
     // The private pilot and the primary collector can update and fail independently.
-    const pilotPage = await browser.newPage();
+    const pilotPage = await browser.newPage({...devices['iPhone 14']});
     try {
       const stamp = '2026-12-04T09:17:00+05:30', day = stamp.slice(0,10), expiry = '2026-12-10';
       await pilotPage.clock.setFixedTime(new Date(stamp));
@@ -428,9 +428,18 @@ const server = http.createServer((request,response) => {
       assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Snapshot.*09:16/);
       assert.equal(await pilotPage.locator('.res-tab-btn').count(),4);
       assert.equal(await pilotPage.locator('.sym-btn').count(),5);
-      await pilotPage.setViewportSize({width:390,height:844});
-      const bounds = await pilotPage.locator('[data-sym="MIDCPNIFTY"]').boundingBox();
-      assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+      for (const viewport of [{width:390,height:844}, {width:844,height:390}]) {
+        await pilotPage.setViewportSize(viewport);
+        await pilotPage.locator('[data-tab="smile"]').tap();
+        assert(await pilotPage.locator('#panel-smile').isVisible());
+        const targets = pilotPage.locator('.workspace-nav a, #symbolSegmented button, #researchTabs button');
+        const missed = await targets.evaluateAll((elements, width) => elements.filter(element => {
+          const box = element.getBoundingClientRect();
+          return box.width < 44 || box.height < 44 || box.left < 0 || box.right > width;
+        }).map(element => element.textContent.trim()), viewport.width);
+        assert.deepEqual(missed, [], 'iPhone 14 navigation targets at ' + viewport.width + 'px');
+        assert.equal(await pilotPage.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+      }
     } finally { await pilotPage.close(); }
     for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
       const client = await browser.newContext({viewport, isMobile:viewport.width < 500});
