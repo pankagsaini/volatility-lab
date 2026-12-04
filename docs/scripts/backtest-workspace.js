@@ -1,5 +1,7 @@
 // Load recorded prices when the Backtest tab is opened.
 function initBacktestWorkspace(chartOpts, drawChart) {
+  const asset=document.querySelector('script[src*="scripts/backtest-workspace.js"]');
+  const replayVersion=asset ? new URL(asset.src).search : '';
   const el = id => document.getElementById(id);
   const dayLabel = day => new Intl.DateTimeFormat('en-IN', {day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}).format(new Date(day+'T12:00:00Z'));
   const money = value => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(value);
@@ -8,18 +10,28 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   const cache = new Map();
 
   async function read(path) {
-    const response=await fetch(new URL(path,root),{cache:'no-cache'});
+    const response=await fetch(new URL(path,root),{cache:'no-cache',signal:AbortSignal.timeout(45000)});
     if (!response.ok) throw new Error('Could not load the recorded prices. Please try again.');
     return response;
   }
   function recordings() {
     return manifest.sessions.filter(s=>s.symbol===el('btSymbolSelect').value);
   }
+  function inRange(date) {
+    const weekday=el('cxWeekday').value;
+    return date>=el('cxFrom').value && date<=el('cxTo').value &&
+      (weekday==='ALL'||new Date(date+'T12:00:00Z').getUTCDay()===Number(weekday));
+  }
+  function selectedDays() {
+    return recordings().filter(s=>inRange(s.date));
+  }
   function invalidate() {
     version++;
     lastRun=null;
     el('btResults').hidden=true;
     el('cxReplayStatus').textContent='';
+    if (manifest && selectedDays().some(s=>s.source==='Dhan traded minute close'))
+      el('cxReplayStatus').textContent='Older Dhan recordings follow the nearest strike. Other strikes, spreads and skew are unavailable. An open trade can lose its recorded price when the nearest strike changes.';
     el('runBacktestBtn').disabled=!el('btLegs').childElementCount;
   }
   function priceDay() {
@@ -90,7 +102,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   }
   function drawEquity() {
     const rows=lastRun?.rows || [];
-    const visible=rows.length && document.querySelector('.bt-trade-details').open && typeof Chart!=='undefined';
+    const visible=rows.length && !lastRun.skips.some(s=>s.incomplete) && document.querySelector('.bt-trade-details')?.open && typeof Chart!=='undefined';
     el('btChartFrame').hidden=!visible;
     if(!visible)return;
     let net=0;
@@ -101,10 +113,14 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   }
   function show(result,selected) {
     const rows=result.rows, net=rows.reduce((v,r)=>v+r.net,0), wins=rows.filter(r=>r.net>0).length;
+    const incomplete=result.skips.filter(s=>s.incomplete).length;
+    const unclosed=result.skips.filter(s=>s.unclosed).length;
     el('btResults').hidden=false;
-    el('btSimpleAmount').textContent=rows.length ? money(Math.abs(net))+' '+(net<0?'loss':net>0?'profit':'change') : 'No completed trades';
-    el('btSimpleAmount').className=rows.length && net ? (net>0?'text-emerald-400':'text-rose-400') : '';
-    el('btSimpleTrades').textContent=rows.length ? wins+' of '+rows.length+' trades made money after estimated costs.' :
+    el('btSimpleAmount').textContent=rows.length && incomplete ? 'Incomplete price history' :
+      rows.length ? money(Math.abs(net))+' '+(net<0?'loss':net>0?'profit':'change') : 'No completed trades';
+    el('btSimpleAmount').className=rows.length && !incomplete && net ? (net>0?'text-emerald-400':'text-rose-400') : '';
+    el('btSimpleTrades').textContent=incomplete ? 'Completed trades: '+rows.length+'. Unresolved exits: '+unclosed+
+      '. Days with incomplete entry data: '+(incomplete-unclosed)+'. Total profit and win rate are unavailable.' : rows.length ? wins+' of '+rows.length+' trades made money after estimated costs.' :
       selected.length ? 'The recorded prices and rules did not give a complete entry and exit.' : 'There are no recordings for the dates and weekday you chose.';
     const recent=el('btRecent'); recent.replaceChildren();
     if (rows.length) {
@@ -115,12 +131,16 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       recent.append(table);
     }
     const log=el('btLedgerBody'); log.replaceChildren();
-    for(const r of rows) appendCells(log.insertRow(),[dayLabel(r.date),r.legs,r.entryAt+' / '+r.exitAt,money(r.cost),money(r.net)]);
+    const sources={recorded_ltp_replay:'Upstox captured prices',dhan_minute_close:'Dhan minute closes',
+      upstox_minute_close:'Upstox minute closes',upstox_snapshot_and_minute_close:'Upstox capture and minute close'};
+    for(const r of rows) appendCells(log.insertRow(),[dayLabel(r.date),
+      r.legs+' · expiry '+dayLabel(r.exp)+' · '+r.lotSize+' units per lot · trade multiplier '+r.lots,
+      r.entryAt+' / '+r.exitAt+' · '+sources[r.source],money(r.cost),money(r.net)]);
     el('cxSkipped').replaceChildren(...result.skips.map(r=>{
       const li=document.createElement('li');li.textContent=dayLabel(r.date)+' · '+r.reason;return li;
     }));
     const gross=rows.reduce((a,r)=>a+r.gross,0), fees=rows.reduce((a,r)=>a+r.cost,0);
-    el('btTotals').textContent=rows.length ? 'Before costs '+money(gross)+' · estimated costs '+money(fees)+' · after costs '+money(net) : '';
+    el('btTotals').textContent=rows.length && !incomplete ? 'Before costs '+money(gross)+' · estimated costs '+money(fees)+' · after costs '+money(net) : '';
     el('downloadBtCsvBtn').disabled=!rows.length;
     drawEquity();
   }
@@ -129,10 +149,13 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     const current=version, status=el('cxReplayStatus');
     try {
       const c=config(); RecordedReplay.validate(c);
-      const selected=recordings().filter(s=>s.date>=c.from && s.date<=c.to &&
-        (c.weekday==='ALL'||new Date(s.date+'T12:00:00Z').getUTCDay()===Number(c.weekday)));
+      const selected=selectedDays();
+      const recorded=new Set(selected.map(s=>s.date));
+      const missing=Object.entries(history[c.symbol] || {}).filter(([date,day])=>
+        day.indexClose>0 && inRange(date) && !recorded.has(date)).map(([date])=>({
+          date,strat:c.structure,incomplete:true,unclosed:false,reason:'The index traded, but its option recording is missing'}));
       el('runBacktestBtn').disabled=true; status.textContent='Loading recorded prices…';
-      let next=0,done=0; const sessions=new Array(selected.length);
+      let next=0,done=0; const outcomes=new Array(selected.length);
       const workers=await Promise.allSettled(Array.from({length:Math.min(4,selected.length)},async()=>{
         while(next<selected.length && version===current) {
           const i=next++, item=selected[i];
@@ -142,27 +165,36 @@ function initBacktestWorkspace(chartOpts, drawChart) {
             const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
             if(digest!==item.sha256) throw new Error('The archive changed. Reload the page to use the new prices.');
             session=JSON.parse(new TextDecoder().decode(bytes));
-            if(cache.size>=40) cache.delete(cache.keys().next().value);
+            if(cache.size>=8) cache.delete(cache.keys().next().value);
             cache.set(item.sha256,session);
           }
-          sessions[i]=session;
+          if (session.schema!==1 || session.symbol!==item.symbol || session.date!==item.date || session.expiry<session.date ||
+              session.points?.length!==item.points || session.points[0]?.at!==item.first || session.points.at(-1)?.at!==item.last)
+            throw new Error('The archived session does not match the index and recording listed. Reload the page to retry.');
+          outcomes[i]=RecordedReplay.replay([session],manifest,c);
           if(current===version)status.textContent='Loaded '+(++done)+' of '+selected.length+' trading days…';
         }
       }));
       if(current!==version)return;
       const failure=workers.find(r=>r.status==='rejected'); if(failure)throw failure.reason;
-      lastRun=RecordedReplay.replay(sessions,manifest,c);
+      lastRun={rows:outcomes.flatMap(r=>r.rows),skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
       show(lastRun,selected);
-      status.textContent='Checked '+selected.length+' trading '+(selected.length===1?'day':'days')+' · '+lastRun.skips.length+' skipped.';
+      status.textContent='Checked '+(selected.length+missing.length)+' trading days · '+lastRun.skips.length+' skipped.';
     } catch(error) {
       if(current===version)status.textContent=error.message;
     } finally {if(current===version)el('runBacktestBtn').disabled=!el('btLegs').childElementCount;}
   }
   function download() {
     if(!lastRun?.rows.length)return;
-    const keys=['date','sym','exp','legs','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource'];
-    const esc=value=>'"'+String(value??'').replaceAll('"','""')+'"';
-    const csv=[keys.join(','),...lastRun.rows.map(r=>keys.map(k=>esc(r[k])).join(','))].join('\r\n');
+    const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason'];
+    const esc=value=>{
+      const safe=typeof value==='string' && /^[=+@\-\t\r]/.test(value) ? "'"+value : value;
+      return '"'+String(safe??'').replaceAll('"','""')+'"';
+    };
+    const outcomes=lastRun.rows.map(r=>({...r,outcome:'Completed'})).concat(lastRun.skips.map(s=>({
+      date:s.date,sym:el('btSymbolSelect').value,
+      outcome:s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
+    const csv=[keys.join(','),...outcomes.sort((a,b)=>a.date.localeCompare(b.date)).map(r=>keys.map(k=>esc(r[k])).join(','))].join('\r\n');
     const a=document.createElement('a');
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
     a.href=url; a.download='volatility_lab_'+el('btSymbolSelect').value.toLowerCase()+'_custom_backtest.csv';
@@ -181,14 +213,14 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     if(!active || manifest || loading)return;
     loading=true;el('btRetry').hidden=true;el('btLoadStatus').textContent='Loading the archive…';
     try {
-      const [,m,h]=await Promise.all([import(new URL('backtest-replay.js?v=custom',root).href),
+      const [,m,h]=await Promise.all([import(new URL('backtest-replay.js'+replayVersion,root).href),
         read('replay/manifest.json').then(r=>r.json()),read('historical-prices.json').then(r=>r.json())]);
       if(m.schema!==1 || !Array.isArray(m.sessions))throw new Error('The archive could not be opened.');
       manifest=m;history=h;selectIndex();el('btContent').hidden=false;el('btLoadStatus').textContent='';
     } catch(error){manifest=null;el('btLoadStatus').textContent=error.message;el('btRetry').hidden=false;}
     finally{loading=false;}
   }
-  document.querySelector('.bt-trade-details').addEventListener('toggle',drawEquity);
+  document.querySelector('.bt-trade-details')?.addEventListener('toggle',drawEquity);
   el('btForm').addEventListener('submit',run);
   el('btForm').addEventListener('input',invalidate);
   el('btForm').addEventListener('change',invalidate);

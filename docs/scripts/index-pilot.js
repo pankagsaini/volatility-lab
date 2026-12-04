@@ -5,6 +5,7 @@ window.IndexPilot = (() => {
   const feed = {stamp:null, kind:'idle', verified:false};
   const stamps = {}, restoreAttempts = {};
   let latestSession;
+  let lastArchiveStamp=null;
   function sessionFor(symbol, day) {
     if (!Object.hasOwn(keys,symbol) || !latestSession?.exchanges || latestSession.day !== day) return undefined;
     return latestSession.exchanges[symbol==='SENSEX'?'BFO':'NFO'] || null;
@@ -87,7 +88,7 @@ window.IndexPilot = (() => {
     }
     if (scope.size) return false;
     if (retainedFor) {
-      if (names.length!==1 || names[0]!==retainedFor || stamps[retainedFor] || stamp>Date.parse(feed.stamp)) return false;
+      if (names.length!==1 || names[0]!==retainedFor || stamps[retainedFor] || stamp>Date.parse(lastArchiveStamp || feed.stamp)) return false;
     } else if (feed.stamp && stamp <= Date.parse(feed.stamp)) return false;
     handlers.apply(payload, scoped, history);
     for (const sym of names) stamps[sym] = payload.retrieved_at;
@@ -108,12 +109,20 @@ window.IndexPilot = (() => {
     lastPoll = Date.now();
     request = (async () => {
       try {
-        const r = await fetch(url + '?since=' + encodeURIComponent(feed.stamp || ''), {cache:'no-store',signal:AbortSignal.timeout(30000)});
+        const r = await fetch(url + '?since=' + encodeURIComponent(lastArchiveStamp || feed.stamp || ''), {cache:'no-store',signal:AbortSignal.timeout(30000)});
         if (!r.ok) throw new Error('Pilot unavailable');
         const p = await r.json();
         if (p.feed === 'index-pilot' && p.status === 'awaiting_capture' && !feed.stamp) { feed.kind = 'waiting'; return; }
-        if (p.feed === 'index-pilot' && p.unchanged === true && feed.stamp && p.retrieved_at === feed.stamp) {
-          feed.kind = 'unchanged'; feed.verified = true; return;
+        if (p.feed === 'index-pilot' && p.unchanged === true && p.retrieved_at && p.retrieved_at === (lastArchiveStamp || feed.stamp)) {
+          feed.kind = 'unchanged'; return;
+        }
+        if (p.feed==='index-pilot' && p.provider==='Upstox' && p.schema===1 && p.status==='partial' &&
+          p.mode==='snapshot' && p.catalogue?.day===p.day && Object.keys(p.catalogue.indices || {}).length===0 &&
+          Object.keys(p.option_only?.indices || {}).some(sym=>Object.hasOwn(keys,sym)) &&
+          Date.parse(p.retrieved_at)<=Date.now() && (!lastArchiveStamp || Date.parse(p.retrieved_at)>=Date.parse(lastArchiveStamp))) {
+          lastArchiveStamp=p.retrieved_at; feed.kind='option_only'; feed.verified=false;
+          await Promise.all(Object.keys(keys).filter(sym=>!stamps[sym]).map(restoreMissing));
+          return;
         }
         if (!history) {
           try {
@@ -127,6 +136,7 @@ window.IndexPilot = (() => {
         }
         await handlers.loadPricingInputs();
         if (!accept(p)) throw new Error('Incomplete pilot capture');
+        lastArchiveStamp=p.retrieved_at;
         feed.kind = 'updated'; feed.verified = true;
         if (p.status === 'partial') for (const sym of Object.keys(keys)) if (!stamps[sym]) void restoreMissing(sym);
       } catch (_) {

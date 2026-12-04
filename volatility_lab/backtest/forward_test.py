@@ -433,7 +433,11 @@ def compute_position_charges(day: str, symbol: str, legs: list[dict[str, Any]], 
     units = positive_units(lot_size) if lot_size is not None else unambiguous_day_units(symbol, day)
     if units is None:
         raise ValueError("Invalid option contract lot size")
-    lot_qty = units * max(1, int(lots))
+    count = positive_units(lots)
+    if count is None:
+        raise ValueError("Invalid option lot count")
+    lot_qty = units * count
+    exchange = broker_charges.exchange_for_symbol(symbol)
     total = 0.0
     for leg in legs:
         mult = int(leg.get("mult", 1))
@@ -441,10 +445,10 @@ def compute_position_charges(day: str, symbol: str, legs: list[dict[str, Any]], 
         side = int(leg.get("side", -1))
         e_px = float(leg.get("entryPx", 0.0))
         x_px = float(leg.get("exitPx", leg.get("curPx", e_px)))
-        c_open = broker_charges.charge(day, "opt", e_px, qty, "sell" if side < 0 else "buy", brokerage=20.0)
+        c_open = broker_charges.charge(day, "opt", e_px, qty, "sell" if side < 0 else "buy", brokerage=20.0, exchange=exchange)
         total += sum(c_open.values())
         if include_exit:
-            c_close = broker_charges.charge(exit_day or day, "opt", x_px, qty, "buy" if side < 0 else "sell", brokerage=20.0)
+            c_close = broker_charges.charge(exit_day or day, "opt", x_px, qty, "buy" if side < 0 else "sell", brokerage=20.0, exchange=exchange)
             total += sum(c_close.values())
     return round(total, 2)
 

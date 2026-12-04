@@ -14,34 +14,47 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics  # noqa: E402
 from volatility_lab.core.vol_lib import rv_snapshot  # noqa: E402
-from volatility_lab.core.market_calendar import session_window  # noqa: E402
+from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR, completed_session, session_window  # noqa: E402
 from volatility_lab.forecasting.expiry_forecast import TermStructureForecast  # noqa: E402
 
 
 def build(html, data, as_of=None, catalogue=None):
     catalog = json.loads(re.search(r'var marketCatalog = (.*);', html)[1])
-    if catalogue:
-        for symbol, entry in catalogue.items():
-            if symbol in catalog:
-                known = {row['expiry'] for row in catalog[symbol]}
-                catalog[symbol].extend({'expiry': day} for day in entry.get('option_expiries', []) if day not in known)
+    if catalogue is not None:
+        for symbol in catalog:
+            dates = catalogue.get(symbol, {}).get('option_expiries')
+            if (not isinstance(dates, list) or not dates or len(set(dates)) != len(dates)
+                    or any(date.fromisoformat(day).isoformat() != day for day in dates)):
+                raise ValueError(f'Missing or invalid broker expiry catalogue for {symbol}.')
+            catalog[symbol] = [{'expiry': day} for day in dates]
     return build_catalog(catalog, data, as_of)
+
+
+def withhold_provisional_forecasts(points):
+    """Older retained releases may have numeric estimates based on provisional holidays."""
+    for point in points:
+        if date.fromisoformat(point['expiry']).year > LAST_SOURCED_HOLIDAY_YEAR:
+            for field in ('egarch', 'sessions', 'observed_surface'):
+                point.pop(field, None)
+            point.update(calendar_status='Provisional future holidays', status='Awaiting sourced exchange calendar')
+
+
+def verify_forecast_availability(points):
+    """Risk and history may advance when every listed expiry awaits a sourced calendar."""
+    if not points or (any(date.fromisoformat(row['expiry']).year <= LAST_SOURCED_HOLIDAY_YEAR for row in points)
+                      and not any(row.get('egarch') for row in points)):
+        raise ValueError('No eligible EGARCH forecasts produced.')
 
 
 def build_catalog(catalog, data, as_of):
     state = {'schema': 1, 'forecasts': {}, 'sources': {}}
+    cutoff = str(completed_session(as_of or datetime.now(ZoneInfo('Asia/Kolkata'))))
     for symbol, rows in catalog.items():
         path = data / f'{symbol.lower()}_one_year.csv'
         frame = pd.read_csv(path).sort_values('Date')
         # Forecasts have their own as-of date. Browser comparisons independently
         # require IV and forecast timestamps to align.
-        captured = pd.Timestamp(as_of or datetime.now(ZoneInfo('Asia/Kolkata'))).tz_convert('Asia/Kolkata')
-        window = session_window(captured.date())
-        available = pd.Timestamp(f'{captured.date()} 16:30', tz='Asia/Kolkata')
-        if window:
-            available = max(available, pd.Timestamp(window[1]) + pd.Timedelta(minutes=30))
-        cutoff = captured.date() if window and captured >= available else (captured - pd.Timedelta(days=1)).date()
-        frame = frame.loc[frame.Date <= str(cutoff)].copy()
+        frame = frame.loc[frame.Date <= cutoff].copy()
         through = str(frame['Date'].iloc[-1])
         closing_window = session_window(through)
         if closing_window is None:
@@ -66,6 +79,7 @@ def build_catalog(catalog, data, as_of):
                 value = model['EGARCH expiry RV']
                 point['egarch'] = round(value, 7) if math.isfinite(value) else None
             series['expiries'].append(point)
+        withhold_provisional_forecasts(series['expiries'])
         state['forecasts'][symbol] = series
         state['sources'][path.name] = hashlib.sha256(path.read_text(encoding='utf-8').encode()).hexdigest()
     return state

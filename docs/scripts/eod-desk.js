@@ -67,17 +67,17 @@ function createEodDesk(math) {
     cache.set(key,row);
     return row;
   }
-  function comparison(sym, item, state) {
+  function comparison(sym, item) {
     const row = closingRow(sym,item);
     const iv = row?.eod ? row.eodAtmIv : row?.brokerAtmIv;
     const session = row && TradingSessions.session(row.sessionDate);
     const cutoff = session && Date.parse(row.sessionDate+'T00:00:00+05:30') + session.endMins*60000;
     const prior = row && TradingSessions.previous(row.sessionDate);
-    const release = (forecasts[sym] || []).filter(r => r.training === prior &&
+    const release = Number.isFinite(TradingSessions.expiryMillis(item.expiry)) && (forecasts[sym] || []).filter(r => r.training === prior &&
       Date.parse(r.generated_at) <= Date.parse(r.available_at) && Date.parse(r.available_at) <= cutoff &&
-      Number.isFinite(r.values[item.expiry]) && r.values[item.expiry] > 0).sort((a,b)=>Date.parse(b.available_at)-Date.parse(a.available_at))[0];
-    const egarch = release?.values[item.expiry] ?? OptionsCharts.forecast(state,sym,item)?.egarch ?? null;
-    return {iv,egarch,gap:release && iv > 0 ? iv-egarch : null,day:row?.sessionDate, dte:row?.dte, books:row?.bookCoverage,
+      Number.isFinite(r.values?.[item.expiry]) && r.values[item.expiry] > 0).sort((a,b)=>Date.parse(b.available_at)-Date.parse(a.available_at))[0];
+    const egarch = release?.values?.[item.expiry] ?? null;
+    return {iv,egarch,day:row?.sessionDate, dte:row?.dte, books:row?.bookCoverage,
       source:row?.eod ? 'Exchange close · '+(row.pricingModel || 'price only') : row ? 'Broker close' : '',
       training:release?.training, available:release?.available_at};
   }

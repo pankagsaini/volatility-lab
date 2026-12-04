@@ -7,6 +7,7 @@ const root = path.join(__dirname, '..');
 const archive = path.join(root, 'archive', 'backtest');
 const destination = path.join(root, 'docs', 'backtest-data');
 const manifest = JSON.parse(fs.readFileSync(path.join(archive, 'replay', 'manifest.json')));
+let replayBytes = 0;
 fs.mkdirSync(path.join(destination, 'replay'), {recursive:true});
 for (const item of manifest.sessions) {
   if (item.file !== item.symbol + '-' + item.date + '.json' ||
@@ -18,7 +19,14 @@ for (const item of manifest.sessions) {
     throw new Error('Replay checksum mismatch for ' + item.file);
   }
   fs.writeFileSync(path.join(destination, 'replay', item.file), bytes);
+  replayBytes += bytes.length;
 }
 for (const file of ['ledger.json', 'historical-prices.json', 'research-v1-replay.csv', 'backtest-replay.js', 'replay/manifest.json']) {
   fs.copyFileSync(path.join(archive, file), path.join(destination, file));
 }
+// Early warning leaves market-data publication available while archive growth is reviewed.
+const replayMiB = replayBytes / (1024 * 1024);
+const sizeReport = 'Backtest replay: ' + manifest.sessions.length + ' session files, ' + replayMiB.toFixed(1) + ' MiB uncompressed.';
+console.log(sizeReport);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, sizeReport + '\n');
+if (replayMiB > 256) console.warn('::warning::Replay data exceeds the 256 MiB review threshold. Check growth and compression before adding a larger batch.');

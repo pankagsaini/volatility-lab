@@ -255,7 +255,7 @@ class TestTrack3BacktestEngines(unittest.TestCase):
         margin = strategy_backtest.estimate_exchange_margin(legs, spot_price=24500.0, symbol="NIFTY")
         self.assertGreaterEqual(margin, 0.05 * 24500.0 * 75)
 
-        # 3. Verify simulate() carries forward last_close across a missing monitoring minute
+        # 3. A missing monitoring minute makes the first stop/target unknowable.
         # and backtest_jobs._options() dispatches arguments in the right order
         contracts = [
             {"instrument_key": "NFO|CE24500", "trading_symbol": "NIFTY24500CE", "expiry": "2026-10-22", "instrument_type": "CE", "strike_price": 24500, "lot_size": 75},
@@ -287,6 +287,14 @@ class TestTrack3BacktestEngines(unittest.TestCase):
             "contracts": contracts,
             "series": series,
             "signals": None,
+        })
+        self.assertTrue(trades.empty)
+        self.assertEqual(skips.iloc[0]["Status"], "UNKNOWN_EXIT_PATH")
+        self.assertIn("09:22", skips.iloc[0]["Reason"])
+        # A scheduled exit alone requires only the observed entry and exit legs.
+        trades, skips = backtest_jobs._options({
+            "settings": dict(settings, stop=None, target=None),
+            "contracts": contracts, "series": series, "signals": None,
         })
         self.assertEqual(len(trades), 1)
         self.assertEqual(len(skips), 0)

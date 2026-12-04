@@ -65,6 +65,24 @@ def test_older_training_session_cannot_win_on_generation_time(tmp_path, publicat
     assert json.loads((tmp_path / "docs/live_state.json").read_bytes()) == local
 
 
+@pytest.mark.parametrize('deployed_is_newer', [False, True])
+def test_old_numeric_estimates_for_provisional_expiries_are_withheld(tmp_path, publication, deployed_is_newer):
+    local, deployed = publication
+    deployed['forecast_update']['generated_at'] = (
+        '2026-11-14T18:00:00+05:30' if deployed_is_newer else local['forecast_update']['generated_at'])
+    for source in (local, deployed):
+        for series in source['forecasts'].values():
+            series['expiries'].append(dict(series['expiries'][0], expiry='2027-01-25'))
+    path = tmp_path / 'docs/live_state.json'
+    path.write_text(json.dumps(local))
+    retain.retain(NOW)
+    for series in json.loads(path.read_bytes())['forecasts'].values():
+        assert series['expiries'][0]['egarch'] > 0
+        withheld = series['expiries'][1]
+        assert 'egarch' not in withheld and 'sessions' not in withheld
+        assert withheld['status'] == 'Awaiting sourced exchange calendar'
+
+
 @pytest.mark.parametrize("fault", ["missing", "future", "mixed_days", "nonfinite", "duplicate", "hash", "wrong_model"])
 def test_unverified_prior_publication_blocks_replacement(fault, publication, tmp_path, monkeypatch):
     local, deployed = publication

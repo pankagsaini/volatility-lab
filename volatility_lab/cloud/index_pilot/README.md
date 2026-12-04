@@ -8,6 +8,8 @@ Run `armPilot` as the project owner. It checks the broker's option-chain access 
 
 SENSEX includes listed weeklies and monthlies through the third listed monthly expiry. FINNIFTY and MIDCPNIFTY use the listed monthlies. Each capture includes broker option chains, timestamped spot and available same-expiry futures quotes, and timestamped option books at the nearest strike. A complete capture writes a private gzip file before publishing its timestamp.
 
-The read-only web app serves the latest capture. When a cash index stops updating, the archive can still retain fresh, timestamped option quotes in `option_only`. Those quotes support marking existing contracts without a spot or an ATM strike. `?action=status` reports the folder check, last archive time, captured symbols (for newly written files), scheduled slots, preflight strike counts and pilot attempts.
+The read-only web app serves the latest capture. When a cash index stops updating, the archive keeps fresh option books in `option_only`. The last traded price is available only when the broker also supplies a fresh trade timestamp. A valid book can therefore have an empty traded price.
+
+The minute worker checks its schedule daily. A separate 30-minute watchdog restores a missing worker while the schedule is enabled. `?action=status` shows both triggers, archive-folder readiness, the latest successful capture by data type, and the time and category of the most recent failure. Compare the failure and success timestamps when checking recovery. Research-mark pointers cover 90 calendar days. The original compressed Drive snapshots retain their own history.
 
 The Lab enables the three index selectors after validating the first complete pilot response. Its dated closing-risk series comes from the existing historical Drive. Regenerate that series with `python scripts/publish_index_pilot_history.py <index-expansion-folder>` from the repository root.

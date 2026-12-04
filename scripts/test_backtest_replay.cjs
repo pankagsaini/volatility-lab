@@ -29,6 +29,8 @@ out = trade([point('09:20',100),point('09:21',120,{atm:150,chain:[[100,120,15,.5
 assert.equal(out.row.gross,400,'A moving ATM must not change the entered contracts');
 assert.match(out.row.legs,/100CE/);
 out = trade([point('09:20',100),point('09:21',120,{chain:[]}),point('09:24',125)],{target:100});
+assert(out.open,'A target cannot be resolved across a missing contract price');
+out = trade([point('09:20',100),point('09:21',120,{chain:[]}),point('09:24',125)],{exit:'09:24'});
 assert.equal(out.row.exitAt,'09:24:00');
 assert.equal(out.row.maxGap,4);
 assert.equal(out.row.pathTotal,2);
@@ -37,16 +39,35 @@ assert(trade([point('09:20',100),point('15:21',120)]).open,'Late captures cannot
 assert(trade([point('09:20',100),point('15:14',120)]).open,'Do not close before the requested deadline');
 assert.equal(trade([point('09:20',100),point('15:17',120)]).row.exitReason,'Time exit');
 assert.equal(trade([point('09:20',100),point('09:25',101)],{hold:5}).row.exitReason,'Maximum holding time');
+const precise=(time,price)=>({...point('09:20',price),at:'2026-11-18T'+time+'+05:30'});
+out=trade([precise('09:20:01.900',100),precise('09:21:01.100',95),precise('09:21:01.950',101)],{hold:1});
+assert.equal(out.row.gross,20,'A holding period uses the observed fractional seconds');
 assert.equal(trade([point('09:20',100),point('09:21',101,{spot:102})],{spotMove:1}).row.exitReason,'Spot move');
 const candle='Upstox 1-minute candle close';
 const optionOnly={spot:null,atm:null,source:candle};
 out=trade([point('09:20',100),point('09:21',105,optionOnly),point('15:15',110,optionOnly)],{spotMove:1});
+assert(out.open,'A missing spot makes a requested spot exit unknown');
+out=trade([point('09:20',100),point('09:21',105,optionOnly),point('15:15',110,optionOnly)]);
 assert.equal(out.row.exitReason,'Time exit');
 assert.equal(out.row.source,'upstox_snapshot_and_minute_close');
-assert.equal(trade([point('09:20',100,optionOnly),point('15:15',110)]).skip,'No qualifying entry');
+assert(trade([point('09:20',100,optionOnly),point('15:15',110)]).incomplete);
+assert(trade([point('09:20',100),point('09:23',110)],{target:50}).open);
 assert.equal(trade([point('09:20',100),point('09:21',101,{chain:[[100,101,18,.5,1000,1,101,18,-.5,1000,1]]})],{ivMove:2}).row.exitReason,'ATM IV change');
-out = trade([point('09:20',100),point('09:21',120),point('15:15',140)],{criteria:[{key:'spotChange',min:1,max:null}]});
+out = trade([point('09:20',100),point('09:21',120),point('15:15',140)],{end:'09:21',criteria:[{key:'spotChange',min:1,max:null}]});
 assert.equal(out.skip,'No qualifying entry','Future profits do not qualify an entry');
+assert(!out.incomplete);
+assert(trade([point('09:21',100),point('15:15',110)]).incomplete,'A later entry cannot replace a missing opening minute');
+assert(trade([point('09:20',100),point('15:15',110)],{criteria:[{key:'spotChange',min:1,max:null}]}).incomplete,
+  'An unobserved minute at the end of the entry window may have qualified');
+const missingIv=point('09:20',100,{chain:[[100,100,null,null,null,null,100,null,null,null,null]]});
+const filters=[{key:'iv',min:1,max:null},{key:'spotChange',min:1,max:null}];
+const checkEntry=logic=>trade([missingIv,point('15:15',110)],{end:'09:20',criteria:filters,logic});
+assert.equal(checkEntry('AND').incomplete,undefined,'A failed AND condition settles the decision');
+assert.equal(checkEntry('OR').incomplete,true,'An unknown OR condition can qualify');
+out=trade([point('09:20',100),point('09:21',105,optionOnly)],{exit:'09:21',spotMove:1});
+assert.equal(out.row.exitReason,'Time exit','A known exit at the same observation settles the trade');
+assert.equal(out.row.lotSize,10);
+assert.throws(()=>engine.sessionTrade({...session([]),rates:{}},'S2',geometry,config),/fee schedule/);
 assert.equal(trade([point('09:20',100),point('15:15',120)],{lots:2}).row.cost,94.4,'Brokerage is per leg order, not per lot');
 assert.equal(trade([point('09:20',100),point('15:15',120)],{slip:1}).row.cost,96.4);
 assert.throws(()=>engine.validate({...config,start:'09:99'}),/valid entry/);
@@ -63,6 +84,10 @@ const sessions=published.sessions.map(item=>{
   assert.equal(crypto.createHash('sha256').update(raw).digest('hex'),item.sha256);
   const s=JSON.parse(raw);
   assert.equal(s.symbol,item.symbol);assert.equal(s.date,item.date);assert.equal(s.points.length,item.points);
+  assert.equal(item.first,s.points[0].at);assert.equal(item.last,s.points.at(-1).at);
+  assert(s.expiry>=s.date && Number.isSafeInteger(s.lot) && s.lot>0);
+  assert(s.points.every((p,i)=>p.at.endsWith('+05:30') && (!i || Date.parse(s.points[i-1].at)<Date.parse(p.at))));
+  if (s.symbol==='SENSEX') assert(s.rates.opt_exch===.000325 && s.rates.ipft_opt===0);
   assert(!s.hvAsOf||s.hvAsOf<s.date);
   assert.equal(new Set(s.points.map(p=>p.at)).size,s.points.length);
   for(const p of s.points) assert(p.at.startsWith(s.date) &&

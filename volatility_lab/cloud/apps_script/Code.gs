@@ -479,7 +479,9 @@ function marketWindow_(dateObj) {
       });
       if (response.getResponseCode() === 200) {
         const body = JSON.parse(response.getContentText());
-        if (body.status === 'success' && Array.isArray(body.data) && body.data.length) {
+        if (body.status === 'success' && Array.isArray(body.data) && body.data.some(r =>
+          String(r.date).startsWith(year + '-') && ((r.closed_exchanges || []).includes('NFO') ||
+            (r.open_exchanges || []).some(e => e.exchange === 'NFO')))) {
           calendar = {
             year: year,
             checked: todayStr,
@@ -738,6 +740,13 @@ function capture_(mode) {
       report.nfo_session_validated = true;
     }
     const catalogue = catalogue_(now);
+    if (today >= '2026-12-07' && started >= indexExpiryMillis_(today) && !marketWindow_(now).special) {
+      for (const idx of Object.values(catalogue.indices)) {
+        idx.option_expiries = idx.option_expiries.filter(expiry => expiry > today);
+        idx.futures = idx.futures.filter(f => f.expiry > today);
+        if (idx.option_lot_sizes) delete idx.option_lot_sizes[today];
+      }
+    }
     report.catalogue = catalogue;
     if (catalogue.day !== today) {
       report.errors.push({item:'catalogue', reason:'Instrument catalogue not verified for this session',
@@ -928,15 +937,7 @@ function installIntradaySchedule() {
 
   folder_();
 
-  ScriptApp.getProjectTriggers()
-    .filter(t => ['scheduledCapture', 'scheduledWatchdog', 'weeklyCleanup'].includes(t.getHandlerFunction()))
-    .forEach(t => ScriptApp.deleteTrigger(t));
-
-  ScriptApp.newTrigger('scheduledCapture')
-    .timeBased()
-    .everyMinutes(1)
-    .create();
-
+  ensureCaptureTriggers_();
 
   properties.setProperty('INTERVAL_MINUTES', '1');
   properties.setProperty('SCHEDULE_MODE', 'intraday');
@@ -944,11 +945,17 @@ function installIntradaySchedule() {
   console.log('Enabled: one-minute snapshots, weekdays exchange session hours; raw snapshots retained indefinitely.');
 }
 
-/**
- * Re-create a deleted minute trigger and surface stale capture state.  It is a
-  * best-effort recovery mechanism; upstream platform and market-data outages are
-   * still reported rather than fabricated as successful data.
-    */
+function ensureCaptureTriggers_() {
+  const triggers = ScriptApp.getProjectTriggers();
+  for (const trigger of triggers.filter(t => t.getHandlerFunction() === 'weeklyCleanup'))
+    ScriptApp.deleteTrigger(trigger);
+  for (const [handler, minutes] of [['scheduledCapture',1], ['scheduledWatchdog',30]]) {
+    const installed = triggers.filter(t => t.getHandlerFunction() === handler);
+    if (!installed.length) ScriptApp.newTrigger(handler).timeBased().everyMinutes(minutes).create();
+    for (const duplicate of installed.slice(1)) ScriptApp.deleteTrigger(duplicate);
+  }
+}
+
 function scheduledWatchdog() {
   const properties = props_();
   if (properties.getProperty('SCHEDULE_MODE') !== 'intraday') return;
@@ -957,13 +964,12 @@ function scheduledWatchdog() {
     ScriptApp.newTrigger('scheduledCapture').timeBased().everyMinutes(1).create();
     properties.setProperty('COLLECTOR_STATUS', 'recovered missing scheduledCapture trigger ' + new Date().toISOString());
   }
-  const last = readJsonProperty_(properties, 'LAST_SNAPSHOT', null);
   const now = new Date();
-  if (!last || !last.day || last.day !== day_(now)) return;
-  const at = Number(properties.getProperty('LAST_SNAPSHOT_AT_MS') || 0);
+  const minute = minute_(now);
+  if (minute < 420 || minute > CONFIG.eodEndMins) return;
   const session = marketWindow_(now);
-  if (at > 0 && !session.closed && minute_(now) >= session.startMins && minute_(now) <= session.endMins
-    && now.getTime() - at > 3 * 60000) {
+  const at = Number(properties.getProperty('LAST_SNAPSHOT_AT_MS') || 0);
+  if (!session.closed && minute >= session.startMins + 3 && minute <= session.endMins && now.getTime()-at > 3*60000) {
     properties.setProperty('COLLECTOR_STATUS', 'stale snapshot health alert ' + new Date().toISOString());
   }
 }
@@ -983,6 +989,14 @@ function scheduledCapture() {
 
   if (properties.getProperty('SCHEDULE_MODE') !== 'intraday') {
     return;
+  }
+
+  // Existing installations acquire their recovery trigger on upgrade.
+  if (properties.getProperty('TRIGGER_CHECK_DAY') !== today) {
+    try {
+      ensureCaptureTriggers_();
+      properties.setProperty('TRIGGER_CHECK_DAY',today);
+    } catch (err) { console.log('Capture trigger verification unavailable'); }
   }
 
   let customSpecial = {};
