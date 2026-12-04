@@ -114,4 +114,5 @@ htmlcov/
 
 !uv.lock
 .hypothesis/
+/docs/backtest-data/
 .venv/

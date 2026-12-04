@@ -1,12 +1,12 @@
 # Custom backtests
 
-The Backtest archive is retained on GitHub. The ledger and metadata, per-session replay files, replay engine and research results are in [archive/backtest](../archive/backtest/). Run `node scripts/test_backtest_replay.cjs` to verify the ledger and all session hashes.
+The [Backtest tab](https://volatilitylab.in/#backtest) replays recorded NIFTY and BANKNIFTY sessions. The ledger, metadata, session files, replay engine and research results are in [archive/backtest](../archive/backtest/). Run `node scripts/test_backtest_replay.cjs` to verify the ledger and all session hashes.
 
-For a future Backtest-only restore, use the [last dashboard with the archive](https://github.com/pankagsaini/volatility-lab/blob/6984977910e5f9911b0be213ff7b68eacc918a0e/docs/index.html) as the reference for its workspace, controls and renderer. The former `tradeArchive` and `backtestMeta` values are the `rows` and `meta` fields of `ledger.json`.
+The preset ledger uses fixed entry and exit marks. Select **Rule matches only** to filter by the recorded rule verdict. The full ledger download also includes retired structures. Custom replays check each session’s SHA-256 before calculating results.
 
-## Archived dashboard controls
+## Dashboard controls
 
-In the archived Backtest workspace, select **Custom entry & exit rules**, choose S1 or S2, or evaluate both separately. Set the session range and IST clocks, then **Run backtest**. Editing any rule invalidates the displayed custom result until it is run again. The preset archive remains a separate fixed-entry/fixed-exit baseline.
+Select **Custom entry & exit rules**, choose S1 or S2, or evaluate both separately. Set the session range and IST clocks, then **Run backtest**. Editing a rule invalidates the displayed custom result until the next run.
 
 Entry conditions include weekday, calendar DTE, captured ATM IV, prior-close HV10/HV30, IV–HV spreads, IV/HV30, captured 25-delta risk reversal/butterfly, spot change from the previous close, absolute structure delta, minimum leg OI and maximum leg bid/ask spread. Enabled numeric conditions can use AND or OR. Missing metrics fail their condition; a spread requires a timestamped fresh book.
 

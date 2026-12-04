@@ -1,6 +1,7 @@
 // Browser integration checks exercise the actual shipped page and chart libraries.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+require('./stage_backtest.cjs');
 const path = require('node:path');
 const http = require('node:http');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -125,7 +126,42 @@ const server = http.createServer((request,response) => {
       }
     }
     assert.deepEqual(await page.locator('[data-tab]').evaluateAll(es=>es.map(e=>e.dataset.tab)),['regime','term','smile','zerodte']);
-    assert.equal(await page.locator('#workspaceBacktest,#panel-trades,#panel-straddle').count(),0);
+    assert.equal(await page.locator('#panel-trades,#panel-straddle').count(),0);
+    assert(await page.locator('#workspaceBacktest').isHidden());
+    await page.locator('#wsBacktestBtn').click();
+    await page.waitForFunction(()=>document.querySelector('#btLedgerBody tr') || !document.querySelector('#btRetry').hidden);
+    assert.equal(await page.locator('#btLoadStatus').textContent(),'');
+    assert.equal(await page.locator('#btLedgerBody tr').count(),18);
+    const ledger = JSON.parse(fs.readFileSync(path.join(root,'archive/backtest/ledger.json'))).rows;
+    for (const symbol of ['NIFTY','BANKNIFTY']) {
+      await page.locator('#btSymbolSelect').selectOption(symbol);
+      await page.locator('#btPresetSelect').selectOption('S1');
+      await page.locator('#btModeRules').click();
+      const passed = ledger.filter(r=>r.sym===symbol && r.strat==='S1' && r.rulePass);
+      assert.equal(await page.locator('#btLedgerBody tr').count(),passed.length);
+      const expected = passed.reduce((sum,r)=>sum+r.gross-r.charges,0);
+      const net = Number((await page.locator('#resNetPnl').textContent()).replace(/[^\d.-]/g,''));
+      assert(Math.abs(net-expected)<0.01, symbol+' matches archived P&L to the paise');
+    }
+    await page.locator('#btSymbolSelect').selectOption('NIFTY');
+    await page.locator('#btPresetSelect').selectOption('CUSTOM');
+    await page.locator('#cxStructure').selectOption('S2');
+    await page.locator('#cxFrom').fill('2026-11-18');
+    await page.locator('#cxTo').fill('2026-11-18');
+    await page.locator('#runBacktestBtn').click();
+    await page.waitForFunction(()=>document.querySelector('#cxReplayStatus').textContent.includes('1 recorded sessions'));
+    assert.equal(await page.locator('#btLedgerBody tr').count(),1);
+    const downloaded = page.waitForEvent('download');
+    await page.locator('#downloadBtCsvBtn').click();
+    assert.equal((await downloaded).suggestedFilename(),'volatility_lab_nifty_custom_backtest.csv');
+    await page.route('**/backtest-data/ledger.json', route=>route.fulfill({status:503,body:''}), {times:1});
+    await page.reload();
+    await page.locator('#btRetry').waitFor({state:'visible'});
+    await page.locator('#btRetry').click();
+    await page.waitForFunction(()=>document.querySelectorAll('#btLedgerBody tr').length===18);
+    assert.equal(await page.locator('#wsBacktestBtn').getAttribute('aria-current'),'page');
+    await page.locator('#wsOptionsBtn').click();
+    await page.locator('#workspaceOptions').waitFor({state:'visible'});
     const front = page.locator('#activeExpirySelect');
     await page.clock.setFixedTime(new Date('2026-11-16T15:39:59+05:30'));
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
