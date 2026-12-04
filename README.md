@@ -18,7 +18,7 @@ uv sync --locked --extra dev
 python -m volatility_lab --health
 ```
 
-Preview the website with `python -m http.server 8000 --directory docs`. Open `http://localhost:8000`. The Node commands `npm run dev`, `npm run build` and `npm run preview` use the same site. The build copies the complete static dashboard to `dist/`. The health command inspects local research data.
+Preview the website with `npm run dev`. For a Python preview, run `node scripts/stage_backtest.cjs` and then `python -m http.server 8000 --directory docs`. The production build (`npm run build`) copies the dashboard and verified archive to `dist/`. The health command inspects local research data.
 
 Do not commit credentials. See [configuration and deployment](handbook/deployment.md) before connecting a broker.
 
@@ -42,7 +42,7 @@ Tests live under `tests/unit`, `tests/integration` and `tests/smoke`. CI builds 
 - Model IV remains separate from broker-captured historical IV. Missing observations remain missing.
 - A past capture gap does not disable later complete, fresh snapshots.
 
-GitHub Backtest archive, recovery reference and replay instructions: [Custom backtests](handbook/custom-backtests.md).
+Open the [Backtest tab](https://volatilitylab.in/#backtest) for NIFTY and BANKNIFTY preset and custom replays. See [Custom backtests](handbook/custom-backtests.md) for coverage and methodology.
 
 ## Documentation
 

@@ -41,6 +41,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js"></script>
+  <script src="scripts/backtest-workspace.js"></script>
   <script src="scripts/index-pilot.js"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
   <script src="scripts/eod-desk.js"></script>
@@ -184,6 +185,16 @@
     .research-details > summary { padding: 13px 16px; color: #cbd5e1; cursor: pointer; font-size: 13px; }
     .research-details[open] > summary { border-bottom: 1px solid var(--border); }
     summary:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+    #workspaceBacktest[hidden], #workspaceOptions[hidden], #btContent[hidden], #btRetry[hidden],
+    .lab-shell:has(#wsBacktestBtn.active) :is(.data-status-bar, #headerOptionsControls, .header-actions) { display: none; }
+    .workspace-nav a { white-space: nowrap; }
+    #workspaceBacktest .overflow-x-auto { max-width: 100%; }
+    #workspaceBacktest .desk-input { color-scheme: dark; }
+    @media (max-width: 640px) {
+      .lab-header:has(.workspace-nav) { flex-wrap: wrap; }
+      .workspace-nav { order: 3; }
+      #workspaceBacktest table { min-width: 720px; }
+    }
     #expiryComparisonTable { min-width: 760px; }
     #expiryComparisonTable td { padding: 13px 14px; }
     .expiry-link { color: #7dd3fc; text-decoration: underline; text-underline-offset: 4px; }
@@ -207,6 +218,10 @@
         <svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="vlMarkCurve" x1="8" y1="14" x2="32" y2="14" gradientUnits="userSpaceOnUse"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><rect x="1" y="1" width="38" height="38" rx="11" fill="#152439" stroke="#354f6d"/><path d="M8 14C12 30 28 30 32 14" stroke="url(#vlMarkCurve)" stroke-width="3.4" stroke-linecap="round"/><circle cx="20" cy="26" r="2.6" fill="#f5b544"/></svg>
         <span>Volatility Lab<span class="brand-caption block">Indian index options</span></span>
       </a>
+      <nav class="seg-group workspace-nav" aria-label="Workspace">
+        <a id="wsOptionsBtn" class="seg-btn active" href="#research" aria-current="page">Research</a>
+        <a id="wsBacktestBtn" class="seg-btn" href="#backtest">Backtest</a>
+      </nav>
       <div class="header-actions">
         <span id="marketClockPill"><span id="livePulseDot" class="hidden"></span><span id="marketClockText">Checking market status</span></span>
         <button type="button" id="syncDesk" aria-label="Refresh market data" title="Check for the latest captured market data" aria-busy="false" class="refresh-button">
@@ -595,6 +610,214 @@
 
       </div>
 
+    </main>
+
+    <main id="workspaceBacktest" class="space-y-3.5" hidden aria-labelledby="workspaceTitle">
+      <p id="btLoadStatus" role="status" aria-live="polite"></p>
+      <button id="btRetry" type="button" class="seg-btn" hidden>Retry archive</button>
+      <div id="btContent" class="space-y-3.5" hidden>
+      <details class="research-details"><summary>Research v1 · executable-book replay</summary>
+        <p class="research-caption px-4 pb-4">11–19 Nov 2026 · seven sessions. One NIFTY S2 trade qualified. The other five structures recorded no trades.
+        <a class="expiry-link" href="backtest-data/research-v1-replay.csv" download>Download results at 0, 1, 2 and 5 ticks</a>.
+        S1 and S2 remain available for research. <a class="expiry-link" href="https://github.com/pankagsaini/volatility-lab/blob/master/handbook/five-cycle-alpha-audit.md">Read the five-cycle strategy audit</a>. <a class="expiry-link" href="backtest-data/ledger.json" download>Download the full historical ledger (JSON)</a>.</p></details>
+
+      <!-- Compact 1-Card Backtest Control Bar -->
+      <div class="desk-panel space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+          <div class="lg:col-span-2">
+            <label for="btPresetSelect" class="block text-xs font-bold text-slate-200 mb-1">Research preset / custom rules</label>
+            <select id="btPresetSelect" class="desk-select w-full text-sky-300">
+              <option value="S1">S1 · VRP Harvest Iron Condor (Calm HV)</option>
+              <option value="S2" selected>S2 · Gamma Expansion Long Straddle (Compressed IV)</option>
+              <option value="ALL">Both strategies · Combined portfolio</option>
+              <option value="CUSTOM">Custom entry &amp; exit rules</option>
+            </select>
+          </div>
+          <div>
+            <label for="btSymbolSelect" class="block text-xs font-bold text-slate-200 mb-1">Index</label>
+            <select id="btSymbolSelect" class="desk-select mono w-full">
+              <option value="NIFTY" selected>NIFTY</option>
+              <option value="BANKNIFTY">BANKNIFTY</option>
+            </select>
+          </div>
+          <div>
+            <label for="btLotsInput" class="block text-xs font-bold text-slate-200 mb-1">Lots</label>
+            <input id="btLotsInput" type="number" min="1" max="50" value="1" class="desk-input mono w-full" />
+            <input id="btLots" type="hidden" value="1" />
+          </div>
+          <div>
+            <label for="btSlippageTicks" class="block text-xs font-bold text-slate-200 mb-1">Slippage (Ticks/Leg)</label>
+            <input id="btSlippageTicks" type="number" min="0" max="10" step="0.5" value="0.0" class="desk-input mono w-full" />
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" id="runBacktestBtn" class="w-full py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">
+              Replay archive
+            </button>
+            <button type="button" id="downloadBtCsvBtn" class="px-3 py-2 rounded-lg bg-[#090f1a] hover:bg-slate-800 text-slate-200 font-semibold text-xs border border-[#24344d] shrink-0">
+              CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- 1-Line Hypothesis & Trigger Rule -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#080d16] border border-[#24344d] border-l-4 border-l-sky-500 text-xs">
+          <span id="btHypothesisLine" class="text-slate-100"></span>
+          <span id="btTriggerBadge" class="mono text-sky-300 font-semibold"></span>
+        </div>
+      </div>
+
+      <!-- Archive provenance notice + display mode -->
+      <div class="desk-panel space-y-2 border-l-4 border-l-amber-400">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs text-slate-200">
+            <b class="text-amber-300">Recorded rule replay</b> ·
+            <span id="btArchiveSize">loading archive…</span>
+          </div>
+          <div class="seg-group" id="btModeGroup">
+            <button type="button" id="btModeAll" class="seg-btn active">All recorded trades</button>
+            <button type="button" id="btModeRules" class="seg-btn">Rule matches only</button>
+          </div>
+        </div>
+        <div id="btModeNote" class="text-[11px] mono text-amber-300">
+          Every row is replayed from captured option quotes. Nothing is interpolated, filled or re-priced from missing data.
+        </div>
+        <details><summary class="cursor-pointer text-xs text-slate-400">Archive methodology &amp; excluded sessions</summary>
+        <div id="btRestatedCount" class="text-[11px] mono text-slate-400"></div>
+        <div id="btExcluded" class="text-[11px] mono text-rose-300"></div>
+        <div class="text-[11px] mono text-slate-500">
+          HV10 / HV30 are the sample standard deviation of the last 10 / 30 log returns ending at the prior session's close, annualised by √245. The HV window never includes the entry session, and insufficient history leaves HV unavailable.
+        </div>
+        </details>
+      </div>
+
+      <div id="btCustomPanel" class="desk-panel space-y-4">
+        <div class="flex justify-between flex-wrap gap-2"><h2 class="text-sm font-bold text-white">Custom entry &amp; exit rules</h2><span id="cxModeLabel" class="text-xs text-sky-300"></span></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3"><label class="text-xs text-slate-300">From date<input id="cxFrom" type="date" value="" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">To date<input id="cxTo" type="date" value="" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Entry from · IST<input id="cxStart" type="time" value="09:20" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Entry until · IST<input id="cxEnd" type="time" value="09:30" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Time exit · IST<input id="cxExit" type="time" value="15:15" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Weekday<select id="cxWeekday" class="desk-select w-full mt-1"><option value="ALL">All days</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="0">Sunday</option><option value="6">Saturday</option></select></label></div>
+        <div class="flex gap-3 flex-wrap"><label class="text-xs text-slate-300">Structure<select id="cxStructure" class="desk-select block mt-1"><option value="ANY">Both · separate trades</option><option value="S1">S1 · Iron condor</option><option value="S2">S2 · Long straddle</option></select></label><label class="text-xs text-slate-300">Entry logic<select id="cxLogic" class="desk-select block mt-1"><option value="AND">All enabled criteria</option><option value="OR">Any enabled criterion</option></select></label></div>
+        <details><summary class="cursor-pointer text-sm font-bold text-sky-300">1 · Entry conditions</summary><p class="text-xs text-slate-400 my-2">Optional bounds, checked at each capture. Missing inputs fail the condition. HV uses prior completed closes.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_vrp" class="accent-sky-400" />IV − HV30 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_vrp" aria-label="IV − HV30 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_vrp" aria-label="IV − HV30 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_dte" class="accent-sky-400" />Days to expiry</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_dte" aria-label="Days to expiry minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_dte" aria-label="Days to expiry maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_iv" class="accent-sky-400" />ATM IV (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_iv" aria-label="ATM IV (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_iv" aria-label="ATM IV (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv30" class="accent-sky-400" />HV30 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv30" aria-label="HV30 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv30" aria-label="HV30 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv10" class="accent-sky-400" />HV10 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv10" aria-label="HV10 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv10" aria-label="HV10 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhv10" class="accent-sky-400" />IV − HV10 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhv10" aria-label="IV − HV10 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhv10" aria-label="IV − HV10 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_rr25" class="accent-sky-400" />25Δ risk reversal (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_rr25" aria-label="25Δ risk reversal (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_rr25" aria-label="25Δ risk reversal (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_bf25" class="accent-sky-400" />25Δ butterfly (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_bf25" aria-label="25Δ butterfly (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_bf25" aria-label="25Δ butterfly (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhvRatio" class="accent-sky-400" />IV / HV30</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhvRatio" aria-label="IV / HV30 minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhvRatio" aria-label="IV / HV30 maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_spotChange" class="accent-sky-400" />Spot vs prior close (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_spotChange" aria-label="Spot vs prior close (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_spotChange" aria-label="Spot vs prior close (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_netDelta" class="accent-sky-400" />Absolute net delta / unit</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_netDelta" aria-label="Absolute net delta / unit minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_netDelta" aria-label="Absolute net delta / unit maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_minOi" class="accent-sky-400" />Minimum leg OI (units)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_minOi" aria-label="Minimum leg OI (units) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_minOi" aria-label="Minimum leg OI (units) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_maxSpread" class="accent-sky-400" />Maximum leg bid/ask spread (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_maxSpread" aria-label="Maximum leg bid/ask spread (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_maxSpread" aria-label="Maximum leg bid/ask spread (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div></div></details>
+        <details open><summary class="cursor-pointer text-sm font-bold text-sky-300">2 · Exit conditions</summary><p class="text-xs text-slate-400 my-2">First observed trigger wins. Stops, targets and trailing stops use net P&amp;L after estimated charges and slippage. Leave optional limits blank to disable.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"><label class="text-xs text-slate-300">Stop loss · ₹ per lot<input id="cxStop" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Profit target · ₹ per lot<input id="cxTarget" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Trailing loss from peak · ₹ per lot<input id="cxTrail" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Maximum hold · minutes<input id="cxHold" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute spot move · %<input id="cxSpotMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute ATM IV change · pp<input id="cxIvMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label></div></details>
+        <div class="flex gap-3 items-center flex-wrap"><button type="button" id="cxResetBtn" class="px-3 py-2 rounded-lg border border-slate-600 text-xs text-slate-300">Clear entry conditions</button><span id="cxHint" class="text-xs text-slate-300"></span></div>
+        <p id="cxReplayStatus" role="status" aria-live="polite" class="text-sm text-sky-300">Choose Custom rules, then Run backtest.</p>
+        <details><summary class="cursor-pointer text-xs text-slate-400">Data coverage &amp; assumptions</summary><p class="text-xs text-slate-400 mt-2">Recorded LTP research replay, not guaranteed bid/ask fills. One entry per structure per session; strikes stay fixed after entry. Nearest listed expiry with at least 2 calendar days remaining. Missing captures are not filled. Time exits require a complete capture within five minutes; unresolved trades are reported separately. Capital is a scenario-margin estimate.</p><div id="cxSkipped" class="text-xs text-amber-300 mt-2"></div></details>
+      </div>
+
+      <!-- 7 Backtest KPI Cards (Including Capital Used & ROC %) -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+        <div class="kpi-card border-t-2 border-t-emerald-400">
+          <div class="text-[11px] font-bold uppercase text-slate-300">Net P&amp;L (After Costs)</div>
+          <div id="resNetPnl" class="text-lg mono font-extrabold text-emerald-400 mt-0.5">—</div>
+          <div id="resNetSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
+        </div>
+        <div class="kpi-card border-t-2 border-t-sky-400">
+          <div class="text-[11px] font-bold uppercase text-slate-300">Peak Capital (₹)</div>
+          <div id="resCapitalUsed" class="text-lg mono font-extrabold text-sky-300 mt-0.5">—</div>
+          <div id="resCapitalSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
+        </div>
+        <div class="kpi-card border-t-2 border-t-emerald-400">
+          <div class="text-[11px] font-bold uppercase text-slate-300">Return on Capital</div>
+          <div id="resRocPct" class="text-lg mono font-extrabold text-emerald-300 mt-0.5">—</div>
+          <div id="resRocSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
+        </div>
+        <div class="kpi-card border-t-2 border-t-sky-400">
+          <div class="text-[11px] font-bold uppercase text-slate-300">Win Rate</div>
+          <div id="resWinRate" class="text-lg mono font-extrabold text-white mt-0.5">—</div>
+          <div id="resTradeCount" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
+        </div>
+        <div class="kpi-card border-t-2 border-t-sky-400">
+          <div class="text-[11px] font-bold uppercase text-slate-300">Profit Factor</div>
+          <div id="resProfitFactor" class="text-lg mono font-extrabold text-sky-300 mt-0.5">—</div>
+          <div class="text-[11px] mono text-slate-300 mt-0.5">Net wins / net losses</div>
+        </div>
+        <div class="kpi-card border-t-2 border-t-rose-400">
+          <div class="text-[11px] font-bold uppercase text-slate-300">Max Drawdown</div>
+          <div id="resMaxDd" class="text-lg mono font-extrabold text-rose-400 mt-0.5">—</div>
+          <div id="resMaxDdSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
+        </div>
+        <div class="kpi-card border-t-2 border-t-slate-400">
+          <div class="text-[11px] font-bold uppercase text-slate-300">Upstox Costs &amp; Slip</div>
+          <div id="resCharges" class="text-lg mono font-extrabold text-slate-300 mt-0.5">—</div>
+          <div class="text-[11px] mono text-slate-300 mt-0.5">STT + Exchange + 18% GST</div>
+        </div>
+      </div>
+
+      <!-- Backtest Chart and Strategy Comparison -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        <div class="lg:col-span-7 desk-panel space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase text-white">Cumulative Equity Curve (Net vs. Gross INR)</span>
+            <div class="seg-group" id="btChartModeGroup">
+              <button type="button" data-btchart="equity" class="btchart-btn seg-btn active">Equity Curve</button>
+              <button type="button" data-btchart="dd" class="btchart-btn seg-btn">Underwater Drawdown</button>
+            </div>
+          </div>
+          <div class="relative" style="height: 330px;">
+            <canvas id="btMainCanvas"></canvas>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 desk-panel space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase text-white">Per-Structure Net vs. Peak Capital</span>
+            <span id="btCompareMeta" class="text-[11px] mono text-emerald-400"></span>
+          </div>
+          <div class="relative" style="height: 330px;">
+            <canvas id="btCompareCanvas"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Rule-replay scorecard -->
+      <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#0d1522]">
+        <div class="px-4 py-2.5 bg-[#111c2d] border-b border-[#24344d] flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-bold uppercase text-white">Rule-Replay Scorecard · <span id="btScorecardIndex" class="text-sky-300">NIFTY</span></span>
+          <span id="btScorecardMeta" class="text-[11px] mono text-slate-300">Click a strategy row to inspect its trades</span>
+        </div>
+        <table class="w-full text-left border-collapse text-xs mono">
+          <thead>
+            <tr class="border-b border-[#24344d] bg-[#090f1a] text-slate-300 font-bold">
+              <th class="py-2.5 px-3">Strategy</th>
+              <th class="py-2.5 px-3 text-right">Sessions</th>
+              <th class="py-2.5 px-3 text-right text-amber-300">Rule pass</th>
+              <th class="py-2.5 px-3 text-right">Win %</th>
+              <th class="py-2.5 px-3 text-right">Gross P&amp;L</th>
+              <th class="py-2.5 px-3 text-right">Costs</th>
+              <th class="py-2.5 px-3 text-right text-emerald-300">Net P&amp;L (₹)</th>
+              <th class="py-2.5 px-3 text-right text-sky-300">Peak Cap (₹)</th>
+              <th class="py-2.5 px-3 text-right text-sky-300">ROC %</th>
+              <th class="py-2.5 px-3 text-right text-rose-300">Max DD</th>
+              <th class="py-2.5 px-3 text-right">Profit Factor</th>
+            </tr>
+          </thead>
+          <tbody id="btScorecardBody" class="divide-y divide-[#1a2639]"></tbody>
+        </table>
+      </div>
+
+      <!-- Recorded trade ledger -->
+      <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#0d1522]">
+        <div class="px-4 py-2.5 bg-[#111c2d] border-b border-[#24344d] flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-bold uppercase text-white">Recorded Trade Log · <span id="btLedgerIndex" class="text-sky-300">NIFTY</span> · Replayed From Captures</span>
+          <span id="btLedgerMeta" class="text-[11px] mono text-slate-300">loading…</span>
+        </div>
+        <table class="w-full text-left border-collapse text-xs mono">
+          <thead>
+            <tr class="border-b border-[#24344d] bg-[#090f1a] text-white font-bold">
+              <th class="py-2.5 px-3">Session &amp; Expiry</th>
+              <th class="py-2.5 px-3">Strategy &amp; Rule</th>
+              <th class="py-2.5 px-3">Signal at Entry</th>
+              <th class="py-2.5 px-3">Recorded Path</th>
+              <th class="py-2.5 px-3">Structure &amp; Strikes</th>
+              <th class="py-2.5 px-3 text-right text-sky-300">Capital (₹)</th>
+              <th class="py-2.5 px-3 text-right">Gross P&amp;L</th>
+              <th class="py-2.5 px-3 text-right">Costs</th>
+              <th class="py-2.5 px-3 text-right text-emerald-300">Net P&amp;L (₹)</th>
+              <th class="py-2.5 px-3 text-right text-sky-300">ROC %</th>
+            </tr>
+          </thead>
+          <tbody id="btLedgerBody" class="divide-y divide-[#1a2639]"></tbody>
+        </table>
+      </div>
+
+      </div>
     </main>
 
     <footer class="workspace-footnote"><strong>Volatility Lab · Indian index options</strong><span>Captured data &amp; research estimates</span></footer>
@@ -2911,6 +3134,7 @@
         else setLiveCaptureIntegrity('Chart library unavailable · verify the current broker book');
       }
 
+      initBacktestWorkspace(chartOpts, updateOrCreateChart);
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initVolatilityLabDesk);
       } else {

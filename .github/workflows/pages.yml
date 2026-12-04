@@ -29,6 +29,7 @@ jobs:
           node-version: '22'
       - name: Verify browser calculations
         run: |
+          node scripts/stage_backtest.cjs
           node scripts/test_live_connection.cjs
           node scripts/test_collector_audit.cjs
           node scripts/test_index_pilot.cjs
