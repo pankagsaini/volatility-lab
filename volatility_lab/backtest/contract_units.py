@@ -33,6 +33,12 @@ def contract_units(symbol, expiry, day, catalogue=None):
         return None, None
     if catalogue:
         scope = catalogue.get("indices", {}).get(symbol, {})
+        if isinstance(scope, dict) and "contracts" in scope:
+            if catalogue.get("day") != day:
+                return None, None
+            entry = scope["contracts"].get(expiry) if isinstance(scope["contracts"], dict) else None
+            units = positive_units(entry.get("lot_size")) if isinstance(entry, dict) else None
+            return (units, "Upstox contract catalogue " + day) if units else (None, None)
         if isinstance(scope, dict) and "option_lot_sizes" in scope:
             if catalogue.get("day") != day:
                 return None, None

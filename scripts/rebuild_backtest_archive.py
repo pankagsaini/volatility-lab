@@ -34,9 +34,12 @@ import csv
 import datetime
 import glob
 import gzip
+import hashlib
+import io
 import json
 import math
 import os
+from pathlib import Path
 import statistics
 import sys
 
@@ -52,8 +55,12 @@ DATA = os.path.join(ROOT, 'volatility_lab', 'data')
 DEFAULT_ARCHIVE = r'G:\My Drive\Historical Data\Volatility Lab - private Upstox archive'
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
-SUPPORTED_INDICES = ('NIFTY', 'BANKNIFTY')
-SPOT_TOKENS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank'}
+PRIMARY = ('NIFTY', 'BANKNIFTY')
+SECONDARY = ('SENSEX', 'FINNIFTY', 'MIDCPNIFTY')
+SUPPORTED_INDICES = PRIMARY + SECONDARY
+SPOT_TOKENS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank',
+               'SENSEX': 'BSE_INDEX|SENSEX', 'FINNIFTY': 'NSE_INDEX|Nifty Fin Service',
+               'MIDCPNIFTY': 'NSE_INDEX|NIFTY MID SELECT'}
 HV_SOURCE = {'NIFTY': 'nifty_one_year.csv', 'BANKNIFTY': 'banknifty_one_year.csv'}
 
 PRESETS = {
@@ -82,6 +89,9 @@ GEOMETRY = {
 }
 
 ENTRY_WINDOW_MIN = 10      # a missing entry capture may not be chased beyond this
+# The ATM straddle requires no index-specific wing spacing.
+for _symbol in SECONDARY:
+    GEOMETRY[_symbol] = {'S2': GEOMETRY['NIFTY']['S2']}
 MIN_DTE = 2                # the recorded archive never trades a same/next-day expiry
 ENTRY_OPEN = '092000'
 STANDARD_OPEN_LIMIT = '110000'
@@ -102,6 +112,8 @@ def hhmmss(value):
 
 
 def load_closes(symbol):
+    if symbol not in HV_SOURCE:
+        return []
     path = os.path.join(DATA, HV_SOURCE[symbol])
     out = []
     with open(path, newline='', encoding='utf-8') as handle:
@@ -111,6 +123,24 @@ def load_closes(symbol):
             except (TypeError, ValueError):
                 continue
     out.sort()
+    return out
+
+
+def published_closes(symbols, candles=None, research=None):
+    out = {symbol: load_closes(symbol) for symbol in symbols}
+    if candles:
+        with open(candles, encoding='utf-8') as file:
+            bundle = json.load(file)
+        for symbol in set(symbols).intersection(PRIMARY):
+            data = bundle['files'][HV_SOURCE[symbol]]
+            if hashlib.sha256(data['csv'].encode()).hexdigest() != data['sha256']:
+                raise ValueError(f'Published candle checksum failed for {symbol}')
+            out[symbol] = sorted((r['Date'][:10], float(r['Close'])) for r in csv.DictReader(io.StringIO(data['csv'])))
+    if research:
+        with open(research, encoding='utf-8') as file:
+            bundle = json.load(file)
+        for symbol in set(symbols).intersection(SECONDARY):
+            out[symbol] = sorted((r[0], r[1]) for r in bundle['indices'].get(symbol, {}).get('series', []) if r[1] > 0)
     return out
 
 
@@ -138,7 +168,11 @@ def load_capture(path, labels=None):
     ``labels`` limits chain parsing to the expiries actually being traded, which
     keeps the run fast across hundreds of captures without changing any value.
     """
-    doc = json.loads(gzip.decompress(open(path, 'rb').read()))
+    doc = json.loads(gzip.decompress(Path(path).read_bytes()))
+    if doc.get('provider') != 'Upstox' or doc.get('status') not in ('partial', 'complete'):
+        raise ValueError('Unexpected capture')
+    if clock(doc['retrieved_at']).date().isoformat() != Path(path).name[:10]:
+        raise ValueError('Capture date differs from filename')
     retrieved = doc.get('retrieved_at')
     spot = {}
     catalogue = {}
@@ -157,7 +191,14 @@ def load_capture(path, labels=None):
                         if isinstance(price, (int, float)) and price > 0:
                             spot[symbol] = price
         elif '|' in label and (labels is None or label in labels):
-            for node in record.get('data') or []:
+            sym, expiry = label.split('|', 1)
+            nodes = record.get('data') or []
+            if sym in SECONDARY:
+                if (doc.get('feed') != 'index-pilot' or
+                        sym not in (doc.get('catalogue') or {}).get('indices', {}) or
+                        any(node.get('underlying_key') != SPOT_TOKENS[sym] or node.get('expiry') != expiry for node in nodes)):
+                    continue
+            for node in nodes:
                 strike = node.get('strike_price')
                 if not isinstance(strike, (int, float)):
                     continue
@@ -269,13 +310,15 @@ def fmt_legs(legs, entry_marks, exit_marks):
         ratio = str(leg['ratio']) if leg['ratio'] > 1 else ''
         entry = entry_marks[leg['strike'], leg['kind']]
         exit_ = exit_marks[leg['strike'], leg['kind']]
-        parts.append(f"{side}{ratio} {leg['strike']}{leg['kind']} ({entry:.1f}→{exit_:.1f})")
+        parts.append(f"{side}{ratio} {leg['strike']:g}{leg['kind']} ({entry:.2f}→{exit_:.2f})")
     return ' / '.join(parts)
 
 
 def session_files(archive, days):
     grouped = collections.defaultdict(list)
-    for path in glob.glob(os.path.join(archive, '*_snapshot_*_complete.json.gz')):
+    for path in glob.glob(os.path.join(archive, '*_snapshot_*_*.json.gz')):
+        if not path.endswith(('_complete.json.gz', '_partial.json.gz')):
+            continue
         day = os.path.basename(path)[:10]
         if days and day not in days:
             continue
@@ -285,12 +328,83 @@ def session_files(archive, days):
     return grouped
 
 
+def read_upstox_day(day, files, excluded, unreadable_files):
+    # Session-level clocks, independent of any structure.
+    entry_candidates = [p for p in files if ENTRY_OPEN <= os.path.basename(p)[20:26] <= STANDARD_OPEN_LIMIT]
+    exit_candidates = [p for p in files if EXIT_EARLIEST <= os.path.basename(p)[20:26] <= EXIT_LATEST]
+    first_clock = os.path.basename(files[0])[20:26]
+    if not entry_candidates or first_clock[:8] > STANDARD_OPEN_LIMIT:
+        excluded.append({'date': day, 'reason': f'first available capture {first_clock[:2]}:{first_clock[2:4]}, no 09:20 entry'})
+        return None
+    if not exit_candidates:
+        last = os.path.basename(files[-1])[20:26]
+        excluded.append({'date': day, 'reason': f'no 15:15 exit capture; last capture {last[:2]}:{last[2:4]}'})
+        return None
+
+    unreadable = []
+
+    def read(paths):
+        got = []
+        for path in paths:
+            try:
+                cap = load_capture(path)
+                got.append((clock(cap['at']).strftime('%H%M%S'), cap))
+            except Exception as error:  # unreadable capture is skipped, never guessed
+                unreadable.append({'date': day, 'file': os.path.basename(path),
+                                   'error': type(error).__name__})
+        got.sort(key=lambda item: item[0])
+        return got
+
+    head = read([files[0]])
+    if not head:
+        excluded.append({'date': day, 'reason': 'first capture unreadable'})
+        return None
+
+    available = {}
+    for label in head[0][1]['chains']:
+        symbol, _, expiry = label.partition('|')
+        if symbol in SUPPORTED_INDICES and expiry:
+            available.setdefault(symbol, []).append(expiry)
+
+    expiry_kind, expiry_choice = {}, {}
+    for symbol, expiries in available.items():
+        try:
+            listed = sorted({datetime.date.fromisoformat(e) for e in expiries})
+        except ValueError:
+            continue
+        gaps = [(b - a).days for a, b in zip(listed, listed[1:])]
+        expiry_kind[symbol] = ('weekly' if gaps and statistics.median(gaps) <= 10
+                               else 'monthly')
+        session_date = datetime.date.fromisoformat(day)
+        tradable = [item for item in listed if (item - session_date).days >= MIN_DTE]
+        if tradable:
+            expiry_choice[symbol] = (tradable[0].isoformat(),
+                                     (tradable[0] - session_date).days)
+
+    wanted = {f'{symbol}|{choice[0]}' for symbol, choice in expiry_choice.items()}
+    captures = []
+    for path in files:
+        try:
+            cap = load_capture(path, wanted)
+            captures.append((clock(cap['at']).strftime('%H%M%S'), cap))
+        except Exception as error:  # unreadable capture is skipped, never guessed
+            unreadable.append({'date': day, 'file': os.path.basename(path),
+                               'error': type(error).__name__})
+    captures.sort(key=lambda item: item[0])
+    unreadable_files.extend(unreadable)
+    return captures, expiry_kind, expiry_choice
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', nargs='?', default=DEFAULT_ARCHIVE)
     parser.add_argument('--days', default='', help='comma separated session dates to process')
     parser.add_argument('--out', default=LEDGER, help='output path for the recorded rows and metadata')
+    parser.add_argument('--replay-candles', type=Path, help='Directory of verified Dhan candle replays')
     parser.add_argument('--check', action='store_true', help='verify only, do not write')
+    parser.add_argument('--candles', help='Published daily-candle-history.json')
+    parser.add_argument('--research', help='Published index-research.json')
+    parser.add_argument('--indices', nargs='+', choices=SUPPORTED_INDICES, default=PRIMARY)
     args = parser.parse_args()
 
     if ROOT not in sys.path:
@@ -298,80 +412,47 @@ def main():
     from volatility_lab.backtest.broker_charges import CHARGE_MODEL_VERSION, charge
 
     days = {d.strip() for d in args.days.split(',') if d.strip()}
-    grouped = session_files(args.archive, days)
-    if not grouped:
+    if args.replay_candles:
+        manifest = json.loads((args.replay_candles / 'manifest.json').read_bytes())
+        batches = [(r['date'], r['symbol'], r) for r in manifest['sessions']
+                   if r['symbol'] in args.indices and (not days or r['date'] in days)]
+    else:
+        batches = [(day, None, files) for day, files in sorted(session_files(args.archive, days).items())]
+    if not batches:
         sys.exit('no snapshot sessions found')
 
-    closes = {symbol: load_closes(symbol) for symbol in SUPPORTED_INDICES}
+    closes = published_closes(args.indices, args.candles, args.research)
     rows, sessions, excluded, skips, unreadable_files = [], [], [], [], []
 
-    for day in sorted(grouped):
-        files = grouped[day]
-        # Session-level clocks, independent of any structure.
-        entry_candidates = [p for p in files if ENTRY_OPEN <= os.path.basename(p)[20:26] <= STANDARD_OPEN_LIMIT]
-        exit_candidates = [p for p in files if EXIT_EARLIEST <= os.path.basename(p)[20:26] <= EXIT_LATEST]
-        first_clock = os.path.basename(files[0])[20:26]
-        if not entry_candidates or first_clock[:8] > STANDARD_OPEN_LIMIT:
-            excluded.append({'date': day, 'reason': f'special session; first capture {first_clock[:2]}:{first_clock[2:4]}, no 09:20 entry'})
-            continue
-        if not exit_candidates:
-            last = os.path.basename(files[-1])[20:26]
-            excluded.append({'date': day, 'reason': f'no 15:15 exit capture; last capture {last[:2]}:{last[2:4]}'})
-            continue
-
-        unreadable = []
-
-        def read(paths):
-            got = []
-            for path in paths:
-                try:
-                    got.append((os.path.basename(path)[20:26], load_capture(path)))
-                except Exception as error:  # unreadable capture is skipped, never guessed
-                    unreadable.append({'date': day, 'file': os.path.basename(path),
-                                       'error': type(error).__name__})
-            got.sort(key=lambda item: item[0])
-            return got
-
-        head = read([files[0]])
-        if not head:
-            excluded.append({'date': day, 'reason': 'first capture unreadable'})
-            continue
-
-        available = {}
-        for label in head[0][1]['chains']:
-            symbol, _, expiry = label.partition('|')
-            if symbol in SUPPORTED_INDICES and expiry:
-                available.setdefault(symbol, []).append(expiry)
-
-        expiry_kind, expiry_choice = {}, {}
-        for symbol, expiries in available.items():
-            try:
-                listed = sorted({datetime.date.fromisoformat(e) for e in expiries})
-            except ValueError:
+    for day, only_symbol, files in batches:
+        source = None
+        if only_symbol:
+            raw = (args.replay_candles / files['file']).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != files['sha256']:
+                raise ValueError('Candle replay checksum failed')
+            source = json.loads(raw)
+            if source['date'] != day or source['symbol'] != only_symbol:
+                raise ValueError('Unexpected candle session')
+            expiry = source['expiry']
+            label = only_symbol + '|' + expiry
+            captures = []
+            for point in source['points']:
+                chains = {c[0]:(c[1],c[2],c[3],c[6],c[7],c[8]) for c in point['chain']}
+                captures.append((clock(point['at']).strftime('%H%M%S'), {'at':point['at'],
+                                 'spot':{only_symbol:point['spot']}, 'chains':{label:chains}}))
+            expiry_kind = {only_symbol:source['expiryKind']}
+            expiry_choice = {only_symbol:(expiry, (datetime.date.fromisoformat(expiry)-datetime.date.fromisoformat(day)).days)}
+        else:
+            batch = read_upstox_day(day, files, excluded, unreadable_files)
+            if batch is None:
                 continue
-            gaps = [(b - a).days for a, b in zip(listed, listed[1:])]
-            expiry_kind[symbol] = ('weekly' if gaps and statistics.median(gaps) <= 10
-                                   else 'monthly')
-            session_date = datetime.date.fromisoformat(day)
-            tradable = [item for item in listed if (item - session_date).days >= MIN_DTE]
-            if tradable:
-                expiry_choice[symbol] = (tradable[0].isoformat(),
-                                         (tradable[0] - session_date).days)
+            captures, expiry_kind, expiry_choice = batch
 
-        wanted = {f'{symbol}|{choice[0]}' for symbol, choice in expiry_choice.items()}
-        captures = []
-        for path in files:
-            try:
-                captures.append((os.path.basename(path)[20:26], load_capture(path, wanted)))
-            except Exception as error:  # unreadable capture is skipped, never guessed
-                unreadable.append({'date': day, 'file': os.path.basename(path),
-                                   'error': type(error).__name__})
-        captures.sort(key=lambda item: item[0])
-        unreadable_files.extend(unreadable)
-
-        for symbol in ('NIFTY', 'BANKNIFTY'):
+        for symbol in ((only_symbol,) if only_symbol else args.indices):
             day_had_structure = False
             for code, preset in PRESETS.items():
+                if code not in GEOMETRY[symbol]:
+                    continue
                 entry_clock = preset['entry'].replace(':', '') + '00'
                 entry_ceiling = (datetime.datetime.strptime(preset['entry'], '%H:%M')
                                  + datetime.timedelta(minutes=ENTRY_WINDOW_MIN)).strftime('%H%M%S')
@@ -424,7 +505,10 @@ def main():
                                   'reason': f'no complete capture within {ENTRY_WINDOW_MIN} min of {preset["entry"]}'})
                     continue
 
-                lot, lot_source = contract_units(symbol, expiry_date, day, entry[1]["contract_master"])
+                if source:
+                    lot, lot_source = source['lot'], source['lotSource']
+                else:
+                    lot, lot_source = contract_units(symbol, expiry_date, day, entry[1]["contract_master"])
                 if lot is None:
                     skips.append(dict(date=day, sym=symbol, strat=code, reason="Missing dated contract lot size"))
                     continue
@@ -456,9 +540,11 @@ def main():
                 charges = 0.0
                 for leg in legs:
                     charges += sum(charge(day, 'options', entry_state['marks'][leg['strike'], leg['kind']],
-                                          leg['quantity'], 'sell' if leg['side'] < 0 else 'buy').values())
+                                          leg['quantity'], 'sell' if leg['side'] < 0 else 'buy',
+                                          exchange='BSE' if symbol == 'SENSEX' else 'NSE').values())
                     charges += sum(charge(day, 'options', exit_marks[leg['strike'], leg['kind']],
-                                          leg['quantity'], 'buy' if leg['side'] < 0 else 'sell').values())
+                                          leg['quantity'], 'buy' if leg['side'] < 0 else 'sell',
+                                          exchange='BSE' if symbol == 'SENSEX' else 'NSE').values())
                 charges = round(charges, 2)
 
                 capital = estimate_margin(
@@ -492,7 +578,8 @@ def main():
                 row = {
                     'sym': symbol, 'date': day, 'exp': expiry_date, 'strat': code,
                     'capital': capital, 'gross': gross, 'charges': charges,
-                    'lot_size': lot, 'lot_size_source': lot_source,
+                    'lot_size': lot, 'lot_size_source': lot_source, 'chargeModel': ('upstox-bse-options-0.0325pct' if symbol == 'SENSEX' else CHARGE_MODEL_VERSION),
+                    'priceSource': source['source'] if source else 'Upstox captured LTP',
                     'unitLegs': lot * sum(leg['ratio'] for leg in entry_state['legs']),
                     'iv': round(iv, 2) if iv is not None else None,
                     'hv10': hv10, 'hv30': hv30,
@@ -526,9 +613,7 @@ def main():
 
     rows.sort(key=lambda r: (r['date'], r['sym'], r['strat']))
     passed = sum(1 for r in rows if r['rulePass'])
-    print(f'{len(rows)} structures from {len({r["date"] for r in rows})} sessions '
-          f'({len({r["date"] for r in rows if r["sym"] == "NIFTY"})} NIFTY, '
-          f'{len({r["date"] for r in rows if r["sym"] == "BANKNIFTY"})} BANKNIFTY)')
+    print(f'{len(rows)} structures from {len({r["date"] for r in rows})} trading dates')
     print(f'rule passes: {passed}/{len(rows)}')
     for code in PRESETS:
         subset = [r for r in rows if r['strat'] == code]

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.rebuild_backtest_archive import (  # noqa: E402
     DEFAULT_ARCHIVE, GEOMETRY, IST, SUPPORTED_INDICES, archive_lot_size, load_closes, prior_session,
-    realised_vol, session_files, skew,
+    PRIMARY, SECONDARY, SPOT_TOKENS, published_closes, realised_vol, session_files, skew,
 )
 from volatility_lab.core.option_book import book_issue  # noqa: E402
 from volatility_lab.backtest.broker_charges import rates, CHARGE_MODEL_VERSION  # noqa: E402
@@ -22,13 +22,14 @@ def number(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
-def build(archive, output):
+def build(archive, output, *, symbols=PRIMARY, closes=None):
     output.mkdir(parents=True, exist_ok=True)
-    closes = {sym: load_closes(sym) for sym in SUPPORTED_INDICES}
+    if closes is None:
+        closes = {sym: load_closes(sym) for sym in symbols}
     manifest = {'schema': 1, 'geometry': GEOMETRY, 'sessions': [], 'excluded': [],
                 'chargeModel': CHARGE_MODEL_VERSION, 'source': 'Captured Upstox LTP; research marks, not execution fills'}
     for day, paths in sorted(session_files(str(archive), set()).items()):
-        snapshots = {sym: [] for sym in SUPPORTED_INDICES}
+        snapshots = {sym: [] for sym in symbols}
         session_catalogues = {}
         expiry = {}
         bad = 0
@@ -36,12 +37,17 @@ def build(archive, output):
             try:
                 doc = json.loads(gzip.decompress(Path(path).read_bytes()))
                 stamp = dt.datetime.fromisoformat(doc['retrieved_at'].replace('Z', '+00:00')).astimezone(IST)
-                if doc.get('provider') != 'Upstox' or doc.get('status') != 'complete' or stamp.date().isoformat() != day:
+                if doc.get('provider') != 'Upstox' or doc.get('status') not in ('complete', 'partial') or stamp.date().isoformat() != day:
                     continue
                 for rec in doc.get('records', []):
                     label = rec.get('label', '')
                     sym, _, exp = label.partition('|')
                     if sym not in snapshots or not isinstance(rec.get('data'), list):
+                        continue
+                    if sym in SECONDARY and (sym not in (doc.get('catalogue') or {}).get('indices', {})
+                                             or doc.get('feed') != 'index-pilot'
+                                             or any(row.get('underlying_key') != SPOT_TOKENS[sym]
+                                                    or row.get('expiry') != exp for row in rec['data'])):
                         continue
                     if (dt.date.fromisoformat(exp) - stamp.date()).days < 2:
                         continue
@@ -108,7 +114,8 @@ def build(archive, output):
             payload = {'schema': 1, 'symbol': sym, 'date': day, 'expiry': expiry[sym], 'lot': lot,
                        'hvAsOf': prior, 'hv10': realised_vol(closes[sym], prior, 10) if prior else None,
                        'hv30': realised_vol(closes[sym], prior, 30) if prior else None,
-                       'previousClose': prev, 'rates': rates(day), 'points': points}
+                       'previousClose': prev, 'rates': rates(day, exchange='BSE' if sym == 'SENSEX' else 'NSE'),
+                       'points': points}
             content = json.dumps(payload, separators=(',', ':'), allow_nan=False).encode()
             name = f'{sym}-{day}.json'
             (output/name).write_bytes(content)
@@ -126,5 +133,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--archive', type=Path, default=Path(DEFAULT_ARCHIVE))
     parser.add_argument('--output', type=Path, default=ROOT/'archive'/'backtest'/'replay')
+    parser.add_argument('--indices', nargs='+', choices=SUPPORTED_INDICES, default=PRIMARY)
+    parser.add_argument('--candles', help='Published daily-candle-history.json')
+    parser.add_argument('--research', help='Published index-research.json')
     args = parser.parse_args()
-    build(args.archive, args.output)
+    build(args.archive, args.output, symbols=args.indices,
+          closes=published_closes(args.indices, args.candles, args.research))

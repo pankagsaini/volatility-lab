@@ -69,3 +69,27 @@ console.log(JSON.stringify(cases.map(c=>ctx.RecordedReplay.fees(c.price,c.quanti
         expected = sum(charge(case['day'], 'options', case['price'], case['quantity'],
                              'buy' if case['buy'] else 'sell').values())
         assert value == pytest.approx(expected)
+
+
+def test_secondary_contract_and_option_fee():
+    from volatility_lab.backtest.contract_units import contract_units
+
+    catalogue = {'day':'2026-12-04','indices':{'SENSEX':{'contracts':{'2026-12-10':{'lot_size':20}}}}}
+    assert contract_units('SENSEX', '2026-12-10', '2026-12-04', catalogue)[0] == 20
+    assert contract_units('SENSEX', '2026-12-17', '2026-12-04', catalogue)[0] is None
+    assert contract_units('SENSEX', '2026-12-10', '2026-12-03', catalogue)[0] is None
+    for day in ('2025-12-04','2026-12-04'):
+        fees = charge(day, 'options', 100, 20, 'sell', exchange='BSE')
+        assert fees['Exchange'] + fees['IPFT'] == pytest.approx(2000 * .000325)
+        assert fees['GST'] == pytest.approx(.18 * (20 + fees['Exchange'] + fees['IPFT']))
+
+
+def test_dhan_minutes_require_trades_and_an_observed_atm_strike():
+    from scripts.build_dhan_backtest_archive import traded_leg
+
+    sample = {key:[value] for key,value in dict(strike=100,spot=101,close=3,low=2,high=4,
+                                                volume=10,iv=None,oi=0).items()}
+    assert traded_leg(sample,0,10) == (100,101,3,None,0)
+    assert traded_leg(dict(sample,strike=[110]),0,10) is None
+    assert traded_leg(dict(sample,volume=[0]),0,10) is None
+    assert traded_leg(dict(sample,close=[5]),0,10) is None

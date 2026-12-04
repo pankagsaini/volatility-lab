@@ -1,6 +1,6 @@
 // The research desk and the archive share chart formatting. Archived data loads on first use.
 function initBacktestWorkspace(chartOpts, drawChart) {
-  let tradeArchive, backtestMeta, loading;
+  let tradeArchive, backtestMeta, priceHistory, loading;
   let btMainChart = null, btCompareChart = null, activeBtChartMode = 'equity';
   const PRESET_SCREENS = {};
   const status = document.getElementById('btLoadStatus');
@@ -20,10 +20,17 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     retry.hidden = true;
     loading = (async () => {
       await import(new URL('backtest-data/backtest-replay.js', document.baseURI).href);
-      const response = await fetch('backtest-data/ledger.json');
-      if (!response.ok) throw new Error('Ledger unavailable');
-      const {rows, meta} = await response.json();
-      if (!Array.isArray(rows) || meta?.schema !== 2) throw new Error('Invalid ledger');
+      const [ledger, manifest, history] = await Promise.all(
+        ['ledger.json', 'replay/manifest.json', 'historical-prices.json'].map(async name => {
+          const response = await fetch('backtest-data/' + name, {cache:'no-cache'});
+          if (!response.ok) throw new Error('Archive file unavailable');
+          return response.json();
+        }));
+      const {rows, meta} = ledger;
+      if (!Array.isArray(rows) || meta?.schema !== 2 || !Array.isArray(manifest.sessions))
+        throw new Error('Invalid archive');
+      replayManifest = manifest;
+      priceHistory = history;
       for (const code of RecordedReplay.structures) {
         const {name, filters, dte} = meta.presets[code];
         const bounds = [...filters, ['dte', ...dte]];
@@ -51,7 +58,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     }
     document.getElementById('workspaceTitle').textContent = show ? 'Backtest archive' : 'Volatility research';
     document.getElementById('workspaceDescription').textContent = show
-      ? 'Recorded NIFTY and BANKNIFTY option strategies and custom replays.' : 'Indian index option volatility by expiry.';
+      ? 'See how an options strategy did on past trading days.' : 'Indian index option volatility by expiry.';
     if (!show) return;
     try {
       await loadArchive();
@@ -348,7 +355,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       const skipped=document.getElementById('cxSkipped');
       skipped.textContent=result.skips.map(x=>x.date+' '+x.strat+': '+x.reason).join(' · ') || 'Every selected session/structure produced a complete trade.';
     } catch(error) {
-      replayResult=null;renderBacktestWorkspace();status.textContent=error.message;
+      replayResult=null;renderBacktestWorkspace();status.textContent=error.message;toast(error.message);
     } finally {button.disabled=false;}
   }
 
@@ -447,6 +454,104 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     };
   }
 
+  const dayLabel = day => new Intl.DateTimeFormat('en-IN', {
+    day:'numeric', month:'short', year:'numeric', timeZone:'Asia/Kolkata'
+  }).format(new Date(day+'T12:00:00Z'));
+
+  function showPriceDay() {
+    const symbol = cxById('btSymbolSelect').value;
+    const item = priceHistory?.[symbol]?.[cxById('btPriceDate').value];
+    if (!item) return;
+    const describe = time => {
+      const mark = item.marks[time];
+      return mark ? time+' · strike '+mark[0]+' · call '+fmtInr(mark[1])+' · put '+fmtInr(mark[2])
+                  : time+' · no paired prices';
+    };
+    cxById('btPricePair').textContent = item.expiry ? describe('09:25')+'  |  '+describe('15:15')
+      : 'Only daily readings are available for this date.';
+    const readings = [];
+    if (item.indexClose) readings.push('Index close '+item.indexClose.toLocaleString('en-IN'));
+    if (item.atmIv) readings.push('ATM volatility '+item.atmIv.toFixed(2)+'%');
+    if (item.expiry) readings.push('Dhan minute closes in IST for expiry '+dayLabel(item.expiry)+
+      '. Prices follow the strike nearest the index. Each replay keeps its original strike.');
+    cxById('btPriceResult').textContent = readings.join(' · ');
+  }
+
+  function showSimpleResult(rows, symbol, selected, lots) {
+    const custom = selected === 'CUSTOM';
+    const recordings = replayManifest.sessions.filter(s=>s.symbol===symbol);
+    const last = recordings[recordings.length-1];
+    const amount = rows.reduce((sum,r)=>sum+r.net,0);
+    const wins = rows.filter(r=>r.net>0).length;
+    const descriptions = {
+      S1:'An iron condor aims to gain when the index stays within a range.',
+      S2:'A long straddle buys a call and a put at the same strike. Either direction can help if the move is big enough.',
+      ALL:'This adds up the results of both strategies.',
+      CUSTOM:'Choose when to buy and sell in More settings, then select Run backtest.'
+    };
+    cxById('btExplain').textContent = descriptions[selected];
+    const result = cxById('btSimpleAmount');
+    result.textContent = rows.length ? fmtInr(Math.abs(amount))+' '+(amount<0?'loss':amount>0?'profit':'change') : 'No completed trades';
+    result.className = !rows.length || amount===0 ? '' : amount>0?'text-emerald-400':'text-rose-400';
+    cxById('btSimpleTrades').textContent = rows.length
+      ? wins+' of '+rows.length+' trades made money after estimated costs.'
+      : custom ? (replayResult ? (replayResult.skips[0]?.reason || 'These dates contain no matching sessions.') :
+        'Run your rules to see whether a trade could open and close.')
+      : ARCHIVE_MODE==='rules' ? 'No recorded trade met this strategy’s entry rules.'
+      : 'A result needs recorded prices for the same options at entry and exit.';
+    cxById('btSimpleBasis').textContent = (custom?'Your rules':ARCHIVE_MODE==='rules'?'Only days that met the entry rules':'Every day with a recorded entry and exit')+
+      ' · '+lots+(lots===1?' lot':' lots')+' · simulated using recorded prices.';
+    const recent = cxById('btRecent');
+    recent.replaceChildren();
+    if (rows.length) {
+      const table = document.createElement('table');
+      table.className = 'bt-days';
+      table.innerHTML = '<thead><tr><th scope="col">Latest trades</th><th scope="col">After costs</th></tr></thead>';
+      const body = table.createTBody();
+      for (const r of rows.slice(-3).reverse()) {
+        const tr = body.insertRow();
+        tr.insertCell().textContent = dayLabel(r.date)+(selected==='ALL'?' · '+r.strat:'');
+        tr.insertCell().textContent = fmtInr(r.net,true);
+      }
+      recent.append(table);
+    }
+    cxById('btLatest').textContent = last ? recordings.length+' trading days with prices, from '+dayLabel(recordings[0].date)+
+      ' through '+dayLabel(last.date)+'. Latest recording: '+last.first.slice(11,16)+'–'+last.last.slice(11,16)+' IST ('+last.points+' snapshots).'
+      : 'No option prices have been archived for this index yet.';
+    if (last && !custom && rows.every(r=>r.date!==last.date)) {
+      cxById('btLatest').textContent += ' This selection has no completed trade on that last day.';
+    }
+    cxById('btTryHours').hidden = !last || last.first.slice(11,16)===last.last.slice(11,16);
+    const history = priceHistory[symbol];
+    cxById('btPriceHistory').hidden = !history;
+    const dates = cxById('btPriceDate');
+    if (history && dates.dataset.symbol!==symbol) {
+      dates.replaceChildren(...Object.keys(history).sort().reverse().map(day=>new Option(dayLabel(day),day)));
+      dates.dataset.symbol = symbol;
+    }
+    if (history) showPriceDay();
+  }
+
+  cxById('btPriceDate').addEventListener('change',showPriceDay);
+  cxById('btTryHours').addEventListener('click',async () => {
+    const symbol = cxById('btSymbolSelect').value;
+    const last = replayManifest.sessions.filter(s=>s.symbol===symbol).at(-1);
+    if (!last) return;
+    cxById('btPresetSelect').value='CUSTOM';
+    clearCriteriaInputs();
+    CX_FILLED_FOR='CUSTOM'; CX_APPLIED=true;
+    cxById('cxStructure').value='S2'; cxById('cxWeekday').value='ALL';
+    for (const id of ['cxStop','cxTarget','cxTrail','cxHold','cxSpotMove','cxIvMove']) cxById(id).value='';
+    cxById('cxFrom').value=last.date; cxById('cxTo').value=last.date;
+    cxById('cxStart').value=last.first.slice(11,16);
+    const nextMinute = new Date(Date.parse(last.first)+60000);
+    const end = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(nextMinute);
+    cxById('cxEnd').value=end<last.last.slice(11,16)?end:last.first.slice(11,16);
+    cxById('cxExit').value=last.last.slice(11,16);
+    renderBacktestWorkspace();
+    await runCustomReplay();
+  });
+
   function renderBacktestWorkspace() {
     var selected = document.getElementById('btPresetSelect').value || 'S2';
     var sym = document.getElementById('btSymbolSelect').value || 'NIFTY';
@@ -468,14 +573,14 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     if (sizeEl) {
       sizeEl.textContent = baseRows.length + ' recorded structures · ' + baseDates.length +
         ' replayable sessions' + (baseDates.length ? ' (' + baseDates[0] + ' → ' + baseDates[baseDates.length - 1] + ')' : '') +
-        ' · ' + basePass + ' rule matches · ' + ((meta.excluded || []).length) + ' sessions excluded';
+        ' · ' + basePass + ' rule matches · ' + ((meta.excluded || []).filter(e=>!e.symbols||e.symbols.includes(sym)).length) + ' sessions excluded';
     }
     var modeNote = document.getElementById('btModeNote');
     if (modeNote) {
       modeNote.className = 'text-[11px] mono ' + (ARCHIVE_MODE === 'rules' ? 'text-sky-300' : 'text-amber-300');
       modeNote.textContent = ARCHIVE_MODE === 'rules'
         ? 'Rule-matches mode hides every structure whose published conditions failed on the recorded inputs. ' + basePass + ' of ' + baseRows.length + ' ' + sym + ' structures remain; the full view lists each excluded structure with its failing bound.'
-        : 'All recorded trades are shown as the unconditional baseline, including sessions where the published rule did not fire. These are captured marks, not execution-verified fills.';
+        : 'All recorded trades are shown as the unconditional baseline, including sessions where the published rule did not fire. Prices come from recorded Upstox snapshots or Dhan minute closes.';
     }
     var restated = document.getElementById('btRestatedCount');
     if (restated) {
@@ -487,7 +592,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     if (excludedEl) {
       var bits = [];
       if (meta.excluded && meta.excluded.length) {
-        bits.push('Excluded sessions: ' + meta.excluded.map(function(e) { return e.date + ' — ' + e.reason; }).join(' · '));
+        bits.push('Excluded sessions: ' + meta.excluded.filter(e=>!e.symbols||e.symbols.includes(sym)).map(function(e) { return e.date + ' — ' + e.reason; }).join(' · '));
       }
       if (meta.unreadable && meta.unreadable.length) {
         bits.push(meta.unreadable.length + ' unreadable capture(s) skipped, never filled.');
@@ -498,7 +603,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     if (selected === 'CUSTOM') {
       const available = replayManifest ? replayManifest.sessions.filter(s=>s.symbol===sym) : [];
       sizeEl.textContent = available.length ? available.length+' recorded sessions · '+available[0].date+' → '+available[available.length-1].date : 'Recorded sessions load when you run';
-      modeNote.textContent = 'Recorded-LTP replay. Stops and targets use the next observed mark; gaps can cause overshoot. Unresolved exits are excluded from P&L.';
+      modeNote.textContent = 'Upstox snapshots and Dhan minute closes. Stops and targets use the next observed price. Unresolved exits are excluded from P&L.';
       restated.textContent = 'Entry conditions use captured metrics and prior-session HV. One trade per structure per session; missing entry metrics fail their condition.';
       excludedEl.textContent = 'Replay exclusions are listed under Data coverage & assumptions.';
       document.getElementById('btHypothesisLine').textContent = 'Custom rules · fixed strikes at entry · first observed exit trigger';
@@ -517,6 +622,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     var cxHintEl = document.getElementById('cxHint');
     if (cxHintEl) cxHintEl.textContent = '';
     var rows = computeBtRows();
+    showSimpleResult(rows,sym,selected,lots);
     if (cxHintEl && selected === 'CUSTOM') {
       cxHintEl.textContent = rows.length + ' closed replay trades';
     } else if (cxHintEl && criteriaOn) {
@@ -529,7 +635,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       cxHintEl.className = 'text-[11px] mono text-slate-400';
     }
 
-    var codes = RecordedReplay.structures;
+    var codes = RecordedReplay.structures.filter(code => replayManifest.geometry[sym]?.[code]);
     var namesMap = {
       S1: 'S1 · VRP Iron Condor',
       S2: 'S2 · Gamma Long Straddle',
@@ -554,7 +660,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     }
 
     var barNet = [], barCap = [], scorecardHtml = '';
-    codes.concat(['ALL']).forEach(function(code) {
+    (codes.length>1?codes.concat(['ALL']):codes).forEach(function(code) {
       var sRows = computeBtRows(code);
       var st = summarizeStrategyRows(sRows, code, sym, lots);
       if (code !== 'ALL') { barNet.push(st.totN); barCap.push(st.cap); }
@@ -743,6 +849,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   if (btPresetEl) {
     btPresetEl.addEventListener('change', function() {
       CX_FILLED_FOR = null;
+      if (btPresetEl.value==='CUSTOM') cxById('btAdvanced').open=true;
       if (btPresetEl.value === 'ALL' || btPresetEl.value === 'CUSTOM') {
         clearCriteriaInputs();
         CX_APPLIED = (btPresetEl.value === 'CUSTOM');
@@ -754,6 +861,15 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   var btSymbolEl = document.getElementById('btSymbolSelect');
   if (btSymbolEl) {
     btSymbolEl.addEventListener('change', function() {
+      const hasCondor = !!replayManifest.geometry[btSymbolEl.value]?.S1;
+      for (const option of btPresetEl.options) {
+        option.disabled = !hasCondor && ['S1','ALL'].includes(option.value);
+        option.hidden = option.disabled;
+      }
+      const customCondor = cxById('cxStructure').querySelector('[value="S1"]');
+      customCondor.disabled = !hasCondor; customCondor.hidden = !hasCondor;
+      if (!hasCondor && ['S1','ALL'].includes(btPresetEl.value)) btPresetEl.value='S2';
+      if (!hasCondor && cxById('cxStructure').value==='S1') cxById('cxStructure').value='S2';
       // Stop/target percentages mirror ₹ levels against the selected index's
       // 1-lot capital, so refill them (unless the user already applied a screen).
       var p = btPresetEl ? btPresetEl.value : '';

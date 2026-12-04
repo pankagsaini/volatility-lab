@@ -123,7 +123,7 @@
         pathN:used,pathTotal:total,maePct:round(-low/cap*100),mfePct:round(high/cap*100),
         exitReason:reasons.join(' + '),maxGap:round(maxGap),entrySource:p.source,exitSource:q.source,
         rulePass:true,ruleFail:'',sig:'Custom entry rules',sigCalc:'Custom entry rules',legs:legText,
-        dteBand:null,dteInBand:true,expiryKind:'listed',source:'recorded_ltp_replay'}};
+        dteBand:null,dteInBand:true,expiryKind:'listed',source:s.source==='Dhan traded minute close'?'dhan_minute_close':'recorded_ltp_replay'}};
     }
     return {skip:'No complete exit capture within five minutes of the exit deadline',open:true};
   }

@@ -131,8 +131,24 @@ const server = http.createServer((request,response) => {
     await page.locator('#wsBacktestBtn').click();
     await page.waitForFunction(()=>document.querySelector('#btLedgerBody tr') || !document.querySelector('#btRetry').hidden);
     assert.equal(await page.locator('#btLoadStatus').textContent(),'');
-    assert.equal(await page.locator('#btLedgerBody tr').count(),18);
     const ledger = JSON.parse(fs.readFileSync(path.join(root,'archive/backtest/ledger.json'))).rows;
+    const defaultRows = ledger.filter(r=>r.sym==='NIFTY' && r.strat==='S2').length;
+    assert.equal(await page.locator('#btLedgerBody tr').count(),defaultRows);
+    assert.equal(await page.locator('#btAdvanced').getAttribute('open'),null);
+    assert(await page.locator('#btSimpleAmount').isVisible());
+    for (const symbol of ['SENSEX','FINNIFTY','MIDCPNIFTY']) {
+      await page.locator('#btSymbolSelect').selectOption(symbol);
+      assert(await page.locator('#btLatest').textContent().then(t=>t.includes('trading days')));
+      assert(await page.locator('#btPresetSelect option[value=S1]').isDisabled());
+      await page.locator('#btPriceHistory summary').click();
+      assert(await page.locator('#btPriceDate option').count()>0);
+      assert((await page.locator('#btPricePair').textContent()).includes('15:15'));
+      await page.locator('#btPriceHistory summary').click();
+    }
+    await page.locator('#btTryHours').click();
+    await page.waitForFunction(()=>document.querySelector('#cxReplayStatus').textContent.includes('recorded sessions'));
+    assert((await page.locator('#btSimpleTrades').textContent()).includes('trades made money'));
+    await page.locator('#btAdvanced > summary').click();
     for (const symbol of ['NIFTY','BANKNIFTY']) {
       await page.locator('#btSymbolSelect').selectOption(symbol);
       await page.locator('#btPresetSelect').selectOption('S1');
@@ -145,6 +161,9 @@ const server = http.createServer((request,response) => {
     }
     await page.locator('#btSymbolSelect').selectOption('NIFTY');
     await page.locator('#btPresetSelect').selectOption('CUSTOM');
+    await page.locator('#cxStart').fill('09:20');
+    await page.locator('#cxEnd').fill('09:30');
+    await page.locator('#cxExit').fill('15:15');
     await page.locator('#cxStructure').selectOption('S2');
     await page.locator('#cxFrom').fill('2026-11-18');
     await page.locator('#cxTo').fill('2026-11-18');
@@ -158,7 +177,7 @@ const server = http.createServer((request,response) => {
     await page.reload();
     await page.locator('#btRetry').waitFor({state:'visible'});
     await page.locator('#btRetry').click();
-    await page.waitForFunction(()=>document.querySelectorAll('#btLedgerBody tr').length===18);
+    await page.waitForFunction(n=>document.querySelectorAll('#btLedgerBody tr').length===n,defaultRows);
     assert.equal(await page.locator('#wsBacktestBtn').getAttribute('aria-current'),'page');
     await page.locator('#wsOptionsBtn').click();
     await page.locator('#workspaceOptions').waitFor({state:'visible'});
