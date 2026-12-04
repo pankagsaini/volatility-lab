@@ -54,7 +54,7 @@ def assess_quote(quote,now,max_spread,closing=False):
     bid,ask=top('buy'),top('sell')
     b,a=number(bid.get('price')),number(ask.get('price'))
     result.update(bid=b,ask=a)
-    book_reason = book_issue(b, a, bid.get("quantity"), ask.get("quantity"))
+    book_reason = book_issue(bid.get("price"), ask.get("price"), bid.get("quantity"), ask.get("quantity"))
     if book_reason in ("crossed_book", "locked_book"):
         return reject(book_reason)
     if book_reason is None:

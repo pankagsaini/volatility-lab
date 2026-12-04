@@ -46,6 +46,15 @@ def contract_units(symbol, expiry, day, catalogue=None):
     return None, None
 
 
+def unambiguous_day_units(symbol, day):
+    """Compatibility for fee calls without an expiry, only when all listed expiries agree."""
+    for master in _masters():
+        if master["day"] <= day:
+            sizes = {size for expiry, size in master["contracts"].get(symbol, {}).items() if expiry >= day}
+            return sizes.pop() if len(sizes) == 1 else None
+    return None
+
+
 def recorded_units(position):
     if "lot_size" in position:
         return positive_units(position["lot_size"])

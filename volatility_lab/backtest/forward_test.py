@@ -1,8 +1,7 @@
 """Replay timestamped options captures in memory for historical strategy research."""
 from __future__ import annotations
 
-from volatility_lab.backtest.contract_units import contract_units, positive_units, recorded_units
-from volatility_lab.backtest.backtest_common import dated_lot_size
+from volatility_lab.backtest.contract_units import contract_units, positive_units, recorded_units, unambiguous_day_units
 import copy
 from volatility_lab.core.option_book import book_issue
 from volatility_lab.core.freeze_policy import RULES, entry_decision
@@ -431,7 +430,7 @@ def sanitize_forward_ledger(raw_ledger: dict[str, Any] | None) -> dict[str, Any]
 def compute_position_charges(day: str, symbol: str, legs: list[dict[str, Any]], lots: int = 1, include_exit: bool = True, exit_day: str | None = None, *, lot_size: int | None = None) -> float:
     """Compute exact Upstox statutory + brokerage charges for a multi-leg option position."""
     # Legacy standalone fee calls accepted a date without an expiry. Engine calls pass the entry size.
-    units = positive_units(lot_size) if lot_size is not None else dated_lot_size(symbol, day)
+    units = positive_units(lot_size) if lot_size is not None else unambiguous_day_units(symbol, day)
     if units is None:
         raise ValueError("Invalid option contract lot size")
     lot_qty = units * max(1, int(lots))

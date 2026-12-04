@@ -253,12 +253,18 @@ def gap_summary(frame: pd.DataFrame, as_of: Any = None) -> pd.DataFrame:
     if not {"Open", "Close"}.issubset(frame):
         return pd.DataFrame(columns=["Statistic", "Value"])
     frame = frame.copy()
-    dates = frame["Date"] if "Date" in frame else frame.index
-    frame.index = pd.to_datetime(dates, errors="coerce")
-    frame = frame.loc[frame.index.notna()].sort_index()
-    if as_of is not None:
-        cutoff = pd.Timestamp(as_of)
-        frame = frame.loc[frame.index.date <= cutoff.date()]
+    dated = "Date" in frame or not pd.api.types.is_numeric_dtype(frame.index)
+    if as_of is not None and not dated:
+        return pd.DataFrame(columns=["Statistic", "Value"])
+    if dated:
+        dates = frame["Date"] if "Date" in frame else frame.index
+        frame.index = pd.to_datetime(dates, errors="coerce")
+        frame = frame.loc[frame.index.notna()].sort_index()
+        if frame.index.has_duplicates:
+            raise ValueError("Duplicate daily bars in gap history")
+        if as_of is not None:
+            cutoff = pd.Timestamp(as_of)
+            frame = frame.loc[frame.index.date <= cutoff.date()]
     opens = pd.to_numeric(frame["Open"], errors="coerce")
     prior = pd.to_numeric(frame["Close"], errors="coerce").shift()
     moves = (opens / prior - 1).where((opens > 0) & (prior > 0)).replace([np.inf, -np.inf], np.nan).dropna()

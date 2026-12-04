@@ -87,6 +87,7 @@ def test_gap_return_cutoff_and_245_session_volatility():
     summary = trade_review.gap_summary(frame,"2026-11-19").set_index("Statistic")
     assert summary.loc["Mean Overnight Move","Value"] == "10.00%"
     assert trade_review.gap_summary(frame.drop(columns="Open")).empty
+    assert trade_review.gap_summary(frame.drop(columns="Date"), "2026-11-19").empty
     series = pd.Series([.01,-.02,.03])
     assert trade_review.historical_volatility_context(series,series,series)["rv_gap"] == pytest.approx(series.std()*245**.5)
 
