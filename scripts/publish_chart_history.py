@@ -174,12 +174,16 @@ def publish(bundle_path, archive=None, root=ROOT):
             name = symbol.lower() + "_one_year.csv"
             (Path(tmp) / name).write_text(bundle["files"][name]["csv"], encoding="utf-8")
         surface = publication(seed, captures, Path(tmp), through, as_of)
-        eod_marks = {}
+        eod_marks, final_minute_marks = {}, {}
         close_marks = archive_observations(files, lambda item: read(item, historical=True), through, as_of,
-                                           at_close=True, eod_marks=eod_marks)
+                                           at_close=True, eod_marks=eod_marks, final_minute_marks=final_minute_marks)
         close_history = reconstruct_close_history(close_marks, frames)
         for symbol in surface.keys() & eod_marks.keys():
             surface[symbol]["eod_observations"] = list(eod_marks[symbol].values())
+        for symbol in surface.keys() & final_minute_marks.keys():
+            surface[symbol]["final_minute_observations"] = [
+                mark for day, mark in final_minute_marks[symbol].items() if day not in eod_marks.get(symbol, {})
+            ]
         for symbol in surface.keys() & close_history.keys():
             surface[symbol]["close_history"] = close_history[symbol]
 

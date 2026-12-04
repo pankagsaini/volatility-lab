@@ -136,6 +136,25 @@ assert(!html.includes('Calibrated ATM IV observations'));
 assert(!html.includes('id="surfaceChart"'));
 const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
 assert.match(auditRow('Front ATM IV'), /22.00%[\s\S]*?>1<\//);
+{
+  const capture = {date:'2026-11-11', expiry:'2026-11-17', atm_iv_pct:14.16,
+    chain_at:'2026-11-11T15:39:43+05:30', available_at:'2026-11-11T15:39:45+05:30'};
+  const surface = {final_minute_observations:[capture]};
+  web.window.VL_PUBLIC_STATE.surface_history = {NIFTY:surface};
+  const closingStats = element('regimeRankTableBody').innerHTML;
+  web.renderTab1Regime();
+  const supplemental = web.regimeChart.data.datasets.at(-1);
+  assert.equal(supplemental.label,'Final-minute ATM IV (%)');
+  assert.deepEqual(Array.from(supplemental.data).filter(Number.isFinite),[14.16]);
+  assert.match(supplemental.tooltip.callbacks.afterLabel({dataIndex:supplemental.data.indexOf(14.16)}),/15:39:43 IST/);
+  assert.equal(element('regimeRankTableBody').innerHTML,closingStats);
+  surface.eod_observations = [{...capture, atm_iv_pct:15}];
+  web.renderTab1Regime();
+  assert.equal(web.regimeChart.data.datasets.length,3);
+  assert(web.regimeChart.data.datasets[0].data.includes(15));
+  delete web.window.VL_PUBLIC_STATE.surface_history;
+  web.renderTab1Regime();
+}
 const ivHistory = eodFixture.NIFTY;
 function addDay(day, iv, h10, h30) {
   ivHistory.push([day,iv,'dhan_historical']);
