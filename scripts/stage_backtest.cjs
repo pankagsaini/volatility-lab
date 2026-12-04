@@ -10,7 +10,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(archive, 'replay', 'manife
 fs.mkdirSync(path.join(destination, 'replay'), {recursive:true});
 for (const item of manifest.sessions) {
   if (item.file !== item.symbol + '-' + item.date + '.json' ||
-      !/^(NIFTY|BANKNIFTY)-\d{4}-\d{2}-\d{2}\.json$/.test(item.file)) {
+      !/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)-\d{4}-\d{2}-\d{2}\.json$/.test(item.file)) {
     throw new Error('Unexpected replay filename: ' + item.file);
   }
   const bytes = fs.readFileSync(path.join(archive, 'replay', item.file));
@@ -19,6 +19,6 @@ for (const item of manifest.sessions) {
   }
   fs.writeFileSync(path.join(destination, 'replay', item.file), bytes);
 }
-for (const file of ['ledger.json', 'research-v1-replay.csv', 'backtest-replay.js', 'replay/manifest.json']) {
+for (const file of ['ledger.json', 'historical-prices.json', 'research-v1-replay.csv', 'backtest-replay.js', 'replay/manifest.json']) {
   fs.copyFileSync(path.join(archive, file), path.join(destination, file));
 }

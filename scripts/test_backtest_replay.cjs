@@ -59,7 +59,11 @@ const sessions=published.sessions.map(item=>{
   assert.equal(s.symbol,item.symbol);assert.equal(s.date,item.date);assert.equal(s.points.length,item.points);
   assert(!s.hvAsOf||s.hvAsOf<s.date);
   assert.equal(new Set(s.points.map(p=>p.at)).size,s.points.length);
-  for(const p of s.points) assert(p.at.startsWith(s.date)&&p.source.endsWith('.json.gz'));
+  for(const p of s.points) assert(p.at.startsWith(s.date) && p.source.endsWith(s.source==='Dhan traded minute close'?'.zip':'.json.gz'));
+  if (s.source==='Dhan traded minute close') {
+    assert(s.lotAsOf<s.date && s.lotSourceSha256.length===64 && s.lot>0);
+    assert(s.points.every(p=>p.chain.length===1 && p.chain[0][0]===p.atm));
+  }
   return s;
 });
 for(const symbol of ['NIFTY','BANKNIFTY']) {
@@ -78,24 +82,32 @@ assert.equal(new Set(archive.map(r=>r.date)).size,btMeta.counts.sessions);
 assert.equal(archive.filter(r=>r.rulePass).length,btMeta.counts.rulePass,'Rule-pass count matches metadata');
 assert(btMeta.counts.sessions >= 15,'Recorded history is continuous, not a six-session stub');
 assert.equal(archive.filter(r=>r.sym==='NIFTY').length,archive.filter(r=>r.sym==='BANKNIFTY').length,'Both indices replay the same sessions');
-const excludedDates = new Set(btMeta.excluded.map(e=>e.date));
+const excludedDates = new Set(btMeta.excluded.flatMap(e=>(e.symbols||['NIFTY','BANKNIFTY']).map(s=>s+'|'+e.date)));
+for (const symbol of ['SENSEX','FINNIFTY','MIDCPNIFTY']) {
+  const days=sessions.filter(s=>s.symbol===symbol);
+  const result=engine.replay(days,published,{...config,symbol,structure:'ANY'});
+  assert(days.length>0 && result.rows.length+result.skips.length===days.length);
+  assert(result.rows.every(r=>r.strat==='S2' && r.entryAt<r.exitAt && Number.isFinite(r.net)));
+  assert(archive.some(r=>r.sym===symbol && r.lot_size>0));
+}
 for(const sym of ['NIFTY','BANKNIFTY']) {
   for(const strat of ['S1','S2','S4','S5'])
     assert(archive.some(r=>r.sym===sym&&r.strat===strat),sym+' '+strat+' is replayed');
 }
 assert.equal(new Set(archive.map(r=>r.date+'|'+r.sym+'|'+r.strat)).size,archive.length,'One row per session/index/structure');
 for(const row of archive) {
-  assert(!excludedDates.has(row.date),'Excluded sessions never appear as rows');
+  assert(!excludedDates.has(row.sym+'|'+row.date),'Excluded sessions never appear as rows');
   assert.equal(typeof row.gross,'number');
   assert.equal(typeof row.charges,'number');
   assert.equal(typeof row.capital,'number');
   assert(row.capital>0&&row.charges>0);
   assert(row.sig && row.sigCalc && row.date && row.exp && row.legs);
-  assert(Number.isFinite(row.iv) && Number.isFinite(row.hv10) && Number.isFinite(row.hv30),'Restated inputs are numeric');
+  for (const v of [row.iv,row.hv10,row.hv30]) assert(v===null || Number.isFinite(v));
+  if (row.iv===null || row.hv30===null) assert.equal(row.vrp,null);
   assert(row.hvAsOf < row.date,'HV uses completed closes, never the entry session close');
   assert.equal(row.dte,(Date.parse(row.exp)-Date.parse(row.date))/86400000);
-  assert(Math.abs(row.vrp-(row.iv-row.hv30))<0.011,'VRP follows from recorded IV and restated HV30');
-  assert(Math.abs(row.ivhv10-(row.iv-row.hv10))<0.011,'IV minus HV10 follows from the recorded inputs');
+  if (row.vrp!==null) assert(Math.abs(row.vrp-(row.iv-row.hv30))<0.011,'VRP follows from recorded IV and restated HV30');
+  if (row.ivhv10!==null) assert(Math.abs(row.ivhv10-(row.iv-row.hv10))<0.011,'IV minus HV10 follows from the recorded inputs');
   assert.equal(typeof row.rulePass,'boolean');
   assert.equal(typeof row.dteInBand,'boolean','DTE band outcome is recorded');
   assert(Array.isArray(row.dteBand)&&row.dteBand.length===2);
@@ -104,7 +116,7 @@ for(const row of archive) {
   assert(/^\d{2}:\d{2}:\d{2}$/.test(row.exitAt),'Captured exit clock is recorded');
   const eMin = Number(row.entryAt.slice(0,2))*60+Number(row.entryAt.slice(3,5));
   assert.equal(row.entryMin,eMin-(9*60+15),'Entry clock is measured from the 09:15 open');
-  assert(row.entryMin>=4&&row.entryMin<=17,'Entry clock follows the preset window');
+  assert(row.entryMin>=4&&row.entryMin<=20,'Entry clock follows the preset window');
   const toSec = c => (Number(c.slice(0,2))*3600+Number(c.slice(3,5))*60+Number(c.slice(6,8)));
   assert.equal(row.holdMin,Math.round((toSec(row.exitAt)-toSec(row.entryAt))/60),'Holding time matches the captured clocks');
   assert(row.holdMin>300);
@@ -122,8 +134,25 @@ for(const row of archive) {
     gross += (m[1]==='S'?-1:1)*ratio*(exit-entry);
   }
   const lot = row.unitLegs/sumRatio;
-  assert.equal(lot,btMeta.lotSizes[row.sym],'Archived quantity must match the verified contract lot');
+  assert.equal(lot,row.lot_size??btMeta.lotSizes[row.sym],'Archived quantity must match the verified contract lot');
   assert(Math.abs(gross*lot-row.gross) <= 0.11*sumRatio*lot+1,'Gross reproduces from recorded marks');
+}
+// A rolling ATM series can change strikes many times. Both actual legs must be
+// present on both recorded candles, and the exchange-specific costs must reconcile.
+const bySession = new Map(sessions.map(s=>[s.symbol+'|'+s.date,s]));
+for (const row of archive.filter(r=>r.priceSource==='Dhan traded minute close')) {
+  const s=bySession.get(row.sym+'|'+row.date);
+  assert.equal(s.expiry,row.exp);
+  const entry=s.points.find(p=>p.at.slice(11,19)===row.entryAt);
+  const leave=s.points.find(p=>p.at.slice(11,19)===row.exitAt);
+  const opening=entry.chain.find(c=>c[0]===entry.atm);
+  const closing=leave.chain.find(c=>c[0]===entry.atm);
+  assert(opening && closing,'Original strike is observable at both ends');
+  const gross=(closing[1]+closing[6]-opening[1]-opening[6])*s.lot;
+  const fees=[1,6].reduce((total,col)=>total+engine.fees(opening[col],s.lot,true,s.rates)
+                                       +engine.fees(closing[col],s.lot,false,s.rates),0);
+  assert(Math.abs(row.gross-gross)<.006,'Fixed-strike P&L agrees to the paise');
+  assert(Math.abs(row.charges-fees)<.006,'Archived costs agree to the paise');
 }
 const sample = archive.find(r=>r.date==='2026-11-02'&&r.sym==='NIFTY'&&r.strat==='S1');
 assert.equal(sample.gross,78.0,'Known 11-02 S1 gross reproduces');

@@ -24,7 +24,15 @@ REGIMES = [
 ]
 
 
-def rates(day=None):
+def rates(day=None, *, exchange="NSE"):
+    if exchange == "BSE":
+        if not day or str(day)[:10] < "2024-10-01":
+            raise ValueError("No verified BSE archive fee schedule for this date")
+        # Upstox's published BSE options charge including IPFT is 0.0325% of premium.
+        nse = rates(day)
+        return {**nse, "opt_exch": .000325, "exch_opt": .000325, "ipft_opt": 0.0}
+    if exchange != "NSE":
+        raise ValueError("Unknown exchange")
     if not day:
         return REGIMES[0][1]
     d = date.fromisoformat(str(day)[:10])
@@ -34,7 +42,7 @@ def rates(day=None):
     return REGIMES[-1][1]
 
 
-def charge(day, segment, arg3, arg4, arg5='buy', brokerage=20.0):
+def charge(day, segment, arg3, arg4, arg5='buy', brokerage=20.0, *, exchange="NSE"):
     """Compute statutory + broker charges.
     Supports both:
       - charge(day, segment, price, quantity, action, brokerage=20.0) -> dict
@@ -57,7 +65,7 @@ def charge(day, segment, arg3, arg4, arg5='buy', brokerage=20.0):
         return dict(Brokerage=0.0, STT=exercise_stt(day, price, quantity), Exchange=0.0,
                     IPFT=0.0, SEBI=0.0, GST=0.0, **{'Stamp duty': 0.0})
 
-    r = rates(day)
+    r = rates(day, exchange=exchange)
     turnover = abs(price * quantity)
     is_opt = str(segment).lower().startswith('opt')
     order_brokerage = float(brokerage)
