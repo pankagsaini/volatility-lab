@@ -29,9 +29,9 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
     manifest = {'schema': 1, 'geometry': GEOMETRY, 'sessions': [], 'excluded': [],
                 'chargeModel': CHARGE_MODEL_VERSION, 'source': 'Captured Upstox LTP; research marks, not execution fills'}
     for day, paths in sorted(session_files(str(archive), set()).items()):
-        snapshots = {sym: [] for sym in symbols}
+        snapshots = {}
         session_catalogues = {}
-        expiry = {}
+        defaults = {}
         bad = 0
         for path in paths:
             try:
@@ -46,23 +46,17 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                 for rec in records:
                     label = rec.get('label', '')
                     sym, _, exp = label.partition('|')
-                    if sym not in snapshots or not isinstance(rec.get('data'), list):
+                    if sym not in symbols or not isinstance(rec.get('data'), list):
                         continue
                     if sym in SECONDARY and (sym not in catalogue['indices']
                                              or doc.get('feed') != 'index-pilot'
                                              or any(row.get('underlying_key') != SPOT_TOKENS[sym]
                                                     or row.get('expiry') != exp for row in rec['data'])):
                         continue
-                    if (dt.date.fromisoformat(exp) - stamp.date()).days < 2:
+                    if dt.date.fromisoformat(exp) < stamp.date():
                         continue
-                    if sym not in expiry:
-                        available = sorted(r['label'].split('|')[1] for r in records
-                                           if r.get('label', '').startswith(sym+'|')
-                                           and (dt.date.fromisoformat(r['label'].split('|')[1])-stamp.date()).days >= 2)
-                        expiry[sym] = available[0]
-                    if exp != expiry[sym]:
-                        continue
-                    session_catalogues.setdefault(sym, catalogue)
+                    key = (sym, exp)
+                    session_catalogues.setdefault(key, catalogue)
                     rows = rec['data']
                     spot = number(rows[0].get('underlying_spot_price')) if rows else None
                     price_only = sym in option_only.get('indices', {})
@@ -96,12 +90,19 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                         continue
                     atm = min(full, key=lambda k: (abs(k-spot), k)) if spot else None
                     rr, bf = skew(full, atm) if atm is not None else (None, None)
-                    snapshots[sym].append({'at': stamp.isoformat(), 'spot': spot, 'atm': atm,
+                    if sym not in defaults:
+                        candidates = sorted(r['label'].split('|')[1] for r in records
+                                            if r.get('label', '').startswith(sym+'|')
+                                            and (dt.date.fromisoformat(r['label'].split('|')[1])-stamp.date()).days >= 2)
+                        if candidates:
+                            defaults[sym] = candidates[0]
+                    snapshots.setdefault(key, []).append({'at': stamp.isoformat(), 'spot': spot, 'atm': atm,
                                            'rr25': rr, 'bf25': bf, 'chain': chain,
                                            'source': Path(path).name})
             except (OSError, ValueError, KeyError, TypeError):
                 bad += 1
-        for sym, points in snapshots.items():
+        sessions = {}
+        for (sym, exp), points in sorted(snapshots.items()):
             if not points:
                 continue
             # Custom positions can use any strike that the collector observed.
@@ -109,15 +110,22 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
             points = [unique[k] for k in sorted(unique)]
             prior = prior_session(closes[sym], day)
             prev = next((c for d, c in closes[sym] if d == prior), None)
-            lot = archive_lot_size(sym, expiry[sym], day, session_catalogues.get(sym))
+            lot = archive_lot_size(sym, exp, day, session_catalogues[sym, exp])
             if lot is None:
-                manifest['excluded'].append({'date': day, 'symbol': sym, 'reason': 'Missing dated contract lot size'})
+                manifest['excluded'].append({'date': day, 'symbol': sym, 'expiry': exp, 'reason': 'Missing dated contract lot size'})
                 continue
-            payload = {'schema': 1, 'symbol': sym, 'date': day, 'expiry': expiry[sym], 'lot': lot,
+            payload = {'schema': 1, 'symbol': sym, 'date': day, 'expiry': exp, 'lot': lot,
                        'hvAsOf': prior, 'hv10': realised_vol(closes[sym], prior, 10) if prior else None,
                        'hv30': realised_vol(closes[sym], prior, 30) if prior else None,
                        'previousClose': prev, 'rates': rates(day, exchange='BSE' if sym == 'SENSEX' else 'NSE'),
                        'points': points}
+            sessions.setdefault(sym, {})[exp] = payload
+        for sym, by_expiry in sessions.items():
+            default = defaults.get(sym)
+            payload = by_expiry.pop(default if default in by_expiry else min(by_expiry))
+            points = payload['points']
+            if by_expiry:
+                payload['otherExpiries'] = by_expiry
             content = json.dumps(payload, separators=(',', ':'), allow_nan=False).encode()
             name = f'{sym}-{day}.json'
             (output/name).write_bytes(content)

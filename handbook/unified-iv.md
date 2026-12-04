@@ -52,6 +52,6 @@ Run `python scripts/dhan_chart_history.py ARCHIVE_DIR SOURCE_INVENTORY.json char
 
 ### Expiry handoff on the dashboard
 
-At the exchange close, the desk advances to the next trading session, including confirmed special sessions. From that close and throughout the expiry session, a listed contract expiring in that session belongs to **Expiry day (0DTE)**. The main selector, KPIs, smile, straddle, term structure and setup tables use later listed expiries for the selected index. The expiry desk arms at the handoff and displays expiry-day measurements once a dated capture arrives.
+The research selector, KPIs, smile, and term comparisons cover listed weekly and monthly dates in the current, next, and far contract months. The current expiry stays selectable until its expiry cutoff. The 0DTE tab also tracks that contract. The selector can show an exchange closing chain while a live capture is pending. Broker observations beyond the verified exchange calendar remain available, with calendar-dependent forecasts and valuations withheld.
 
 The volatility history preserves each 15:15 observation. During the handoff the chart can show the rolled front contract’s last captured IV as a timestamped endpoint. The distribution compares this mark with earlier 15:15 observations. IV-minus-HV requires a closing HV on the mark’s date. Close comparisons use the expiry eligible at that close.

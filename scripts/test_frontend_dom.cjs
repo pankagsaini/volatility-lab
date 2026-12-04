@@ -140,6 +140,7 @@ const server = http.createServer((request,response) => {
     await page.locator('#wsBacktestBtn').click();
     await page.locator('#btAddLeg').waitFor();
     assert.equal(await page.locator('#btPresetSelect,#cxStructure,#btModeRules').count(),0);
+    assert(await page.locator('#btExpirySelect option').count()>1);
     assert.equal(await page.locator('#btLegs [data-leg]').count(),0);
     assert(await page.locator('#runBacktestBtn').isDisabled());
     assert(await page.locator('#btResults').isHidden());
@@ -226,12 +227,12 @@ const server = http.createServer((request,response) => {
     assert.match(await front.locator('option:checked').innerText(),/2026-11-17/);
     await page.clock.setFixedTime(new Date('2026-11-16T15:40:00+05:30'));
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-    assert.equal(await front.inputValue(),'1');
-    assert.equal(await front.locator('option[value="0"]').count(),0);
+    assert.equal(await front.inputValue(),'0');
+    assert.equal(await front.locator('option[value="0"]').count(),1);
     assert.match(await page.locator('[data-tab="zerodte"]').innerText(),/active/);
     await page.locator('[data-tab="term"]').click();
-    assert(!(await page.locator('#termMainTableBody').innerText()).includes('2026-11-17'));
-    assert(!(await page.locator('#expiryComparisonBody').innerText()).includes('2026-11-17'));
+    assert((await page.locator('#termMainTableBody').textContent()).includes('2026-11-17'));
+    assert((await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · armed/);
     assert(!(await page.locator('#zerodteStraddleCanvas').isVisible()));
@@ -421,6 +422,9 @@ const server = http.createServer((request,response) => {
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('SENSEX').stamp),stamp);
       await pilotPage.locator('[data-sym="NIFTY"]').click();
       await pilotPage.evaluate(()=>window.syncLiveCloudSnapshot(true));
+      // Select the live contract rather than the nearer published closing chain.
+      const option=pilotPage.locator('#activeExpirySelect option').filter({hasText:expiry});
+      await pilotPage.locator('#activeExpirySelect').selectOption(await option.getAttribute('value'));
       assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Snapshot.*09:16/);
       assert.equal(await pilotPage.locator('.res-tab-btn').count(),4);
       assert.equal(await pilotPage.locator('.sym-btn').count(),5);
@@ -452,9 +456,9 @@ const server = http.createServer((request,response) => {
         await tab.goto('http://127.0.0.1:'+server.address().port);
         async function assertFriday() {
           await tab.waitForFunction(() => /20 Nov 2026.*14:16/.test(document.getElementById('snapshotAsOf').textContent));
-          assert(await tab.locator('#noResearchExpiry').isVisible(),'The only listed contract belongs to the Monday 0DTE desk');
-          assert.equal(await tab.locator('#kpiAtmIv').textContent(),'—');
-          assert(await tab.locator('#activeExpirySelect').isDisabled());
+          assert(await tab.locator('#noResearchExpiry').isHidden());
+          assert(await tab.locator('#activeExpirySelect').isEnabled());
+          assert.match(await tab.locator('#activeExpirySelect option:checked').innerText(), /2026-11-23/);
           assert.match(await tab.locator('[data-tab="zerodte"]').innerText(),/active/);
         }
         await assertFriday();

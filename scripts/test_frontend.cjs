@@ -19,7 +19,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-ses
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','normCdf','normPdf','currentRow','chartOpts',
   'formatIv','deskIv','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
-  'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','researchExpiries',
+  'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
@@ -101,6 +101,17 @@ for(const bad of [{iv:null,dte:14},{iv:0,dte:14},{iv:20,dte:7}])
 const chain=Array.from({length:21},(_,i)=>({k:24500+50*i,cLtp:100,pLtp:100,uCallIv:20,uPutIv:20}));
 web.marketCatalog={NIFTY:[{atm:25000,spot:25000,syn:25000,dte:1,expiry:'2026-11-17',chain,iv:20,brokerAtmIv:20,
   hv10:null,hv20:15,hv30:15,intraday:[{...observation,t:'09:15',strad:200,snapshotId:'2026-11-12T03:45:00Z'},{...observation,t:'11:30',iv:null,strad:null,snapshotId:'2026-11-12T06:00:00Z'},{...observation,t:'13:30',iv:19,strad:160,snapshotId:'2026-11-12T08:00:00Z'}]}]};
+// A year boundary changes neither the three-month window nor the identity of a live row.
+{
+  const desk = vm.runInContext('createEodDesk({})',web);
+  desk.setChains({schema:1,indices:{NIFTY:{spot:100,day:'2025-12-01',as_of:'2025-12-01T15:30:00+05:30',
+    contracts:Object.fromEntries(['2025-12-09','2025-12-30','2026-01-27','2026-02-24','2026-03-31'].map(d=>[d,{}]))}}});
+  const quoted={expiry:'2025-12-30',brokerAtmIv:15};
+  const rows=desk.withContractMonths('NIFTY',[quoted],'2025-12-02');
+  assert.deepEqual(Array.from(rows,r=>r.expiry),['2025-12-09','2025-12-30','2026-01-27','2026-02-24']);
+  assert.equal(rows[1],quoted);
+  assert(rows[3].catalogueOnly);
+}
 const eodFixture = {NIFTY:[
   ['2022-11-14',16,'dhan_historical'],['2026-11-09',20,'upstox_live'],['2026-11-12',22,'upstox_live']
 ], BANKNIFTY:[['2026-11-11',11,'upstox_live']]};
@@ -223,8 +234,9 @@ for (const [asOf, session] of [
 ]) assert.equal(web.researchSessionDay(asOf),session);
 assert.equal(web.expiryClock('2026-12-29','2026-12-29T15:30:01+05:30').tVol,0);
 web.deskSessionDay='2026-11-17';
+web.Date = class extends Date {static now(){return Date.parse('2026-11-17T10:00:00+05:30')}};
 
-// The main term curve and comparison tables only contain later expiries.
+// The main term curve and comparison tables include the expiry-day contract.
 web.window.VL_PUBLIC_STATE={forecasts:{}};
 web.marketCatalog={NIFTY:[
   {expiry:'2026-11-17',kind:'Weekly',sessionDate:'2026-11-17',dte:.05,spot:25000,atm:25000,syn:25000,
@@ -232,10 +244,10 @@ web.marketCatalog={NIFTY:[
   {expiry:'2026-11-24',kind:'Weekly',sessionDate:'2026-11-17',dte:6,spot:25000,atm:25000,syn:25000,
     brokerAtmIv:14,chain:[],iv:14}]};
 web.renderTab2Term();
-assert.deepEqual(Array.from(web.termChart.data.datasets[0].data,p=>p.y),[14]);
+assert.deepEqual(Array.from(web.termChart.data.datasets[0].data,p=>p.y),[24,14]);
 assert.equal(web.termChart.data.datasets.length,2);
 for (const id of ['termMainTableBody','expiryComparisonBody']) {
-  assert(!element(id).innerHTML.includes('2026-11-17'));
+  assert(element(id).innerHTML.includes('2026-11-17'));
   assert(element(id).innerHTML.includes('2026-11-24'));
 }
 

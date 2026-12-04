@@ -18,12 +18,22 @@ for (const item of manifest.sessions) {
   if (crypto.createHash('sha256').update(bytes).digest('hex') !== item.sha256) {
     throw new Error('Replay checksum mismatch for ' + item.file);
   }
+  const session = JSON.parse(bytes);
+  item.expiry = session.expiry;
+  item.expiries = [session.expiry];
+  for (const [expiry, alternate] of Object.entries(session.otherExpiries || {})) {
+    if (alternate.symbol !== item.symbol || alternate.date !== item.date || alternate.expiry !== expiry ||
+        expiry < item.date || item.expiries.includes(expiry) || !alternate.points?.length)
+      throw new Error('Invalid alternate expiry in ' + item.file);
+    item.expiries.push(expiry);
+  }
   fs.writeFileSync(path.join(destination, 'replay', item.file), bytes);
   replayBytes += bytes.length;
 }
-for (const file of ['ledger.json', 'historical-prices.json', 'research-v1-replay.csv', 'backtest-replay.js', 'replay/manifest.json']) {
+for (const file of ['ledger.json', 'historical-prices.json', 'research-v1-replay.csv', 'backtest-replay.js']) {
   fs.copyFileSync(path.join(archive, file), path.join(destination, file));
 }
+fs.writeFileSync(path.join(destination, 'replay', 'manifest.json'), JSON.stringify(manifest));
 // Early warning leaves market-data publication available while archive growth is reviewed.
 const replayMiB = replayBytes / (1024 * 1024);
 const sizeReport = 'Backtest replay: ' + manifest.sessions.length + ' session files, ' + replayMiB.toFixed(1) + ' MiB uncompressed.';

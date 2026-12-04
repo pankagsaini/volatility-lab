@@ -34,7 +34,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-me
 for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
   'black76IvDec', 'black76Iv', 'bsmIvDec', 'bsmGreeks', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
   'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
-  'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','syncDeskExpiry']) {
+  'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','syncDeskExpiry']) {
   vm.runInContext(browserFunction(name), web);
 }
 vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/eod-desk.js'),'utf8'),web);
@@ -534,6 +534,16 @@ async function main() {
       }
     } finally {web.marketCatalog = previousCatalog;}
   }
+  const nextYear = clone(report);
+  const far = clone(nextYear.records.find(rec => rec.label.startsWith('NIFTY|')));
+  const farExpiry = '2027-01-25';
+  far.label = 'NIFTY|' + farExpiry;
+  for (const row of far.data) row.expiry = farExpiry;
+  nextYear.catalogue.indices.NIFTY.option_expiries.push(farExpiry);
+  nextYear.records.push(far);
+  const farRow = web.normalizeLiveSnapshot(nextYear).catalog.NIFTY.find(row => row.expiry === farExpiry);
+  assert.equal(farRow.brokerAtmIv,20,'A future calendar must not hide observed broker IV');
+  assert.equal(farRow.b76AtmIv,null,'A missing expiry clock withholds reconstructed IV');
   const missingIv = clone(report);
   for (const rec of missingIv.records) if (Array.isArray(rec.data)) {
     for (const row of rec.data) for (const side of ['call_options','put_options']) row[side].option_greeks.iv = null;

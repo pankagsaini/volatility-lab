@@ -23,7 +23,12 @@ def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
                                        'bid_qty': 100, 'ask_qty': 100, 'quote_timestamp': day+'T09:10:00+05:30'}},
     }]}
     record['data'].append(dict(record['data'][0], strike_price=25125))
-    document = {'provider': 'Upstox', 'status': 'complete', 'retrieved_at': stamp, 'records': [record]}
+    document = {'provider': 'Upstox', 'status': 'complete', 'retrieved_at': stamp, 'records': [
+        record, dict(record, label='NIFTY|2026-11-18'),
+    ]}
+    document['catalogue'] = {'day': day, 'indices': {'NIFTY': {
+        'option_lot_sizes': {day: 65, '2026-11-23': 65},
+    }}}
     source = tmp_path / '2026-11-18_snapshot_092000_complete.json.gz'
     source.write_bytes(gzip.compress(json.dumps(document).encode()))
     broken = tmp_path / 'broken.json.gz'
@@ -38,6 +43,10 @@ def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
     raw = (output/item['file']).read_bytes()
     assert item['sha256'] == hashlib.sha256(raw).hexdigest()
     saved = json.loads(raw)
+    assert saved['expiry'] == '2026-11-23'
+    expiry_day = saved['otherExpiries'][day]
+    assert expiry_day['date'] == expiry_day['expiry'] == day
+    assert expiry_day['points'][0]['chain'] == saved['points'][0]['chain']
     assert saved['hvAsOf'] == '2026-11-17'
     assert saved['previousClose'] == 24900
     assert saved['hv10'] is None and saved['hv30'] is None
