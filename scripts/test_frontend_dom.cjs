@@ -144,6 +144,15 @@ const server = http.createServer((request,response) => {
     for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
       await page.locator('#btSymbolSelect').selectOption(symbol);
       assert((await page.locator('#btLatest').textContent()).includes('trading days'));
+      if (symbol==='MIDCPNIFTY' && await page.locator('#cxTo').inputValue()==='2026-12-04') {
+        assert((await page.locator('#btLatest').textContent()).includes('18 recovered minute closes'));
+        assert.equal(await page.locator('#cxExit').inputValue(),'15:40');
+        await page.locator('#runBacktestBtn').click();
+        await page.locator('#btResults').waitFor();
+        assert.equal(await page.locator('#btSimpleAmount').textContent(),'No completed trades',
+          'The opening 14325 put had no traded closing bar');
+        await page.locator('#cxExit').fill('15:15');
+      }
       await page.locator('#runBacktestBtn').click();
       await page.locator('#btResults').waitFor();
       assert.equal(await page.locator('#btLedgerBody tr').count(),1,symbol+' closes a user-defined put from observed marks');

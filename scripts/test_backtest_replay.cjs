@@ -38,6 +38,12 @@ assert(trade([point('09:20',100),point('15:14',120)]).open,'Do not close before 
 assert.equal(trade([point('09:20',100),point('15:17',120)]).row.exitReason,'Time exit');
 assert.equal(trade([point('09:20',100),point('09:25',101)],{hold:5}).row.exitReason,'Maximum holding time');
 assert.equal(trade([point('09:20',100),point('09:21',101,{spot:102})],{spotMove:1}).row.exitReason,'Spot move');
+const candle='Upstox 1-minute candle close';
+const optionOnly={spot:null,atm:null,source:candle};
+out=trade([point('09:20',100),point('09:21',105,optionOnly),point('15:15',110,optionOnly)],{spotMove:1});
+assert.equal(out.row.exitReason,'Time exit');
+assert.equal(out.row.source,'upstox_snapshot_and_minute_close');
+assert.equal(trade([point('09:20',100,optionOnly),point('15:15',110)]).skip,'No qualifying entry');
 assert.equal(trade([point('09:20',100),point('09:21',101,{chain:[[100,101,18,.5,1000,1,101,18,-.5,1000,1]]})],{ivMove:2}).row.exitReason,'ATM IV change');
 out = trade([point('09:20',100),point('09:21',120),point('15:15',140)],{criteria:[{key:'spotChange',min:1,max:null}]});
 assert.equal(out.skip,'No qualifying entry','Future profits do not qualify an entry');
@@ -59,7 +65,41 @@ const sessions=published.sessions.map(item=>{
   assert.equal(s.symbol,item.symbol);assert.equal(s.date,item.date);assert.equal(s.points.length,item.points);
   assert(!s.hvAsOf||s.hvAsOf<s.date);
   assert.equal(new Set(s.points.map(p=>p.at)).size,s.points.length);
-  for(const p of s.points) assert(p.at.startsWith(s.date) && p.source.endsWith(s.source==='Dhan traded minute close'?'.zip':'.json.gz'));
+  for(const p of s.points) assert(p.at.startsWith(s.date) &&
+    ((s.backfill && p.source===candle) || p.source.endsWith(s.source==='Dhan traded minute close'?'.zip':'.json.gz')));
+  if (s.backfill) {
+    const prices=new Map();
+    assert.equal(s.backfill.expiry,s.expiry);
+    for(const instrument of s.backfill.instruments) {
+      assert.match(instrument.sha256,/^[a-f0-9]{64}$/);
+      for(const [time,close,volume,oi] of instrument.bars) {
+        const end=Date.parse(s.date+'T'+time+':00+05:30')+60000;
+        assert(close>0 && (instrument.kind==='index' || volume>0));
+        const key=[end,instrument.strike,instrument.kind].join('|');
+        assert(!prices.has(key));
+        prices.set(key,[close,oi]);
+      }
+    }
+    assert.equal(item.capturePoints+item.candlePoints,s.points.length);
+    assert.equal(item.lastSnapshot,s.points[item.capturePoints-1].at);
+    assert.equal(item.last,s.points.at(-1).at);
+    for(const p of s.points.slice(item.capturePoints)) {
+      assert.equal(p.source,candle);
+      const end=Date.parse(p.at);
+      assert(end>Date.parse(item.lastSnapshot) && p.chain.length>0);
+      const cash=end+'||index';
+      assert.equal(p.spot,prices.get(cash)?.[0]??null);
+      if (p.spot===null) assert.equal(p.atm,null);
+      prices.delete(cash);
+      for (const cell of p.chain) for (const [side,col] of [['CE',1],['PE',6]]) {
+        const key=[end,cell[0],side].join('|');
+        const [price,oi]=prices.get(key) || [null,null];
+        assert.deepEqual(cell.slice(col,col+5),[price,null,null,oi,null]);
+        prices.delete(key);
+      }
+    }
+    assert.equal(prices.size,0);
+  }
   if (s.source==='Dhan traded minute close') {
     assert(s.lotAsOf<s.date && s.lotSourceSha256.length===64 && s.lot>0);
     assert(s.points.every(p=>p.chain.length===1 && p.chain[0][0]===p.atm));

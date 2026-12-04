@@ -67,7 +67,7 @@
       ivhv10:finite(iv)&&finite(session.hv10)?iv-session.hv10:null,
       entryMin:minute(p.at)-555,
       ivhvRatio:finite(iv)&&session.hv30>0?iv/session.hv30:null,
-      spotChange:session.previousClose>0?100*(p.spot/session.previousClose-1):null,
+      spotChange:p.spot>0&&session.previousClose>0?100*(p.spot/session.previousClose-1):null,
       netDelta:deltas.every(finite)?Math.abs(deltas.reduce((s,d,i)=>s+d*legs[i].side*legs[i].ratio,0)):null,
       minOi:oi.every(x=>finite(x)&&x>=0)?Math.min(...oi):null,
       maxSpread:spreads.every(x=>finite(x)&&x>=0)?Math.max(...spreads):null};
@@ -94,7 +94,7 @@
     let entry=null;
     for (let i=0;i<points.length;i++) {
       const p=points[i],t=minute(p.at);
-      if (t<clock(c.start) || t>clock(c.end)+.999999) continue;
+      if (t<clock(c.start) || t>clock(c.end)+.999999 || !(p.atm>0 && p.spot>0)) continue;
       const legs=geometry.map(([side,kind,offset,ratio])=>({side,kind,strike:p.atm+offset,ratio,quantity:s.lot*ratio}));
       const prices=marks(p,legs);
       if (!prices) continue;
@@ -123,7 +123,7 @@
       if (c.stop!==null && result.net<=-c.stop*c.lots) reasons.push('Stop loss');
       if (c.target!==null && result.net>=c.target*c.lots) reasons.push('Profit target');
       if (c.trail!==null && peak>0 && peak-result.net>=c.trail*c.lots) reasons.push('Trailing stop');
-      if (c.spotMove!==null && 100*Math.abs(q.spot/p.spot-1)>=c.spotMove) reasons.push('Spot move');
+      if (c.spotMove!==null && q.spot>0 && 100*Math.abs(q.spot/p.spot-1)>=c.spotMove) reasons.push('Spot move');
       if (c.ivMove!==null && finite(qm.iv)&&finite(m.iv)&&Math.abs(qm.iv-m.iv)>=c.ivMove) reasons.push('ATM IV change');
       if (minute(q.at)>=deadline) reasons.push(deadline<clock(c.exit)?'Maximum holding time':'Time exit');
       if (!reasons.length) continue;
@@ -134,7 +134,9 @@
         pathN:used,pathTotal:total,maePct:round(-low/cap*100),mfePct:round(high/cap*100),
         exitReason:reasons.join(' + '),maxGap:round(maxGap),entrySource:p.source,exitSource:q.source,
         rulePass:true,ruleFail:'',sig:'Custom entry rules',sigCalc:'Custom entry rules',legs:legText,
-        dteBand:null,dteInBand:true,expiryKind:'listed',source:s.source==='Dhan traded minute close'?'dhan_minute_close':'recorded_ltp_replay'}};
+        dteBand:null,dteInBand:true,expiryKind:'listed',source:q.source==='Upstox 1-minute candle close'
+          ? (p.source===q.source?'upstox_minute_close':'upstox_snapshot_and_minute_close')
+          : s.source==='Dhan traded minute close'?'dhan_minute_close':'recorded_ltp_replay'}};
     }
     return {skip:'No complete exit capture within five minutes of the exit deadline',open:true};
   }

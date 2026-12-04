@@ -12,7 +12,7 @@ const props = new Map([['CAPTURE_FOLDER_ID','secondary'], ['UPSTOX_TOKEN','fixtu
 const triggers = new Map();
 const files = [];
 const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
-let stale = false, lockedBooks = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
+let stale = false, staleCash = false, lockedBooks = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
 const queried = [];
 const expiry = '2026-12-29';
 function reply(url) {
@@ -34,7 +34,7 @@ function reply(url) {
   }
   assert(p.pathname.endsWith('/market-quote/quotes'));
   return Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,
-    timestamp:new Date(now-(stale?121000:0)).toISOString(),last_price:100,
+    timestamp:new Date(now-(stale || (staleCash && Object.values(keys).includes(k))?121000:0)).toISOString(),last_price:100,
     depth:{buy:[{price:10,quantity:25}],sell:[{price:lockedBooks?10:12,quantity:25}]}}]));
 }
 const owner = {getEmail:()=> 'owner@example.invalid'};
@@ -61,6 +61,17 @@ for (const file of fs.readdirSync(project).filter(name=>name.endsWith('.gs')).so
   vm.runInContext(fs.readFileSync(path.join(project,file),'utf8'),context,{filename:file});
 }
 const status = ()=>context.doGet({parameter:{action:'status'}});
+const editor = {getEmail:()=> 'Named.Editor@Example.Invalid'};
+folder.getEditors=()=>[editor];
+assert.equal(status().archive_folder_ready,false);
+context.DEPLOYED_ARCHIVE_COLLABORATOR='named.editor@example.invalid';
+assert.equal(status().archive_folder_ready,true);
+folder.getViewers=()=>[{getEmail:()=> 'unknown@example.invalid'}];
+assert.equal(status().archive_folder_ready,false);
+folder.getViewers=()=>[];
+folder.getSharingAccess=()=>'ANYONE_WITH_LINK';
+assert.equal(status().archive_folder_ready,false);
+folder.getSharingAccess=()=>'PRIVATE';
 const first = context.armPilot();
 assert.equal(first,Date.parse('2026-12-04T09:16:00+05:30'));
 assert.equal(context.armPilot(),first);
@@ -94,6 +105,24 @@ for (const time of ['15:15:03','15:40:03']) {
 assert.equal(files.length,6);
 assert.deepEqual(Object.keys(context.doGet({parameter:{action:'marks'}}).marks),['2026-12-04_1515','2026-12-04_close']);
 now+=120000; context.captureSessionMinute(); assert.equal(files.length,6);
+const nextDay='2026-12-07';
+for (let m=23;m<=40;m++) {
+  now=Date.parse(nextDay+'T15:'+m+':08+05:30');
+  staleCash = m>=32;
+  context.captureSessionMinute(); context.captureSessionMinute();
+  const archived=context.doGet({});
+  assert.deepEqual(status().last_archived_symbols.sort(),Object.keys(keys).sort());
+  assert.equal(archived.retrieved_at,new Date(now).toISOString());
+  if (staleCash) {
+    assert.deepEqual(Object.keys(archived.catalogue.indices),[]);
+    assert.equal(archived.option_only.records.length,4);
+    assert(archived.option_only.records.every(r=>r.data.every(row=>row.underlying_spot_price===undefined
+      && row.call_options.market_data.ltp===100 && row.call_options.market_data.quote_timestamp===archived.retrieved_at)));
+  }
+}
+assert.equal(files.length,24);
+assert.equal(context.doGet({parameter:{action:'marks'}}).marks[nextDay+'_close'],new Date(now).toISOString());
+staleCash=false;
 failedSymbol=keys.FINNIFTY; expiryToday='2026-12-10'; shorterBfo=true;
 now=Date.parse(expiryToday+'T15:28:03+05:30'); context.captureSessionMinute();
 const expiring = 'SENSEX|'+expiryToday;

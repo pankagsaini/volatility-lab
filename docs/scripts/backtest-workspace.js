@@ -47,7 +47,10 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     el('cxExit').value=latest?.last.slice(11,16)||'15:15';
     el('cxEnd').value='';
     el('btLatest').textContent=latest ? days.length+' trading days with prices from '+dayLabel(days[0].date)+' through '+dayLabel(latest.date)+
-      '. Latest recording '+latest.first.slice(11,16)+'–'+latest.last.slice(11,16)+' IST ('+latest.points+' snapshots).' : 'No recorded prices for this index.';
+      (latest.candlePoints ? '. Latest day: '+latest.capturePoints+' live snapshots through '+latest.lastSnapshot.slice(11,16)+
+        ' IST, then '+latest.candlePoints+' recovered minute closes through '+latest.last.slice(11,16)+' IST.'
+        : '. Latest recording '+latest.first.slice(11,16)+'–'+latest.last.slice(11,16)+' IST ('+latest.points+' price records).')
+      : 'No recorded prices for this index.';
     const older=history[symbol];
     el('btPriceHistory').hidden=!older;
     el('btPriceDate').replaceChildren(...Object.keys(older||{}).sort().reverse().map(d=>new Option(dayLabel(d),d)));

@@ -84,10 +84,15 @@ function pilotFolder_() {
   const id = PropertiesService.getScriptProperties().getProperty('CAPTURE_FOLDER_ID') ||
     (typeof DEPLOYED_CAPTURE_FOLDER !== 'undefined' ? DEPLOYED_CAPTURE_FOLDER : null);
   const folder = DriveApp.getFolderById(id);
-  const owner = Session.getEffectiveUser().getEmail();
-  if (folder.isTrashed() || folder.getOwner().getEmail() !== owner
-    || folder.getSharingAccess() !== DriveApp.Access.PRIVATE || folder.getEditors().concat(folder.getViewers()).some(user => user.getEmail() !== owner))
-    throw new Error('Select a private capture folder owned by the trigger account');
+  const email = user => String(user?.getEmail() || '').trim().toLowerCase();
+  const owner = email(Session.getEffectiveUser());
+  const allowed = new Set([owner]);
+  if (typeof DEPLOYED_ARCHIVE_COLLABORATOR === 'string' && DEPLOYED_ARCHIVE_COLLABORATOR.trim())
+    allowed.add(DEPLOYED_ARCHIVE_COLLABORATOR.trim().toLowerCase());
+  if (!owner || folder.isTrashed() || email(folder.getOwner()) !== owner
+    || folder.getSharingAccess() !== DriveApp.Access.PRIVATE
+    || folder.getEditors().concat(folder.getViewers()).some(user => !allowed.has(email(user))))
+    throw new Error('Capture folder owner or sharing does not match deployment settings');
   return folder;
 }
 
@@ -176,12 +181,13 @@ function capturePilotMinute(event) {
 }
 
 function saveSessionCapture_(props, session, started) {
+  const folder = pilotFolder_();
   const report = pilotSnapshot_(session);
   const captured = Date.parse(report.retrieved_at);
   const closes = Object.entries(session.exchanges || {}).filter(([,w]) => started >= w.end && captured < w.end+60000);
   const close = started >= session.end;
   if (captured >= session.end + (close ? 60000 : 0) || captured - started > 55000) throw new Error('Capture exceeded observation window');
-  const timed = reportsAt => report.records.filter(r => r.label !== 'quotes')
+  const timed = reportsAt => report.records.concat(report.option_only?.records || []).filter(r => r.label !== 'quotes')
     .every(r => Math.floor(Date.parse(r.chain_retrieved_at)/60000) === Math.floor(reportsAt/60000));
   const anchor = Date.parse(session.day+'T15:15:00+05:30');
   const marks = timed(anchor) ? ['1515'] : [];
@@ -191,8 +197,9 @@ function saveSessionCapture_(props, session, started) {
   report.capture_slot = marks.some(m=>m.startsWith('close')) ? 'close' : marks[0] || 'minute';
   const name = session.day + '_snapshot_' + Utilities.formatDate(new Date(started),'Asia/Kolkata','HHmmss') + '_' + report.status + '.json.gz';
   const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(report),'application/json'), name);
-  const file = pilotFolder_().createFile(blob);
-  const pointer = JSON.stringify({id:file.getId(), stamp:report.retrieved_at, slot:Math.floor(started/60000)});
+  const file = folder.createFile(blob);
+  const symbols = [...Object.keys(report.catalogue.indices), ...Object.keys(report.option_only?.indices || {})];
+  const pointer = JSON.stringify({id:file.getId(), stamp:report.retrieved_at, slot:Math.floor(started/60000), symbols});
   props.setProperty('LATEST_PILOT', pointer);
   for (const sym of Object.keys(report.catalogue.indices)) props.setProperty('LATEST_' + sym, pointer);
   for (const mark of marks) props.setProperty('RESEARCH_MARK_' + session.day + '_' + mark, pointer);
@@ -344,14 +351,38 @@ function pilotSnapshot_(session) {
   const byKey = new Map(Object.values(quotes).map(q => [q.instrument_token,q]));
   const stamp = new Date().toISOString();
   const now = Date.parse(stamp);
+  const optionOnly = {indices:{}, records:[]};
   for (const sym of Object.keys(indices)) {
     const q = byKey.get(PILOT_INDEX[sym]);
     const age = now - timestampMillis_(q?.timestamp);
     const end = session.exchanges?.[sym==='SENSEX'?'BFO':'NFO']?.end ?? session.end;
-    if (!(q?.last_price > 0 && age >= 0 && age <= 120000) || (started < end && now >= end) || now >= end+60000) invalid.add(sym);
+    if ((started < end && now >= end) || now >= end+60000) invalid.add(sym);
+    if (invalid.has(sym) || (q?.last_price > 0 && age >= 0 && age <= 120000)) continue;
+    // The cash index can stop ticking while its options are still trading.
+    // Keep independently timestamped option prices out of spot-based signals.
+    const usable = [];
+    for (const rec of records.filter(r => r?.label.startsWith(sym+'|'))) {
+      const data = [];
+      for (const row of rec.data) {
+        const mark = {strike_price:row.strike_price, expiry:row.expiry, underlying_key:row.underlying_key};
+        for (const side of ['call_options','put_options']) {
+          const key = row[side]?.instrument_key, quote = byKey.get(key);
+          if (quote?.last_price > 0 && captureQuoteFresh_(quote.timestamp, stamp))
+            mark[side] = {instrument_key:key, market_data:{ltp:quote.last_price, quote_timestamp:quote.timestamp}};
+        }
+        if (mark.call_options || mark.put_options) data.push(mark);
+      }
+      if (data.length) usable.push({label:rec.label, chain_retrieved_at:rec.chain_retrieved_at, retrieved_at:stamp, data});
+    }
+    if (usable.length) {
+      const dates = usable.map(r=>r.label.split('|')[1]);
+      optionOnly.indices[sym] = {option_expiries:dates, contracts:Object.fromEntries(dates.map(d=>[d,indices[sym].contracts[d]]))};
+      optionOnly.records.push(...usable);
+    }
+    invalid.add(sym);
   }
   for (const sym of invalid) delete indices[sym];
-  if (!Object.keys(indices).length) throw new Error('No complete index with a fresh index quote');
+  if (!Object.keys(indices).length && !optionOnly.records.length) throw new Error('No complete index with a fresh index quote or option quote');
   records = records.filter(r => r && indices[r.label.split('|')[0]]);
   const catalogue = {day:session.day, indices};
   for (const rec of records) {
@@ -381,7 +412,7 @@ function pilotSnapshot_(session) {
   }
   records.push({label:'quotes', retrieved_at:stamp, data:quotes});
   return {schema:1, provider:'Upstox', feed:'index-pilot', mode:'snapshot', status:Object.keys(indices).length === 3 ? 'complete' : 'partial', day:session.day,
-    retrieved_at:stamp, exchange_session:session, catalogue, records};
+    retrieved_at:stamp, exchange_session:session, catalogue, records, ...(optionOnly.records.length ? {option_only:optionOnly} : {})};
 }
 
 function doGet(e) {
@@ -415,7 +446,10 @@ function doGet(e) {
     if (props.getProperty('MINUTE_SCHEDULE') === 'enabled') {
       schedule = ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='captureSessionMinute') ? 'enabled' : 'missing_trigger';
     }
-    result = {feed:'index-pilot', minute_schedule:schedule,
+    let archiveFolderReady = false;
+    try { archiveFolderReady = !!pilotFolder_(); } catch (_) { /* Share only the result of the owner-side check. */ }
+    result = {feed:'index-pilot', minute_schedule:schedule, archive_folder_ready:archiveFolderReady,
+      last_archived_at:latest?.stamp || null, last_archived_symbols:latest?.symbols || null,
       cadence_minutes:1, runtime_limit_minutes:85, runtime_used_ms:runtimeWindow_(props,Date.now()).ms, first:run?.first || null, scheduled:Object.values(run?.slots || {}).sort((a,b) => a-b),
       preflight:run?.preflight || null, observations:(run?.observations || []).map(
       ({target, started, status, elapsed_ms, chains}) => ({target, started, status, elapsed_ms, chains}))};
