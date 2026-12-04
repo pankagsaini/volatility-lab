@@ -137,6 +137,23 @@ for(const row of archive) {
   assert.equal(lot,row.lot_size??btMeta.lotSizes[row.sym],'Archived quantity must match the verified contract lot');
   assert(Math.abs(gross*lot-row.gross) <= 0.11*sumRatio*lot+1,'Gross reproduces from recorded marks');
 }
+// A rolling ATM series can change strikes many times. Both actual legs must be
+// present on both recorded candles, and the exchange-specific costs must reconcile.
+const bySession = new Map(sessions.map(s=>[s.symbol+'|'+s.date,s]));
+for (const row of archive.filter(r=>r.priceSource==='Dhan traded minute close')) {
+  const s=bySession.get(row.sym+'|'+row.date);
+  assert.equal(s.expiry,row.exp);
+  const entry=s.points.find(p=>p.at.slice(11,19)===row.entryAt);
+  const leave=s.points.find(p=>p.at.slice(11,19)===row.exitAt);
+  const opening=entry.chain.find(c=>c[0]===entry.atm);
+  const closing=leave.chain.find(c=>c[0]===entry.atm);
+  assert(opening && closing,'Original strike is observable at both ends');
+  const gross=(closing[1]+closing[6]-opening[1]-opening[6])*s.lot;
+  const fees=[1,6].reduce((total,col)=>total+engine.fees(opening[col],s.lot,true,s.rates)
+                                       +engine.fees(closing[col],s.lot,false,s.rates),0);
+  assert(Math.abs(row.gross-gross)<.006,'Fixed-strike P&L agrees to the paise');
+  assert(Math.abs(row.charges-fees)<.006,'Archived costs agree to the paise');
+}
 const sample = archive.find(r=>r.date==='2026-11-02'&&r.sym==='NIFTY'&&r.strat==='S1');
 assert.equal(sample.gross,78.0,'Known 11-02 S1 gross reproduces');
 assert.equal(sample.capital,22684,'Known 11-02 S1 capital reproduces');

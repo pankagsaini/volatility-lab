@@ -22,6 +22,7 @@ def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
         'put_options': {'market_data': {'ltp': 90, 'bid_price': 89, 'ask_price': 91,
                                        'bid_qty': 100, 'ask_qty': 100, 'quote_timestamp': day+'T09:10:00+05:30'}},
     }]}
+    record['data'].append(dict(record['data'][0], strike_price=25125))
     document = {'provider': 'Upstox', 'status': 'complete', 'retrieved_at': stamp, 'records': [record]}
     source = tmp_path / '2026-11-18_snapshot_092000_complete.json.gz'
     source.write_bytes(gzip.compress(json.dumps(document).encode()))
@@ -42,6 +43,7 @@ def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
     assert saved['hv10'] is None and saved['hv30'] is None
     assert len(saved['points']) == 1  # duplicate timestamps do not duplicate trades
     point = saved['points'][0]
+    assert [c[0] for c in point['chain']] == [25000, 25125]  # A custom offset stays available.
     assert point['source'] == source.name
     assert point['rr25'] is None and point['bf25'] is None
     assert point['chain'][0][2] is None  # never infer historical IV

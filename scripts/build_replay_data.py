@@ -97,14 +97,9 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
         for sym, points in snapshots.items():
             if not points:
                 continue
-            # Preserve every strike needed by any supported structure at any
-            # observed entry. Missing later leg marks remain missing.
-            strikes = {p['atm'] + offset for p in points for legs in GEOMETRY[sym].values()
-                       for _, _, offset, _ in legs}
+            # Custom positions can use any strike that the collector observed.
             unique = {p['at']: p for p in points}
             points = [unique[k] for k in sorted(unique)]
-            for p in points:
-                p['chain'] = [c for c in p['chain'] if c[0] in strikes]
             prior = prior_session(closes[sym], day)
             prev = next((c for d, c in closes[sym] if d == prior), None)
             lot = archive_lot_size(sym, expiry[sym], day, session_catalogues.get(sym))

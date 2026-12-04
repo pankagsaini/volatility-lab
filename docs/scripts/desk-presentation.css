@@ -73,3 +73,11 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .bt-recordings summary{cursor:pointer;margin:12px 0}.bt-more>div{padding:0 14px 14px}
 .bt-recordings [hidden]{display:none}.bt-recordings .seg-btn{margin-top:6px}
 @media(max-width:640px){.bt-picker{grid-template-columns:minmax(0,1fr)}.bt-more>div{padding:0 6px 8px}}
+
+#workspaceBacktest [hidden]{display:none!important}
+.bt-form>label,.bt-form legend{font-weight:650}.bt-form>select,.bt-form .bt-picker input,.bt-form .bt-picker select{display:block;width:100%;margin-top:5px}
+.bt-form fieldset{border:0;padding:0;margin:18px 0}.bt-form legend{font-size:18px;margin-bottom:8px}
+.bt-form details{margin:14px 0}.bt-form [type=submit]{padding:10px 20px;font-size:15px}
+.bt-leg{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:8px 0}.bt-leg label{font-size:13px;flex:1 1 100px}
+.bt-leg input,.bt-leg select{display:block;width:100%;margin-top:4px}.bt-form input,.bt-form select,.bt-form button{min-height:38px}
+.bt-trade-details summary{cursor:pointer;margin:14px 0}.bt-trade-details td,.bt-trade-details th{padding:7px;text-align:left}

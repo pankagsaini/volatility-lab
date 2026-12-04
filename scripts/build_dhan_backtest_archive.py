@@ -110,9 +110,10 @@ def build(archive, masters, research, output):
                         cell = point['chain'][0]
                         summary[clock] = [cell[0],cell[1],cell[6]]
                 observations[symbol].setdefault(day, {}).update(expiry=expiry, minutes=len(points), marks=summary)
+                verified_order = sorted(e for e in units if e >= day)
                 lot = units.get(expiry)
-                if not lot:
-                    manifest['excluded'].append({'symbol':symbol,'date':day,'reason':'Missing prior dated contract lot size'})
+                if verified_order[ordinal-1:ordinal] != [expiry] or not lot:
+                    manifest['excluded'].append({'symbol':symbol,'date':day,'reason':'Prior exchange report does not confirm the expiry rank and lot size'})
                     continue
                 prior = prior_session(closes[symbol], day)
                 previous = dict(closes[symbol]).get(prior)
