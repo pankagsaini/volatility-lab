@@ -92,6 +92,7 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   }
   .lab-shell :is(.seg-btn, .refresh-button, .desk-select, .desk-input, summary),
   .bt-form :is(input:not([type=checkbox]), select, button) { min-height: 44px; }
+  .lab-shell .seg-btn { min-width: 44px; }
   .lab-shell :is(.desk-input, .desk-select) { font-size: 16px; }
   .research-caption, .kpi-card, .data-status-bar, .bt-outcome { overflow-wrap: anywhere; }
   .bt-form fieldset, .bt-picker > *, .bt-leg label { min-width: 0; }
