@@ -139,7 +139,8 @@ class DownloadTests(unittest.TestCase):
     def test_rate_limit_slows_shared_pacer(self):
         with tempfile.TemporaryDirectory() as tmp:
             pacer = worker.DownloadPacer(Path(tmp) / "ledger.json")
-            self.assertEqual(pacer.interval, 0.25)
+            self.assertEqual(pacer.interval, 0.22)
+            self.assertEqual(worker.WORKERS, 8)
             pacer.throttle()
             self.assertGreaterEqual(pacer.interval, 0.5)
             self.assertEqual(worker.DAILY_BUDGET, 100_000)
