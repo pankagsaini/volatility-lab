@@ -15,7 +15,7 @@ async function readRecordedSession(item, revision, read) {
 }
 
 // Load recorded prices when the Backtest tab is opened.
-function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
+function initBacktestWorkspace(chartOpts, drawChart) {
   const asset=document.querySelector('script[src*="scripts/backtest-workspace.js"]');
   const replayVersion=asset ? new URL(asset.src).search : '';
   const el = id => document.getElementById(id);
@@ -40,14 +40,13 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
   }
   function refreshExpiries() {
     if (!manifest) return;
-    const symbol=el('btSymbolSelect').value, select=el('btExpirySelect');
+    const select=el('btExpirySelect');
     const previous=select.value;
     const recorded=new Set(recordings().filter(s=>inRange(s.date)).flatMap(s=>s.expiries || []));
-    const listed=listedExpiries(symbol).map(row=>row.expiry);
-    const dates=[...new Set([...recorded,...listed])].sort();
-    select.replaceChildren(new Option('Default recorded expiry each day',''),
-      ...dates.map(expiry=>new Option(dayLabel(expiry)+(recorded.has(expiry)?'':' · no recording in range'),expiry)));
-    if (dates.includes(previous)) select.value=previous;
+    select.replaceChildren(new Option('Automatic (each trading day)',''),
+      ...[...recorded].sort().map(expiry=>new Option(dayLabel(expiry),expiry)));
+    select.value=recorded.has(previous)?previous:'';
+    select.disabled=recorded.size===0;
     if (select.value!==previous) { priceDay(); invalidate(); }
   }
   function selectedDays() {
@@ -290,7 +289,6 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
   });
   el('btSymbolSelect').addEventListener('change',selectIndex);
   for (const id of ['cxFrom','cxTo','cxWeekday']) el(id).addEventListener('change',refreshExpiries);
-  window.addEventListener('listed-expiries-updated', refreshExpiries);
   el('btAddLeg').addEventListener('click',newLeg);
   el('btPriceDate').addEventListener('change',priceDay);
   el('btExpirySelect').addEventListener('change',priceDay);

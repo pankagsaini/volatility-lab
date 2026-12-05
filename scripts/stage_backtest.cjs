@@ -149,7 +149,10 @@ function stage(archive, overlay, destination, revision) {
           if (old.sha256 !== item.sha256) preserveSession(read(staged), session, item.file);
           replayBytes -= fs.statSync(staged).size;
         }
-        const published = {expiry:session.expiry, expiries:[session.expiry, ...Object.keys(session.otherExpiries || {}).sort()]};
+        const contracts = [session, ...Object.values(session.otherExpiries || {})];
+        const expiries = contracts.filter(contract => contract.points.some(point =>
+          point.chain.some(cell => cell[1] > 0 || cell[6] > 0))).map(contract => contract.expiry).sort();
+        const published = {expiry:session.expiry, expiries};
         for (const key of ['symbol','date','file','sha256','points','first','last','source','capturePoints','candlePoints','lastSnapshot']) {
           if (Object.hasOwn(item,key)) published[key] = item[key];
         }
