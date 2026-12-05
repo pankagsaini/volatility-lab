@@ -345,19 +345,22 @@ def windows(start, end):
 
 
 def series(symbol, window_start, window_end, pilot):
-    # One bundle per symbol/window; store the untouched Dhan JSON with every request.
-    sid = SYMBOLS[symbol]
+    return index_series(SYMBOLS[symbol], "NSE_FNO", OPTION_CYCLES[symbol], window_start, window_end, pilot)
+
+
+def index_series(sid, exchange, cycles, window_start, window_end, pilot=False):
+    """Generate the underlying and the same dated rolling strike grid for each exchange."""
     yield "spot", "charts/intraday", dict(
         securityId=str(sid), exchangeSegment="IDX_I", instrument="INDEX", interval="1", oi=False,
         fromDate=f"{window_start} 00:00:00", toDate=f"{window_end - timedelta(days=1)} 23:59:59")
-    for flag in OPTION_CYCLES[symbol]:
+    for flag in cycles:
         for code in ([1] if pilot else [1, 2, 3]):
             offsets = [0] if pilot else range(-10 if code == 1 else -3, 11 if code == 1 else 4)
             for offset in offsets:
                 strike = "ATM" if offset == 0 else f"ATM{offset:+d}"
                 for side in ("CALL", "PUT"):
                     yield f"{flag}_{code}_{strike}_{side}", "charts/rollingoption", dict(
-                        securityId=sid, exchangeSegment="NSE_FNO", instrument="OPTIDX", interval="1",
+                        securityId=sid, exchangeSegment=exchange, instrument="OPTIDX", interval="1",
                         expiryFlag=flag, expiryCode=code, strike=strike, drvOptionType=side,
                         requiredData=OPTION_FIELDS, fromDate=str(window_start), toDate=str(window_end))
 
@@ -610,8 +613,8 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
                     if DRIVE_MIRROR is not None:
                         DRIVE_MIRROR.checkpoint_receipt(path)
 
-    if not days and attempt:
-        raise UnresolvedOptionRequests([attempt])
+    if not days and not originals:
+        raise UnresolvedOptionRequests([attempt or {"request": wire, "error": "No validated broker response"}])
     day_folder.mkdir(exist_ok=True)
     # Try the longest remaining contiguous span first. Keep boundaries exclusive.
     # If a size fails for this family of selectors, try smaller spans directly.
@@ -670,7 +673,7 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
     return result
 
 
-def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False, *, selectors=None):
+def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False, *, selectors=None, allow_empty_spot=False):
     scope = list(series(symbol, start, stop, pilot) if selectors is None else selectors)
     label = f"{symbol}_{start}_{stop}"
     dest = folder / (label + ".zip")
@@ -768,7 +771,7 @@ def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False, *,
                 write_atomic(daily / "_daily_replay", b"1")
             raise ValueError(f"{symbol} {key}: {exc}") from None
         if key == "spot":
-            if not summary["rows"]:
+            if not summary["rows"] and not allow_empty_spot:
                 raise ValueError("No spot trading dates for this window")
             spot_minutes.update(data["timestamp"])
             spot_days.update(summary["dates"])
@@ -1049,10 +1052,10 @@ CSV_COLUMNS = ["timestamp_ist", "epoch_seconds", *SPOT_FIELDS, "quality_flags", 
 INDEX_SCHEMA = 2
 
 
-def spot_csv(item):
+def spot_csv(item, *, allow_empty=False):
     data, _ = normalize_candles(item["response"], item["endpoint"], item["request"])
     counts = measure_candles(data, item["endpoint"], item["request"])
-    if not counts["rows"]:
+    if not counts["rows"] and not allow_empty:
         raise ValueError("The index window returned zero candles.")
     out = io.StringIO(newline="")
     writer = csv.writer(out)
@@ -1077,10 +1080,10 @@ def spot_csv(item):
     return out.getvalue().encode(), counts
 
 
-def collect_index_window(root, session, symbol, left, right):
+def collect_index_window(root, session, symbol, left, right, *, spot_selector=None, allow_empty=False):
     dest = index_chunk(root, symbol, left, right)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    _, endpoint, req = next(series(symbol, left, right, False))
+    _, endpoint, req = spot_selector or next(series(symbol, left, right, False))
     if dest.exists():
         with zipfile.ZipFile(dest) as z:
             manifest = json.loads(z.read("manifest.json"))
@@ -1100,7 +1103,7 @@ def collect_index_window(root, session, symbol, left, right):
     if item.get("provider") != "Dhan" or item.get("endpoint") != endpoint or item.get("request") != req:
         raise ValueError(f"Cached market data differs from the requested window for {symbol} {left}.")
     try:
-        csv_bytes, counts = spot_csv(item)
+        csv_bytes, counts = spot_csv(item, allow_empty=allow_empty)
     except (KeyError, TypeError, ValueError):
         write_atomic(dest.with_suffix(".rejected.json"), raw)
         raise
