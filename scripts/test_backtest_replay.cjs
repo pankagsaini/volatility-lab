@@ -74,6 +74,43 @@ assert.throws(()=>engine.validate({...config,start:'09:99'}),/valid entry/);
 assert.throws(()=>engine.validate({...config,stop:-1}),/positive/);
 assert.throws(()=>engine.sessionTrade({...session([]),hvAsOf:'2026-11-18'},'S2',geometry,config),/precede/);
 const manifest={geometry:{NIFTY:{S2:geometry}}};
+// The entry chain, including the option side, determines the contracts held through exit.
+const optionRow=(strike,call,put,callDelta,putDelta)=>[strike,call,15,callDelta,10,1,put,15,putDelta,10,1];
+const openingChain=[optionRow(90,130,80,.7,-.3),optionRow(100,100,100,.5,-.5),optionRow(110,80,120,.3,-.7)];
+const closingChain=[optionRow(90,130,95,.9,-.1),optionRow(100,108,95,.7,-.3),optionRow(110,100,100,.5,-.5)];
+const rulePoints=[point('09:20',0,{chain:openingChain}),point('09:21',0,{atm:110,chain:closingChain})];
+function custom(legs,overrides={},points=rulePoints) {
+  return engine.replay([session(points)],manifest,{...config,structure:'CUSTOM',legs,end:'09:20',exit:'09:21',...overrides});
+}
+for (const [mode,value] of [['fixed',110],['premium',82],['delta',.31]]) {
+  const result=custom([[1,'CE',value,1,mode]]);
+  assert.match(result.rows[0].legs,/110CE/);
+  assert.equal(result.rows[0].gross,200);
+}
+assert.match(custom([[1,'PE',.3,1,'delta']]).rows[0].legs,/90PE/);
+assert.equal(custom([[1,'PE',.31,1,'delta']]).rows[0].strikeSelection,'90PE delta 0.31 → 0.3');
+assert.match(custom([[1,'CE',.4,1,'delta']]).rows[0].legs,/100CE/,'Ties favor the nearer ATM strike');
+for (const [mode,value] of [['premium',150],['delta',.1]]) {
+  assert.match(custom([[1,'CE',value,1,mode]]).skips[0].reason,/does not cover/);
+}
+assert(custom([[1,'CE',.3,1,'delta']],{},[point('09:20',100,{chain:[optionRow(100,100,100,null,null)]})]).skips[0].incomplete);
+assert.match(custom([[1,'CE',110,1,'fixed'],[-1,'CE',.3,1,'delta']]).skips[0].reason,/same option/);
+assert.throws(()=>custom([[1,'PE',1.2,1,'delta']]),/strike rule/);
+const oneCall=[[1,'CE',0,1]];
+const exitPrices=[point('09:20',100),point('09:21',110),point('09:22',140),point('09:23',90)];
+const pct={exit:'09:23',exitUnit:'premiumPercent',target:10};
+assert.equal(custom(oneCall,pct,exitPrices).rows[0].exitAt,'09:22:00','₹100 gross is below the 10% net target after fees');
+assert.equal(custom(oneCall,pct,exitPrices).rows[0].entryPremiumBasis,1000);
+assert.equal(custom(oneCall,{...pct,exitUnit:'cash'},exitPrices).rows[0].exitAt,'09:21:00');
+assert.equal(custom([[-1,'CE',0,2]],{...pct,lots:2,stop:8},exitPrices).rows[0].exitReason,'Stop loss');
+assert.equal(custom(oneCall,{...pct,target:null,trail:10},exitPrices).rows[0].exitAt,'09:23:00');
+assert.match(custom([[1,'CE',0,1],[-1,'PE',0,1]],pct,exitPrices).skips[0].reason,/zero/);
+assert.equal(custom(oneCall,{...pct,target:null},exitPrices).rows[0].exitReason,'Time exit');
+const stats=engine.performance([-50,200,-70,-30,40].map(net=>({net})));
+assert.equal(stats.drawdown,100); assert.equal(stats.average,18); assert.equal(stats.profitFactor,1.6);
+assert.equal(engine.performance([{net:-25}]).drawdown,25);
+assert.equal(engine.performance([{net:10},{net:0}]).profitFactor,null);
+assert.equal(engine.performance([]).average,null);
 assert.equal(engine.replay([session([point('09:20',100),point('15:15',120)])],manifest,{...config,weekday:'1'}).rows.length,0);
 
 // Audit every published file and exercise all real sessions with the supported structures.

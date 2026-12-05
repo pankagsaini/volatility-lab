@@ -111,10 +111,20 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
     const n=++legNumber;
     row.innerHTML='<label>Action<select class="desk-select" data-field="side"><option value="1">Buy</option><option value="-1">Sell</option></select></label>'+
       '<label>Option<select class="desk-select" data-field="kind"><option value="CE">Call</option><option value="PE">Put</option></select></label>'+
-      '<label>Strike offset (points)<input class="desk-input" type="number" step="1" value="0" required data-field="offset"></label>'+
+      '<label>Choose strike by<select class="desk-select" data-field="strikeMode"><option value="offset">Distance from ATM</option><option value="fixed">Exact strike</option><option value="premium">Closest premium</option><option value="delta">Closest delta</option></select></label>'+
+      '<label><span data-strike-label>Offset in points</span><input class="desk-input" type="number" step="1" value="0" required data-field="offset"></label>'+
       '<label>Quantity (lots)<input class="desk-input" type="number" min="1" step="1" value="1" required data-field="ratio"></label>'+
       '<button class="seg-btn" type="button">Remove</button>';
     const remove=row.querySelector('button');
+    const mode=row.querySelector('[data-field="strikeMode"]'), target=row.querySelector('[data-field="offset"]');
+    mode.addEventListener('change',()=>{
+      const labels={offset:'Offset in points',fixed:'Strike price',premium:'Premium per unit (₹)',delta:'Absolute delta (0–1)'};
+      row.querySelector('[data-strike-label]').textContent=labels[mode.value];
+      target.step=mode.value==='offset'?'1':'any';
+      target.min=mode.value==='offset'?'':'0';
+      target.max=mode.value==='delta'?'1':'';
+      target.value=mode.value==='offset'?'0':'';
+    });
     remove.setAttribute('aria-label','Remove option '+n);
     remove.addEventListener('click',()=>{row.remove();invalidate();el('btAddLeg').focus();});
     el('btLegs').append(row); invalidate(); row.querySelector('select').focus();
@@ -127,12 +137,12 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
     });
     const legs=Array.from(el('btLegs').children,row=>{
       const get=k=>row.querySelector('[data-field="'+k+'"]').value;
-      return [Number(get('side')),get('kind'),Number(get('offset')),Number(get('ratio'))];
+      return [Number(get('side')),get('kind'),Number(get('offset')),Number(get('ratio')),get('strikeMode')];
     });
     return {symbol:value('btSymbolSelect'),structure:'CUSTOM',legs,criteria,logic:value('cxLogic'),
       from:value('cxFrom'),to:value('cxTo'),weekday:value('cxWeekday'),start:value('cxStart'),end:value('cxEnd')||value('cxStart'),exit:value('cxExit'),
       lots:Number(value('btLotsInput')),slip:Number(value('btSlippageTicks')),stop:optional('cxStop'),target:optional('cxTarget'),
-      trail:optional('cxTrail'),hold:optional('cxHold'),spotMove:optional('cxSpotMove'),ivMove:optional('cxIvMove')};
+      trail:optional('cxTrail'),exitUnit:value('btExitUnit'),hold:optional('cxHold'),spotMove:optional('cxSpotMove'),ivMove:optional('cxIvMove')};
   }
   function appendCells(tableRow,values) {
     for (const value of values) tableRow.insertCell().textContent=value;
@@ -149,7 +159,7 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
     curve=drawChart(curve,el('btEquity'),'line',data,chartOpts('₹',true));
   }
   function show(result,selected) {
-    const rows=result.rows, net=rows.reduce((v,r)=>v+r.net,0), wins=rows.filter(r=>r.net>0).length;
+    const rows=result.rows, {net,wins,average,drawdown,profitFactor}=RecordedReplay.performance(rows);
     const incomplete=result.skips.filter(s=>s.incomplete).length;
     const unclosed=result.skips.filter(s=>s.unclosed).length;
     el('btResults').hidden=false;
@@ -171,14 +181,22 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
     const sources={recorded_ltp_replay:'Upstox captured prices',dhan_minute_close:'Dhan minute closes',
       upstox_minute_close:'Upstox minute closes',upstox_snapshot_and_minute_close:'Upstox capture and minute close'};
     for(const r of rows) appendCells(log.insertRow(),[dayLabel(r.date),
-      r.legs+' · expiry '+dayLabel(r.exp)+' · '+r.lotSize+' units per lot · trade multiplier '+r.lots,
-      r.entryAt+' / '+r.exitAt+' · '+sources[r.source],money(r.cost),money(r.net)]);
+      r.legs+' · expiry '+dayLabel(r.exp)+' · '+r.lotSize+' units per lot · trade multiplier '+r.lots+
+        (r.strikeSelection?' · '+r.strikeSelection:''),
+      r.entryAt+' / '+r.exitAt+' · '+sources[r.source],r.exitReason,money(r.cost),money(r.net)]);
     el('cxSkipped').replaceChildren(...result.skips.map(r=>{
       const li=document.createElement('li');li.textContent=dayLabel(r.date)+' · '+r.reason;return li;
     }));
     const gross=rows.reduce((a,r)=>a+r.gross,0), fees=rows.reduce((a,r)=>a+r.cost,0);
     el('btTotals').textContent=rows.length && !incomplete ? 'Before costs '+money(gross)+' · estimated costs '+money(fees)+' · after costs '+money(net) : '';
-    el('downloadBtCsvBtn').disabled=!rows.length;
+    const stats=el('btPerformance');
+    stats.hidden=!rows.length || incomplete>0;
+    if (!stats.hidden) {
+      el('btAvgTrade').textContent=money(average);
+      el('btDrawdown').textContent=money(drawdown);
+      el('btProfitFactor').textContent=profitFactor!==null ? profitFactor.toFixed(2) : wins ? 'No losing trades' : '—';
+    }
+    el('downloadBtCsvBtn').disabled=!rows.length && !result.skips.length;
     drawEquity();
   }
   async function run(event) {
@@ -218,7 +236,8 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
       }));
       if(current!==version)return;
       const failure=workers.find(r=>r.status==='rejected'); if(failure)throw failure.reason;
-      lastRun={rows:outcomes.flatMap(r=>r.rows),skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
+      lastRun={rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
+        skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
       show(lastRun,selected);
       status.textContent='Checked '+(selected.length+missing.length)+' trading days · '+lastRun.skips.length+' skipped.';
     } catch(error) {
@@ -226,8 +245,8 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
     } finally {if(current===version)el('runBacktestBtn').disabled=!el('btLegs').childElementCount;}
   }
   function download() {
-    if(!lastRun?.rows.length)return;
-    const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason'];
+    if(!lastRun || (!lastRun.rows.length && !lastRun.skips.length))return;
+    const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis'];
     const esc=value=>{
       const safe=typeof value==='string' && /^[=+@\-\t\r]/.test(value) ? "'"+value : value;
       return '"'+String(safe??'').replaceAll('"','""')+'"';
@@ -265,6 +284,10 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
   el('btForm').addEventListener('submit',run);
   el('btForm').addEventListener('input',invalidate);
   el('btForm').addEventListener('change',invalidate);
+  el('btExitUnit').addEventListener('change',()=>{
+    const unit=el('btExitUnit').value==='cash'?'₹ per lot':'% of entry premium';
+    for (const label of el('btAdvanced').querySelectorAll('[data-exit-unit]')) label.textContent=unit;
+  });
   el('btSymbolSelect').addEventListener('change',selectIndex);
   for (const id of ['cxFrom','cxTo','cxWeekday']) el(id).addEventListener('change',refreshExpiries);
   window.addEventListener('listed-expiries-updated', refreshExpiries);

@@ -4,11 +4,17 @@ The public archive updates automatically from both private collectors. GitHub Ac
 
 Each import verifies source checksums and preserves previously published observations. An incomplete session retains the recorded prices and leaves missing prices unavailable. Validated sessions are saved on the `backtest-session-data` branch. The job verifies the replay files served to the Backtest tab after publication. [Archive update runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)
 
-Open the [Backtest tab](https://volatilitylab.in/#backtest), choose an index and select **Add an option**. The workspace starts empty. For each option, choose buy or sell, call or put, the strike offset in index points and the number of lots. Zero offset means the nearest strike at entry. Quantity controls repeated contracts. Select the dates and times, then **Run my backtest**.
+Choose an index on the Backtest tab and select **Add an option**. For each leg, choose buy or sell, call or put, a strike rule and a quantity. Keep the default offset at zero for the nearest strike. You can also enter an exact strike, a target option premium per unit, or an absolute delta such as 0.30 for either calls or puts. Select the dates and times, then **Run my backtest**. [Open Backtest](https://volatilitylab.in/#backtest)
+
+Premium and delta rules use the closest priced strike in the recorded entry chain. An exact match qualifies. Otherwise, the recorded values must span the target. Ties go to the strike nearest ATM, then the lower strike. The replay holds the chosen contract through exit. When two legs resolve to the same option, the result flags the overlap.
 
 Choose an exact expiry to replay its own recorded contracts, or keep the default recorded expiry for each day. Dates with no matching recording report missing prices. The default dates and times are the latest recorded day and its observed hours for that index. Under **More settings** you can choose a wider entry window, filter entry metrics, change position size and slippage or set exits. Entries require recorded prices for every option. The engine holds the same strikes and expiry until exit. A time exit needs a complete mark at the deadline or within five minutes after it. Unclosed trades and skipped days are listed with reasons.
 
 Net results use recorded marks less estimated brokerage, statutory charges and selected slippage. Volatility uses 245 trading days per year. Dhan historical minutes record the rolling ATM strike and only include traded, paired calls and puts. A chosen offset or fixed strike can have missing marks. See **Available recordings** for coverage and older daily index and option readings.
+
+Under **More settings**, stops, targets and trailing stops can use rupees per strategy lot or a percentage of the combined net entry premium. For example, a position that receives ₹2,000 at entry has a ₹500 net profit target at 25%. Either a credit or a debit can set the percentage base. A zero net premium leaves percentage-based exits undefined.
+
+Open **See trades, costs and skipped days** to review each exit reason. Completed runs show average net P&L, the largest peak-to-trough drop in cumulative P&L measured at trade closes, and profit factor (winning net P&L divided by absolute losing net P&L). Incomplete runs withhold these totals. The CSV includes the reason for each skipped day, including runs with zero completed trades.
 
 The original archived ledger and the research audit remain available in [the repository archive](../archive/backtest/). The interactive tab uses the positions you build.
 
