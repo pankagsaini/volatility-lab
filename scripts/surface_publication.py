@@ -62,7 +62,20 @@ def _archived_surface_report(report, name):
     return {**report, "retrieved_at": finish.isoformat(), "available_at": max(available, next_day).isoformat()}
 
 
-def archive_observations(files, read, through, as_of, *, at_close=False, eod_marks=None):
+def _retain_chart_mark(by_symbol, symbol, mark, as_of):
+    if not mark or datetime.fromisoformat(mark["available_at"]) > as_of:
+        return
+    day = mark["date"]
+    marks = by_symbol.setdefault(symbol, {})
+    old = marks.get(day)
+    stamp = datetime.fromisoformat(mark["chain_at"])
+    if old is None or stamp > datetime.fromisoformat(old["chain_at"]):
+        marks[day] = mark
+    elif stamp == datetime.fromisoformat(old["chain_at"]) and mark["atm_iv_pct"] != old["atm_iv_pct"]:
+        raise ValueError(f"Conflicting closing IV for {symbol} on {day}")
+
+
+def archive_observations(files, read, through, as_of, *, at_close=False, eod_marks=None, final_minute_marks=None):
     from scripts.close_surface_history import close_observation, front_close_mark
     candidates = defaultdict(dict)
     for item in files:
@@ -84,6 +97,7 @@ def archive_observations(files, read, through, as_of, *, at_close=False, eod_mar
             if not window:
                 continue
             target = window[1]
+        first_minute = target - timedelta(minutes=1) if at_close and final_minute_marks is not None else target
         last_start = target.strftime("%H%M") + "59"
         latest = {}
         for name, item in sorted(captures.items(), reverse=True):
@@ -96,20 +110,20 @@ def archive_observations(files, read, through, as_of, *, at_close=False, eod_mar
                 print("No accepted daily comparison from", item.name)
                 continue
             completed = datetime.fromisoformat(report["retrieved_at"])
-            if completed < target:
+            if completed < first_minute:
                 break
             if completed > as_of:
                 continue
             for symbol in CYCLES:
+                if at_close and final_minute_marks is not None and day not in (eod_marks or {}).get(symbol, {}):
+                    mark = front_close_mark(report, symbol, first_minute, None)
+                    _retain_chart_mark(final_minute_marks, symbol, mark, as_of)
+                if completed < target:
+                    continue
                 row = close_observation(report, symbol, target) if at_close else capture_surface(report, symbol)
                 if at_close and eod_marks is not None:
                     mark = front_close_mark(report, symbol, target, row)
-                    if mark and datetime.fromisoformat(mark["available_at"]) <= as_of:
-                        old = eod_marks.setdefault(symbol, {}).get(day)
-                        if old is None or mark["chain_at"] > old["chain_at"]:
-                            eod_marks[symbol][day] = mark
-                        elif mark["chain_at"] == old["chain_at"] and mark["atm_iv_pct"] != old["atm_iv_pct"]:
-                            raise ValueError(f"Conflicting closing IV for {symbol} on {day}")
+                    _retain_chart_mark(eod_marks, symbol, mark, as_of)
                 if row is None:
                     continue
                 at = datetime.fromisoformat(row["available_at"])

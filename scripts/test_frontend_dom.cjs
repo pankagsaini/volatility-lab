@@ -440,6 +440,28 @@ const server = http.createServer((request,response) => {
         assert.deepEqual(missed, [], 'iPhone 14 navigation targets at ' + viewport.width + 'px');
         assert.equal(await pilotPage.evaluate(() => document.documentElement.scrollWidth), viewport.width);
       }
+      await pilotPage.setViewportSize({width:390,height:844});
+      await pilotPage.locator('[data-tab="regime"]').tap();
+      const canvas = pilotPage.locator('#regimeMainCanvas');
+      const positions = await canvas.evaluate(el => {
+        const chart = Chart.getChart(el), area = chart.chartArea;
+        const points = chart.getSortedVisibleDatasetMetas().flatMap(meta => meta.data).filter(p => !p.skip);
+        const point = points.find(p => p.x > area.left + 4 && p.x < area.right - 4);
+        for (let y = area.top + 4; y < area.bottom; y += 5) {
+          for (let x = area.left + 4; x < area.right; x += 5) {
+            if (!points.some(p => p.inRange(x,y))) return {point:{x:point.x,y:point.y}, blank:{x,y}};
+          }
+        }
+        throw Error('Missing blank plot area');
+      });
+      const tooltipVisible = visible => pilotPage.waitForFunction(expected =>
+        (Chart.getChart('regimeMainCanvas').tooltip.opacity > 0) === expected, visible);
+      for (const action of ['tap','click']) {
+        await canvas[action]({position:positions.point}); await tooltipVisible(true);
+        await canvas[action]({position:positions.blank}); await tooltipVisible(false);
+        await canvas[action]({position:positions.point}); await tooltipVisible(true);
+        await pilotPage.locator('#regimeGraphHeading')[action](); await tooltipVisible(false);
+      }
     } finally { await pilotPage.close(); }
     for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
       const client = await browser.newContext({viewport, isMobile:viewport.width < 500});

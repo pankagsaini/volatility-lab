@@ -231,6 +231,18 @@ def test_close_reconstruction_requires_same_minute_and_closed_training(tmp_path,
                records=[{"label":"quotes","data":{"spot":quote},"retrieved_at":receipt}, chain])
     eligible = close.close_observation(cap, "NIFTY", origin)
     assert eligible["IV"] == 14
+    # A zero-byte close may leave one usable capture in the final trading minute.
+    prior_stamp = (origin - timedelta(seconds=17)).isoformat()
+    prior = json.loads(json.dumps(cap).replace(receipt, prior_stamp))
+    prior_file = desk.Capture(f"{day}_snapshot_153942_complete.json.gz", "prior", 100)
+    empty_close = desk.Capture(f"{day}_snapshot_154042_complete.json.gz", "empty", 0)
+    exact, final = {}, {}
+    rows = list(desk.archive_observations([prior_file, empty_close], {prior_file:prior}.__getitem__,
+                                          day, origin + timedelta(minutes=1), at_close=True,
+                                          eod_marks=exact, final_minute_marks=final))
+    assert not rows and not exact
+    assert final["NIFTY"][day]["atm_iv_pct"] == 14
+    assert datetime.fromisoformat(final["NIFTY"][day]["chain_at"]) == datetime.fromisoformat(prior_stamp)
     listing = cap["catalogue"]["indices"]["NIFTY"]["option_expiries"]
     listing.insert(0, "2026-11-13")
     assert close.close_observation(cap, "NIFTY", origin)["Expiry"] == expiry
