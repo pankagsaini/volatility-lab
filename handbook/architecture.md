@@ -12,7 +12,7 @@ The public static website and Python research/collection package are independent
 | storage | Atomic persistence, archive coverage and input provenance |
 | services | Application-facing market/expiry/futures data and refresh coordination |
 | research | Experiments, model validation and relative-value research |
-| ui | Model comparison helpers, download controls and optional local HTTP adapter |
+| ui | Optional local HTTP adapter |
 | runtime | Startup, settings and operational diagnostics |
 
 Root modules are **compatibility aliases only**. Add implementation to its owning package. `__init__`, `_compat` and `__main__` contain only package/CLI infrastructure. An AST-based test enforces this boundary.
