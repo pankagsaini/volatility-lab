@@ -1,8 +1,11 @@
 """Secondary history plan, resume and honest Dhan coverage."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import hashlib
+import json
 import unittest
+import zipfile
 from unittest.mock import Mock, patch
 
 import dhan_secondary_backfill as secondary
@@ -58,3 +61,36 @@ class SecondaryHistoryTests(unittest.TestCase):
             self.assertEqual(report[names[2]]["option_rows"], 0)
             self.assertEqual(report[names[2]]["md5"], "ccc")
             self.assertEqual(save.call_count, 2)
+
+    def test_underlying_csv_preserves_verified_empty_window_and_checks_drive_checksum(self):
+        left, mid, right = date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 5)
+        periods = [("SENSEX", left, mid), ("SENSEX", mid, right)]
+        epoch = int(datetime(2026, 12, 4, 9, 15, tzinfo=secondary.dhan.IST).timestamp())
+        def candles(session, endpoint, req):
+            day = req["fromDate"][:10]
+            values = [] if day == str(left) else [100]
+            return {**{f: values for f in secondary.dhan.SPOT_FIELDS}, "timestamp": [] if not values else [epoch]}
+        files = {}
+        def upload(parent, path, mime, **kwargs):
+            data = path.read_bytes()
+            item = {"id": parent + "/" + path.name, "md5Checksum": hashlib.md5(data).hexdigest()}
+            files[item["id"]] = (item, data)
+            return item
+        def listing(parent):
+            return {key.rsplit("/", 1)[1]: item for key, (item, _) in files.items() if key.rsplit("/", 1)[0] == parent}
+        mirror = Mock(history_id="hist")
+        mirror._ensure_folder.side_effect = lambda parent, name: parent + "/" + name
+        mirror._list_children.side_effect = listing
+        mirror._upload_file.side_effect = upload
+        mirror._download_file.side_effect = lambda key, path: path.write_bytes(files[key][1])
+        with TemporaryDirectory() as tmp, patch.dict(secondary.INDICES, {"SENSEX": secondary.INDICES["SENSEX"]}, clear=True), \
+                patch.object(secondary, "plan", return_value=periods), patch.object(secondary.dhan, "DRIVE_MIRROR", None), \
+                patch.object(secondary.dhan, "call_api", side_effect=candles) as api:
+            root = Path(tmp)
+            self.assertTrue(secondary.archive_spot(root, mirror, None))
+            self.assertTrue(secondary.archive_spot(root, mirror, None))
+            self.assertEqual(api.call_count, 2)
+            saved = json.loads((root / "spot-coverage.json").read_bytes())["SENSEX"]
+            self.assertEqual((saved["verified"], saved["rows"], saved["first_epoch"]), (2, 1, epoch))
+            with zipfile.ZipFile(root / "index-candles-1m" / saved["file"]) as archive:
+                self.assertEqual(len(archive.read(archive.namelist()[0]).splitlines()), 2)

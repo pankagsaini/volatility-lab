@@ -103,6 +103,59 @@ def archive(root, mirror, report, save, session):
     return all("md5" in report.get(f"{symbol}_{start}_{stop}.zip", {}) for symbol, start, stop in windows)
 
 
+def archive_spot(root, mirror, session):
+    """Publish an independently usable minute CSV for each underlying before the option grid."""
+    parent = mirror._ensure_folder(mirror.history_id, "index-candles-1m")
+    existing = mirror._list_children(parent)
+    status = root / "spot-coverage.json"
+    if status.name in existing:
+        mirror._download_file(existing[status.name]["id"], status)
+    report = json.loads(status.read_bytes()) if status.is_file() else {}
+
+    for symbol in INDICES:
+        periods = sorted((left, right) for sym, left, right in plan() if sym == symbol)
+        saved = report.get(symbol, {})
+        remote = existing.get(saved.get("file"), {})
+        if saved.get("complete") and saved.get("md5") and saved["md5"] == remote.get("md5Checksum"):
+            continue
+        chunk_folder = mirror._ensure_folder(parent, symbol)
+        chunks = mirror._list_children(chunk_folder)
+        verified, missing, rows, first, last = [], [], 0, None, None
+        for left, right in periods:
+            path = dhan.index_chunk(root, symbol, left, right)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.name in chunks:
+                mirror._download_file(chunks[path.name]["id"], path)
+            try:
+                counts = dhan.collect_index_window(root, session, symbol, left, right,
+                                                   spot_selector=next(selectors(symbol, left, right)), allow_empty=True)
+            except dhan.DhanHTTPError as error:
+                if not dhan.selector_error(error):
+                    raise
+                missing.append({"start": str(left), "end_exclusive": str(right), "broker_code": error.code})
+                continue
+            chunks[path.name] = mirror._upload_file(chunk_folder, path, "application/zip", children=chunks)
+            verified.append((left, right))
+            rows += counts["rows"]
+            if counts["rows"]:
+                first = counts["first"] if first is None else min(first, counts["first"])
+                last = counts["last"] if last is None else max(last, counts["last"])
+        entry = dict(complete=len(verified) == len(periods), requested=len(periods), verified=len(verified),
+                     rows=rows, first_epoch=first, last_epoch=last, unresolved=missing)
+        if rows:
+            name = dhan.assemble_index(root, symbol, verified, rows)
+            path = root / "index-candles-1m" / name
+            if missing:
+                path = path.rename(path.with_name(symbol + "_available_1minute.csv.zip"))
+            remote = mirror._upload_file(parent, path, "application/zip", children=existing)
+            entry.update(file=path.name, md5=remote["md5Checksum"])
+        report[symbol] = entry
+        dhan.save_json(status, report)
+        mirror._upload_file(parent, status, "application/json")
+        print("Verified underlying", symbol, entry, flush=True)
+    return all(report.get(s, {}).get("complete") for s in INDICES)
+
+
 def run(root, staging_id, credentials):
     mirror = dhan.DriveMirror(staging_id, root, credentials, history_name=HISTORY)
     dhan.DRIVE_MIRROR = mirror
@@ -123,7 +176,8 @@ def run(root, staging_id, credentials):
         signature = report.get(name, {}).get("md5")
         return signature and signature == mirror.archive_files.get(name, {}).get("md5Checksum")
 
-    if all(verified(*window) for window in planned):
+    completion = root / HISTORY / "completed.json"
+    if completion.name in existing and all(verified(*window) for window in planned):
         print("All", len(planned), "verified window receipts already match Drive.")
         return
     minutes = int(os.getenv("MAX_RUN_MINUTES", "215"))
@@ -137,7 +191,8 @@ def run(root, staging_id, credentials):
             raise RuntimeError("Dhan did not confirm an active Data API entitlement.")
         session.headers["client-id"] = str(profile.get("dhanClientId") or profile["clientId"])
         try:
-            complete = archive(root, mirror, report, save, session)
+            spot_complete = archive_spot(root, mirror, session)
+            complete = archive(root, mirror, report, save, session) and spot_complete
         except dhan.RunTimeBudgetReached:
             mirror.push_in_progress_all()
             save()
@@ -145,6 +200,8 @@ def run(root, staging_id, credentials):
             return
     if not complete:
         raise RuntimeError("Some broker requests remain unresolved. See the private progress and coverage reports.")
+    dhan.save_json(completion, {"verified_options_windows": len(planned), "indices": sorted(INDICES)})
+    mirror.upload_summary(completion)
 
 
 if __name__ == "__main__":

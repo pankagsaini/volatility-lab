@@ -1052,10 +1052,10 @@ CSV_COLUMNS = ["timestamp_ist", "epoch_seconds", *SPOT_FIELDS, "quality_flags", 
 INDEX_SCHEMA = 2
 
 
-def spot_csv(item):
+def spot_csv(item, *, allow_empty=False):
     data, _ = normalize_candles(item["response"], item["endpoint"], item["request"])
     counts = measure_candles(data, item["endpoint"], item["request"])
-    if not counts["rows"]:
+    if not counts["rows"] and not allow_empty:
         raise ValueError("The index window returned zero candles.")
     out = io.StringIO(newline="")
     writer = csv.writer(out)
@@ -1080,10 +1080,10 @@ def spot_csv(item):
     return out.getvalue().encode(), counts
 
 
-def collect_index_window(root, session, symbol, left, right):
+def collect_index_window(root, session, symbol, left, right, *, spot_selector=None, allow_empty=False):
     dest = index_chunk(root, symbol, left, right)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    _, endpoint, req = next(series(symbol, left, right, False))
+    _, endpoint, req = spot_selector or next(series(symbol, left, right, False))
     if dest.exists():
         with zipfile.ZipFile(dest) as z:
             manifest = json.loads(z.read("manifest.json"))
@@ -1103,7 +1103,7 @@ def collect_index_window(root, session, symbol, left, right):
     if item.get("provider") != "Dhan" or item.get("endpoint") != endpoint or item.get("request") != req:
         raise ValueError(f"Cached market data differs from the requested window for {symbol} {left}.")
     try:
-        csv_bytes, counts = spot_csv(item)
+        csv_bytes, counts = spot_csv(item, allow_empty=allow_empty)
     except (KeyError, TypeError, ValueError):
         write_atomic(dest.with_suffix(".rejected.json"), raw)
         raise
