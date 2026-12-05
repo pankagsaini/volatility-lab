@@ -2,7 +2,7 @@ name: Dhan Historical Options Backfill
 
 on:
   schedule:
-    - cron: "21 */4 * * *"
+    - cron: "40 * * * *"  # Every hour at :10 IST
   workflow_dispatch:
     inputs:
       secondary_five_year:
@@ -80,7 +80,7 @@ jobs:
           DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
           DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
-          MAX_RUN_MINUTES: ${{ inputs.max_run_minutes || '215' }}
+          MAX_RUN_MINUTES: ${{ inputs.max_run_minutes || '55' }}
         run: |
           for key in DHAN_DRIVE_CLIENT_ID DHAN_DRIVE_CLIENT_SECRET DHAN_DRIVE_REFRESH_TOKEN; do
             if [[ -z "${!key}" ]]; then echo "::error::Missing repository secret $key"; exit 1; fi
