@@ -2,7 +2,7 @@ name: Dhan Historical Options Backfill
 
 on:
   schedule:
-    - cron: "40 * * * *"  # Every hour at :10 IST
+    - cron: "32 * * * *"  # Every hour at :02 IST
   workflow_dispatch:
     inputs:
       secondary_five_year:
@@ -47,6 +47,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && !inputs.secondary_five_year && vars.DHAN_SEED_FROZEN != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    outputs:
+      checkpointed: ${{ steps.backfill.outputs.checkpointed }}
 
     steps:
       - name: Checkout repository
@@ -68,6 +70,7 @@ jobs:
         run: python -m unittest discover -s tests/cli -t tests -p 'test_dhan*.py'
 
       - name: Run Dhan options downloader
+        id: backfill
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SECONDARY_FIVE_YEAR: ${{ github.event_name == 'schedule' || inputs.secondary_five_year }}
@@ -80,7 +83,7 @@ jobs:
           DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
           DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
-          MAX_RUN_MINUTES: ${{ inputs.max_run_minutes || '55' }}
+          MAX_RUN_MINUTES: ${{ inputs.max_run_minutes || '58' }}
         run: |
           for key in DHAN_DRIVE_CLIENT_ID DHAN_DRIVE_CLIENT_SECRET DHAN_DRIVE_REFRESH_TOKEN; do
             if [[ -z "${!key}" ]]; then echo "::error::Missing repository secret $key"; exit 1; fi
@@ -99,4 +102,26 @@ jobs:
             python -u scripts/dhan_options_downloader.py --stopped-colab "$STOPPED_COLAB"
           else
             python -u scripts/dhan_options_downloader.py
+          fi
+
+  resume:
+    needs: download
+    if: >-
+      github.ref == 'refs/heads/master' && vars.DHAN_SECONDARY_FIVE_YEAR == 'true' &&
+      needs.download.outputs.checkpointed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Queue the next download after the Drive checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pending=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow dhan-options-backfill.yml \
+            --branch master --limit 30 --json status \
+            --jq 'any(.[]; .status == "pending" or .status == "queued" or .status == "requested" or .status == "waiting")')
+          if [[ "$pending" == false ]]; then
+            gh workflow run dhan-options-backfill.yml --repo "$GITHUB_REPOSITORY" --ref master \
+              -f secondary_five_year=true -f dry_run=false -f max_run_minutes=58
           fi
