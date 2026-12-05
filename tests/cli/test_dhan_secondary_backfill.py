@@ -95,6 +95,33 @@ class SecondaryHistoryTests(unittest.TestCase):
             with zipfile.ZipFile(root / "index-candles-1m" / saved["file"]) as archive:
                 self.assertEqual(len(archive.read(archive.namelist()[0]).splitlines()), 2)
 
+    def test_handoff_is_signalled_only_after_the_checkpoint_reaches_drive(self):
+        from unittest.mock import MagicMock
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / secondary.HISTORY).mkdir()
+        output = root / "github-output"
+        self.enterContext(patch.dict(secondary.os.environ, {"GITHUB_OUTPUT": str(output)}))
+        mirror = Mock(archive_files={})
+        mirror._list_children.return_value = {}
+        self.enterContext(patch.object(secondary.dhan, "DriveMirror", return_value=mirror))
+        self.enterContext(patch.object(secondary.dhan, "DRIVE_MIRROR", None))
+        self.enterContext(patch.object(secondary.dhan, "RUN_DEADLINE", None))
+        self.enterContext(patch.object(secondary.dhan, "request_pacer", None, create=True))
+        self.enterContext(patch.object(secondary.dhan, "open_dhan_session_from_env", return_value=MagicMock()))
+        self.enterContext(patch.object(secondary.dhan, "call_api_with_retries",
+                                      return_value={"dataPlan": "active", "clientId": "fixture"}))
+        self.enterContext(patch.object(secondary, "archive_spot", side_effect=secondary.dhan.RunTimeBudgetReached))
+        mirror.upload_summary.side_effect = OSError("Drive unavailable")
+        with self.assertRaises(OSError):
+            secondary.run(root, "staging", None)
+        self.assertFalse(output.exists())
+
+        mirror.upload_summary.side_effect = None
+        secondary.run(root, "staging", None)
+        self.assertEqual(output.read_text().splitlines(), ["checkpointed=true"])
+        self.assertEqual(mirror.push_in_progress_all.call_count, 2)
+
     def test_prelisting_window_keeps_spot_and_resolves_without_broker_calls(self):
         early = ("MIDCPNIFTY", secondary.START, date(2022, 1, 4))
         overlapping = ("MIDCPNIFTY", date(2022, 1, 4), date(2022, 2, 3))

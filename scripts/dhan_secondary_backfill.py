@@ -195,7 +195,7 @@ def run(root, staging_id, credentials):
     if completion.name in existing and all(verified(*window) for window in planned):
         print("All", len(planned), "verified window receipts already match Drive.")
         return
-    minutes = int(os.getenv("MAX_RUN_MINUTES", "215"))
+    minutes = int(os.getenv("MAX_RUN_MINUTES", "58"))
     if not 1 <= minutes <= 320:
         raise ValueError("Run minutes must be between 1 and 320.")
     dhan.RUN_DEADLINE = monotonic() + minutes * 60
@@ -211,6 +211,9 @@ def run(root, staging_id, credentials):
         except dhan.RunTimeBudgetReached:
             mirror.push_in_progress_all()
             save()
+            if output := os.getenv("GITHUB_OUTPUT"):
+                with open(output, "a", encoding="utf-8") as handle:
+                    handle.write("checkpointed=true\n")
             print("Time budget reached. Verified checkpoints will resume on the next run.")
             return
     if not complete:

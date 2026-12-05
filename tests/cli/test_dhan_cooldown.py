@@ -25,6 +25,14 @@ class CooldownTests(unittest.TestCase):
     def saved(self):
         return json.loads(self.pacer.cooldown_file.read_bytes())
 
+    def test_normal_request_starts_are_spaced_across_all_callers(self):
+        starts = []
+        for _ in range(8):
+            with self.pacer.request_slot(True) as generation:
+                starts.append(self.now)
+                self.pacer.success(generation)
+        self.assertEqual(starts, [1000.0 + i / 4 for i in range(8)])
+
     def test_only_one_probe_and_old_success_cannot_unlock_it(self):
         old = self.pacer.wait()
         self.pacer.throttle(old, exhausted=True)
