@@ -1,8 +1,14 @@
 name: Dhan Historical Options Backfill
 
 on:
+  schedule:
+    - cron: "21 */4 * * *"
   workflow_dispatch:
     inputs:
+      secondary_five_year:
+        description: "Resume five years of SENSEX, MIDCPNIFTY and FINNIFTY on the primary historical Drive"
+        type: boolean
+        default: false
       repair_plan_sha256:
         description: "SHA-256 of targeted-repair-plan.json in the private Dhan staging folder"
         type: string
@@ -35,7 +41,10 @@ concurrency:
 
 jobs:
   download:
-    if: ${{ vars.DHAN_SEED_FROZEN != 'true' }}
+    if: >-
+      (github.ref == 'refs/heads/master' &&
+       ((github.event_name == 'schedule' && vars.DHAN_SECONDARY_FIVE_YEAR == 'true') || inputs.secondary_five_year)) ||
+      (github.event_name == 'workflow_dispatch' && !inputs.secondary_five_year && vars.DHAN_SEED_FROZEN != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 350
 
@@ -61,6 +70,7 @@ jobs:
       - name: Run Dhan options downloader
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          SECONDARY_FIVE_YEAR: ${{ github.event_name == 'schedule' || inputs.secondary_five_year }}
           CHECK_ACCESS_ONLY: ${{ inputs.check_access_only || false }}
           PLAN_SHA: ${{ inputs.repair_plan_sha256 }}
           DRY_RUN: ${{ inputs.dry_run }}
@@ -70,12 +80,14 @@ jobs:
           DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
           DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
-          MAX_RUN_MINUTES: ${{ github.event.inputs.max_run_minutes || '320' }}
+          MAX_RUN_MINUTES: ${{ inputs.max_run_minutes || '215' }}
         run: |
           for key in DHAN_DRIVE_CLIENT_ID DHAN_DRIVE_CLIENT_SECRET DHAN_DRIVE_REFRESH_TOKEN; do
             if [[ -z "${!key}" ]]; then echo "::error::Missing repository secret $key"; exit 1; fi
           done
-          if [[ -n "$PLAN_SHA" ]]; then
+          if [[ "$SECONDARY_FIVE_YEAR" == "true" ]]; then
+            python -u scripts/dhan_secondary_backfill.py
+          elif [[ -n "$PLAN_SHA" ]]; then
             args=(--drive-plan-sha256 "$PLAN_SHA")
             if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
             python -u scripts/dhan_options_downloader.py "${args[@]}"
