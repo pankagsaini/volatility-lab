@@ -117,12 +117,20 @@
     let gross=0,cost=0;
     legs.forEach((l,i)=>{
       const quantity=l.quantity*c.lots, slip=c.slip*.05;
-      const buy=l.side>0, entryFill=Math.max(0,l.entry+l.side*slip), exitFill=Math.max(0,exit[i]-l.side*slip);
+      const buy=l.side>0, entryFill=l.entryFill, exitFill=Math.max(0,exit[i]-l.side*slip);
       const raw=l.side*(exit[i]-l.entry)*quantity;
       const filled=l.side*(exitFill-entryFill)*quantity;
       gross+=raw;cost+=raw-filled+fees(entryFill,quantity,buy,session.rates)+fees(exitFill,quantity,!buy,session.rates);
     });
     return {gross:round(gross),cost:round(cost),net:round(gross-cost)};
+  }
+  // Net P&L is recorded in paise. A fractional-paise limit needs the next whole
+  // paise, while an exact boundary must survive binary floating-point arithmetic.
+  function limitPaise(value,scale) {
+    if (value===null) return Infinity;
+    const amount=value*scale, nearest=Math.round(amount);
+    const isWhole=Math.abs(amount-nearest)<=Number.EPSILON*Math.max(1,amount)*2;
+    return Math.max(1,isWhole ? nearest : Math.ceil(amount));
   }
   function sessionTrade(s,code,geometry,c) {
     if (code!=='CUSTOM' && !structures.includes(code)) throw new Error('Unsupported backtest structure.');
@@ -162,6 +170,7 @@
       const selections=[];
       legs.forEach((leg,j)=>{
         leg.entry=prices[j];
+        leg.entryFill=Math.max(0,leg.entry+leg.side*c.slip*.05);
         const mode=geometry[j][4], requested=geometry[j][2];
         if (mode==='premium' || mode==='delta') {
           const actual=mode==='premium' ? leg.entry : Math.abs(chain.get(leg.strike)[leg.kind==='CE'?3:8]);
@@ -177,13 +186,16 @@
     if (unknownEntry) return {skip:'An earlier entry could not be evaluated from the recorded data',incomplete:true};
     const {i,p,legs,m}=entry,cap=capital(legs,p.spot,s.symbol)*c.lots;
     if (!(cap>0)) return {skip:'Capital unavailable',incomplete:true};
-    let exitScale=c.lots;
+    let scalePaise=c.lots*100, premiumBasis=0;
     const percentExit=c.exitUnit==='premiumPercent' && [c.stop,c.target,c.trail].some(v=>v!==null);
     if (percentExit) {
-      const netPremium=round(legs.reduce((sum,l)=>sum+l.side*l.entry*l.quantity,0)*c.lots);
-      if (netPremium===0) return {skip:'The entry premium is zero. A percentage exit is undefined',incomplete:true};
-      exitScale=Math.abs(netPremium)/100;
+      premiumBasis=round(Math.abs(legs.reduce((sum,l)=>sum+l.side*l.entryFill*l.quantity,0)*c.lots));
+      if (premiumBasis===0) return {skip:'The entry premium is zero. A percentage exit is undefined',incomplete:true};
+      // One percent of a rupee amount expressed in paise has the same numeric value.
+      scalePaise=premiumBasis;
     }
+    const stopPaise=limitPaise(c.stop,scalePaise), targetPaise=limitPaise(c.target,scalePaise);
+    const trailPaise=limitPaise(c.trail,scalePaise);
     const deadline=Math.min(exit,c.hold===null?Infinity:minute(p.at)+c.hold);
     const conditional=[c.stop,c.target,c.trail,c.spotMove,c.ivMove].some(v=>v!==null);
     let peak=0,low=0,high=0,used=0,total=0,maxGap=0,lastTime=Date.parse(p.at);
@@ -205,9 +217,10 @@
       // All rules act on this same observed mark. Never fill at a threshold or
       // infer which unseen intrabar level was touched first.
       const reasons=[];
-      if (c.stop!==null && result.net<=-c.stop*exitScale) reasons.push('Stop loss');
-      if (c.target!==null && result.net>=c.target*exitScale) reasons.push('Profit target');
-      if (c.trail!==null && peak>0 && peak-result.net>=c.trail*exitScale) reasons.push('Trailing stop');
+      const netPaise=Math.round(result.net*100);
+      if (-netPaise>=stopPaise) reasons.push('Stop loss');
+      if (netPaise>=targetPaise) reasons.push('Profit target');
+      if (peak>0 && Math.round(peak*100)-netPaise>=trailPaise) reasons.push('Trailing stop');
       if (c.spotMove!==null && q.spot>0 && 100*Math.abs(q.spot/p.spot-1)>=c.spotMove) reasons.push('Spot move');
       const iv=c.ivMove!==null?atmIv(chain,q.atm):null;
       if (c.ivMove!==null && finite(iv)&&finite(m.iv)&&Math.abs(iv-m.iv)>=c.ivMove) reasons.push('ATM IV change');
@@ -218,7 +231,7 @@
       const legText=legs.map((l,j)=>(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')').join(' / ');
       return {row:{...m,...result,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,
         ...(entry.selections.length ? {strikeSelection:entry.selections.join(' / ')} : {}),
-        ...(percentExit ? {entryPremiumBasis:round(exitScale*100)} : {}),
+        ...(percentExit ? {entryPremiumBasis:premiumBasis} : {}),
         capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,slipTicks:c.slip,entryAt:p.at.slice(11,19),exitAt:q.at.slice(11,19),
         holdMin:round((at-Date.parse(p.at))/60000),entrySpot:p.spot,hvAsOf:s.hvAsOf,
         pathN:used,pathTotal:total,maePct:round(-low/cap*100),mfePct:round(high/cap*100),

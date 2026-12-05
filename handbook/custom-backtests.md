@@ -12,7 +12,7 @@ Choose an exact expiry to replay its own recorded contracts, or keep the default
 
 Net results use recorded marks less estimated brokerage, statutory charges and selected slippage. Volatility uses 245 trading days per year. Dhan historical minutes record the rolling ATM strike and only include traded, paired calls and puts. A chosen offset or fixed strike can have missing marks. See **Available recordings** for coverage and older daily index and option readings.
 
-Under **More settings**, stops, targets and trailing stops can use rupees per strategy lot or a percentage of the combined net entry premium. For example, a position that receives ₹2,000 at entry has a ₹500 net profit target at 25%. Either a credit or a debit can set the percentage base. A zero net premium leaves percentage-based exits undefined.
+Under **More settings**, stops, targets and trailing stops can use rupees per strategy lot or a percentage of the combined net entry premium, including simulated entry slippage and excluding fees. For example, a position that receives ₹2,000 at entry has a ₹500 net profit target at 25%. Either a credit or a debit can set the percentage base. A zero net premium leaves percentage-based exits undefined.
 
 Open **See trades, costs and skipped days** to review each exit reason. Completed runs show average net P&L, the largest peak-to-trough drop in cumulative P&L measured at trade closes, and profit factor (winning net P&L divided by absolute losing net P&L). Incomplete runs withhold these totals. The CSV includes the reason for each skipped day, including runs with zero completed trades.
 

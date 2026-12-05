@@ -101,6 +101,25 @@ const exitPrices=[point('09:20',100),point('09:21',110),point('09:22',140),point
 const pct={exit:'09:23',exitUnit:'premiumPercent',target:10};
 assert.equal(custom(oneCall,pct,exitPrices).rows[0].exitAt,'09:22:00','₹100 gross is below the 10% net target after fees');
 assert.equal(custom(oneCall,pct,exitPrices).rows[0].entryPremiumBasis,1000);
+const spreadPoint=(time,long,short)=>point(time,long,{chain:[
+  optionRow(100,long,60,.5,-.5),optionRow(105,short,65,.4,-.6)]});
+const debitSpread=[spreadPoint('09:20',100,99),spreadPoint('09:21',104.5,99),spreadPoint('09:22',99,99)];
+const twoCalls=[[1,'CE',100,1,'fixed'],[-1,'CE',105,1,'fixed']];
+const slipped=engine.sessionTrade({...session(debitSpread),lot:50},'CUSTOM',twoCalls,
+  {...config,slip:10,exitUnit:'premiumPercent',target:50,exit:'09:22'});
+assert.equal(slipped.row.entryPremiumBasis,100,'₹100.50 paid and ₹98.50 received for 50 units');
+assert.equal(slipped.row.exitAt,'09:22:00');
+assert.equal(slipped.row.exitReason,'Time exit');
+assert.equal(slipped.row.net,-244.4);
+const smallDebit=[point('09:20',2.8),point('09:21',5.3),point('09:22',1.8)];
+function smallExit(prices,rules) {
+  return engine.sessionTrade({...session(prices),lot:20},'CUSTOM',oneCall,
+    {...config,exitUnit:'premiumPercent',exit:'09:23',...rules}).row;
+}
+assert.equal(smallExit(smallDebit,{target:5}).net,2.8,'A ₹2.80 net gain exactly meets 5% of ₹56');
+assert.equal(smallExit(smallDebit,{target:5.001,stop:5}).exitAt,'09:22:00','A threshold just above ₹2.80 requires another paisa');
+assert.equal(smallExit([point('09:20',2.8),point('09:21',5.02)],{stop:5}).exitReason,'Stop loss');
+assert.equal(smallExit([...smallDebit.slice(0,2),point('09:22',5.16)],{trail:5}).exitReason,'Trailing stop');
 assert.equal(custom(oneCall,{...pct,exitUnit:'cash'},exitPrices).rows[0].exitAt,'09:21:00');
 assert.equal(custom([[-1,'CE',0,2]],{...pct,lots:2,stop:8},exitPrices).rows[0].exitReason,'Stop loss');
 assert.equal(custom(oneCall,{...pct,target:null,trail:10},exitPrices).rows[0].exitAt,'09:23:00');
