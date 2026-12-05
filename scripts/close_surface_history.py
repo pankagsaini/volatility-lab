@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 
 from scripts.publish_snapshot_history import average, pair
-from volatility_lab.core.market_calendar import IST, research_session, session_window
+from volatility_lab.core.market_calendar import CalendarHorizonError, IST, research_session, session_window
 from volatility_lab.forecasting.expiry_forecast import expiry_forecast, term_structure_forecast
 from volatility_lab.pricing.pricing_policy import number, timestamp
 from volatility_lab.research.surface_norms import close_forecast_norms
@@ -33,7 +33,10 @@ def close_observation(report, symbol, origin, *, front_at_close=False):
     if listing.get("contracts"):
         monthly = {e for e, spec in listing["contracts"].items() if spec.get("weekly") is False}
     listed = sorted(e for e in listing.get("option_expiries", []) if e > day and (cycle == "WEEK" or e in monthly))
-    cutoff = day if front_at_close else research_session(origin).isoformat()
+    try:
+        cutoff = day if front_at_close else research_session(origin).isoformat()
+    except CalendarHorizonError:
+        return None
     expiry = next((e for e in listed if e > cutoff), None)
     if expiry is None:
         return None

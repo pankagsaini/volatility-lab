@@ -7,6 +7,8 @@ import pandas as pd
 import pytest
 
 from scripts import audit_index_reliability, publish_index_research, publish_live_state, refresh_forecasts
+from scripts.close_surface_history import close_observation
+from scripts.publish_chart_history import captured_iv
 from scripts.publish_eod_chains import remember_forecasts
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
 from volatility_lab.core.refresh_policy import refresh_due
@@ -34,6 +36,16 @@ def test_muhurat_windows_and_provisional_year():
     assert completed_session(now) == date(2026, 12, 31)
     with pytest.raises(ValueError, match="Retain dated forecasts"):
         refresh_forecasts.refresh(now=now)
+
+
+def test_last_sourced_close_keeps_publication_available_without_guessing_roll_date():
+    day = "2026-12-31"
+    close = session_window(day)[1]
+    raw = {"provider":"Upstox", "day":day, "status":"complete", "mode":"snapshot", "records":[],
+           "retrieved_at":close.isoformat(), "catalogue":{"day":day,
+           "indices":{"NIFTY":{"option_expiries":["2027-01-05"]}}}}
+    assert captured_iv(raw, "NIFTY", "captured.json.gz") is None
+    assert close_observation(raw, "NIFTY", close) is None
 
 
 @pytest.mark.parametrize("expiry", ["2026-12-12", "2026-12-25", "2027-01-04"])
