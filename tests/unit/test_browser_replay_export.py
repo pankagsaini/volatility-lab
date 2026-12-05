@@ -95,6 +95,22 @@ def test_secondary_contract_and_option_fee():
         assert fees['GST'] == pytest.approx(.18 * (20 + fees['Exchange'] + fees['IPFT']))
 
 
+def test_expiry_day_replay_stops_at_contract_cutoff(tmp_path, monkeypatch):
+    day, later = '2026-12-08', '2026-12-15'
+    for clock in ('15:29:59', '15:30:00', '15:34:00'):
+        records = [{'label': 'NIFTY|' + expiry, 'data': [{'strike_price': 25000, 'underlying_spot_price': 25000,
+                    'call_options': {'market_data': {'ltp': 100}}}]} for expiry in (day, later)]
+        snapshot = {'provider': 'Upstox', 'status': 'complete', 'retrieved_at': day+'T'+clock+'+05:30',
+                    'records': records}
+        path = tmp_path / f"{day}_snapshot_{clock.replace(':', '')}_complete.json.gz"
+        path.write_bytes(gzip.compress(json.dumps(snapshot).encode()))
+    monkeypatch.setattr(exporter, 'archive_lot_size', lambda *args: 65)
+    exporter.build(tmp_path, tmp_path/'out', symbols=['NIFTY'], closes={'NIFTY': []})
+    saved = json.loads((tmp_path/'out'/f'NIFTY-{day}.json').read_bytes())
+    assert saved['expiry'] == later and len(saved['points']) == 3
+    assert [r['at'][11:19] for r in saved['otherExpiries'][day]['points']] == ['15:29:59']
+
+
 def test_dhan_minutes_require_trades_and_an_observed_atm_strike():
     from scripts.build_dhan_backtest_archive import traded_leg
 
