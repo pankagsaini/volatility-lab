@@ -57,6 +57,18 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     version++;
     lastRun=null;
     el('btResults').hidden=true;
+    const selected=manifest ? selectedDays() : [];
+    const item=selected.length===1 ? selected[0] : null;
+    const expiry=el('btExpirySelect').value || item?.expiry;
+    const expiryCoverage=item?.coverageByExpiry?.[expiry];
+    const coverage=expiryCoverage || item?.coverage;
+    const scope=expiryCoverage ? 'Expiry '+dayLabel(expiry) : 'All expiries combined';
+    const report=el('btCaptureCoverage');
+    report.hidden=!coverage;
+    if (coverage) report.textContent=dayLabel(item.date)+' · '+scope+' · '+coverage.nativeMinutes+'/'+coverage.expectedMinutes+
+      ' minutes captured · '+coverage.bookMinutes+' minutes with a two-sided book · '+coverage.candleOnlyMinutes+' candle-only minutes.'+
+      ' Closing minute: capture '+(coverage.nativeClose?'present':'missing')+', book '+(coverage.bookAtClose?'present':'missing')+'.'+
+      (coverage.missingNativeRanges?.length ? ' Missing capture times: '+coverage.missingNativeRanges.join(', ')+'.':'');
     el('cxReplayStatus').textContent='';
     if (manifest && selectedDays().some(s=>s.source==='Dhan traded minute close'))
       el('cxReplayStatus').textContent='Older Dhan recordings follow the nearest strike. Other strikes, spreads and skew are unavailable. An open trade can lose its recorded price when the nearest strike changes.';
@@ -138,7 +150,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       const get=k=>row.querySelector('[data-field="'+k+'"]').value;
       return [Number(get('side')),get('kind'),Number(get('offset')),Number(get('ratio')),get('strikeMode')];
     });
-    return {symbol:value('btSymbolSelect'),structure:'CUSTOM',legs,criteria,logic:value('cxLogic'),
+    return {symbol:value('btSymbolSelect'),structure:'CUSTOM',legs,criteria,logic:value('cxLogic'),priceMode:value('btPriceMode'),
       from:value('cxFrom'),to:value('cxTo'),weekday:value('cxWeekday'),start:value('cxStart'),end:value('cxEnd')||value('cxStart'),exit:value('cxExit'),
       lots:Number(value('btLotsInput')),slip:Number(value('btSlippageTicks')),stop:optional('cxStop'),target:optional('cxTarget'),
       trail:optional('cxTrail'),exitUnit:value('btExitUnit'),hold:optional('cxHold'),spotMove:optional('cxSpotMove'),ivMove:optional('cxIvMove')};
@@ -168,6 +180,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     el('btSimpleTrades').textContent=incomplete ? 'Completed trades: '+rows.length+'. Unresolved exits: '+unclosed+
       '. Days with incomplete entry data: '+(incomplete-unclosed)+'. Total profit and win rate are unavailable.' : rows.length ? wins+' of '+rows.length+' trades made money after estimated costs.' :
       selected.length ? 'The recorded prices and rules did not give a complete entry and exit.' : 'There are no recordings for the dates and weekday you chose.';
+    if (result.priceMode==='marks') el('btSimpleTrades').textContent+=' Historical marks only. Trade times and liquidity may be unknown.';
     const recent=el('btRecent'); recent.replaceChildren();
     if (rows.length) {
       const table=document.createElement('table'); table.className='bt-days';
@@ -182,7 +195,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     for(const r of rows) appendCells(log.insertRow(),[dayLabel(r.date),
       r.legs+' · expiry '+dayLabel(r.exp)+' · '+r.lotSize+' units per lot · trade multiplier '+r.lots+
         (r.strikeSelection?' · '+r.strikeSelection:''),
-      r.entryAt+' / '+r.exitAt+' · '+sources[r.source],r.exitReason,money(r.cost),money(r.net)]);
+      r.entryAt+' / '+r.exitAt+' · '+sources[r.source]+' · '+(r.priceMode==='marks'?'historical marks':'time-verified prices'),r.exitReason,money(r.cost),money(r.net)]);
     el('cxSkipped').replaceChildren(...result.skips.map(r=>{
       const li=document.createElement('li');li.textContent=dayLabel(r.date)+' · '+r.reason;return li;
     }));
@@ -207,6 +220,14 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       const selected=selectedDays();
       const recorded=new Set(selected.map(s=>s.date));
       const knownDays = new Set(recordings().map(item => item.date));
+      // Bound iteration to the selected, supported archive range.
+      const days = [...knownDays].sort();
+      const first = c.from > days[0] ? c.from : days[0];
+      const last = c.to < days.at(-1) ? c.to : days.at(-1);
+      for (let t=Date.parse(first+'T00:00:00Z'); t<=Date.parse(last+'T00:00:00Z'); t+=86400000) {
+        const day = new Date(t).toISOString().slice(0,10);
+        if (TradingSessions.session(day)) knownDays.add(day);
+      }
       for (const [date, day] of Object.entries(history[c.symbol] || {})) {
         if (day.indexClose > 0) knownDays.add(date);
       }
@@ -235,7 +256,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       }));
       if(current!==version)return;
       const failure=workers.find(r=>r.status==='rejected'); if(failure)throw failure.reason;
-      lastRun={rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
+      lastRun={priceMode:c.priceMode,rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
         skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
       show(lastRun,selected);
       status.textContent='Checked '+(selected.length+missing.length)+' trading days · '+lastRun.skips.length+' skipped.';
@@ -245,13 +266,13 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   }
   function download() {
     if(!lastRun || (!lastRun.rows.length && !lastRun.skips.length))return;
-    const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis'];
+    const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis','priceMode'];
     const esc=value=>{
       const safe=typeof value==='string' && /^[=+@\-\t\r]/.test(value) ? "'"+value : value;
       return '"'+String(safe??'').replaceAll('"','""')+'"';
     };
     const outcomes=lastRun.rows.map(r=>({...r,outcome:'Completed'})).concat(lastRun.skips.map(s=>({
-      date:s.date,sym:el('btSymbolSelect').value,
+      date:s.date,sym:el('btSymbolSelect').value,priceMode:lastRun.priceMode,
       outcome:s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
     const csv=[keys.join(','),...outcomes.sort((a,b)=>a.date.localeCompare(b.date)).map(r=>keys.map(k=>esc(r[k])).join(','))].join('\r\n');
     const a=document.createElement('a');

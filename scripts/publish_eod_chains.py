@@ -88,11 +88,14 @@ def remember_forecasts(history, forecasts, generated, seen, source):
                   and datetime.fromisoformat(p["as_of"]) <= datetime.fromisoformat(stamp)}
         if values:
             releases = history.setdefault(symbol, [])
-            if not any(x["generated_at"] == stamp and x["values"] == values for x in releases):
-                releases.append(dict(training=training, generated_at=stamp, available_at=seen.isoformat(),
-                                     source=source, values=values))
-            releases.sort(key=lambda r: datetime.fromisoformat(r["available_at"]))
-            del releases[:-12]
+            releases.append(dict(training=training, generated_at=stamp, available_at=seen.isoformat(),
+                                 source=source, values=values))
+            distinct = {}
+            for receipt in sorted(releases, key=lambda r: datetime.fromisoformat(r["available_at"])):
+                key = (receipt["training"], tuple(sorted(receipt["values"].items())))
+                distinct.setdefault(key, receipt)
+            days = sorted({key[0] for key in distinct})[-12:]
+            history[symbol] = [r for r in distinct.values() if r["training"] in days]
 
 
 def build(output, inputs, research, day):

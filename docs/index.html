@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-LqvQ/h2CnT98bklU/KNe3G40AVxTSjlbNFG33Bk2elE='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-HWV42BETCYG9bfZpd/YLmu0HsoxO4LPyUvqWD5rjuxs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -41,8 +41,8 @@
   </script>
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261204" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
-  <script src="scripts/trading-sessions.js"></script>
-  <script src="scripts/backtest-workspace.js?v=recorded-expiries-1"></script>
+  <script src="scripts/trading-sessions.js?v=exchange-sessions-2"></script>
+  <script src="scripts/backtest-workspace.js?v=price-evidence-2"></script>
   <script src="scripts/index-pilot.js"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
   <script src="scripts/eod-desk.js"></script>
@@ -628,6 +628,7 @@
           <details class="research-details bt-more" id="btAdvanced"><summary>More settings</summary><div class="space-y-3.5">
             <div class="bt-picker"><label>Lots<input class="desk-input" id="btLotsInput" type="number" min="1" max="50" value="1" required></label>
               <label>Expiry<select id="btExpirySelect" class="desk-select"></select></label>
+              <label>Backtest prices<select id="btPriceMode" class="desk-select"><option value="verified">Recent trades and traded minute closes</option><option value="marks">Historical marks (trade time may be unknown)</option></select></label>
               <label>Slippage in ticks per option<input class="desk-input" id="btSlippageTicks" type="number" min="0" max="10" step="0.5" value="0" required></label>
               <label>Latest entry (IST)<input id="cxEnd" type="time" class="desk-input"></label>
               <label>Weekday<select id="cxWeekday" class="desk-select"><option value="ALL">All days</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
@@ -656,7 +657,7 @@
           </details>
         </section>
         <section class="desk-panel bt-recordings" aria-labelledby="btCoverageTitle"><h2 id="btCoverageTitle">Available recordings</h2>
-          <p id="btLatest"></p><details id="btPriceHistory" hidden><summary>Explore older prices</summary>
+          <p id="btLatest"></p><p id="btCaptureCoverage" hidden></p><details id="btPriceHistory" hidden><summary>Explore older prices</summary>
           <label for="btPriceDate">Trading day</label><select id="btPriceDate" class="desk-select"></select>
           <p id="btPricePair"></p><p id="btPriceResult" class="research-caption"></p></details>
         </section>
@@ -853,10 +854,11 @@
         const midnight = Date.parse(isoDay+'T00:00:00+05:30');
         const session = windowMs === undefined ? TradingSessions.session(isoDay) : windowMs &&
           {startMins:(windowMs.start-midnight)/60000,endMins:(windowMs.end-midnight)/60000};
-        const open = !!session && mins >= session.startMins && mins < session.endMins;
+        const paused = !!session && mins >= session.breakStart && mins < session.breakEnd;
+        const open = !!session && !paused && mins >= session.startMins && mins < session.endMins;
         const pre = !!session && mins >= session.startMins - 15 && mins < session.startMins;
         const status = open ? 'LIVE' : pre ? 'PRE-OPEN' :
-          windowMs === undefined && !Number.isFinite(TradingSessions.expiryMillis(isoDay)) ? 'CALENDAR UNAVAILABLE' : 'MARKET CLOSED';
+          windowMs === undefined && !TradingSessions.sourced(isoDay) ? 'CALENDAR UNAVAILABLE' : 'MARKET CLOSED';
         return {open, isOpen:open, status, badgeText:clockStr + ' · ' + status, isoDay, day:isoDay, mins, hmStr, clockStr};
       }
 
@@ -2554,7 +2556,7 @@
           var strikes = {};
           var chain = rec.data.map(function(row) {
             var node = { k: liveNumber(row.strike_price), snapshotId: asOf };
-            if (!(node.k > 0) || strikes[node.k] || (row.expiry && row.expiry !== expiry)) throw new Error('Invalid strike or expiry');
+            if (!(node.k > 0) || strikes[node.k] || row.expiry !== expiry || row.underlying_key !== symbols[sym]) throw new Error('Invalid strike or expiry');
             strikes[node.k] = true;
             ['c', 'p'].forEach(function(prefix) {
               var option = row[prefix === 'c' ? 'call_options' : 'put_options'] || {};
@@ -2733,7 +2735,10 @@
         const paused = /budget|runtime.*limit/i.test(integrity?.status || '');
         const message = !open ? 'Last recorded session snapshot' : fresh ? 'Latest broker capture'
           : (paused ? 'Collector paused at its runtime limit' : 'Capture delayed') + ' · last update ' + minutes + ' min ago';
-        setLiveCaptureIntegrity(message, open && !fresh ? 'text-violet-300' : 'text-slate-300');
+        const unavailable = Object.entries(lastCloudBookCoverage || {}).filter(([,row]) => row.usable_legs === 0).map(([symbol]) => symbol);
+        const bookMessage = unavailable.length ? ' · No verified option books for ' + unavailable.join(', ')
+          : lastCloudBookEnrichment === 'failed' ? ' · Option-book enrichment failed' : '';
+        setLiveCaptureIntegrity(message + bookMessage, (open && !fresh) || bookMessage ? 'text-violet-300' : 'text-slate-300');
       }
 
       var lastCloudRefresh = {kind:'idle'};
@@ -2741,8 +2746,12 @@
       var loadedCloudCapture = false;
       var liveSnapshotAccepted = false;
       var snapshotSource = 'archive';
+      var lastCloudBookCoverage = null;
+      var lastCloudBookEnrichment = null;
       function applyMarketSnapshot(payload) {
         var next = normalizeLiveSnapshot(payload); // Validate and derive everything before committing state.
+        lastCloudBookCoverage = payload.option_book_coverage || null;
+        lastCloudBookEnrichment = payload.enrichment_status || null;
         var selected = currentRow();
         var selectedExpiry = selected && selected.expiry;
         for (const [symbol,rows] of Object.entries(next.catalog)) marketCatalog[symbol] = eod.withContractMonths(symbol,rows,researchSessionDay());

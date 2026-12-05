@@ -56,6 +56,24 @@ function validateContract(session, item) {
       p.chain.every(cell => Array.isArray(cell) && cell.length === 11 && Number.isFinite(cell[0]) && cell[0] > 0 &&
         cell.every(value => value === null || Number.isFinite(value))),
       'Invalid replay point in ' + item.file);
+    if (p.quoteEvidence !== undefined) {
+      const strikes = new Set(p.chain.map(cell => String(cell[0])));
+      assert(isObject(p.quoteEvidence), 'Invalid option evidence in ' + item.file);
+      const eventTime = t => Number.isSafeInteger(t) && t >= 946684800000 && t <= time;
+      for (const [strike, pair] of Object.entries(p.quoteEvidence)) {
+        assert(strikes.has(strike) && Array.isArray(pair) && pair.length === 2 &&
+          pair.some(Boolean), 'Evidence does not identify a recorded strike in ' + item.file);
+        for (const side of pair.filter(x => x !== null)) {
+          assert(Array.isArray(side) && (side.length === 1 || side.length === 6) &&
+            (eventTime(side[0]) || (side[0] === null && side.length === 6)), 'Invalid trade event in ' + item.file);
+          if (side.length === 6) {
+            const [, quoted, bid, ask, bidSize, askSize] = side;
+            assert(eventTime(quoted) && [bid,ask,bidSize,askSize].every(v=>Number.isFinite(v) && v>0) &&
+              ask>bid, 'Invalid timestamped option book in ' + item.file);
+          }
+        }
+      }
+    }
     previous = time;
   }
 }
@@ -63,7 +81,13 @@ function validateContract(session, item) {
 function preserveSession(old, updated, filename) {
   const byTime = new Map(updated.points.map(point => [point.at, point]));
   for (const point of old.points) {
-    assert(isDeepStrictEqual(point, byTime.get(point.at)), 'Recorded point removed or changed in ' + filename + ' at ' + point.at);
+    const next = byTime.get(point.at);
+    assert(next, 'Recorded point removed or changed in ' + filename + ' at ' + point.at);
+    const {quoteEvidence:before, ...oldPoint}=point, {quoteEvidence:after, ...newPoint}=next;
+    assert(isDeepStrictEqual(oldPoint, newPoint), 'Recorded point removed or changed in ' + filename + ' at ' + point.at);
+    for (const [strike, events] of Object.entries(before || {})) {
+      assert(isDeepStrictEqual(events, after?.[strike]), 'Recorded price-event evidence changed in ' + filename);
+    }
   }
   for (const [key, value] of Object.entries(old)) {
     if (key === 'otherExpiries') {
@@ -153,7 +177,7 @@ function stage(archive, overlay, destination, revision) {
         const expiries = contracts.filter(contract => contract.points.some(point =>
           point.chain.some(cell => cell[1] > 0 || cell[6] > 0))).map(contract => contract.expiry).sort();
         const published = {expiry:session.expiry, expiries};
-        for (const key of ['symbol','date','file','sha256','points','first','last','source','capturePoints','candlePoints','lastSnapshot']) {
+        for (const key of ['symbol','date','file','sha256','points','first','last','source','capturePoints','candlePoints','lastSnapshot','coverage','coverageByExpiry']) {
           if (Object.hasOwn(item,key)) published[key] = item[key];
         }
         if (baseline.has(item.file) || latest.get(item.symbol) === item.date) {

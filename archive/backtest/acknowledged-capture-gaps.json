@@ -1,0 +1,26 @@
+{
+  "2026-12-04": {
+    "NIFTY": {
+      "missingNativeRanges": ["10:02", "10:18", "11:21", "12:29", "12:52", "13:01"],
+      "missingBookRanges": ["10:02", "10:18", "10:30", "11:21", "12:29", "12:52", "13:01"],
+      "reason": "Verified against 386 private files. Five captures crossed a minute boundary, the 13:01 capture was partial, and the 10:30 completion had no timestamped books."
+    },
+    "BANKNIFTY": {
+      "missingNativeRanges": ["10:02", "10:18", "11:21", "12:29", "12:52", "13:01"],
+      "missingBookRanges": ["10:02", "10:18", "10:30", "11:21", "12:29", "12:52", "13:01"],
+      "reason": "Verified against 386 private files. Five captures crossed a minute boundary, the 13:01 capture was partial, and the 10:30 completion had no timestamped books."
+    },
+    "SENSEX": {
+      "missingNativeRanges": ["15:23–15:40"], "missingBookRanges": ["15:23–15:40"],
+      "reason": "368 native captures end at 15:22. The published tail contains 18 recorded option candles."
+    },
+    "FINNIFTY": {
+      "missingNativeRanges": ["15:23–15:40"], "missingBookRanges": ["15:23–15:40"],
+      "reason": "368 native captures end at 15:22. The published tail contains 18 recorded option candles."
+    },
+    "MIDCPNIFTY": {
+      "missingNativeRanges": ["15:23–15:40"], "missingBookRanges": ["15:23–15:40"],
+      "reason": "368 native captures end at 15:22. The published tail contains 18 recorded option candles."
+    }
+  }
+}

@@ -50,6 +50,8 @@ async function test() {
   assert.equal(manifest().archiveRevision,revision);
 
   const extra = structuredClone(original);
+  const event=Date.parse(extra.points[0].at);
+  extra.points[0].quoteEvidence={15500:[[event-1000,event,100,102,65,65],null]};
   extra.points.push({...extra.points[0],at:original.date+'T09:21:00+05:30'});
   extra.otherExpiries['2026-12-22'].points.push({...extra.points[1]});
   const older = payload('2026-12-02'), latest = payload('2026-12-03');
@@ -61,6 +63,8 @@ async function test() {
   assert.equal(stats.sessions,4);
   const m=manifest();
   assert.equal(m.archiveRevision,revision);
+  assert.deepEqual(read(path.join(destination,'replay',m.sessions[0].file)).points[0].quoteEvidence,
+    extra.points[0].quoteEvidence);
   assert.deepEqual(m.geometry,{NIFTY:{S2:[]}});
   assert.deepEqual(m.sessions.map(s=>[s.symbol,s.date,s.storage]),[
     ['NIFTY',original.date,undefined],['NIFTY',older.date,'archive'],['SENSEX',older.date,undefined],['NIFTY',latest.date,undefined]]);
@@ -86,6 +90,11 @@ async function test() {
   await assert.rejects(app.readRecordedSession(cold,revision,()=>new Response('different prices')),/archive changed/);
   const again=stage(archive,overlay,destination,revision);
   assert.deepEqual(again,stats);
+  assert.deepEqual(manifest(),m);
+  const future=structuredClone(extra);
+  future.points[0].quoteEvidence[15500][0][0]=event+1;
+  publish(overlay,[future,older,latest]);
+  assert.throws(()=>stage(archive,overlay,destination,revision),/Invalid trade event/);
   assert.deepEqual(manifest(),m);
   const bad=structuredClone(extra);
   bad.otherExpiries['2026-12-22'].points[0].spot++;

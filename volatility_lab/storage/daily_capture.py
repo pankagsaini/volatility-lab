@@ -30,7 +30,7 @@ def capture_stage(now):
         window = session_window(local.date())
     except CalendarHorizonError:
         return None
-    if window is None or local < window[0]:
+    if window is None or local < window[0] or session_window(local) is None:
         return None
     # Preserve the provider's conservative daily-candle availability buffer.
     eod_start = max(datetime.combine(local.date(), time(16, 30), tzinfo=IST),

@@ -97,7 +97,10 @@ def daily_frame(symbol, through, archive, earliest_close=None):
     observed = set(frame.Date)
     first = min(frame.Date.iloc[-min(751,len(frame))], max(frame.Date.iloc[0], "2025-01-01"))
     for day in pd.date_range(first, through):
-        if is_trading_day(day.date(), include_special=True) and str(day.date()) not in observed:
+        trading = is_trading_day(day.date(), include_special=True)
+        if not trading and str(day.date()) in observed:
+            raise ValueError(f"Unexpected {symbol} daily bar on closed session {day.date()}")
+        if trading and str(day.date()) not in observed:
             raise ValueError(f"Missing session {day.date()} in {symbol}")
     return frame
 
@@ -164,6 +167,13 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
             baseline = previous
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
         print("Prior publication:", type(exc).__name__)
+    if now.year > LAST_SOURCED_HOLIDAY_YEAR:
+        if set(baseline["indices"]) != set(KEYS) or not baseline.get("published_at") or any(
+                not entry.get("series") or not entry.get("forecast", {}).get("training_through")
+                for entry in baseline["indices"].values()):
+            raise ValueError("No dated secondary research publication to retain")
+        baseline["calendar_status"] = f"Awaiting sourced {now.year} calendar"
+        return write_research(output, checkpoint, baseline, historical)
     try:
         refresh_marks(baseline, through)
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
@@ -221,6 +231,12 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 print(sym, "research refresh:", type(exc).__name__, str(exc)[:160])
                 if not baseline["indices"][sym].get("series"):
                     raise
+    baseline["published_at"] = datetime.now(IST).isoformat()
+    baseline.pop("calendar_status", None)
+    write_research(output, checkpoint, baseline, historical)
+
+
+def write_research(output, checkpoint, baseline, historical):
     captures = [(sym, row) for key, mark in baseline["marks"].items() if key.endswith("_1515")
                 for sym, row in mark["rows"].items() if sym in KEYS]
     for sym, rows in daily_chart_history(historical, captures, KEYS).items():
@@ -228,7 +244,6 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
     # Retained publications may predate the sourced-calendar requirement.
     for entry in baseline["indices"].values():
         withhold_provisional_forecasts(entry.get("forecast", {}).get("expiries", []))
-    baseline["published_at"] = datetime.now(IST).isoformat()
     text = json.dumps(baseline, separators=(",", ":"), allow_nan=False)
     output.with_suffix(".tmp").write_text(text, encoding="utf-8")
     output.with_suffix(".tmp").replace(output)

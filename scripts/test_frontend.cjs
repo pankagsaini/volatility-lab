@@ -19,13 +19,26 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-ses
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','normCdf','normPdf','currentRow','chartOpts',
   'formatIv','deskIv','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
-  'liveNumber','liveTimestamp','istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
+  'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
 }
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/eod-desk.js'),'utf8'),web);
+const schedule = vm.runInContext('TradingSessions', web);
+for (const d of ['2024-03-02','2024-05-18']) {
+  for (const [time, status] of [['09:15','LIVE'],['10:00','MARKET CLOSED'],['11:29','MARKET CLOSED'],['11:30','LIVE'],['12:30','MARKET CLOSED']]) {
+    assert.equal(web.getMarketSessionState(d+'T'+time+':00+05:30').status,status);
+  }
+  assert.equal(schedule.expiryMillis(d), Date.parse(d+'T12:30:00+05:30'));
+}
+assert.equal(web.getMarketSessionState('2023-11-12T18:30:00+05:30').status,'LIVE');
+assert.equal(web.getMarketSessionState('2024-11-01T18:30:00+05:30').status,'LIVE');
+assert.equal(web.getMarketSessionState('2027-01-04T10:00:00+05:30').status,'CALENDAR UNAVAILABLE');
+for (const day of ['2026-12-12','2026-12-25','2026-02-31','2027-01-04']) {
+  assert(Number.isNaN(schedule.expiryMillis(day)));
+}
 web.eod=vm.runInContext('createEodDesk({clock:expiryClock})',web);
 web.updateOrCreateChart = (prior, ctx, type, data, options) => ({data, options, update(){}});
 const oiStart = html.indexOf('      var OIDATA_MEDIAN_DECAY_POINTS');

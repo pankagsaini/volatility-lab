@@ -4,6 +4,35 @@ from pathlib import Path
 from contextlib import contextmanager
 
 from scripts import update_session_archive as job
+from scripts import import_replay_sessions as importer
+
+
+def test_earlier_candle_only_tail_never_proves_a_live_book_or_close(tmp_path, monkeypatch):
+    close = datetime(2026,12,4,15,40,tzinfo=job.IST)
+    op = close.replace(hour=9,minute=15)
+    native = {op + timedelta(minutes=n) for n in range(368)}
+    candles = [{"at":(op+timedelta(minutes=n)).isoformat(),"source":importer.CANDLE} for n in range(368,386)]
+    row = importer.minute_coverage((op,close),native,native,candles)
+    assert row == {"expectedMinutes":386,"nativeMinutes":368,"bookMinutes":368,"candleOnlyMinutes":18,
+                   "nativeClose":False,"bookAtClose":False,"missingBookRanges":["15:23–15:40"],"missingNativeRanges":["15:23–15:40"]}
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert not job.coverage_gaps("secondary","2026-12-04",{"SENSEX":row})
+    assert "15:23–15:40" in summary.read_text(encoding="utf-8")
+    assert job.coverage_gaps("secondary","2026-12-07",{"SENSEX":row})
+    worse = dict(row, missingNativeRanges=["15:22–15:40"])
+    assert job.coverage_gaps("secondary","2026-12-04",{"SENSEX":worse})
+    assert job.needs_coverage_retry({"coverage":{"SENSEX":row}})
+
+
+def test_books_require_positive_depth_source_and_event_time():
+    end = datetime(2026,12,4,15,40,tzinfo=job.IST)
+    mark = {"bid_price":10,"ask_price":11,"bid_qty":1,"ask_qty":1,"quote_source":"Upstox /v2/market-quote/quotes",
+            "quote_timestamp":end.isoformat()}
+    assert importer.timestamped_book({"market_data":mark},end)
+    for updates in ({"bid_qty":0},{"ask_price":10},{"quote_source":""},{"quote_timestamp":"invalid"},
+                    {"quote_timestamp":(end-timedelta(seconds=121)).isoformat()}):
+        assert not importer.timestamped_book({"market_data":dict(mark,**updates)},end)
 
 
 def test_after_close_retry_private_folders_and_skip_unchanged(tmp_path, monkeypatch):
@@ -24,7 +53,9 @@ def test_after_close_retry_private_folders_and_skip_unchanged(tmp_path, monkeypa
 
     def convert(key, group, raw, output, baseline, candles, research, **kwargs):
         calls.append((key, group))
-        return dict(availableSymbols=list(available), writtenSymbols=list(available), rejectedCaptures=[])
+        coverage = {sym: {"expectedMinutes":2, "nativeMinutes":2, "bookMinutes":2,
+                          "bookAtClose":True, "missingBookRanges":[]} for sym in ("NIFTY","BANKNIFTY")}
+        return dict(availableSymbols=list(available), writtenSymbols=list(available), rejectedCaptures=[], coverage=coverage)
 
     monkeypatch.setattr(job, "session_sources", sources)
     monkeypatch.setattr(job, "exchange_windows", lambda d: {"NFO": (end.replace(hour=9), end)})

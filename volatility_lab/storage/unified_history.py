@@ -190,7 +190,7 @@ def _anchor(day):
     from volatility_lab.core.market_calendar import CalendarHorizonError, session_window
 
     try:
-        window = session_window(local.date())
+        window = session_window(local)
     except CalendarHorizonError:
         # Earlier calendars have no attested special session hours. Require an
         # actual weekday observation at the reference minute for older history.

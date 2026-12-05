@@ -64,9 +64,12 @@ HOLIDAYS = {
     date(2028, 12, 25),
 }
 
-# Muhurat 1-hour evening sessions (optional for EOD history requirement so missing Sunday/Holiday candle never halts Monday open)
+# Exchange-declared additional sessions, including Muhurat, budget and split trading days.
 SPECIAL_SESSIONS = {
+    date(2023, 11, 12),
     date(2024, 1, 20),
+    # NSE/MSD/60677 and NSE/MSD/61893. Split sessions count once for daily returns.
+    date(2024, 3, 2), date(2024, 5, 18),
     date(2024, 11, 1),
     date(2025, 2, 1),
     date(2025, 10, 21),
@@ -80,6 +83,9 @@ IST = ZoneInfo('Asia/Kolkata')
 # Exchange continuous-session windows, excluding pre-open and trade modification.
 # NSE/FAOP/70320, NSE/CMTR/72349 and NSE/FAOP/76940.
 SPECIAL_SESSION_TIMES = {
+    # NSE/FAOP/59126 and NSE/FAOP/64630.
+    date(2023, 11, 12): (time(18, 15), time(19, 15)),
+    date(2024, 11, 1): (time(18), time(19)),
     # Full Saturday sessions per NSE/MSD/60340 and NSE/FAOP/65730.
     date(2024, 1, 20): (time(9, 15), time(15, 30)),
     date(2025, 2, 1): (time(9, 15), time(15, 30)),
@@ -88,17 +94,34 @@ SPECIAL_SESSION_TIMES = {
     date(2026, 11, 8): (time(14, 20), time(15, 40)),
 }
 
+SPLIT_SESSIONS = {
+    date(2024, 3, 2): ((time(9, 15), time(10)), (time(11, 30), time(12, 30))),
+    date(2024, 5, 18): ((time(9, 15), time(10)), (time(11, 30), time(12, 30))),
+}
+
 
 def session_window(d):
-    """Return aware IST equity-derivative open/close, or None on a closed day.
+    """Return the day's open and final close, or the interval for a supplied timestamp.
 
-    Special dates without a sourced timing schedule are withheld; their presence
-    in the day calendar alone must never imply a regular daytime session.
+    During an officially scheduled break a timestamp has no trading window.
+    A daily observation always spans the first open to the final close.
     """
+    if isinstance(d, datetime):
+        if d.tzinfo is None:
+            raise ValueError('A session timestamp must specify its timezone.')
+        d = d.astimezone(IST)
     cur = _coerce_date(d)
     if not is_trading_day(cur, include_special=True):
         return None
-    if cur in SPECIAL_SESSIONS:
+    if cur in SPLIT_SESSIONS:
+        first, last = SPLIT_SESSIONS[cur]
+        if isinstance(d, datetime):
+            if first[1] <= d.time() < last[0]:
+                return None
+            times = first if d.time() < first[1] else last
+        else:
+            times = (first[0], last[1])
+    elif cur in SPECIAL_SESSIONS:
         times = SPECIAL_SESSION_TIMES.get(cur)
         if times is None:
             return None
@@ -190,8 +213,12 @@ def completed_session(now):
     if now.tzinfo is None:
         raise ValueError('Refresh requires a timezone-aware timestamp.')
     now = now.astimezone(IST)
+    # Publication can still serve the last confirmed session across a year rollover.
+    # Expiry clocks and new forecasts keep their strict sourced-horizon checks.
+    last_sourced_day = date(LAST_SOURCED_HOLIDAY_YEAR, 12, 31)
+    search_from = min(now.date(), last_sourced_day)
     for offset in range(30):
-        day = now.date() - timedelta(days=offset)
+        day = search_from - timedelta(days=offset)
         window = session_window(day)
         if window:
             available = max(window[1] + timedelta(minutes=30), datetime.combine(day, time(16, 30), IST))

@@ -7,6 +7,7 @@
   const clock = v => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? Number(v.slice(0,2))*60+Number(v.slice(3,5)) : NaN;
   const structures = Object.freeze(['S1','S2']);
   function validate(c) {
+    if (!['verified','marks'].includes(c.priceMode ?? 'verified')) throw new Error('Choose a recorded price mode.');
     if (c.structure === 'CUSTOM') {
       if (!Array.isArray(c.legs) || !c.legs.length) throw new Error('Add an option to build your trade.');
       const contracts=new Set();
@@ -55,17 +56,44 @@
     return Math.round(qty('CE')<0||qty('PE')<0 ? Math.max(worst+.02*spot*shortQty,.05*spot*shortQty)
       : shortQty===0 ? Math.max(0,-credit) : Math.max(worst,.015*spot*shortQty));
   }
-  function marks(chain,legs) {
-    const values=legs.map(l=>chain.get(l.strike)?.[l.kind==='CE'?1:6]);
-    return values.every(x=>finite(x)&&x>0)?values:null;
+  function closingBars(s) {
+    const closes=new Map();
+    if (s.backfill?.priceTime!=='bar end' || s.backfill.expiry!==s.expiry) return closes;
+    for (const instrument of s.backfill.instruments || []) {
+      if (!['CE','PE'].includes(instrument.kind) || !/^[0-9a-f]{64}$/.test(instrument.sha256)) continue;
+      for (const [start,price,volume] of instrument.bars) {
+        if (price>0 && volume>0) {
+          const available=Date.parse(s.date+'T'+start+':00+05:30')+60000;
+          closes.set([available,instrument.strike,instrument.kind].join('|'),price);
+        }
+      }
+    }
+    return closes;
   }
-  function entryStrike(point,kind,target,mode='offset') {
+  function observedPrice(p,row,kind,mode,s,closes) {
+    if (!row) return null;
+    const side=kind==='CE'?0:1, price=row[side?6:1];
+    if (!(finite(price) && price>0)) return null;
+    if (mode==='marks') return price;
+    const at=Date.parse(p.at);
+    if (s.source==='Dhan traded minute close' && p.source.endsWith('.zip') && row[0]===p.atm &&
+        p.chain.length===1 && p.at.slice(17,19)==='00') return price;
+    if (p.source==='Upstox 1-minute candle close')
+      return closes.get([at,row[0],kind].join('|'))===price ? price : null;
+    const event=p.quoteEvidence?.[row[0]]?.[side]?.[0];
+    return Number.isSafeInteger(event) && event<=at && at-event<=120000 ? price : null;
+  }
+  function marks(p,chain,legs,mode,s,closes) {
+    const values=legs.map(l=>observedPrice(p,chain.get(l.strike),l.kind,mode,s,closes));
+    return values.every(x=>x!==null)?values:null;
+  }
+  function entryStrike(point,kind,target,mode='offset',priceMode,s,closes) {
     if (mode==='offset') return point.atm+target;
     if (mode==='fixed') return target;
     const premiumColumn=kind==='CE'?1:6;
     let below=false, above=false, best=null, bestError=Infinity;
     for (const row of point.chain) {
-      const strike=row[0], price=row[premiumColumn];
+      const strike=row[0], price=observedPrice(point,row,kind,priceMode,s,closes);
       if (!(finite(strike) && strike>0 && finite(price) && price>0)) continue;
       const delta=row[premiumColumn+2];
       if (mode==='delta' && !finite(delta)) continue;
@@ -139,6 +167,7 @@
       !['opt_exch','ipft_opt','opt_stt','sebi','opt_stamp'].every(k=>finite(s.rates?.[k]) && s.rates[k]>=0))
       throw new Error('The session has an invalid contract size or fee schedule.');
     const points=s.points.slice().sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+    const priceMode=c.priceMode ?? 'verified', closes=closingBars(s);
     const first=clock(c.start), last=clock(c.end), exit=clock(c.exit);
     let previousSlot=first-1;
     let unknownEntry=false;
@@ -153,7 +182,7 @@
       previousSlot=slot;
       if (!(p.atm>0 && p.spot>0)) { unknownEntry=true; continue; }
       const legs=geometry.map(([side,kind,value,ratio,mode])=>({
-        side,kind,strike:entryStrike(p,kind,value,mode),ratio,quantity:s.lot*ratio
+        side,kind,strike:entryStrike(p,kind,value,mode,priceMode,s,closes),ratio,quantity:s.lot*ratio
       }));
       const chain=new Map(p.chain.map(x=>[x[0],x]));
       const m=metrics(s,p,legs,chain);
@@ -165,7 +194,8 @@
           : 'Two strike rules picked the same option. Use one leg with the combined quantity';
         continue;
       }
-      const prices=marks(chain,legs);
+      const prices=marks(p,chain,legs,priceMode,s,closes);
+      if (!prices && priceMode==='verified') strikeIssue='A selected option lacks a recent trade timestamp or a traded minute close';
       if (rule===null || !prices) { unknownEntry=true; continue; }
       const selections=[];
       legs.forEach((leg,j)=>{
@@ -205,7 +235,7 @@
         return {skip:'Missing observation minutes while a conditional exit was active',open:true};
       total++;
       const chain=new Map(q.chain.map(x=>[x[0],x]));
-      const values=marks(chain,legs);
+      const values=marks(q,chain,legs,priceMode,s,closes);
       if (!values) {
         if (conditional)
           return {skip:'Missing contract prices while a conditional exit was active',open:true};
@@ -229,7 +259,7 @@
         return {skip:'Missing spot or volatility required to test the exit',open:true};
       if (!reasons.length) continue;
       const legText=legs.map((l,j)=>(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')').join(' / ');
-      return {row:{...m,...result,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,
+      return {row:{...m,...result,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,priceMode,
         ...(entry.selections.length ? {strikeSelection:entry.selections.join(' / ')} : {}),
         ...(percentExit ? {entryPremiumBasis:premiumBasis} : {}),
         capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,slipTicks:c.slip,entryAt:p.at.slice(11,19),exitAt:q.at.slice(11,19),

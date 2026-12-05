@@ -11,10 +11,10 @@ try:
 except ImportError:
     from zoneinfo import ZoneInfo
     IST = ZoneInfo('Asia/Kolkata')
-from market_calendar import LAST_SOURCED_HOLIDAY_YEAR, expiry_close, is_trading_day, last_trading_day_on_or_before, session_window
+from market_calendar import MIN_SUPPORTED_YEAR, LAST_SOURCED_HOLIDAY_YEAR, expiry_close, is_trading_day, last_trading_day_on_or_before, session_window
 
 VERSION = 'expiry-v6-session-close-garch265'
-TERM_VERSION = 'term-v2-dte-egarch'
+TERM_VERSION = 'term-v3-verified-session-egarch'
 CALENDAR_SOURCE = 'https://nsearchives.nseindia.com/content/circulars/FAOP71777.pdf'
 
 
@@ -155,11 +155,15 @@ def eligible_history(frame):
     same_day_mask = stamps.dt.date == expiries
     intraday_mask = (~same_day_mask) & stamps.map(lambda stamp: stamp.year <= LAST_SOURCED_HOLIDAY_YEAR and completed_cutoff(stamp) != stamp.date())
     provisional = expiries.map(lambda d: d.year > LAST_SOURCED_HOLIDAY_YEAR)
-    mask = same_day_mask | intraday_mask | provisional
+    closed_dates = {day for day in set(expiries[~provisional])
+                    if pd.isna(day) or day.year < MIN_SUPPORTED_YEAR or session_window(day) is None}
+    closed = expiries.isin(closed_dates)
+    mask = same_day_mask | intraday_mask | provisional | closed
 
     reasons = pd.Series('', index=out.index, dtype=object)
     reasons.loc[intraday_mask] = 'Withheld: expiry RV comparison requires a completed-session snapshot; no validated intraday allocation.'
     reasons.loc[same_day_mask] = SAME_DAY_STATUS
+    reasons.loc[closed] = 'Expiry is not a verified trading session.'
     reasons.loc[provisional] = "Withheld: provisional NSE expiry calendar."
 
     for field in FORECAST_FIELDS:
@@ -177,6 +181,8 @@ def forecast_restriction(expiry, as_of):
     stamp = stamp.tz_convert(IST)
     if pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR:
         return "Withheld: provisional NSE expiry calendar."
+    if session_window(expiry) is None:
+        return 'Expiry is not a verified trading session.'
     if same_day(expiry, stamp):
         return SAME_DAY_STATUS
     if completed_cutoff(stamp) != stamp.date():
@@ -199,7 +205,7 @@ class TermStructureForecast:
         history = _completed_history(self.frame, completed_cutoff(self.quote))
         year = _one_year_window(history)
         last = history.index[-1].date()
-        expected_prior = last_trading_day_on_or_before(self.quote.date() - timedelta(days=1))
+        expected_prior = last_trading_day_on_or_before(self.quote.date() - timedelta(days=1), include_special=True)
         if last < expected_prior:
             raise ValueError('Latest completed session is missing; refresh underlying history.')
         window = session_window(last)
@@ -221,6 +227,8 @@ class TermStructureForecast:
     def for_expiry(self, expiry):
         from volatility_lab.core.market_calendar import require_sourced
         require_sourced(expiry)
+        if session_window(expiry) is None:
+            raise ValueError("Expiry is not a verified trading session.")
         if same_day(expiry, self.quote):
             raise ValueError(SAME_DAY_STATUS)
         _, year, anchor = self._training

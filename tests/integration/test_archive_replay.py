@@ -18,7 +18,7 @@ def report(stamp='2026-11-13T10:30:00+05:30'):
     rows = []
     for strike in (24950, 25000, 25050):
         rows.append({
-            'expiry': '2026-11-17', 'strike_price': strike, 'underlying_spot_price': 25000,
+            'expiry': '2026-11-17', 'underlying_key': 'NSE_INDEX|Nifty 50', 'strike_price': strike, 'underlying_spot_price': 25000,
             'call_options': {'option_greeks': {'iv': 20, 'delta': .5}, 'market_data': {'ltp': 100}},
             'put_options': {'option_greeks': {'iv': 22, 'delta': -.5}, 'market_data': {'ltp': 95}},
         })
@@ -42,6 +42,8 @@ def test_retain_saved_snapshot_preserves_broker_data_and_rejects_ineligible_repl
     captured = report()
     bank = copy.deepcopy(captured['records'][1])
     bank['label'] = 'BANKNIFTY|2026-11-17'
+    for row in bank['data']:
+        row['underlying_key'] = 'NSE_INDEX|Nifty Bank'
     bank['data'][0]['call_options']['option_greeks']['iv'] = None
     captured['records'].append(bank)
     captured['catalogue']['indices']['BANKNIFTY'] = captured['catalogue']['indices']['NIFTY'].copy()
@@ -165,6 +167,14 @@ def test_reject_malformed_capture_before_writes():
     invalid['records'][1]['data'].append(copy.deepcopy(invalid['records'][1]['data'][0]))
     with pytest.raises(ValueError, match='duplicate'):
         validate_report(invalid)
+
+
+@pytest.mark.parametrize("wrong_key", [None, "NSE_INDEX|Nifty Bank"])
+def test_mismatched_or_missing_underlying_is_rejected(wrong_key):
+    archive = report()
+    archive["records"][1]["data"][0]["underlying_key"] = wrong_key
+    with pytest.raises(ValueError, match="underlying"):
+        validate_report(archive, historical=True)
 
 
 def test_missing_atm_side_does_not_select_a_different_strike():

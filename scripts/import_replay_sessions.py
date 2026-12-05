@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.build_replay_data import build  # noqa: E402
 from scripts.rebuild_backtest_archive import PRIMARY, SECONDARY, SPOT_TOKENS, published_closes  # noqa: E402
 from volatility_lab.core.market_calendar import CalendarHorizonError, IST, session_window, last_trading_day_on_or_before  # noqa: E402
+from volatility_lab.core.option_book import book_issue  # noqa: E402
 
 GROUPS = {"primary": PRIMARY, "secondary": SECONDARY}
 SNAPSHOT = re.compile(r"(\d{4}-\d\d-\d\d)_snapshot_(\d{6})_(complete|partial)\.json\.gz")
@@ -43,7 +44,55 @@ def stamp(value):
     return parsed.astimezone(IST)
 
 
-def inspect_capture(path, day, group, market_windows, now):
+def timestamped_book(leg, reference):
+    md = leg.get("market_data") or {}
+    if md.get("quote_source") != "Upstox /v2/market-quote/quotes" or not md.get("quote_timestamp"):
+        return False
+    try:
+        age = (reference - stamp(md["quote_timestamp"])).total_seconds()
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        return False
+    return 0 <= age <= 120 and not book_issue(md.get("bid_price"), md.get("ask_price"), md.get("bid_qty"), md.get("ask_qty"))
+
+
+def minute_ranges(minutes):
+    ranges = []
+    for minute in sorted(minutes):
+        if ranges and ranges[-1][-1] + timedelta(minutes=1) == minute:
+            ranges[-1][-1] = minute
+        else:
+            ranges.append([minute, minute])
+    return [start.strftime("%H:%M") + ("–" + end.strftime("%H:%M") if start != end else "") for start, end in ranges]
+
+
+def minute_coverage(window, native, books, candle_points):
+    start, end = [t.astimezone(IST).replace(second=0, microsecond=0) for t in window]
+    expected = {start + timedelta(minutes=i) for i in range(int((end-start).total_seconds()//60)+1)}
+    candles = {stamp(p["at"]).replace(second=0, microsecond=0) for p in candle_points if p["source"] == CANDLE}
+    native = expected & native
+    books = native & books
+    return {"expectedMinutes": len(expected), "nativeMinutes": len(native), "bookMinutes": len(books),
+            "candleOnlyMinutes": len((candles & expected)-native), "nativeClose": end in native, "bookAtClose": end in books,
+            "missingNativeRanges": minute_ranges(expected-native), "missingBookRanges": minute_ranges(expected-books)}
+
+
+def expiry_coverage(contract, window):
+    """Count recorded minutes for this expiry alone; a book can belong to any of its strikes."""
+    native, books = set(), set()
+    for point in contract["points"]:
+        if point["source"] == CANDLE:
+            continue
+        at = stamp(point["at"])
+        minute = at.replace(second=0, microsecond=0)
+        native.add(minute)
+        now_ms = int(at.timestamp() * 1000)
+        if any(event and len(event) == 6 and 0 <= now_ms - event[1] <= 120000
+               for sides in point.get("quoteEvidence", {}).values() for event in sides):
+            books.add(minute)
+    return minute_coverage(window, native, books, contract["points"])
+
+
+def inspect_capture(path, day, group, market_windows, now, observations=None):
     match = SNAPSHOT.fullmatch(path.name)
     if not match or match[1] != day:
         raise ValueError("Unexpected capture filename")
@@ -109,6 +158,9 @@ def inspect_capture(path, day, group, market_windows, now):
             if not start <= captured <= at or at - captured > timedelta(minutes=1):
                 raise ValueError("Option chain time does not match capture")
             strikes = set()
+            minute = at.replace(second=0, microsecond=0)
+            if observations is not None and rec["data"]:
+                observations[sym]["native"].add(minute)
             for row in rec["data"]:
                 k = row["strike_price"]
                 if (
@@ -128,6 +180,9 @@ def inspect_capture(path, day, group, market_windows, now):
                         ("BSE_FO" if sym == "SENSEX" else "NSE_FO") + r"\|\d+", leg["instrument_key"]
                     ):
                         raise ValueError("Unknown option contract identifier")
+                    if (observations is not None and leg and minute not in observations[sym]["books"]
+                            and timestamped_book(leg, at)):
+                        observations[sym]["books"].add(minute)
     if not labels and doc["status"] == "partial":
         return None
     if not labels:
@@ -186,8 +241,17 @@ def merge_expiry(existing, incoming):
             points[at] = p
         elif old["source"] == CANDLE:
             continue  # Preserve independently receipted candles until explicitly reconciled.
-        elif {k: v for k, v in old.items() if k != "source"} != {k: v for k, v in p.items() if k != "source"}:
+        elif {k: v for k, v in old.items() if k not in ("source", "quoteEvidence")} != {
+            k: v for k, v in p.items() if k not in ("source", "quoteEvidence")
+        }:
             raise ValueError(f"Conflicting prices for {existing['symbol']} {at.isoformat()}")
+        elif p.get("quoteEvidence") and old["source"] == p["source"]:
+            evidence = dict(old.get("quoteEvidence", {}))
+            for strike, events in p["quoteEvidence"].items():
+                if strike in evidence and evidence[strike] != events:
+                    raise ValueError(f"Conflicting price-event evidence for {existing['symbol']} at {at.isoformat()}")
+                evidence[strike] = events
+            points[at] = dict(old, quoteEvidence=evidence)
     merged = dict(existing, points=[points[t] for t in sorted(points)])
     if existing.get("hvAsOf") in (None, incoming.get("hvAsOf")):
         for key in ("hvAsOf", "previousClose", "hv10", "hv30"):
@@ -284,13 +348,15 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
         raise ValueError("Missing baseline manifest")
     files = sorted(archive.glob(day + "_snapshot_*.json.gz"))
     rejected, empty, available, changed, updates, seen = [], [], [], [], {}, set()
+    observations = {sym: {"native": set(), "books": set()} for sym in symbols}
+    coverage = {}
     closes = checked_closes(symbols, day, candles, research)
     with tempfile.TemporaryDirectory() as tmp:
         raw, result = Path(tmp) / "raw", Path(tmp) / "build"
         raw.mkdir()
         for f in files:
             try:
-                observed = inspect_capture(f, day, group, market_windows, now)
+                observed = inspect_capture(f, day, group, market_windows, now, observations)
                 if observed is None:
                     empty.append(f.name)
                     continue
@@ -329,12 +395,18 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
             if known:
                 old = previous_payload(source, known, name)
                 new = combine(old, new)
-                if new == old:
-                    continue
+            books = [new, *new.get("otherExpiries", {}).values()]
+            coverage[sym] = minute_coverage(market_windows[sym], **observations[sym],
+                                            candle_points=(p for book in books for p in book["points"]))
+            by_expiry = {book["expiry"]: expiry_coverage(book, market_windows[sym]) for book in books}
+            if (known and new == old and known.get("coverage") == coverage[sym]
+                    and known.get("coverageByExpiry") == by_expiry):
+                continue
             points = new["points"]
             data = encode(new)
             entry = dict(
-                known or row, sha256=digest(data), points=len(points), first=points[0]["at"], last=points[-1]["at"]
+                known or row, sha256=digest(data), points=len(points), first=points[0]["at"], last=points[-1]["at"],
+                coverage=coverage[sym], coverageByExpiry=by_expiry,
             )
             if new.get("backfill"):
                 native = [p for p in points if p["source"] != CANDLE]
@@ -374,6 +446,8 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
         "rawFiles": len(files),
         "expectedSymbols": symbols,
         "availableSymbols": available,
+        "coverage": {sym: coverage.get(sym) or minute_coverage(market_windows[sym], **observations[sym], candle_points=())
+                     for sym in symbols},
         "writtenSymbols": changed,
         "missingSymbols": [s for s in symbols if s not in available],
         "rejectedCaptures": rejected,

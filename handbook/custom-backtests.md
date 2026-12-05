@@ -4,6 +4,8 @@ The public archive updates automatically from both private collectors. GitHub Ac
 
 Each import verifies source checksums and preserves previously published observations. An incomplete session retains the recorded prices and leaves missing prices unavailable. Validated sessions are saved on the `backtest-session-data` branch. The job verifies the replay files served to the Backtest tab after publication. [Archive update runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)
 
+On a recorded day with coverage information, the Backtest tab shows how many minutes have a capture, a recent two-sided book, or only a recovered candle. The expiry label identifies the contract counted. A minute with a book can still lack a usable price for your chosen strike.
+
 Choose an index on the Backtest tab and select **Add an option**. For each leg, choose buy or sell, call or put, a strike rule and a quantity. Keep the default offset at zero for the nearest strike. You can also enter an exact strike, a target option premium per unit, or an absolute delta such as 0.30 for either calls or puts. Select the dates and times, then **Run my backtest**. [Open Backtest](https://volatilitylab.in/#backtest)
 
 Premium and delta rules use the closest priced strike in the recorded entry chain. An exact match qualifies. Otherwise, the recorded values must span the target. Ties go to the strike nearest ATM, then the lower strike. The replay holds the chosen contract through exit. When two legs resolve to the same option, the result flags the overlap.
@@ -13,6 +15,8 @@ Backtest automatically uses each trading day's archived default expiry. To choos
 The default dates and times are the latest recorded day and its observed hours for that index. Under **More settings** you can choose a wider entry window, filter entry metrics, change position size and slippage or set exits. Entries require recorded prices for every option. The engine holds the same strikes and expiry until exit. A time exit needs a complete mark at the deadline or within five minutes after it. Unclosed trades and skipped days are listed with reasons.
 
 Net results use recorded marks less estimated brokerage, statutory charges and selected slippage. Volatility uses 245 trading days per year. Dhan historical minutes record the rolling ATM strike and only include traded, paired calls and puts. A chosen offset or fixed strike can have missing marks. See **Available recordings** for coverage and older daily index and option readings.
+
+The default uses a recorded option trade at most two minutes old at the observation time, or a completed traded one-minute candle. Both modes model prices and estimated costs. A fresh quote for a contract can carry an older last-traded price. The default checks the trade timestamp at strike selection, entry and exit. **More settings → Backtest prices → Historical marks** lets you study older observations with unknown trade times. The result and CSV identify the selected mode.
 
 Under **More settings**, stops, targets and trailing stops can use rupees per strategy lot or a percentage of the combined net entry premium, including simulated entry slippage and excluding fees. For example, a position that receives ₹2,000 at entry has a ₹500 net profit target at 25%. Either a credit or a debit can set the percentage base. A zero net premium leaves percentage-based exits undefined.
 

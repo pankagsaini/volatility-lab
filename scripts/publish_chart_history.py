@@ -45,8 +45,9 @@ def captured_iv(report, symbol, name):
     stamp = record.get("chain_retrieved_at") or record["retrieved_at"]
     captured = timestamp(stamp)
     age = (timestamp(report["retrieved_at"]) - captured).total_seconds()
-    window = session_window(day)
-    if not window or not window[0] <= captured.replace(second=0, microsecond=0) <= window[1] or not 0 <= age <= 120:
+    window = session_window(captured)
+    if (not window or captured.astimezone(IST).date().isoformat() != str(day) or
+            not window[0] <= captured.replace(second=0, microsecond=0) <= window[1] or not 0 <= age <= 120):
         return None
     chain = record["data"]
     spot = float(chain[0]["underlying_spot_price"])

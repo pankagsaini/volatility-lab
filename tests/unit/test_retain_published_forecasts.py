@@ -65,6 +65,15 @@ def test_older_training_session_cannot_win_on_generation_time(tmp_path, publicat
     assert json.loads((tmp_path / "docs/live_state.json").read_bytes()) == local
 
 
+def test_year_rollover_retains_original_generation_time(tmp_path, publication):
+    _, deployed = publication
+    retain.retain(datetime.fromisoformat("2027-01-04T18:00:00+05:30"))
+    state = json.loads((tmp_path / "docs/live_state.json").read_bytes())
+    assert state["forecast_update"] == {**deployed["forecast_update"],
+                                        "calendar_status": "Awaiting sourced 2027 calendar"}
+    assert state["forecasts"]["NIFTY"]["training_through"] == deployed["forecast_update"]["completed_session"]
+
+
 @pytest.mark.parametrize('deployed_is_newer', [False, True])
 def test_old_numeric_estimates_for_provisional_expiries_are_withheld(tmp_path, publication, deployed_is_newer):
     local, deployed = publication
