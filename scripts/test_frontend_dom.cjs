@@ -159,6 +159,22 @@ const server = http.createServer((request,response) => {
     assert.match(await page.locator('#cxSkipped').textContent(),/option recording is missing/);
     assert.match(await page.locator('#btSimpleTrades').textContent(),/Days with incomplete entry data: 1/);
     const fixtureDays=JSON.parse(fs.readFileSync(path.join(root,'archive/backtest/replay/manifest.json'))).sessions;
+    // NIFTY has a recording on Nov 27 but no Dec 8 contract in that file. Daily closes are optional.
+    await page.locator('#btSymbolSelect').selectOption('NIFTY');
+    await page.locator('#cxFrom').fill('2026-11-27');
+    await page.locator('#cxTo').fill('2026-11-30');
+    await page.locator('#btExpirySelect').selectOption('2026-12-08');
+    await page.locator('#runBacktestBtn').click();
+    await page.locator('#btResults').waitFor();
+    assert.match(await page.locator('#cxSkipped').textContent(),/27 Nov 2026.*option recording is missing/);
+    assert.match(await page.locator('#btSimpleTrades').textContent(),/Total profit and win rate are unavailable/);
+    // Sessions after a selected expiry cannot have a trade in that contract.
+    await page.locator('#cxTo').fill('2026-12-02');
+    await page.locator('#btExpirySelect').selectOption('2026-12-01');
+    await page.locator('#runBacktestBtn').click();
+    await page.locator('#btResults').waitFor();
+    assert.doesNotMatch(await page.locator('#cxSkipped').textContent(),/2 Dec 2026/);
+    await page.locator('#btExpirySelect').selectOption('');
     for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
       await page.locator('#btSymbolSelect').selectOption(symbol);
       assert((await page.locator('#btLatest').textContent()).includes('trading days'));

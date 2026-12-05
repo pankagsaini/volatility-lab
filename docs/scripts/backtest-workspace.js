@@ -189,9 +189,13 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
       const c=config(); RecordedReplay.validate(c);
       const selected=selectedDays();
       const recorded=new Set(selected.map(s=>s.date));
-      const missing=Object.entries(history[c.symbol] || {}).filter(([date,day])=>
-        day.indexClose>0 && inRange(date) && !recorded.has(date)).map(([date])=>({
-          date,strat:c.structure,incomplete:true,unclosed:false,reason:'The index traded, but this option recording is missing'}));
+      const knownDays = new Set(recordings().map(item => item.date));
+      for (const [date, day] of Object.entries(history[c.symbol] || {})) {
+        if (day.indexClose > 0) knownDays.add(date);
+      }
+      const missing = [...knownDays].filter(date => inRange(date) && (!expiry || date <= expiry) && !recorded.has(date))
+        .map(date => ({date, strat:c.structure, incomplete:true, unclosed:false,
+          reason:'The index traded, but this option recording is missing'}));
       el('runBacktestBtn').disabled=true; status.textContent='Loading recorded prices…';
       let next=0,done=0; const outcomes=new Array(selected.length);
       const workers=await Promise.allSettled(Array.from({length:Math.min(4,selected.length)},async()=>{

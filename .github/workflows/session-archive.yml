@@ -85,7 +85,7 @@ jobs:
           CHANGED: ${{ steps.save.outputs.changed }}
           REVISION: ${{ steps.save.outputs.revision }}
         run: |
-          if [[ "$CHANGED" == true ]] || ! python scripts/verify_session_archive.py "$RUNNER_TEMP/proof.json"; then
+          if [[ "$CHANGED" == true ]] || ! python scripts/verify_session_archive.py "$RUNNER_TEMP/proof.json" --revision "$REVISION"; then
             gh workflow run pages.yml --ref master
             python scripts/verify_session_archive.py "$RUNNER_TEMP/proof.json" --wait 2100 --revision "$REVISION"
           fi

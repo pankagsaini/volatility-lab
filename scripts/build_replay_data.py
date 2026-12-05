@@ -15,6 +15,7 @@ from scripts.rebuild_backtest_archive import (  # noqa: E402
     PRIMARY, SECONDARY, SPOT_TOKENS, published_closes, realised_vol, session_files, skew,
 )
 from volatility_lab.core.option_book import book_issue  # noqa: E402
+from volatility_lab.core.market_calendar import expiry_close  # noqa: E402
 from volatility_lab.backtest.broker_charges import rates, CHARGE_MODEL_VERSION  # noqa: E402
 
 
@@ -53,8 +54,17 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                                              or any(row.get('underlying_key') != SPOT_TOKENS[sym]
                                                     or row.get('expiry') != exp for row in rec['data'])):
                         continue
-                    if dt.date.fromisoformat(exp) < stamp.date():
+                    expiry_day = dt.date.fromisoformat(exp)
+                    if expiry_day < stamp.date():
                         continue
+                    if expiry_day == stamp.date():
+                        try:
+                            cutoff = expiry_close(expiry_day)
+                        except ValueError:
+                            # A same-day replay requires a verified contract cutoff.
+                            continue
+                        if stamp >= cutoff:
+                            continue
                     key = (sym, exp)
                     session_catalogues.setdefault(key, catalogue)
                     rows = rec['data']
