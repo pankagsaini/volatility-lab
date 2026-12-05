@@ -29,8 +29,7 @@ volatility_lab/.dependencies/
 
 # Encrypted Auth Credentials, Secrets & Token Storage
 volatility_lab/.auth/
-.streamlit/secrets.toml
-volatility_lab/.streamlit/secrets.toml
+secrets.toml
 *.bin
 *.lock
 *.tmp
@@ -59,7 +58,7 @@ volatility_lab/data/dividend_sources/*.pdf
 volatility_lab/data/*.sqlite*
 volatility_lab/data/**/*.sqlite*
 
-# Node / Frontend Dependencies (Legacy)
+# Node / frontend dependencies
 node_modules/
 **/node_modules/
 .npm/

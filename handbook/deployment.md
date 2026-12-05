@@ -2,7 +2,7 @@
 
 ## Local research
 
-Install the package and run `python -m volatility_lab --health`. Preview the static website with `python -m http.server 8000 --directory docs`. Tested Python versions are 3.11, 3.12 and 3.13.
+Install the package and run `python -m volatility_lab --health`. For a Python-based website preview, first run `node scripts/stage_backtest.cjs`, then `python -m http.server 8000 --directory docs`. Tested Python versions are 3.11, 3.12 and 3.13.
 
 Broker tokens are optional for saved research. Direct collection requires an Upstox analytics token through the supported environment variable or encrypted local store. Export settings in the process environment or point `VOL_LAB_ENV_FILE` at a local file with `KEY=value` lines. Exported values take precedence. Never put credentials in public HTML, URL query strings, committed settings or logs.
 

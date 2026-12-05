@@ -6,9 +6,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from scripts.alpha_research_calendar import lot
-from scripts.alpha_research_cycles import metrics, sufficient
-from scripts.alpha_research_replay import Tape, costs
+from scripts.research.alpha_research_calendar import lot
+from scripts.research.alpha_research_cycles import metrics, sufficient
+from scripts.research.alpha_research_replay import Tape, costs
 from volatility_lab.core.freeze_policy import entry_decision
 
 
@@ -51,7 +51,7 @@ def test_missing_original_strike_cannot_roll_and_zero_volume_cannot_fill():
 
 def test_unverified_expiry_and_pending_exit_block_new_replay_entries(monkeypatch):
     from datetime import date
-    from scripts import alpha_research_replay as replay
+    from scripts.research import alpha_research_replay as replay
     candidate = replay.Candidate("calendar")
     assert replay.accepts(candidate, dict(front_listed=True, back_listed=False)) == "unverified_expiry"
     assert replay.accepts(candidate, dict(front_listed=False)) == "unverified_expiry"

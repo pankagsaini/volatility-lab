@@ -99,5 +99,5 @@ ignore = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/unit", "tests/integration", "tests/smoke"]
 python_files = ["test_*.py"]

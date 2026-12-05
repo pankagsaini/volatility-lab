@@ -32,7 +32,7 @@ Use a scratch directory for each batch. Both commands below take the same privat
 python scripts/build_replay_data.py --archive CAPTURES --output batch/replay --candles daily-candle-history.json
 python scripts/rebuild_backtest_archive.py CAPTURES --out batch/ledger.json --candles daily-candle-history.json
 python scripts/merge_backtest_batch.py batch/replay batch/ledger.json
-node scripts/test_backtest_replay.cjs
+node tests/browser/test_backtest_replay.cjs
 ```
 
 The historical Dhan archive records rolling ATM calls and puts. Its importer verifies the source request and checksum, matches traded sides by minute and strike, and dates each price at the close of its candle. The expiry must match the selected series and the lot must appear in a prior exchange report. The intraday option prices available for historical custom positions depend on the recorded strikes. If the original strike disappears, a trade can close only if that exact strike returns within the exit window. A single day's recorded hours can also be replayed from the Backtest tab.

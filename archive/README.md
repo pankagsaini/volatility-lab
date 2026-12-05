@@ -1,0 +1,20 @@
+# Data catalog
+
+## Find a recorded trading session
+
+1. Open the [published replay manifest](https://volatilitylab.in/backtest-data/replay/manifest.json) and find the index and trading date. Each entry identifies the file, its SHA-256 digest and its recorded time range.
+2. Check the recorded expiries. For sessions with coverage receipts, `coverage` summarizes the index and `coverageByExpiry` summarizes each contract expiry. A recovered candle establishes a minute price. A two-sided book for a particular strike requires its own quote evidence.
+3. For the underlying data, open the [baseline sessions](backtest/replay/) or the [incremental sessions](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data/replay). When both have the same index and date, the approved incremental entry supplies the published session. The digest and archive revision in the published manifest identify the release to reproduce.
+
+## Where data belongs
+
+| Collection | Location and purpose |
+| --- | --- |
+| Baseline custom Backtest data | [backtest/](backtest/) holds the checked-in replay manifest, index/day files, historical prices and dated contract inputs. The replay engine also lives here. |
+| Ongoing capture imports | The [session-data branch](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data) holds new replay files and the two collectors’ import receipts. The [archive workflow](../.github/workflows/session-archive.yml) updates it after trading sessions. |
+| Live website data | [Website source](../docs/) contains the desk and bundled snapshots. [Pages](../.github/workflows/pages.yml) assembles the public release and refreshes the market data. Use the [published checksums](https://volatilitylab.in/release.sha256) to identify the files served by the website. |
+| Python reference data | [Packaged data](../volatility_lab/data/) supplies the local runtime with dated inputs, fee schedules and reference snapshots. |
+| Historical research evidence | [Alpha study](research/alpha/) contains experiment outputs and holdout results. [Freeze study](research/freeze/) contains policy decisions, closed rows, source hashes and stress results. Their assumptions are recorded in the [study reports](../handbook/reviews/README.md). |
+| Private source data | Raw broker responses, Drive captures and the private combined database remain in their respective stores. See [broker history](../handbook/broker-history.md) and the [collector runbook](../handbook/operations.md). |
+
+The historical [ledger](backtest/ledger.json) records earlier research simulations. On the public Backtest tab the user supplies the trade legs and rules. [Custom backtests](../handbook/custom-backtests.md)

@@ -1,4 +1,6 @@
-# Private NIFTY and BANKNIFTY minute history
+#The private combined-history workflow was manually paused as of 5 December 2026. The public five-index Backtest archive runs independently. [Public archive runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)
+
+ Private NIFTY and BANKNIFTY minute history
 
 The Dhan backfill covers 27 November 2021 through 26 November 2026 inclusive. Each input is a verified 30-day window for one index. November and December are the only months of 2021 in scope. The capture end, the most recent observation, and the contractual expiry are different dates.
 
@@ -30,15 +32,15 @@ A single strike IV uses the broker-reported OTM leg, selected against an observe
 
 ## Run or query locally
 
-Install the pinned dependencies in `scripts/broker-history-requirements.txt`. Keep all data paths outside the Git checkout.
+Install the pinned dependencies in `scripts/broker_history/requirements.txt`. Keep all data paths outside the Git checkout.
 
 ```sh
-python scripts/broker_history_store.py --archive BACKTEST.zip --queue queue.sqlite --out SHARDS
-python scripts/broker_history_legacy.py --archive quote_archive_complete.zip --out SHARDS
-python scripts/broker_history_store.py --dhan DHAN_HISTORY --out SHARDS
-python scripts/broker_history_store.py --upstox UPSTOX_CAPTURES --out SHARDS
-python scripts/broker_history_database.py --shards SHARDS --db combined_history.duckdb
-python scripts/broker_history_year.py --shards SHARDS --year 2021 --db broker_history_2021.duckdb
+python scripts/broker_history/broker_history_store.py --archive BACKTEST.zip --queue queue.sqlite --out SHARDS
+python scripts/broker_history/broker_history_legacy.py --archive quote_archive_complete.zip --out SHARDS
+python scripts/broker_history/broker_history_store.py --dhan DHAN_HISTORY --out SHARDS
+python scripts/broker_history/broker_history_store.py --upstox UPSTOX_CAPTURES --out SHARDS
+python scripts/broker_history/broker_history_database.py --shards SHARDS --db combined_history.duckdb
+python scripts/broker_history/broker_history_year.py --shards SHARDS --year 2021 --db broker_history_2021.duckdb
 ```
 
 Open a database with DuckDB. A query for a date or a single instrument is usually fastest.
@@ -51,6 +53,6 @@ WHERE provider = 'Dhan' AND symbol = 'NIFTY' AND cycle = 'WEEK' AND ordinal = 1
 ORDER BY strike;
 ```
 
-The hosted sync reads the private Drive source folders and updates the closed, checksum-verified baseline. It also publishes calendar years in chronological order to the same private folder, at most one per run. A year becomes complete when every overlapping Dhan ZIP for both indices matches the processed Drive revision. Updated inputs invalidate the affected release. For initial publication, run `scripts/broker_history_cloud.py --stamp-db combined_history.duckdb --dhan DHAN_HISTORY --upstox UPSTOX_CAPTURES`, close the file and place it in the private folder named `Volatility Lab - combined broker history` beside the live archive. While the consolidated database is being built, the hosted worker can independently publish the earliest ready annual database directly from the original private Drive archives. The accompanying annual status file lists the exact missing windows for the next year. Scheduled updates leave the broker capture Apps Script and its quota untouched. Raw broker receipts and resume checkpoints are the audit trail. Canonical views collapse identical observations and quarantine disagreements.
+The hosted sync reads the private Drive source folders and updates the closed, checksum-verified baseline. It also publishes calendar years in chronological order to the same private folder, at most one per run. A year becomes complete when every overlapping Dhan ZIP for both indices matches the processed Drive revision. Updated inputs invalidate the affected release. For initial publication, run `scripts/broker_history/broker_history_cloud.py --stamp-db combined_history.duckdb --dhan DHAN_HISTORY --upstox UPSTOX_CAPTURES`, close the file and place it in the private folder named `Volatility Lab - combined broker history` beside the live archive. While the consolidated database is being built, the hosted worker can independently publish the earliest ready annual database directly from the original private Drive archives. The accompanying annual status file lists the exact missing windows for the next year. Scheduled updates leave the broker capture Apps Script and its quota untouched. Raw broker receipts and resume checkpoints are the audit trail. Canonical views collapse identical observations and quarantine disagreements.
 
 [Upstox option chain](https://upstox.com/developer/api-documentation/get-pc-option-chain/) · [Upstox expired candles](https://upstox.com/developer/api-documentation/get-expired-historical-candle-data/) · [Dhan rolling options](https://dhan.co/support/platforms/dhanhq-api/do-dhan-provides-expired-options-data-via-the-api-s/)

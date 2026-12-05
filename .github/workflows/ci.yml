@@ -22,13 +22,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: scripts/broker-history-requirements.txt
-      - run: python -m pip install -r scripts/broker-history-requirements.txt
+          cache-dependency-path: scripts/broker_history/requirements.txt
+      - run: python -m pip install -r scripts/broker_history/requirements.txt
       - name: Verify calibrated reads, strike geometry and expiry identity
         run: |
-          python -m unittest discover -s scripts -p 'test_broker_history.py'
-          python -m unittest discover -s scripts -p 'test_unified_history.py'
-          python -m unittest discover -s scripts -p 'test_wing_coverage.py'
+          python -m unittest discover -s tests/cli -t tests -p 'test_broker_history.py'
+          python -m unittest discover -s tests/cli -t tests -p 'test_unified_history.py'
+          python -m unittest discover -s tests/cli -t tests -p 'test_wing_coverage.py'
 
   test-and-lint:
     name: Test & Lint (Python ${{ matrix.python-version }})
@@ -65,7 +65,7 @@ jobs:
 
       - name: Run Automated Remediation & Audit Tests
         run: |
-          python -m unittest discover -s scripts -p 'test_dhan*.py'
+          python -m unittest discover -s tests/cli -t tests -p 'test_dhan*.py'
           python -m pytest -ra -W error --cov=volatility_lab --cov-branch --cov-report=term:skip-covered --cov-report=xml --cov-fail-under=50
 
       - name: Audit installed dependencies
@@ -134,19 +134,19 @@ jobs:
 
       - name: Verify collector and browser live connection
         run: |
-          node scripts/test_live_connection.cjs
-          node scripts/test_index_pilot.cjs
-          node scripts/test_collector_audit.cjs
+          node tests/browser/test_live_connection.cjs
+          node tests/browser/test_index_pilot.cjs
+          node tests/browser/test_collector_audit.cjs
 
       - name: Verify research charts and archived replay
-        run: node scripts/test_frontend.cjs
+        run: node tests/browser/test_frontend.cjs
 
       - name: Verify model selection and official input guards
-        run: node scripts/test_pricing_policy.cjs
+        run: node tests/browser/test_pricing_policy.cjs
 
       - name: Exercise the published desk in Chrome
         run: |
-          CHROME_PATH="$(command -v google-chrome)" node scripts/test_frontend_dom.cjs
+          CHROME_PATH="$(command -v google-chrome)" node tests/browser/test_frontend_dom.cjs
 
       - name: Check development and preview servers against the published dashboard
         run: |
