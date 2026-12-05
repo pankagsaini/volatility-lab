@@ -94,3 +94,20 @@ class SecondaryHistoryTests(unittest.TestCase):
             self.assertEqual((saved["verified"], saved["rows"], saved["first_epoch"]), (2, 1, epoch))
             with zipfile.ZipFile(root / "index-candles-1m" / saved["file"]) as archive:
                 self.assertEqual(len(archive.read(archive.namelist()[0]).splitlines()), 2)
+
+    def test_prelisting_window_keeps_spot_and_resolves_without_broker_calls(self):
+        early = ("MIDCPNIFTY", secondary.START, date(2022, 1, 4))
+        overlapping = ("MIDCPNIFTY", date(2022, 1, 4), date(2022, 2, 3))
+        self.assertIn(early, list(secondary.plan()))
+        self.assertFalse(secondary.before_options_listing(overlapping[0], overlapping[2]))
+        name = "MIDCPNIFTY_2021-12-05_2022-01-04.zip"
+        report = {name: {"attempts": 1, "unresolved": ["MONTH_1_ATM_CALL"]}}
+        save = Mock()
+        with TemporaryDirectory() as tmp, patch.object(secondary, "plan", return_value=[early]), \
+                patch.object(secondary.dhan, "collect_bundle") as fetch:
+            self.assertTrue(secondary.archive(Path(tmp), Mock(archive_files={}), report, save, None))
+            self.assertTrue(secondary.archive(Path(tmp), Mock(archive_files={}), report, save, None))
+            self.assertEqual(report[name]["state"], "before_listing")
+            self.assertNotIn("md5", report[name])
+            fetch.assert_not_called()
+            save.assert_called_once()
