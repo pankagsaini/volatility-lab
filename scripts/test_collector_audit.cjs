@@ -17,7 +17,7 @@ const cloud = vm.createContext({
   })},
   CacheService: {getScriptCache: () => ({
     get: key => cached.get(key),
-    put: (key, value, ttl) => { assert.equal(ttl, 55); cached.set(key, value); },
+    put: (key, value, ttl) => { assert.equal(ttl, key.startsWith('owner_verified_') ? 300 : 55); cached.set(key, value); },
   })},
   ContentService: {
     MimeType: {JSON: 'json', JAVASCRIPT: 'javascript'},
@@ -121,7 +121,10 @@ const reads = [];
 let blankPages = 0;
 cloud.ScriptApp = {getOAuthToken: () => 'test-token'};
 cloud.DriveApp = {
-  getFolderById: id => ({getId: () => id}),
+  Access:{PRIVATE:'private'},
+  getRootFolder:()=>({getOwner:()=>({getEmail:()=>'owner@example.invalid'})}),
+  getFolderById: id => ({getId: () => id, isTrashed:()=>false, getSharingAccess:()=>'private',
+    getOwner:()=>({getEmail:()=>'owner@example.invalid'})}),
   getFileById: id => {
     const file = archives.find(row => row.id === id);
     if (!file) throw Error('Missing file');
@@ -150,6 +153,18 @@ cloud.UrlFetchApp = {
   },
 };
 const response = parameter => JSON.parse(get(parameter).text);
+values.delete('ARCHIVE_FOLDER_ID');
+assert.throws(()=>cloud.folder_(), /Set ARCHIVE_FOLDER_ID/);
+values.set('ARCHIVE_FOLDER_ID','arch-folder');
+const originalRoot = cloud.DriveApp.getRootFolder;
+cloud.DriveApp.getRootFolder = ()=>({getOwner:()=>({getEmail:()=>'another@example.invalid'})});
+assert.throws(()=>cloud.folder_(), /owner or sharing mismatch/);
+cloud.DriveApp.getRootFolder = originalRoot;
+cloud.DriveApp.getStorageUsed=()=>1e9;
+cloud.DriveApp.getStorageLimit=()=>2e9;
+assert.equal(cloud.archiveStorage_(),'low');
+cloud.DriveApp.getStorageLimit=()=>5e9;
+assert.equal(cloud.archiveStorage_(),'ok');
 blankPages = 21;
 assert.deepEqual(response({action: 'list_days'}).days, ['2026-11-25', '2026-11-18']);
 assert(calls.every(p => p.get('orderBy') === 'name desc' && p.get('fields').includes('size')));
@@ -242,7 +257,7 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
     futures:[{expiry:day,instrument_key:'old'},{expiry:next,instrument_key:'later'}]}}});
   collector.apiAll_=requests=>requests.map(req=>({...req,data:req.label==='quotes'
     ? Object.fromEntries(req.params.instrument_key.split(',').map(k=>[k,{instrument_token:k}]))
-    : [{expiry:req.params.expiry_date,underlying_spot_price:100}]}));
+    : [{expiry:req.params.expiry_date,underlying_key:req.params.instrument_key,underlying_spot_price:100}]}));
   for (const [clock,expired] of [['15:29:59',false],['15:30:00',true],['15:45:02',true]]) {
     now=Date.parse(day+'T'+clock+'+05:30');
     const report=collector.capture_('snapshot');

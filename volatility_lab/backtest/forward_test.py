@@ -299,7 +299,7 @@ def get_nse_market_status_ist(now_dt: datetime | str | None = None) -> dict[str,
     is_weekend = ist_now.weekday() >= 5
     is_holiday = iso_day in NSE_HOLIDAYS
     try:
-        window = session_window(ist_now.date())
+        window = session_window(ist_now)
     except CalendarHorizonError:
         window = None
     in_hours = window is not None and window[0] <= ist_now.replace(second=0, microsecond=0) <= window[1]
@@ -988,7 +988,7 @@ def mark_open_positions_to_market(
                 "legsText": format_legs_summary(pos["legs"], mode="closed"),
                 "legs": pos["legs"],
                 "capital": cap,
-                **{k: pos[k] for k in ("netPremiumPoints", "netPremium", "maxProfit", "breakEvens", "lots") if k in pos},
+                **{k: pos[k] for k in ("netPremiumPoints", "netPremium", "maxProfit", "breakEvens", "lots", "lot_size", "lot_size_source") if k in pos},
                 "maxCredit": max_cr,
                 "maxLoss": max_loss,
                 "entryIv": pos.get("entryIv"),
@@ -1331,6 +1331,87 @@ def process_live_upstox_snapshot(
     return state
 
 
+def _scenario_sum(rows, key):
+    values = [row.get(key) for row in rows]
+    return None if any(value is None for value in values) else round(sum(values), 2)
+
+
+def _peak_position_capital(open_rows, closed_rows):
+    events = []
+    for row in [*open_rows, *closed_rows]:
+        start = _parse_aware_timestamp(row.get("triggerTime"))
+        if start is None:
+            return None
+        events.append((start, row["simCapital"]))
+    for row in closed_rows:
+        end = _parse_aware_timestamp(row.get("simExitAt"))
+        if end is None or end <= _parse_aware_timestamp(row["triggerTime"]):
+            return None
+        events.append((end, -row["simCapital"]))
+    current = peak = 0.0
+    for _, amount in sorted(events):  # Release closed capital before same-instant entries.
+        current += amount
+        peak = max(peak, current)
+    return round(peak, 2)
+
+
+def _closed_scenario_units(trade):
+    units = recorded_units(trade)
+    if units is None or "lot_size" in trade:
+        return units
+    # Older closed rows sometimes dropped the lot size selected at entry. A dated
+    # master alone cannot establish which units produced that row's cash flows.
+    legs = trade.get("legs") or []
+    lots = positive_units(trade.get("lots", 1))
+    if not legs or not lots:
+        return None
+    try:
+        gross = sum((leg["exitPx"] - leg["entryPx"]) * leg["side"] * leg.get("mult", 1)
+                    for leg in legs) * units * lots
+        charges = compute_position_charges(trade["date"], trade["sym"], legs, lots=lots, lot_size=units,
+                                           exit_day=trade.get("exit_session_date"))
+        if (round(gross, 2) == trade["gross"] and charges == trade["charges"]
+                and round(round(gross, 2) - charges, 2) == trade["net"]):
+            return units
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _scenario_metrics(open_rows, closed_rows, excluded):
+    unknown_open = any(row.get("scenario_group") == "open" for row in excluded)
+    unknown_closed = any(row.get("scenario_group") == "closed" for row in excluded)
+    open_net = None if unknown_open else _scenario_sum(open_rows, "simNetMtm")
+    open_fees = None if unknown_open else _scenario_sum(open_rows, "simCharges")
+    closed_net = None if unknown_closed else _scenario_sum(closed_rows, "simNet")
+    closed_fees = None if unknown_closed else _scenario_sum(closed_rows, "simCharges")
+    gains = sum(max(0, row["simNet"]) for row in closed_rows)
+    losses = sum(max(0, -row["simNet"]) for row in closed_rows)
+    total = round(open_net + closed_net, 2) if open_net is not None and closed_net is not None else None
+    peak = None if unknown_open or unknown_closed else _peak_position_capital(open_rows, closed_rows)
+    roc = None
+    if total is not None and peak:
+        roc = round(100 * total / peak, 2)
+    elif total == 0 and peak == 0 and not open_rows and not closed_rows:
+        roc = 0.0
+    win_rate = None
+    if not unknown_closed:
+        wins = sum(row["simNet"] > 0 for row in closed_rows)
+        win_rate = round(100 * wins / len(closed_rows), 1) if closed_rows else 0.0
+    return {
+        "open_count": len(open_rows), "closed_count": len(closed_rows),
+        "unverified_count": sum(row.get("scenario_group") in ("open", "closed") for row in excluded),
+        "open_gross_mtm": None if unknown_open else _scenario_sum(open_rows, "simGrossMtm"),
+        "open_charges": open_fees, "open_net_mtm": open_net,
+        "closed_gross_pnl": None if unknown_closed else _scenario_sum(closed_rows, "simGross"),
+        "closed_charges": closed_fees, "closed_net_pnl": closed_net,
+        "active_capital": None if unknown_open else _scenario_sum(open_rows, "simCapital"),
+        "peak_capital": peak, "total_net_pnl": total, "portfolio_roc_pct": roc,
+        "win_rate_pct": win_rate, "profit_factor": round(gains / losses, 2) if losses and not unknown_closed else None,
+        "total_charges": round(open_fees + closed_fees, 2) if open_fees is not None and closed_fees is not None else None,
+    }
+
+
 def simulate_forward_portfolio(
     ledger: dict[str, Any] | None = None,
     symbol: str = "ALL",
@@ -1347,25 +1428,31 @@ def simulate_forward_portfolio(
     strat_filter = str(strategy).upper()
     scope_filter = str(expiry_scope).upper()
 
+    def selected(row):
+        return ((sym_filter in ("ALL", "BOTH") or row.get("sym") == sym_filter)
+                and (scope_filter != "FRONT" or row.get("frontScope") is True)
+                and (strat_filter == "ALL" or row.get("strat") == strat_filter))
+
     open_list = []
     excluded_records = []
     for pos in data.get("open_positions", []):
         if not is_valid_forward_record(pos):
-            excluded_records.append(copy.deepcopy(pos))
+            excluded_records.append(dict(pos, scenario_group="open" if selected(pos) else None))
             continue
-        if sym_filter not in ("ALL", "BOTH") and pos["sym"] != sym_filter:
-            continue
-        if scope_filter == "FRONT" and pos.get("frontScope") is not True:
-            continue
-        if strat_filter != "ALL" and pos["strat"] != strat_filter:
+        if not selected(pos):
             continue
         p = copy.deepcopy(pos)
         units = recorded_units(p)
         if units is None:
-            excluded_records.append(dict(p, scenario_status="Entry contract lot size unavailable"))
+            excluded_records.append(dict(p, scenario_group="open", scenario_status="Entry contract lot size unavailable"))
             continue
         scale = lots / p.get("lots", 1)
         p["simCapital"] = round(float(p["capital"]) * scale, 2)
+        if (p.get("freshness") != "FRESH" or p.get("manual_reconciliation_required")
+                or p.get("provenance_status") == "GAP_AFFECTED" or p.get("grossMtm") is None):
+            p.update(simGrossMtm=None, simCharges=None, simNetMtm=None, simRocPct=None)
+            open_list.append(p)
+            continue
         p["simGrossMtm"] = round(float(p["grossMtm"]) * scale, 2)
         p["simCharges"] = compute_position_charges(p.get("date", MIN_FORWARD_DATE), p["sym"], p["legs"], lots=lots, include_exit=True, lot_size=units)
         p["simNetMtm"] = round(p["simGrossMtm"] - p["simCharges"], 2)
@@ -1375,18 +1462,14 @@ def simulate_forward_portfolio(
     closed_list = []
     for tr in data.get("closed_trades", []):
         if not is_valid_forward_record(tr):
-            excluded_records.append(copy.deepcopy(tr))
+            excluded_records.append(dict(tr, scenario_group="closed" if selected(tr) else None))
             continue
-        if sym_filter not in ("ALL", "BOTH") and tr["sym"] != sym_filter:
-            continue
-        if strat_filter != "ALL" and tr["strat"] != strat_filter:
-            continue
-        if scope_filter == "FRONT" and tr.get("frontScope") is not True:
+        if not selected(tr):
             continue
         t = copy.deepcopy(tr)
-        units = recorded_units(t)
+        units = _closed_scenario_units(t)
         if units is None:
-            excluded_records.append(dict(t, scenario_status="Entry contract lot size unavailable"))
+            excluded_records.append(dict(t, scenario_group="closed", scenario_status="Entry contract lot size unverified"))
             continue
         scale = lots / t.get("lots", 1)
         cap = float(t["capital"]) * scale
@@ -1399,6 +1482,10 @@ def simulate_forward_portfolio(
 
         raw_gross = float(t["gross"]) * scale
         exit_time = t.get("exitTime", "15:15 IST")
+        exit_at = t.get("exit_at")
+        if not exit_at and t.get("exit_session_date") and t.get("exitTime"):
+            clock = t["exitTime"].removesuffix(" IST")
+            exit_at = f"{t['exit_session_date']}T{clock}+05:30"
         exit_reason = t.get("exitReason", "15:15 IST Auto-Close")
 
         if sl_thresh is not None or tp_thresh is not None:
@@ -1421,13 +1508,16 @@ def simulate_forward_portfolio(
                 targeted = tp_thresh is not None and gross >= tp_thresh
                 if stopped or targeted:
                     raw_gross = round(gross, 2)
-                    exit_mark_day = str(times[0])[:10] if times else t.get("exit_session_date")
+                    observed_at = _parse_aware_timestamp(pt.get("at"))
+                    exit_mark_day = (observed_at or _parse_aware_timestamp(times[0])).date().isoformat()
                     chg = compute_position_charges(t["date"], t["sym"], exit_legs, lots=lots, lot_size=units, exit_day=exit_mark_day)
+                    # Capital is released at the recorded observation, which can be later than the quote.
+                    exit_at = observed_at.isoformat() if observed_at else None
                     exit_time = str(pt["t"]) if "IST" in str(pt["t"]) else f"{pt['t']} IST"
                     exit_reason = f"SL Hit ({sl_rule})" if stopped else f"Target Hit ({tp_rule})"
                     break
             if not supported:
-                excluded_records.append(dict(t, scenario_status="Historical executable exit path unavailable"))
+                excluded_records.append(dict(t, scenario_group="closed", scenario_status="Historical executable exit path unavailable"))
                 continue
 
         net_val = round(raw_gross - chg, 2)
@@ -1435,28 +1525,11 @@ def simulate_forward_portfolio(
         t["simGross"] = round(raw_gross, 2)
         t["simCharges"] = round(chg, 2)
         t["simNet"] = net_val
+        t["simExitAt"] = exit_at
         t["simExitTime"] = exit_time
         t["simExitReason"] = exit_reason
         t["simRocPct"] = round((net_val / cap) * 100.0, 2) if cap > 0 else 0.0
         closed_list.append(t)
-
-    open_gross = round(sum(x["simGrossMtm"] for x in open_list), 2)
-    open_chg = round(sum(x["simCharges"] for x in open_list), 2)
-    open_net = round(sum(x["simNetMtm"] for x in open_list), 2)
-    open_cap = round(sum(x["simCapital"] for x in open_list), 2)
-
-    closed_gross = round(sum(x["simGross"] for x in closed_list), 2)
-    closed_chg = round(sum(x["simCharges"] for x in closed_list), 2)
-    closed_net = round(sum(x["simNet"] for x in closed_list), 2)
-    wins = sum(1 for x in closed_list if x["simNet"] > 0)
-    win_rate = round((wins / len(closed_list)) * 100.0, 1) if closed_list else 0.0
-    pos_sum = sum(x["simNet"] for x in closed_list if x["simNet"] > 0)
-    neg_sum = abs(sum(x["simNet"] for x in closed_list if x["simNet"] < 0))
-    pf = round(pos_sum / neg_sum, 2) if neg_sum > 0 else (99.9 if pos_sum > 0 else 0.0)
-
-    peak_cap = max(open_cap, max((x["simCapital"] for x in closed_list), default=56074.0 * lots))
-    total_net = round(closed_net + open_net, 2)
-    portfolio_roc = round((total_net / peak_cap) * 100.0, 2) if (peak_cap > 0 and (open_list or closed_list)) else 0.0
 
     return {
         "status": data.get("status", "ARMED_WAITING_FOR_NEXT_SESSION"),
@@ -1466,22 +1539,8 @@ def simulate_forward_portfolio(
         "closed_trades": closed_list,
         "unverified_records": excluded_records,
         "summary": {
-            "open_count": len(open_list),
             "open_expiries": len({f"{x['sym']}|{x['exp']}" for x in open_list}),
-            "open_gross_mtm": open_gross,
-            "open_charges": open_chg,
-            "open_net_mtm": open_net,
-            "closed_count": len(closed_list),
-            "closed_gross_pnl": closed_gross,
-            "closed_charges": closed_chg,
-            "closed_net_pnl": closed_net,
-            "active_capital": open_cap,
-            "peak_capital": peak_cap,
-            "total_net_pnl": total_net,
-            "portfolio_roc_pct": portfolio_roc,
-            "win_rate_pct": win_rate,
-            "profit_factor": pf,
-            "total_charges": round(closed_chg + open_chg, 2),
+            **_scenario_metrics(open_list, closed_list, excluded_records),
         },
     }
 
@@ -1516,28 +1575,22 @@ def evaluate_forward_test_scorecard(
     for sc in ("S1", "S2", "S3", "S4", "S5", "S6"):
         o_sub = [p for p in sim["open_positions"] if p["strat"] == sc]
         c_sub = [t for t in sim["closed_trades"] if t["strat"] == sc]
-        o_net = round(sum(p["simNetMtm"] for p in o_sub), 2)
-        c_gross = round(sum(t["simGross"] for t in c_sub), 2)
-        c_chg = round(sum(t["simCharges"] for t in c_sub), 2)
-        c_net = round(sum(t["simNet"] for t in c_sub), 2)
-        tot_net = round(c_net + o_net, 2)
+        excluded = [row for row in sim["unverified_records"] if row.get("strat") == sc]
+        metrics = _scenario_metrics(o_sub, c_sub, excluded)
         sym_cap = STRATEGY_CAPITAL_PER_LOT.get(str(index_filter).upper(), STRATEGY_CAPITAL_PER_LOT["NIFTY"])
         unit_cap = sym_cap[sc] * lots_mult
-        roc_pct = round((tot_net / unit_cap) * 100.0, 2) if unit_cap > 0 else 0.0
-        is_armed = len(o_sub) == 0 and len(c_sub) == 0
+        status = "ARMED · 11 NOV 09:20 IST" if not o_sub and not c_sub else "ACTIVE · LIVE"
+        if metrics["unverified_count"]:
+            status = "INCOMPLETE · UNVERIFIED RECORDS"
         scorecard.append({
             "strategy": sc,
             "name": STRATEGY_NAMES[sc],
-            "open_count": len(o_sub),
-            "closed_count": len(c_sub),
-            "open_net_mtm": o_net,
-            "closed_gross_pnl": c_gross,
-            "closed_charges": c_chg,
-            "closed_net_pnl": c_net,
-            "total_net_pnl": tot_net,
+            **{key: metrics[key] for key in ("open_count", "closed_count", "unverified_count", "open_net_mtm",
+                                            "closed_gross_pnl", "closed_charges", "closed_net_pnl",
+                                            "total_net_pnl", "peak_capital")},
             "unit_capital": unit_cap,
-            "roc_pct": roc_pct,
-            "status": "ARMED · 11 NOV 09:20 IST" if is_armed else "ACTIVE · LIVE",
+            "roc_pct": metrics["portfolio_roc_pct"],
+            "status": status,
         })
     out["scorecard"] = scorecard
     return out

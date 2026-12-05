@@ -1,5 +1,5 @@
 {
   "name": "Volatility Lab",
-  "description": "Track NIFTY and BANKNIFTY options with charts for implied volatility, historical volatility and expiry dates.",
+  "description": "Track NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY options with charts for implied volatility, historical volatility and expiry dates.",
   "requestFramePermissions": []
 }

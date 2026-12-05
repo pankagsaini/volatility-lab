@@ -15,6 +15,12 @@ const TradingSessions = (() => {
     "2026-05-01", "2026-05-28", "2026-06-26", "2026-09-14", "2026-10-02", "2026-10-20", "2026-11-10", "2026-11-24", "2026-12-25"
   ]);
   const special = new Map([
+    // NSE/FAOP/59126 and 64630.
+    ['2023-11-12', {startMins:1095, endMins:1155, label:'MUHURAT'}],
+    ['2024-11-01', {startMins:1080, endMins:1140, label:'MUHURAT'}],
+    // NSE/MSD/60677 and 61893. Preserve the mid-session break in historical clocks.
+    ['2024-03-02', {startMins:555, endMins:750, breakStart:600, breakEnd:690, label:'SPECIAL SESSION'}],
+    ['2024-05-18', {startMins:555, endMins:750, breakStart:600, breakEnd:690, label:'SPECIAL SESSION'}],
     ['2024-01-20', {startMins:555, endMins:930, label:'SPECIAL SESSION'}],
     ['2025-02-01', {startMins:555, endMins:930, label:'BUDGET'}],
     ['2026-02-01', {startMins:555, endMins:930, label:'BUDGET'}],
@@ -24,14 +30,16 @@ const TradingSessions = (() => {
   // Advance only after the annual exchange schedule is incorporated.
   const lastSourcedYear = 2026;
   function sourced(day) {
-    return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)
-      && Number(day.slice(0, 4)) <= lastSourcedYear;
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+    const year = Number(day.slice(0, 4)), parsed = new Date(day + 'T00:00:00Z');
+    return year >= 2022 && year <= lastSourcedYear && Number.isFinite(parsed.getTime())
+      && parsed.toISOString().slice(0, 10) === day;
   }
   function regularClose(day) {
     return day < '2026-08-03' ? 930 : day < '2026-12-07' ? 940 : 945;
   }
   function expiryMillis(day) {
-    if (!sourced(day)) return NaN;
+    if (!session(day)) return NaN;
     const close = special.get(day)?.endMins ?? (day >= '2026-12-07' ? 930 : regularClose(day));
     return Date.parse(day + 'T00:00:00+05:30') + close * 60000;
   }
@@ -48,7 +56,7 @@ const TradingSessions = (() => {
       const startMins = (Number(window.start_time) - midnight) / 60000;
       const endMins = (Number(window.end_time) - midnight) / 60000;
       if (startMins >= 0 && endMins > startMins && endMins < 1440)
-        special.set(day, {startMins, endMins, label:'SPECIAL SESSION'});
+        special.set(day, {...special.get(day), startMins, endMins, label:'SPECIAL SESSION'});
     }
   }
   function session(day) {
@@ -79,5 +87,5 @@ const TradingSessions = (() => {
     }
     return result;
   }
-  return {apply, session, previous, history, expiryMillis};
+  return {apply, session, previous, history, expiryMillis, sourced};
 })();

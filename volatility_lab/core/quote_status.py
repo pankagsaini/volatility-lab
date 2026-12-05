@@ -34,7 +34,7 @@ def snapshot_status(stamp, source, connected, now=None, max_age=60, retrieved_at
     if not connected:return 'Saved snapshot'
     if 'clos' in str(source).lower():return 'Closing estimate'
     try:
-        window = session_window(current.date())
+        window = session_window(current)
     except CalendarHorizonError:
         return 'Saved snapshot'
     if window is None or not window[0] <= current.floor('min') <= window[1]:

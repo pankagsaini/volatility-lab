@@ -136,18 +136,26 @@ function minute_(date) {
 
 function folder_() {
   const properties = props_();
-  let folderId = properties.getProperty('ARCHIVE_FOLDER_ID');
-  if (!folderId) {
-    const existing = DriveApp.getFoldersByName('Volatility Lab - private Upstox archive');
-    if (existing.hasNext()) {
-      folderId = existing.next().getId();
-    } else {
-      const folder = DriveApp.createFolder('Volatility Lab - private Upstox archive');
-      folderId = folder.getId();
-    }
-    properties.setProperty('ARCHIVE_FOLDER_ID', folderId);
+  const folderId = properties.getProperty('ARCHIVE_FOLDER_ID');
+  if (!folderId) throw new Error('Set ARCHIVE_FOLDER_ID to the configured private archive folder.');
+  const folder = DriveApp.getFolderById(folderId);
+  const cache = scriptCache_(), key = 'owner_verified_' + folderId;
+  if (cache?.get(key) !== 'yes') {
+    const owner = folder.getOwner()?.getEmail();
+    if (folder.isTrashed() || folder.getSharingAccess() !== DriveApp.Access.PRIVATE ||
+        !owner || owner !== DriveApp.getRootFolder().getOwner()?.getEmail())
+      throw new Error('Archive destination owner or sharing mismatch');
+    cache?.put(key, 'yes', 300);
   }
-  return DriveApp.getFolderById(folderId);
+  return folder;
+}
+
+function archiveStorage_() {
+  try {
+    const limit = DriveApp.getStorageLimit(), used = DriveApp.getStorageUsed();
+    if (limit > 0 && used >= 0) return limit-used < 2e9 ? 'low' : 'ok';
+  } catch (_) {}
+  return 'unknown';
 }
 
 function listDriveFilesPage_(folderId, pageToken, orderBy, day) {
@@ -811,7 +819,7 @@ function capture_(mode) {
           if (!Array.isArray(data) || !data.length) {
             throw new Error('Invalid option-chain response');
           }
-          if (data.some(r => !r || r.expiry !== res.params.expiry_date || !Number.isFinite(Number(r.underlying_spot_price)) || Number(r.underlying_spot_price) <= 0)) {
+          if (data.some(r => !r || r.expiry !== res.params.expiry_date || r.underlying_key !== res.params.instrument_key || !Number.isFinite(Number(r.underlying_spot_price)) || Number(r.underlying_spot_price) <= 0)) {
             throw new Error('Wrong option expiry');
           }
         }
@@ -846,6 +854,7 @@ function capture_(mode) {
   // Session gates use the completed capture time; per-instrument event times
   // remain separate and are validated before entry or MTM.
   report.retrieved_at = new Date().toISOString();
+  if (mode === 'snapshot') report.option_book_coverage = verifiedBookLegCounts_(report);
 
   const archiveStarted = Date.now();
   const fileName = (report.target_day || today) + '_' + mode + '_' + Utilities.formatDate(now, CONFIG.timeZone, 'HHmmss') + '_' + report.status;
@@ -882,6 +891,22 @@ function capture_(mode) {
   }));
 
   return report;
+}
+
+function verifiedBookLegCounts_(report) {
+  const books = {};
+  for (const rec of report.records) {
+    const symbol = rec.label.split('|')[0];
+    if (!Object.hasOwn(CONFIG.indices, symbol) || !Array.isArray(rec.data)) continue;
+    if (!books[symbol]) books[symbol] = {usable_legs:0};
+    for (const row of rec.data) for (const leg of [row.call_options, row.put_options]) {
+      const m = leg?.market_data;
+      if (m?.quote_source === 'Upstox /v2/market-quote/quotes' && captureQuoteFresh_(m.quote_timestamp,report.retrieved_at)
+          && Number(m.bid_price)>0 && Number(m.ask_price)>Number(m.bid_price) && m.bid_qty>0 && m.ask_qty>0)
+        books[symbol].usable_legs++;
+    }
+  }
+  return books;
 }
 
 function safeError_(err) {
@@ -1210,6 +1235,7 @@ function doGet(e) {
         triggers = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
       } catch (err) { }
       const statusJson = JSON.stringify({
+        archive_storage: archiveStorage_(),
         status: properties.getProperty('COLLECTOR_STATUS'),
         last_snapshot: JSON.stringify(marketFieldsOnly_(readJsonProperty_(properties, 'LAST_SNAPSHOT', null))),
         last_snapshot_slot: properties.getProperty('LAST_SNAPSHOT_SLOT'),

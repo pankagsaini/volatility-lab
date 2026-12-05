@@ -65,7 +65,8 @@ function rawChain(sym, expiry, spot = sym === 'NIFTY' ? 25000 : 60000) {
   const step = sym === 'NIFTY' ? 50 : 100;
   const rows = [];
   for (let k = spot - step * 16; k <= spot + step * 16; k += step) {
-    const row = { expiry, strike_price: k, underlying_spot_price: spot };
+    const row = { expiry, strike_price: k, underlying_spot_price: spot,
+      underlying_key: sym === 'NIFTY' ? 'NSE_INDEX|Nifty 50' : 'NSE_INDEX|Nifty Bank' };
     for (const [side, call] of [['call_options', true], ['put_options', false]]) {
       row[side] = { instrument_key: 'NSE_FO|' + sym + k + (call ? 'C' : 'P'),
         option_greeks: {iv: 20, delta: call ? 0.5 : -0.5},
@@ -424,6 +425,8 @@ async function main() {
   cloud.enrichSnapshotInputs_ = () => {throw new Error('fixture enrichment failure');};
   const rawOnly = cloud.capture_('snapshot');
   assert.equal(rawOnly.status,'complete'); assert.equal(rawOnly.enrichment_status,'failed');
+  assert.equal(rawOnly.option_book_coverage.NIFTY.usable_legs,0);
+  assert.equal(rawOnly.option_book_coverage.BANKNIFTY.usable_legs,0);
   assert(!('forward_test_status' in rawOnly)); assert.equal(rawOnly.records[1].data[0].call_options.market_data.ltp,999);
   cloud.enrichSnapshotInputs_ = enrich;
   cloud.ContentService = {MimeType:{JSON:'json'},createTextOutput:text => ({setMimeType:() => JSON.parse(text)})};

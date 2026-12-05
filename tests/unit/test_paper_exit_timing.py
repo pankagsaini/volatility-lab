@@ -90,7 +90,7 @@ def test_scorecard_uses_banknifty_unit_capital_and_sl_replay_passes_exit_day(mon
             "id": "SL-1", "date": DAY, "session_date": DAY, "exit_session_date": "2026-11-26",
             "triggerTime": DAY + "T09:20:00+05:30", "sym": "NIFTY", "exp": EXPIRY, "dte": 8,
             "frontScope": True, "strat": "S1", "policy_version": "research-v1", "provenance_status": "VALIDATED_EVENT_QUOTES",
-            "lots": 1, "capital": 28037, "maxCredit": 6500, "maxLoss": 13000, "gross": 0.0, "legs": legs,
+            "lots": 1, "lot_size": 65, "capital": 28037, "maxCredit": 6500, "maxLoss": 13000, "gross": 0.0, "legs": legs,
             "mtmPath": [{"t": "2026-11-25 10:00 IST", "fresh": True, "exit_prices": [250.0], "quote_times": ["2026-11-25T10:00:00+05:30"]}],
         }],
     )
@@ -111,3 +111,55 @@ def test_shared_top_of_book_can_only_close_one_basket_per_event():
     fresh = advance(replayed, DAY, "15:15:03", 100)
     assert len(fresh["closed_trades"]) == 2
     assert not fresh["open_positions"]
+
+
+def test_catalogue_units_survive_close_and_legacy_cash_flows_must_reconcile():
+    due = DAY + "T15:15:00+05:30"
+    pos = dict(position(due), lot_size=20, lot_size_source="entry catalogue", frontScope=True)
+    ledger = advance(dict(engine.CLEAN_SLATE_LEDGER, open_positions=[pos]), DAY, "15:15:20", 110)
+    trade, = ledger["closed_trades"]
+    assert (trade["lot_size"], trade["lot_size_source"], trade["gross"]) == (20, "entry catalogue", 400)
+    summary = engine.evaluate_forward_test_scorecard(ledger)
+    assert summary["closed_net_pnl"] == trade["net"] == 295.35
+    trade.pop("lot_size")
+    summary = engine.evaluate_forward_test_scorecard(ledger)
+    assert summary["unverified_count"] == 1
+    assert summary["total_net_pnl"] is summary["portfolio_roc_pct"] is None
+    assert summary["scorecard"][1]["closed_net_pnl"] is None
+    assert engine.evaluate_forward_test_scorecard(ledger, index_filter="BANKNIFTY")["unverified_count"] == 0
+    pos["lot_size"] = 65
+    ledger = advance(dict(engine.CLEAN_SLATE_LEDGER, open_positions=[pos]), DAY, "15:15:20", 110)
+    trade, = ledger["closed_trades"]
+    trade.pop("lot_size")
+    assert engine.evaluate_forward_test_scorecard(ledger)["closed_net_pnl"] == trade["net"]
+
+
+def test_open_stale_mark_withholds_totals_and_preserves_committed_capital():
+    due = DAY + "T15:15:00+05:30"
+    pos = dict(position(due), lot_size=65, frontScope=True)
+    fresh = advance(dict(engine.CLEAN_SLATE_LEDGER, open_positions=[pos]), DAY, "10:00:00", 110)
+    stale = advance(fresh, DAY, "10:01:00")
+    summary = engine.evaluate_forward_test_scorecard(stale)
+    assert summary["open_count"] == 1 and summary["active_capital"] == 50000
+    assert summary["open_net_mtm"] is summary["total_net_pnl"] is summary["total_charges"] is None
+    assert summary["scorecard"][1]["roc_pct"] is None
+
+
+def test_portfolio_uses_peak_simultaneous_capital_and_unknown_exit_stays_unknown():
+    due = DAY + "T15:15:00+05:30"
+    pos = dict(position(due), lot_size=65, frontScope=True)
+    ledger = advance(dict(engine.CLEAN_SLATE_LEDGER, open_positions=[pos]), DAY, "15:15:20", 110)
+    first, = ledger["closed_trades"]
+    second = dict(first, id="second")
+    ledger["closed_trades"].append(second)
+    summary = engine.evaluate_forward_test_scorecard(ledger)
+    assert summary["peak_capital"] == summary["scorecard"][1]["peak_capital"] == 100000
+    assert summary["portfolio_roc_pct"] == 2.34
+    assert summary["profit_factor"] is None
+    first["exit_at"] = second["triggerTime"] = DAY + "T10:00:00+05:30"
+    assert engine.evaluate_forward_test_scorecard(ledger)["peak_capital"] == 50000
+    first.pop("exit_at")
+    first.pop("exitTime")
+    summary = engine.evaluate_forward_test_scorecard(ledger)
+    assert summary["peak_capital"] is summary["portfolio_roc_pct"] is None
+    assert summary["total_net_pnl"] == 2344.58

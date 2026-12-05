@@ -41,7 +41,7 @@ def quote_value(quote, now, max_bps=20):
     if local is None:return {**result,'Status':'Invalid valuation time'}
     age=(local-stamp).total_seconds() if stamp is not None else np.inf
     try:
-        window = session_window(local.date())
+        window = session_window(local)
     except CalendarHorizonError:
         window = None
     is_live = window is not None and window[0] <= local.floor('min') <= window[1]

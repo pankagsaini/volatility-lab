@@ -139,7 +139,7 @@ class Monitor:
 
         cutoff = history_cutoff(now)
         cache_key = (symbol, cutoff)
-        expected = last_trading_day_on_or_before(cutoff)
+        expected = last_trading_day_on_or_before(cutoff, include_special=True)
         cached = self.histories.get(cache_key)
         if cached is not None and not cached.empty and cached.Date.iloc[-1].date() >= expected:
             return cached
@@ -272,7 +272,7 @@ def aligned_spread(iv: float, as_of: Any, source: str, frame: pd.DataFrame | Non
             raise ValueError('A timezone-aware valuation is required.')
         stamp = stamp.tz_convert(IST)
         quote_day = stamp.tz_localize(None).normalize()
-        cutoff = pd.Timestamp(completed_cutoff(stamp))
+        cutoff = pd.Timestamp(last_trading_day_on_or_before(completed_cutoff(stamp), include_special=True))
     except (TypeError, ValueError, OverflowError):
         return {'HV10': np.nan, 'HV30': np.nan, 'IV-RV Spread': np.nan,
                 'RV date': None, 'RV status': 'Valuation time unavailable'}
@@ -286,6 +286,9 @@ def aligned_spread(iv: float, as_of: Any, source: str, frame: pd.DataFrame | Non
             'RV status': 'HV30 warm-up incomplete',
         }
     last_row = eligible.iloc[-1]
+    if pd.Timestamp(last_row['Date']) != cutoff:
+        return {'HV10': np.nan, 'HV30': np.nan, 'IV-RV Spread': np.nan,
+                'RV date': str(last_row['Date'])[:10], 'RV status': 'Missing completed session'}
     hv10_val = float(last_row['Historical vol 10D']) if pd.notna(last_row['Historical vol 10D']) else np.nan
     hv30_val = float(last_row['Historical vol 30D'])
     rv_date = pd.Timestamp(last_row['Date']).strftime('%Y-%m-%d')
@@ -312,16 +315,16 @@ def chart_iv_spread(iv_history: pd.DataFrame, hv_frame: pd.DataFrame | None) -> 
     if hv_frame is not None and not hv_frame.empty:
         hv_clean = hv_frame[['Date', 'Historical vol 30D']].copy()
         hv_clean['Date'] = pd.to_datetime(hv_clean['Date']).dt.tz_localize(None).dt.normalize()
-        merged = pd.merge_asof(iv_df, hv_clean.sort_values('Date'), on='Date', direction='backward')
+        merged = iv_df.merge(hv_clean, on='Date', how='left', validate='many_to_one')
         merged['IV-RV Spread'] = np.where(
             merged['IV'].notna() & merged['Historical vol 30D'].notna(),
             merged['IV'] - merged['Historical vol 30D'],
-            pd.to_numeric(merged.get('Spread'), errors='coerce'),
+            np.nan,
         )
         merged['RV status'] = np.where(merged['Historical vol 30D'].notna(), 'Same-session close', 'HV30 unavailable')
     else:
         merged = iv_df.copy()
-        merged['IV-RV Spread'] = pd.to_numeric(merged.get('Spread'), errors='coerce')
+        merged['IV-RV Spread'] = np.nan
         merged['RV status'] = 'HV30 unavailable'
 
     base_iv = merged['IV'].rolling(5, min_periods=1).mean()

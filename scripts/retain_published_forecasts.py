@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import publish_live_state
 from scripts.public_artifact import fetch_json
-from volatility_lab.core.market_calendar import IST, session_window
+from volatility_lab.core.market_calendar import IST, LAST_SOURCED_HOLIDAY_YEAR, session_window
 
 
 def finite(value):
@@ -77,6 +77,8 @@ def retain(now=None):
     else:
         for series in state["forecasts"].values():
             publish_live_state.withhold_provisional_forecasts(series["expiries"])
+    if now.astimezone(IST).year > LAST_SOURCED_HOLIDAY_YEAR:
+        state["forecast_update"]["calendar_status"] = f"Awaiting sourced {now.astimezone(IST).year} calendar"
     html = (root / "docs/index.html").read_text(encoding="utf-8")
     publish_live_state.write_state(html, state)
     print("Retained dated EGARCH forecasts trained through", state["forecast_update"]["completed_session"])

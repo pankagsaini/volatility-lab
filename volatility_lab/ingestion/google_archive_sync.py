@@ -103,6 +103,9 @@ def validate_report(obj, *, historical=False):
             for row in data:
                 if not isinstance(row,dict) or str(row.get('expiry') or '')[:10]!=expiry:
                     raise ValueError('Option-chain expiry does not match its record label')
+                expected_key = 'NSE_INDEX|Nifty 50' if parts[0] == 'NIFTY' else 'NSE_INDEX|Nifty Bank'
+                if row.get('underlying_key') != expected_key:
+                    raise ValueError('Option-chain underlying does not match its record label')
                 strike = number(row.get('strike_price'))
                 if strike is None or strike <= 0 or strike in strikes:
                     raise ValueError('Invalid or duplicate option strike')
@@ -125,7 +128,7 @@ def validate_report(obj, *, historical=False):
             # Earlier private archives predate the collector's session flag. Accept those only
             # on replay during a documented regular session; require a fresh underlying quote below.
             local = stamp.tz_convert('Asia/Kolkata')
-            window = session_window(local.date())
+            window = session_window(local)
             if not (historical and 'nfo_session_validated' not in obj and window
                     and window[0] <= local.floor('min') <= window[1]):
                 raise ValueError('NFO session was not validated')
@@ -176,7 +179,7 @@ def import_validated_report(obj, rate, dividend, spread):
     from smile import smile_points,save_smile
     stamp=pd.Timestamp(obj['retrieved_at']).tz_convert('Asia/Kolkata')
     try:
-        window = session_window(stamp.date())
+        window = session_window(stamp)
     except CalendarHorizonError:
         window = None
     config=calculation_key(rate,dividend,spread)
@@ -281,7 +284,7 @@ def import_futures(obj,quotes,stamp):
     from upstox_data import INDICES
     root=DATA/'futures'
     try:
-        window = session_window(stamp.date())
+        window = session_window(stamp)
     except CalendarHorizonError:
         window = None
     quote_now=stamp.replace(hour=18,minute=0) if not window else stamp

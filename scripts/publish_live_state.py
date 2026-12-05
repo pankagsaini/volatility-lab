@@ -31,12 +31,17 @@ def build(html, data, as_of=None, catalogue=None):
 
 
 def withhold_provisional_forecasts(points):
-    """Older retained releases may have numeric estimates based on provisional holidays."""
+    """Reapply today's sourced calendar gates to forecasts retained from older releases."""
     for point in points:
-        if date.fromisoformat(point['expiry']).year > LAST_SOURCED_HOLIDAY_YEAR:
-            for field in ('egarch', 'sessions', 'observed_surface'):
-                point.pop(field, None)
+        expiry = date.fromisoformat(point['expiry'])
+        if expiry.year > LAST_SOURCED_HOLIDAY_YEAR:
             point.update(calendar_status='Provisional future holidays', status='Awaiting sourced exchange calendar')
+        elif session_window(expiry) is None:
+            point.update(calendar_status='Closed or unverified session', status='Expiry is not a verified trading session.')
+        else:
+            continue
+        for field in ('egarch', 'sessions', 'observed_surface'):
+            point.pop(field, None)
 
 
 def verify_forecast_availability(points):

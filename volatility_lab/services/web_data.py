@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from market_data import IST
-from volatility_lab.core.market_calendar import session_window, expiry_close, SPECIAL_SESSIONS
+from volatility_lab.core.market_calendar import CalendarHorizonError, session_window, expiry_close, SPECIAL_SESSIONS
 from volatility_lab.pricing.pricing_policy import fresh, number
 
 ROOT = PACKAGE_ROOT
@@ -31,10 +31,18 @@ def get_market_summary(now=None) -> Dict[str, Any]:
     """Return live market session status, IST time, NIFTY, BANKNIFTY, and INDIA VIX."""
     now = now or datetime.now(IST)
     now = pd.Timestamp(now).tz_convert(IST).to_pydatetime()
-    window = session_window(now.date())
+    try:
+        window = session_window(now)
+        calendar_available = True
+    except CalendarHorizonError:
+        window = None
+        calendar_available = False
     is_open = bool(window and window[0] <= now < window[1])
 
-    if is_open:
+    if not calendar_available:
+        status = 'NSE CALENDAR UNAVAILABLE'
+        status_type = 'unavailable'
+    elif is_open:
         status = 'NSE LIVE · SPECIAL SESSION' if now.date() in SPECIAL_SESSIONS else 'NSE LIVE · REGULAR SESSION'
         status_type = 'live'
     elif window and now.date() not in SPECIAL_SESSIONS and window[0] - pd.Timedelta(minutes=15) <= now < window[0]:
@@ -479,7 +487,11 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
         return {'symbol': symbol, 'expiry': exp, 'error': 'Expiry or capture time is unavailable'}
 
     now = datetime.now(IST)
-    window = session_window(now.date())
+    try:
+        window = session_window(now)
+    except CalendarHorizonError:
+        return {'symbol': symbol, 'expiry': exp, 'as_of': captured.isoformat(),
+                'error': 'Exchange calendar unavailable', 'bias_action': 'Withheld'}
     if not window or not window[0] <= now < window[1] or not fresh(captured, now) or captured < window[0]:
         return {'symbol': symbol, 'expiry': exp, 'as_of': captured.isoformat(),
                 'error': 'Current-session quote unavailable', 'bias_action': 'Withheld'}

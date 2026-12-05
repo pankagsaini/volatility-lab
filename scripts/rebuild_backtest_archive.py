@@ -46,6 +46,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+from volatility_lab.core.market_calendar import CalendarHorizonError, last_trading_day_on_or_before  # noqa: E402
 from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR  # noqa: E402
 from volatility_lab.backtest.margin import estimate_exchange_margin  # noqa: E402
 from volatility_lab.backtest.contract_units import contract_units  # noqa: E402
@@ -154,8 +155,11 @@ def realised_vol(closes, as_of, returns_count):
 
 
 def prior_session(closes, day):
-    earlier = [d for d, _ in closes if d < day]
-    return earlier[-1] if earlier else None
+    try:
+        expected = last_trading_day_on_or_before(datetime.date.fromisoformat(day) - datetime.timedelta(days=1), include_special=True)
+    except CalendarHorizonError:
+        return None
+    return str(expected) if any(d == str(expected) for d, _ in closes) else None
 
 
 def estimate_margin(legs, spot, symbol):

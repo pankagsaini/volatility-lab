@@ -27,7 +27,7 @@ def verify(proof, revision=None):
         if not NAME.fullmatch(name) or name != f"{row['symbol']}-{row['date']}.json":
             raise ValueError("Invalid replay filename")
         published = rows[name]
-        if any(row[k] != published.get(k) for k in ("sha256", "first", "last", "points")):
+        if any(row.get(k) != published.get(k) for k in ("sha256", "first", "last", "points", "coverage", "coverageByExpiry")):
             raise ValueError(f"Waiting for {name} to match the import")
         url = ROOT + name
         if published.get("storage") == "archive":

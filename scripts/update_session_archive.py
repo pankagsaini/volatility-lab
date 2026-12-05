@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from tempfile import TemporaryDirectory
 
@@ -13,7 +14,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.import_replay_sessions import import_sessions  # noqa: E402
+from scripts.import_replay_sessions import import_sessions, minute_coverage  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
 from scripts.rebuild_backtest_archive import IST, PRIMARY, SECONDARY, published_closes  # noqa: E402
 from scripts.replay_capture_source import fetch_captures, session_sources  # noqa: E402
@@ -22,6 +23,64 @@ GROUPS = {"primary": PRIMARY, "secondary": SECONDARY}
 FIRST_SESSION = date(2026, 12, 4)  # The five-index manual archive was closed on this date.
 BASE = ROOT / "archive/backtest/replay"
 SESSION_GRACE = timedelta(minutes=30)
+COVERAGE_VERSION = 1
+
+
+def needs_coverage_retry(receipt):
+    return any(row["bookMinutes"] < row["expectedMinutes"] for row in receipt.get("coverage", {}).values())
+
+
+@lru_cache(maxsize=1)
+def acknowledged_gaps():
+    return json.loads((ROOT / "archive/backtest/acknowledged-capture-gaps.json").read_bytes())
+
+
+def range_included(interval, approved):
+    start, _, end = interval.partition("–")
+    for known in approved:
+        lower, _, upper = known.partition("–")
+        if lower <= start <= (end or start) <= (upper or lower):
+            return True
+    return False
+
+
+def coverage_gaps(group, day, coverage):
+    issues = []
+    for sym, row in coverage.items():
+        if row["bookMinutes"] == row["expectedMinutes"]:
+            continue
+        message = (f"{day} {sym}: {row['nativeMinutes']}/{row['expectedMinutes']} native minutes, "
+                   f"{row['bookMinutes']} with a verified book; close book {'present' if row['bookAtClose'] else 'missing'}; "
+                   f"minutes without books: {', '.join(row['missingBookRanges'])}")
+        # Published Dec 4 audit: only the already measured gaps are acknowledged.
+        # A larger gap, a new day, or a missing archive still requires attention.
+        known = acknowledged_gaps().get(day, {}).get(sym)
+        if known and all(range_included(r, known[key]) for key in ("missingNativeRanges","missingBookRanges") for r in row[key]):
+            print("Documented historical coverage:", message, flush=True)
+            if os.getenv("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+                    print(f"- Recorded gap — {message}. {known['reason']}", file=output)
+        else:
+            issues.append(message)
+    return issues
+
+
+def storage_alerts():
+    primary = json.loads((ROOT / "volatility_lab/cloud/apps_script/sync_config.json").read_bytes())["web_app_url"]
+    secondary = re.search(r"const url = '([^']+)'", (ROOT / "docs/scripts/index-pilot.js").read_text())[1]
+    result = []
+    for group, url in (("primary", primary), ("secondary", secondary)):
+        try:
+            reply = requests.get(url, params={"action":"status"}, timeout=(8, 30))
+            reply.raise_for_status()
+            status = reply.json().get("archive_storage")
+        except (requests.RequestException, ValueError):
+            status = None
+        if status == "low":
+            result.append(f"{group} archive owner has less than 2 GB of Drive capacity remaining")
+        elif status != "ok":
+            print(f"::warning::{group} owner storage status is unavailable", flush=True)
+    return result
 
 
 def save(path, value):
@@ -54,7 +113,7 @@ def receipt_digest(files, closes, day):
     items = sorted((f["name"], f["size"], f["md5Checksum"]) for f in files)
     # Revisit the session when a daily close becomes available after the minute archive.
     marks = {s: [row for row in values if row[0] <= day][-31:] for s, values in closes.items()}
-    return sha256(json.dumps([items, marks], sort_keys=True).encode()).hexdigest()
+    return sha256(json.dumps(["quote-evidence-v1", items, marks], sort_keys=True).encode()).hexdigest()
 
 
 def process_group(group, directory, candles, research, now, errors, touched, explicit_day=None):
@@ -67,7 +126,8 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
         since + timedelta(days=i) for i in range((today - since).days + 1)]
     if not explicit_day:
         days.extend(date.fromisoformat(d) for d, r in receipts.items()
-                    if d < str(since) and (r["missing"] or r.get("pendingDailyClose")))
+                    if d < str(since) and (r["missing"] or r.get("pendingDailyClose") or needs_coverage_retry(r)
+                                           or r.get("coverageVersion") != COVERAGE_VERSION))
     references = published_closes(GROUPS[group], candles, research)
     with session_sources((group,)) as sources:
         reader = sources[group]
@@ -88,11 +148,15 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                             datetime.combine(day, time(16, 30), IST))
                 if now < ready:
                     continue
-                signature = receipt_digest(files, references, key)
                 previous = receipts.get(key, {})
-                if previous.get("digest") == signature:
+                if len(files) < previous.get("files", 0):
+                    raise ValueError("Previously recorded captures missing from folder inventory")
+                signature = receipt_digest(files, references, key)
+                unchanged = previous.get("digest") == signature and previous.get("coverageVersion") == COVERAGE_VERSION
+                if unchanged:
                     print(group, key, "unchanged", previous["files"], "verified source files", flush=True)
                     missing = set(previous["missing"])
+                    coverage = previous["coverage"]
                 elif files:
                     with TemporaryDirectory() as temp:
                         raw = Path(temp)
@@ -104,21 +168,22 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     available = set(result["availableSymbols"])
                     touched.update((key, symbol) for symbol in available)
                     missing = symbols - available
+                    coverage = result["coverage"]
                     print(group, key, len(files), "source files;", "verified", sorted(available),
                           "updated", result["writtenSymbols"], flush=True)
                     for excluded in result.get("excludedExpiries", []):
                         print("Expiry withheld:", excluded, flush=True)
                 else:
                     missing = symbols
-                if signature != previous.get("digest"):
-                    if not files and previous.get("files"):
-                        raise ValueError("Previously recorded session missing from folder inventory")
+                    coverage = {sym: minute_coverage(windows[sym], set(), set(), ()) for sym in symbols}
+                if not unchanged:
                     pending = sorted(s for s in symbols if key not in dict(references.get(s, ())))
                     receipts[key] = {"files": len(files), "digest": signature, "missing": sorted(missing),
-                                     "pendingDailyClose": pending}
+                                     "pendingDailyClose": pending, "coverageVersion": COVERAGE_VERSION, "coverage": coverage}
                     save(state_file, receipts)
                 if missing:
                     errors.append(f"{key} missing recorded prices for {', '.join(sorted(missing))}")
+                errors.extend(coverage_gaps(group, key, coverage))
             except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
                 # Keep failed older dates pending even if newer sessions succeed.
                 if not receipts.get(key, {}).get("missing"):
@@ -160,6 +225,7 @@ def main():
     for symbol in PRIMARY + SECONDARY:
         touched.add(max(key for key in rows if key[1] == symbol))
     save(args.proof, [rows[key] for key in sorted(touched)])
+    errors.extend(storage_alerts())
     summary = "\n".join(errors)
     if summary:
         print(summary, file=sys.stderr)

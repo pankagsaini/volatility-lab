@@ -101,6 +101,14 @@ function pilotFolder_() {
   return folder;
 }
 
+function archiveStorage_() {
+  try {
+    const limit = DriveApp.getStorageLimit(), used = DriveApp.getStorageUsed();
+    if (limit > 0 && used >= 0) return limit-used < 2e9 ? 'low' : 'ok';
+  } catch (_) {}
+  return 'unknown';
+}
+
 function armPilot() {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -285,7 +293,10 @@ function captureSessionMinute() {
   const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
   if (run && started < run.first + PILOT_SAMPLES*60000) return;
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(100)) return;
+  if (!lock.tryLock(100)) {
+    props.setProperty('LAST_PILOT_OVERLAP', new Date(started).toISOString());
+    return;
+  }
   let charged = false;
   try {
     if (props.getProperty('MINUTE_SCHEDULE') === 'enabled' && props.getProperty('PILOT_TRIGGER_CHECK_DAY') !== day) {
@@ -324,7 +335,11 @@ function captureSessionMinute() {
     // each later research mark. Do not assume a paid Workspace account.
     const protectedMinutes = new Set([exit,...Object.values(session.exchanges || {common:session}).map(w=>Math.floor((w.end-midnight)/60000))]);
     const limit = 85*60000 - [...protectedMinutes].filter(m=>m>minute).length*90000;
-    if (runtimeWindow_(props,started).ms >= limit) return;
+    const usedMs = runtimeWindow_(props,started).ms;
+    if (usedMs >= limit) {
+      props.setProperty('LAST_PILOT_BUDGET_SKIP', JSON.stringify({at:new Date(started).toISOString(), used_ms:usedMs, limit_ms:limit}));
+      return;
+    }
     const last = JSON.parse(props.getProperty('LATEST_PILOT') || 'null');
     if (last && (last.slot ?? Math.floor(Date.parse(last.stamp)/60000)) === Math.floor(started/60000)) return;
     charged = true;
@@ -368,11 +383,19 @@ function pilotSnapshot_(session) {
   for (const {sym, expiry} of chains) {
     if (expiry !== session.day) continue;
     const props = PropertiesService.getScriptProperties();
-    const latest = JSON.parse(props.getProperty('LATEST_'+sym) || props.getProperty('LATEST_PILOT') || 'null');
-    if (!latest || pilotDay_(Date.parse(latest.stamp)) !== session.day) continue;
-    if (!archives.has(latest.id)) archives.set(latest.id,JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString()));
-    const label = sym+'|'+expiry;
-    previous[label] = archives.get(latest.id).records.find(r => r.label === label);
+    try {
+      const latest = JSON.parse(props.getProperty('LATEST_'+sym) || props.getProperty('LATEST_PILOT') || 'null');
+      if (!latest || pilotDay_(Date.parse(latest.stamp)) !== session.day) continue;
+      if (!archives.has(latest.id)) {
+        const saved = JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString());
+        archives.set(latest.id, saved.records);
+      }
+      const label = sym+'|'+expiry;
+      previous[label] = archives.get(latest.id).find(r => r.label === label);
+      if (previous[label]?.anchor_history_unavailable) previous[label] = {unavailable:true};
+    } catch (_) {
+      previous[sym+'|'+expiry] = {unavailable:true};
+    }
   }
   const invalid = new Set();
   for (const scope of Object.values(indices)) scope.futures.forEach(f => keys.add(f.instrument_key));
@@ -387,7 +410,7 @@ function pilotSnapshot_(session) {
     const sorted = data.slice().sort((a,b) => a.strike_price-b.strike_price);
     const atm = sorted.reduce((a,b) => Math.abs(a.strike_price-spot) <= Math.abs(b.strike_price-spot) ? a : b);
     const label = sym + '|' + expiry;
-    const anchor = expiry === session.day ? previous[label]?.straddle_anchor_strike || atm.strike_price : null;
+    const anchor = expiry === session.day && !previous[label]?.unavailable ? previous[label]?.straddle_anchor_strike || atm.strike_price : null;
     const selected = new Set(anchor ? [anchor] : []);
     const center = sorted.indexOf(atm);
     for (const offset of [0,1,2,3,4,5,7,10]) {
@@ -412,7 +435,7 @@ function pilotSnapshot_(session) {
     for (const row of sorted) if (selected.has(row.strike_price)) {
       for (const side of ['call_options','put_options']) if (row[side]?.instrument_key) keys.add(row[side].instrument_key);
     }
-    return {label, chain_retrieved_at:chainStamp, straddle_anchor_strike:anchor, data};
+    return {label, chain_retrieved_at:chainStamp, straddle_anchor_strike:anchor, anchor_history_unavailable:!!previous[label]?.unavailable, data};
   });
   const batches = [];
   let batch = [];
@@ -535,9 +558,12 @@ function doGet(e) {
     let archiveFolderReady = false;
     try { archiveFolderReady = !!pilotFolder_(); } catch (_) { /* Share only the result of the owner-side check. */ }
     result = {feed:'index-pilot', minute_schedule:schedule, watchdog_installed:watchdog, archive_folder_ready:archiveFolderReady,
+      archive_storage:archiveStorage_(),
       last_archived_at:latest?.stamp || null, last_archived_symbols:latest?.symbols || null,
       last_success:JSON.parse(props.getProperty('LAST_PILOT_SUCCESS') || 'null'),
       last_error:JSON.parse(props.getProperty('LAST_PILOT_ERROR') || 'null'),
+      last_budget_skip:JSON.parse(props.getProperty('LAST_PILOT_BUDGET_SKIP') || 'null'),
+      last_overlap:props.getProperty('LAST_PILOT_OVERLAP') || null,
       research_mark_count:props.getKeys().filter(k=>PILOT_MARK_KEY.test(k)).length,
       cadence_minutes:1, runtime_limit_minutes:85, runtime_used_ms:runtimeWindow_(props,Date.now()).ms, first:run?.first || null, scheduled:Object.values(run?.slots || {}).sort((a,b) => a-b),
       preflight:run?.preflight || null, observations:(run?.observations || []).map(

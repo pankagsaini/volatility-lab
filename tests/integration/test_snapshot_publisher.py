@@ -12,10 +12,10 @@ def test_publish_keeps_missing_broker_leg_and_unobserved_close_null(tmp_path, mo
            "mode": "snapshot", "nfo_session_validated": True, "retrieved_at": capture,
            "catalogue": {"indices": {}},
            "records": [{"label": "quotes", "data": {}, "retrieved_at": capture}]}
-    for symbol in ("NIFTY", "BANKNIFTY"):
+    for symbol, underlying_key in (("NIFTY", "NSE_INDEX|Nifty 50"), ("BANKNIFTY", "NSE_INDEX|Nifty Bank")):
         raw["catalogue"]["indices"][symbol] = {"futures": [], "option_expiries": [expiry]}
         raw["records"].append({"label": symbol + "|" + expiry, "retrieved_at": capture,
-                               "data": [{"strike_price": 25000, "expiry": expiry, "underlying_spot_price": 25001,
+                               "data": [{"underlying_key": underlying_key, "strike_price": 25000, "expiry": expiry, "underlying_spot_price": 25001,
                                          "call_options": {"option_greeks": {"iv": 16}}, "put_options": None}]})
     filename = tmp_path / (day + "_snapshot_131447_complete.json.gz")
     filename.write_bytes(gzip.compress(json.dumps(raw).encode()))

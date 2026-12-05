@@ -27,7 +27,7 @@ from scripts.close_surface_history import reconstruct_close_history
 from scripts.surface_publication import archive_observations, archive_surfaces, export_seed, publication, read_seed
 from volatility_lab.storage.unified_history import SEED_FIRST, daily_surface, positive
 from volatility_lab.ingestion.capture_archive import CAPTURE, Capture, DriveReader, DriveUnavailable, drive_token, read_report
-from volatility_lab.core.market_calendar import IST, completed_session, research_session, session_window
+from volatility_lab.core.market_calendar import CalendarHorizonError, IST, completed_session, research_session, session_window
 from volatility_lab.ingestion.snapshot_risk import closing_risk_history
 
 SYMBOLS = ("NIFTY", "BANKNIFTY")
@@ -37,7 +37,11 @@ HISTORY = re.compile(r"var REAL_HISTORICAL_1Y = (.*);")
 def captured_iv(report, symbol, name):
     day = report["day"]
     expiries = report["catalogue"]["indices"][symbol]["option_expiries"]
-    desk_day = research_session(timestamp(report["retrieved_at"])).isoformat()
+    try:
+        desk_day = research_session(timestamp(report["retrieved_at"])).isoformat()
+    except CalendarHorizonError:
+        # At the last sourced close the upcoming desk session is still unknown.
+        return None
     front = min((expiry for expiry in expiries if expiry > desk_day), default=None)
     record = next((r for r in report["records"] if r["label"] == f"{symbol}|{front}"), None)
     if record is None:
@@ -45,8 +49,9 @@ def captured_iv(report, symbol, name):
     stamp = record.get("chain_retrieved_at") or record["retrieved_at"]
     captured = timestamp(stamp)
     age = (timestamp(report["retrieved_at"]) - captured).total_seconds()
-    window = session_window(day)
-    if not window or not window[0] <= captured.replace(second=0, microsecond=0) <= window[1] or not 0 <= age <= 120:
+    window = session_window(captured)
+    if (not window or captured.astimezone(IST).date().isoformat() != str(day) or
+            not window[0] <= captured.replace(second=0, microsecond=0) <= window[1] or not 0 <= age <= 120):
         return None
     chain = record["data"]
     spot = float(chain[0]["underlying_spot_price"])

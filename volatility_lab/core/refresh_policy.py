@@ -13,7 +13,7 @@ def refresh_due(now: datetime, result=None, elapsed: float = 0.0) -> bool:
     else:
         ist_now = now.astimezone(IST)
     try:
-        window = session_window(ist_now.date())
+        window = session_window(ist_now)
     except CalendarHorizonError:
         return False
     if window is None:

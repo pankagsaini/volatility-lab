@@ -11,11 +11,32 @@ const point = (time, price, extras={}) => ({at:'2026-11-18T'+time+':00+05:30',sp
   chain:[[100,price,15,.5,1000,1,price,15,-.5,1000,1]],source:time,...extras});
 const session = points => ({symbol:'NIFTY',date:'2026-11-18',expiry:'2026-11-24',lot:10,
   hvAsOf:'2026-11-17',hv10:12,hv30:13,previousClose:100,rates,points});
-const config = {symbol:'NIFTY',structure:'S2',logic:'AND',criteria:[],lots:1,slip:0,
+const config = {symbol:'NIFTY',structure:'S2',logic:'AND',criteria:[],lots:1,slip:0,priceMode:'marks',
   from:'',to:'',weekday:'ALL',start:'09:20',end:'09:30',exit:'15:15',
   stop:null,target:null,trail:null,hold:null,spotMove:null,ivMove:null};
 const geometry = [[1,'CE',0,1],[1,'PE',0,1]];
 const trade = (points, overrides={}) => engine.sessionTrade(session(points),'S2',geometry,{...config,...overrides});
+// A fresh quote timestamp cannot make an old uptick a current trade.
+const priced=(clock,px,age=0)=>{
+  const p=point(clock,px), at=Date.parse(p.at);
+  const event=[at-age,at,px-1,px+1,100,100];
+  return {...p,quoteEvidence:{100:[event,event]}};
+};
+const verified={priceMode:undefined,end:'09:20',exit:'09:21'};
+assert(trade([point('09:20',100),point('09:21',105)],verified).incomplete);
+assert(trade([priced('09:20',100,120001),priced('09:21',105)],verified).incomplete);
+assert(trade([priced('09:20',100),priced('09:21',105,-1)],verified).open);
+assert.equal(trade([priced('09:20',100,120000),priced('09:21',105)],verified).row.gross,100);
+const receipt={expiry:'2026-11-24',priceTime:'bar end',instruments:['CE','PE'].map(kind=>({
+  kind,strike:100,sha256:'f'.repeat(64),bars:[['09:20',105,1,40]]}))};
+const entry=priced('09:20',100), close=point('09:21',105,{source:'Upstox 1-minute candle close'});
+const recovered=(points,backfill)=>engine.sessionTrade({...session(points),backfill},'S2',geometry,{...config,...verified});
+assert.equal(recovered([entry,close],receipt).row.net,5.6);
+assert(recovered([entry,{...close,at:point('09:22',105).at}],receipt).open);
+assert(recovered([entry,close],undefined).open);
+const pairedDhan={...session([point('09:20',100,{source:'Dhan.zip'}),point('09:21',105,{source:'Dhan.zip'})]),
+  source:'Dhan traded minute close'};
+assert.equal(engine.sessionTrade(pairedDhan,'S2',geometry,{...config,...verified}).row.gross,100);
 let out = trade([point('09:20',100),point('09:21',80),point('09:22',140),point('15:15',150)],{stop:100,target:100});
 assert.equal(out.row.exitAt,'09:21:00');
 assert.equal(out.row.exitReason,'Stop loss');
@@ -81,6 +102,16 @@ const closingChain=[optionRow(90,130,95,.9,-.1),optionRow(100,108,95,.7,-.3),opt
 const rulePoints=[point('09:20',0,{chain:openingChain}),point('09:21',0,{atm:110,chain:closingChain})];
 function custom(legs,overrides={},points=rulePoints) {
   return engine.replay([session(points)],manifest,{...config,structure:'CUSTOM',legs,end:'09:20',exit:'09:21',...overrides});
+}
+// The nearest recorded premium and delta can belong to an old trade. Rank the eligible observations.
+const rankedPoints=rulePoints.map(p=>({...p,quoteEvidence:Object.fromEntries(p.chain.map(row=>{
+  const timestamp=Date.parse(p.at)-(row[0]===100?120001:0);
+  return [row[0],[[timestamp],[timestamp]]];
+}))}));
+for (const [mode,target] of [['premium',100],['delta',.49]]) {
+  const legs=[[1,'CE',target,1,mode]];
+  assert.match(custom(legs,{},rankedPoints).rows[0].legs,/100CE/);
+  assert.match(custom(legs,{priceMode:'verified'},rankedPoints).rows[0].legs,/110CE/);
 }
 for (const [mode,value] of [['fixed',110],['premium',82],['delta',.31]]) {
   const result=custom([[1,'CE',value,1,mode]]);

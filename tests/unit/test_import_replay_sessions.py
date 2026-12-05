@@ -194,3 +194,18 @@ def test_missing_contract_units_are_reported_by_expiry(tmp_path):
         {"date": DAY, "symbol": "SENSEX", "expiry": OTHER, "reason": "Missing dated contract lot size"}
     ]
     assert not importer.read(out / f"SENSEX-{DAY}.json").get("otherExpiries")
+
+
+def test_coverage_keeps_expiries_separate_and_counts_only_fresh_books():
+    start = importer.stamp(DAY + "T15:38:00+05:30")
+    end = importer.stamp(DAY + "T15:40:00+05:30")
+    at = int(start.timestamp() * 1000)
+    first = {"at": start.isoformat(), "source": "snapshot.gz",
+             "quoteEvidence": {"100": [[None, at, 10, 11, 20, 20], None]}}
+    candle = {"at": end.isoformat(), "source": importer.CANDLE}
+    liquid = importer.expiry_coverage({"points": [first, candle]}, (start, end))
+    stale = dict(first, quoteEvidence={"100": [[None, at - 120001, 10, 11, 20, 20], None]})
+    other = importer.expiry_coverage({"points": [stale]}, (start, end))
+    assert liquid["expectedMinutes"] == 3 and liquid["bookMinutes"] == liquid["candleOnlyMinutes"] == 1
+    assert liquid["missingNativeRanges"] == ["15:39–15:40"] and not liquid["bookAtClose"]
+    assert other["bookMinutes"] == other["candleOnlyMinutes"] == 0

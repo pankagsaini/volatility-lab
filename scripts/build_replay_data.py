@@ -23,6 +23,43 @@ def number(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
 
 
+def event_millis(value):
+    """Upstox provides offset-aware ISO strings and Unix milliseconds."""
+    if isinstance(value, str) and not value.isdecimal():
+        try:
+            t = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+            return int(t.timestamp()*1000) if t.utcoffset() is not None else None
+        except (ValueError, OverflowError, OSError):
+            return None
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    return int(value) if number(value) and 946684800000 <= value < 4102444800000 else None
+
+
+def option_evidence(leg, full_quotes, observed_ms):
+    """Pair the actual archive LTP with its trade event. Track book events independently."""
+    if not leg.get('instrument_key'):
+        return None
+    md = leg.get('market_data') or {}
+    q = full_quotes.get(leg.get('instrument_key'), {})
+    price = number(md.get('ltp'))
+    trade = None
+    if price and price > 0:
+        if q:
+            if q.get('last_price') == price:
+                trade = event_millis(q.get('last_trade_time'))
+        elif md.get('quote_source') == 'Upstox /v2/market-quote/quotes':
+            trade = event_millis(md.get('last_trade_time'))
+    if trade is not None and trade > observed_ms:
+        trade = None
+    quoted = event_millis(md.get('quote_timestamp'))
+    book = [number(md.get(k)) for k in ('bid_price', 'ask_price', 'bid_qty', 'ask_qty')]
+    if (md.get('quote_source') != 'Upstox /v2/market-quote/quotes' or quoted is None
+            or quoted > observed_ms or book_issue(*book)):
+        return [trade] if trade else None
+    return [trade, quoted, *book]
+
+
 def build(archive, output, *, symbols=PRIMARY, closes=None):
     output.mkdir(parents=True, exist_ok=True)
     if closes is None:
@@ -42,6 +79,10 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                     continue
                 option_only = doc.get('option_only', {}) if doc.get('feed') == 'index-pilot' else {}
                 records = doc.get('records', []) + option_only.get('records', [])
+                full_quotes = {q['instrument_token']: q for rec in records if rec.get('label') == 'quotes'
+                               and isinstance(rec.get('data'), dict) for q in rec['data'].values()
+                               if isinstance(q, dict) and q.get('instrument_token')}
+                observed_ms = int(stamp.timestamp()*1000)
                 catalogue = dict(doc.get('catalogue') or {})
                 catalogue['indices'] = {**option_only.get('indices', {}), **catalogue.get('indices', {})}
                 for rec in records:
@@ -75,14 +116,17 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                     elif not spot or spot <= 0:
                         continue
                     chain = []
+                    evidence = {}
                     full = {}
                     for row in rows:
                         k = number(row.get('strike_price'))
                         if not k or k <= 0:
                             continue
                         cell = [k]
+                        events = []
                         for side in ('call_options', 'put_options'):
                             leg = row.get(side) or {}
+                            events.append(option_evidence(leg, full_quotes, observed_ms))
                             md, greek = leg.get('market_data') or {}, leg.get('option_greeks') or {}
                             bid, ask = number(md.get('bid_price')), number(md.get('ask_price'))
                             spread = None
@@ -95,6 +139,8 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                             cell += [number(md.get('ltp')), number(greek.get('iv')), number(greek.get('delta')),
                                      number(md.get('oi')), spread]
                         chain.append(cell)
+                        if any(events):
+                            evidence[f'{k:g}'] = events
                         full[k] = (cell[1], cell[2], cell[3], cell[6], cell[7], cell[8])
                     if not chain:
                         continue
@@ -108,7 +154,7 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                             defaults[sym] = candidates[0]
                     snapshots.setdefault(key, []).append({'at': stamp.isoformat(), 'spot': spot, 'atm': atm,
                                            'rr25': rr, 'bf25': bf, 'chain': chain,
-                                           'source': Path(path).name})
+                                           'source': Path(path).name, **({'quoteEvidence': evidence} if evidence else {})})
             except (OSError, ValueError, KeyError, TypeError):
                 bad += 1
         sessions = {}

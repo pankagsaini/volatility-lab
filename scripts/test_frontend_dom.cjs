@@ -164,12 +164,23 @@ const server = http.createServer((request,response) => {
     assert.match(await page.locator('#cxSkipped').textContent(),/option recording is missing/);
     assert.match(await page.locator('#btSimpleTrades').textContent(),/Days with incomplete entry data: 1/);
     const fixtureDays=JSON.parse(fs.readFileSync(path.join(root,'archive/backtest/replay/manifest.json'))).sessions;
+      for (const symbol of ['NIFTY','BANKNIFTY']) {
+        await page.locator('#btSymbolSelect').selectOption(symbol);
+        await page.locator('#cxFrom').fill('2026-11-08');
+        await page.locator('#cxTo').fill('2026-11-08');
+        await page.locator('#runBacktestBtn').click();
+        await page.locator('#btResults').waitFor();
+        assert.match(await page.locator('#cxSkipped').textContent(),/8 Nov 2026.*option recording is missing/);
+        assert.match(await page.locator('#btSimpleTrades').textContent(),/Days with incomplete entry data: 1/);
+      }
     // NIFTY has a recording on Nov 27 but no Dec 8 contract in that file. Daily closes are optional.
     await page.locator('#btSymbolSelect').selectOption('NIFTY');
     await page.locator('#cxFrom').fill('2026-11-27');
     await page.locator('#cxTo').fill('2026-11-30');
     await page.locator('#btAdvanced > summary').click();
     assert(await expiryPicker.isVisible());
+    assert.equal(await page.locator('#btPriceMode').inputValue(),'verified');
+    await page.locator('#btPriceMode').selectOption('marks');
     assert.deepEqual(await expiryValues(),['','2026-12-01','2026-12-08']);
     await expiryPicker.selectOption('2026-12-08');
     await page.locator('#cxWeekday').selectOption('5');
@@ -397,7 +408,8 @@ const server = http.createServer((request,response) => {
       await cold.clock.setFixedTime(new Date('2026-12-02T14:00:00+05:30'));
       const leg = {option_greeks:{iv:17.25},market_data:{ltp:100}};
       const records = ['NIFTY','BANKNIFTY'].map((sym,i) => ({label:sym+'|2026-12-08',retrieved_at:stamp,
-        data:[{strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:leg,put_options:leg}]}));
+        data:[{expiry:'2026-12-08',underlying_key:i?'NSE_INDEX|Nifty Bank':'NSE_INDEX|Nifty 50',
+          strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:leg,put_options:leg}]}));
       await cold.route('https://script.google.com/**',route=>route.abort());
       await cold.route('**/latest-snapshot.json',route=>route.fulfill({json:{provider:'Upstox',schema:1,mode:'snapshot',
         status:'complete',day:'2026-12-02',retrieved_at:stamp,nfo_session_validated:true,records,closing_risk:{
@@ -469,8 +481,8 @@ const server = http.createServer((request,response) => {
       pilot.records.push({label:'quotes',retrieved_at:stamp,data:Object.fromEntries(Object.values(keys).map(k=>[k,{instrument_token:k,timestamp:stamp,last_price:25000}]))});
       const primaryStamp = '2026-12-04T09:16:00+05:30';
       const primary = {schema:1,provider:'Upstox',mode:'snapshot',status:'complete',day,retrieved_at:primaryStamp,
-        nfo_session_validated:true,records:['NIFTY','BANKNIFTY'].map(sym=>({label:sym+'|'+expiry,
-          retrieved_at:primaryStamp,data:[row(sym)]}))};
+        nfo_session_validated:true,records:['NIFTY','BANKNIFTY'].map((sym,i)=>({label:sym+'|'+expiry,
+          retrieved_at:primaryStamp,data:[row(i?'NSE_INDEX|Nifty Bank':'NSE_INDEX|Nifty 50')]}))};
       const pilotUrl = fs.readFileSync(path.join(root,'docs/scripts/index-pilot.js'),'utf8').match(/const url = '([^']+)'/)[1];
       let corrupt = false, scoped = null;
       await pilotPage.route('https://script.google.com/**', route => {
@@ -556,6 +568,7 @@ const server = http.createServer((request,response) => {
         const records = ['NIFTY','BANKNIFTY'].map((sym,i) => {
           const spot = i ? 55050 : 25350;
           return {label:sym+'|2026-11-23',retrieved_at:stamp,data:[{
+            expiry:'2026-11-23',underlying_key:i?'NSE_INDEX|Nifty Bank':'NSE_INDEX|Nifty 50',
             underlying_spot_price:spot,strike_price:spot,call_options:leg,put_options:leg
           }]};
         });

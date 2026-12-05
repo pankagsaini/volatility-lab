@@ -79,3 +79,28 @@ def test_pages_retains_dhan_backfill_when_newer_checkpoint_lacks_it(tmp_path, mo
         ["2026-12-02", 16, "dhan_historical"], [day, 21, "upstox_live"]]
     for symbol in ("FINNIFTY", "MIDCPNIFTY"):
         assert published[symbol]["atm_iv_history"][-1] == [day, 18, "dhan_historical"]
+
+
+def test_pages_retains_dated_secondary_forecasts_after_calendar_horizon(tmp_path, monkeypatch):
+    class UnknownYear(datetime):
+        @classmethod
+        def now(cls, tz):
+            return datetime(2027, 1, 4, 18, tzinfo=tz)
+
+    day = "2026-12-31"
+    stamp = day + "T17:00:00+05:30"
+    release = {"schema": 1, "marks": {}, "published_at": stamp, "indices": {
+        symbol: {"series": [[day, 100]], "forecast": {"training_through": day, "generated_at": stamp,
+                 "expiries": [{"expiry": "2027-01-19", "egarch": 10, "sessions": 10}]}} for symbol in research.KEYS}}
+    output = tmp_path / "index-research.json"
+    output.write_text(json.dumps(release))
+    monkeypatch.setattr(research, "datetime", UnknownYear)
+    monkeypatch.setattr(research, "fetch_json", lambda *_: release)
+    monkeypatch.setattr(research, "refresh_marks", lambda *_: pytest.fail("Calendar is unverified"))
+    research.build(output)
+    result = json.loads(output.read_bytes())
+    assert result["published_at"] == stamp and result["calendar_status"] == "Awaiting sourced 2027 calendar"
+    for entry in result["indices"].values():
+        assert entry["forecast"]["generated_at"] == stamp
+        assert entry["forecast"]["training_through"] == day
+        assert "egarch" not in entry["forecast"]["expiries"][0]

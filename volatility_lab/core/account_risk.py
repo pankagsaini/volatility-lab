@@ -86,7 +86,7 @@ def assess(path, snapshot, proposal=None, *, now, reserve=False):
 
 def check_basket(db, snapshot, proposal, now, reserve):
     day = now.date().isoformat()
-    session = session_window(now.date())
+    session = session_window(now)
     if not session or not session[0] <= now < session[1]:
         return 'BLOCKED: outside exchange session'
     if (amount(snapshot, 'open_baskets', 0) or amount(snapshot, 'working_orders', 0)

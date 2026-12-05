@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml)
 
-NIFTY and BANKNIFTY options research, broker-data monitoring and historical strategy evaluation.
+NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY options research, broker-data monitoring and historical strategy evaluation.
 
 The public website is **[volatilitylab.in](https://volatilitylab.in)**: a static GitHub Pages application backed by read-only Apps Script snapshots. The Python package supplies research, data collection and an optional HTTP API.
 
@@ -42,7 +42,7 @@ Tests live under `tests/unit`, `tests/integration` and `tests/smoke`. CI builds 
 - Model IV remains separate from broker-captured historical IV. Missing observations remain missing.
 - A past capture gap does not disable later complete, fresh snapshots.
 
-Open the [Backtest tab](https://volatilitylab.in/#backtest) for NIFTY and BANKNIFTY preset and custom replays. See [Custom backtests](handbook/custom-backtests.md) for coverage and methodology.
+Open the [Backtest tab](https://volatilitylab.in/#backtest) to build a custom replay across the five indices. See [Custom backtests](handbook/custom-backtests.md) for coverage and methodology.
 
 ## Documentation
 

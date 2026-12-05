@@ -12,6 +12,24 @@ from scripts import build_replay_data as exporter
 from volatility_lab.backtest.broker_charges import charge, rates
 
 
+def test_option_events_must_belong_to_the_same_price_and_leg():
+    now = 1796350000000
+    md = {'ltp':100, 'bid_price':99, 'ask_price':101, 'bid_qty':3, 'ask_qty':4,
+          'quote_source':'Upstox /v2/market-quote/quotes', 'quote_timestamp':str(now)}
+    leg = {'instrument_key':'NSE_FO|12', 'market_data':md}
+    def evidence(px, traded):
+        return exporter.option_evidence(leg, {'NSE_FO|12':{'last_price':px, 'last_trade_time':traded}}, now)
+    assert evidence(100,str(now-1000)) == [now-1000,now,99,101,3,4]
+    assert evidence(100,str(now+1))[0] is None
+    assert evidence(101,str(now))[0] is None
+    md['last_trade_time'] = str(now-1000)
+    assert evidence(101,str(now))[0] is None
+    md['ask_price']=99
+    assert evidence(100,str(now-1000)) == [now-1000]
+    assert exporter.option_evidence(leg,{},now)==[now-1000]
+    assert exporter.option_evidence({'market_data':md},{},now) is None
+
+
 def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
     day = '2026-11-18'
     stamp = day + 'T09:20:00+05:30'
