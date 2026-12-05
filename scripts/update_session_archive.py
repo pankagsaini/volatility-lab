@@ -106,6 +106,8 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     missing = symbols - available
                     print(group, key, len(files), "source files;", "verified", sorted(available),
                           "updated", result["writtenSymbols"], flush=True)
+                    for excluded in result.get("excludedExpiries", []):
+                        print("Expiry withheld:", excluded, flush=True)
                 else:
                     missing = symbols
                 if signature != previous.get("digest"):
