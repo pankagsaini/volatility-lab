@@ -28,7 +28,7 @@ class RunTimeBudgetReached(BaseException):
 
 
 from contextlib import contextmanager
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from threading import Lock, local
 from email.utils import parsedate_to_datetime
 from collections import Counter
@@ -85,8 +85,8 @@ class IncompleteOptionWindow(RuntimeError):
         super().__init__(f"{len(gaps)} option series have unresolved requests")
 
 
-WORKERS = 4
-REQUEST_INTERVAL = 0.25
+WORKERS = 8
+REQUEST_INTERVAL = 0.22
 DAILY_BUDGET = 100_000
 
 
@@ -100,6 +100,7 @@ class DownloadPacer:
             save_json(marker, wall_time())
         self.metering_start = float(json.loads(marker.read_text()))
         self.lock = Lock()
+        self.reservation_lock = Lock()
         self.cooldown_file = ledger.with_name("options-cooldown.json")
         saved = json.loads(self.cooldown_file.read_text()) if self.cooldown_file.exists() else {}
         retry_at = saved.get("retry_at", 0)
@@ -115,25 +116,31 @@ class DownloadPacer:
         self.clean_since = None
         self.clean_responses = 0
 
-    def reserve(self, now):
-        hour = int(now // 3600)
-        if self.hour == hour and self.remaining:
+    def reserve(self):
+        # Serialize write-ahead reservations while leaving throttle and halt responsive.
+        with self.reservation_lock:
+            now = wall_time()
+            hour = int(now // 3600)
+            with self.lock:
+                if self.hour == hour and self.remaining:
+                    return 0
+            counts = json.loads(self.ledger.read_text()) if self.ledger.exists() else {}
+            counts = {int(k): int(v) for k, v in counts.items() if int(k) >= hour - 24}
+            reserve_until = self.metering_start + 24 * 3600
+            reserve = 10_000 if now < reserve_until else 0
+            available = DAILY_BUDGET - reserve - sum(counts.values())
+            if available <= 0:
+                wake = (min(counts) + 25) * 3600
+                if reserve:
+                    wake = min(wake, reserve_until)
+                return max(1, wake - now)
+            batch = min(500, available)
+            counts[hour] = counts.get(hour, 0) + batch
+            save_json(self.ledger, counts)
+            with self.lock:
+                self.hour = hour
+                self.remaining = batch
             return 0
-        counts = json.loads(self.ledger.read_text()) if self.ledger.exists() else {}
-        counts = {int(k): int(v) for k, v in counts.items() if int(k) >= hour - 24}
-        reserve_until = self.metering_start + 24 * 3600
-        reserve = 10_000 if now < reserve_until else 0
-        available = DAILY_BUDGET - reserve - sum(counts.values())
-        if available <= 0:
-            wake = (min(counts) + 25) * 3600
-            if reserve:
-                wake = min(wake, reserve_until)
-            return max(1, wake - now)
-        self.remaining = min(100, available)
-        counts[hour] = counts.get(hour, 0) + self.remaining
-        save_json(self.ledger, counts)
-        self.hour = hour
-        return 0
 
     def wait(self, data_request=True):
         while True:
@@ -145,14 +152,17 @@ class DownloadPacer:
                 delay = self.next_start - monotonic()
                 if self.probe_in_flight:
                     delay = max(delay, self.interval)
+                if delay <= 0 and self.hour == int(wall_time() // 3600) and self.remaining:
+                    self.remaining -= 1
+                    self.next_start = monotonic() + self.interval
+                    self.probe_in_flight = bool(self.probe_backoff and data_request)
+                    return self.generation
+            if delay <= 0:
+                delay = self.reserve()
                 if delay <= 0:
-                    delay = self.reserve(wall_time())
-                    if delay == 0:
-                        self.remaining -= 1
-                        self.next_start = monotonic() + self.interval
-                        self.probe_in_flight = bool(self.probe_backoff and data_request)
-                        return self.generation
-                    self.next_start = monotonic() + delay
+                    continue  # Recheck throttling and deadlines after the Drive write.
+                with self.lock:
+                    self.next_start = max(self.next_start, monotonic() + delay)
             sleep(min(30, delay))
 
     @contextmanager
@@ -673,22 +683,26 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
     return result
 
 
+def verified_bundle(path, scope):
+    plan_hash = digest(json.dumps([VERSION, scope], sort_keys=True).encode())
+    with zipfile.ZipFile(path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        if manifest["plan_hash"] != plan_hash:
+            raise ValueError(f"Invalid prior bundle: {path.name}")
+        if set(archive.namelist()) != {"manifest.json", *(k + ".json" for k, _, _ in scope)}:
+            raise ValueError(f"Incomplete prior bundle: {path.name}")
+        if any(digest(archive.read(key + ".json")) != manifest["sha256"][key] for key, _, _ in scope):
+            raise ValueError("Stored archive member checksum differs")
+        return manifest["coverage"]
+
+
 def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False, *, selectors=None, allow_empty_spot=False):
     scope = list(series(symbol, start, stop, pilot) if selectors is None else selectors)
     label = f"{symbol}_{start}_{stop}"
     dest = folder / (label + ".zip")
-    plan_hash = digest(json.dumps([VERSION, scope], sort_keys=True).encode())
     if dest.exists():
         try:
-            with zipfile.ZipFile(dest) as archive:
-                manifest = json.loads(archive.read("manifest.json"))
-                if manifest["plan_hash"] != plan_hash:
-                    raise ValueError(f"Invalid prior bundle: {dest.name}")
-                if set(archive.namelist()) != {"manifest.json", *(k + ".json" for k, _, _ in scope)}:
-                    raise ValueError(f"Incomplete prior bundle: {dest.name}")
-                if any(digest(archive.read(key + ".json")) != manifest["sha256"][key] for key, _, _ in scope):
-                    raise ValueError("Stored archive member checksum differs")
-                return manifest["coverage"]
+            return verified_bundle(dest, scope)
         except DATA_ERRORS:
             quarantine(dest)
 
@@ -822,9 +836,12 @@ def collect_bundle(folder, symbol, start, stop, pilot, session, repair=False, *,
             pool.shutdown(wait=True, cancel_futures=True)
             for http in worker_sessions:
                 http.close()
+            if DRIVE_MIRROR is not None and not pilot:
+                DRIVE_MIRROR.flush_checkpoints()
         if gaps:
             raise IncompleteOptionWindow(gaps)
         stats = {key: stats[key] for key, _, _ in scope}
+        plan_hash = digest(json.dumps([VERSION, scope], sort_keys=True).encode())
         archive.writestr("manifest.json", json.dumps(dict(plan_hash=plan_hash, coverage=stats, sha256=hashes)))
     with zipfile.ZipFile(tmp_zip) as check:
         for key, expected in hashes.items():
@@ -1409,6 +1426,8 @@ def audit_archive(path, scope, session, cache, targets, plan_sha):
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+        if DRIVE_MIRROR is not None:
+            DRIVE_MIRROR.flush_checkpoints()
     return stats, errors
 
 
@@ -1554,6 +1573,9 @@ class DriveMirror:
                               if k.endswith(".zip") and int(v.get("size", 0)) > 0}
         self.remote_zips = set(self.archive_files)
         self.receipt_folders = {}
+        self.uploader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drive-checkpoints")
+        self.checkpoint_lock = Lock()
+        self.checkpoints = []
         print(f"Drive connected. Found {len(self.remote_zips)} completed archive ZIP(s) in {self.history_name}.", flush=True)
 
     def _list_children(self, parent_id: str):
@@ -1717,6 +1739,22 @@ class DriveMirror:
         parts = path.parent.relative_to(history).parts
         if not parts:
             return
+        with self.checkpoint_lock:
+            # Bound unacknowledged files at handoff if Drive falls behind the broker.
+            if len(self.checkpoints) >= 2 * WORKERS:
+                self.checkpoints[0].result()
+                self.checkpoints.pop(0)
+            self.checkpoints.append(self.uploader.submit(self._upload_checkpoint, path, parts))
+
+    def flush_checkpoints(self):
+        # Producers have stopped before a publish, handoff, or removal of local receipts.
+        with self.checkpoint_lock:
+            pending, self.checkpoints = self.checkpoints, []
+        wait(pending)
+        for upload in pending:
+            upload.result()
+
+    def _upload_checkpoint(self, path, parts):
         with self.lock:
             parent = self.history_id
             for i, name in enumerate(parts, start=1):
@@ -1760,6 +1798,7 @@ class DriveMirror:
                     self._download_file(item["id"], target)
 
     def push_in_progress_all(self):
+        self.flush_checkpoints()
         history_local = self.local_root / self.history_name
         if not history_local.is_dir():
             return
@@ -1788,6 +1827,7 @@ class DriveMirror:
 
     def publish_window(self, history_local: Path, zip_name: str, coverage_path: Path, in_progress_name: str,
                        replace=False, retain_partial=False):
+        self.flush_checkpoints()
         zip_path = history_local / zip_name
         with self.lock:
             # Publish the CSV first. A published ZIP marks a committed window.

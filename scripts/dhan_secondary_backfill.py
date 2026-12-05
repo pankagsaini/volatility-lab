@@ -1,5 +1,5 @@
 """Archive the five-year secondary-index Dhan seed in the primary historical Drive."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -12,7 +12,7 @@ import dhan_options_downloader as dhan
 START, END = date(2021, 12, 5), date(2026, 12, 5)  # End is exclusive.
 HISTORY = "secondary-five-year_2021-12-05_2026-12-04"
 OWNER = "pankajsaini2148@gmail.com"
-# Last weekly trading dates from NSE/FAOP/64506.
+# Keep the original NSE/FAOP/64506 window boundaries for existing archives and spot chunks.
 INDICES = {
     "SENSEX": (51, "BSE_FNO", None),
     "MIDCPNIFTY": (442, "NSE_FNO", date(2024, 11, 18)),
@@ -22,6 +22,9 @@ INDICES = {
 
 # NSE/FAOP/50968 introduced MIDCPNIFTY options on 24 January 2022.
 MIDCAP_OPTION_LAUNCH = date(2022, 1, 24)
+SENSEX_OPTION_RELAUNCH = date(2023, 5, 15)
+EMPTY_SENSEX_RECEIPT = {"state": "before_relaunch", "first_relaunch": str(SENSEX_OPTION_RELAUNCH),
+                        "source": "BSE 20230327-65 / 20230427-25", "probed_rows": 0}
 
 
 def before_options_listing(symbol, stop):
@@ -34,7 +37,6 @@ def plan():
     last = END - timedelta(days=1)
     for start, stop in [(last, END), *dhan.windows(START, last)]:
         for symbol, (_, _, weekly_last) in INDICES.items():
-            # Separate the weekly expiry change so every selector covers its entire bundle.
             boundary = weekly_last + timedelta(days=1) if weekly_last else stop
             if start < boundary < stop:
                 yield symbol, start, boundary
@@ -44,9 +46,71 @@ def plan():
 
 
 def selectors(symbol, start, stop):
-    sid, exchange, weekly_last = INDICES[symbol]
-    cycles = ("MONTH", "WEEK") if weekly_last is None or start <= weekly_last else ("MONTH",)
+    sid, exchange, _ = INDICES[symbol]
+    cycles = ("MONTH", "WEEK") if symbol == "SENSEX" else ("MONTH",)
     return dhan.index_series(sid, exchange, cycles, start, stop)
+
+
+def before_relaunch(symbol, stop):
+    return symbol == "SENSEX" and stop <= SENSEX_OPTION_RELAUNCH
+
+
+def window_verified(mirror, report, symbol, start, stop):
+    name = f"{symbol}_{start}_{stop}.zip"
+    receipt = report.get(name, {})
+    remote = mirror.archive_files.get(name)
+    if remote:
+        return bool(receipt.get("md5") and receipt["md5"] == remote.get("md5Checksum"))
+    return before_relaunch(symbol, stop) and receipt == EMPTY_SENSEX_RECEIPT
+
+
+def probe_sensex(session, start, stop, partial):
+    """Four whole-window ATM requests. A single validated candle warrants the full grid."""
+    sid, exchange, _ = INDICES["SENSEX"]
+    grid = dhan.index_series(sid, exchange, ("MONTH", "WEEK"), start, stop, pilot=True)
+    next(grid)  # The underlying has independent coverage.
+    responses = []
+    for key, endpoint, request in grid:
+        path = partial / (key + ".days") / "_full_partial.json"
+        if path.is_file():
+            try:
+                entry = json.loads(path.read_bytes())
+                if not dhan.same_request(entry["request"], request):
+                    raise ValueError("Stored probe selector differs")
+                if dhan.measure(entry["response"], endpoint, request)["rows"]:
+                    return True
+                continue
+            except dhan.DATA_ERRORS:
+                dhan.quarantine(path)
+        try:
+            response = dhan.call_api(session, endpoint, request)
+            rows = dhan.measure(response, endpoint, request)["rows"]
+        except dhan.DhanHTTPError as exc:
+            if not dhan.selector_error(exc):
+                raise
+            raise dhan.IncompleteOptionWindow({key: str(exc)}) from exc
+        except dhan.DATA_ERRORS as exc:
+            raise dhan.IncompleteOptionWindow({key: str(exc)}) from exc
+        responses.append((path, dict(request=request, response=response,
+                                     retrieved_utc=datetime.now(timezone.utc).isoformat())))
+        if rows:
+            # Let normal collection reuse the exact responses and fill any missing days.
+            for path, entry in responses:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                dhan.save_json(path, entry)
+            return True
+    return False
+
+
+def legacy_coverage(path, symbol, start, stop):
+    # Recover a published ZIP if the previous runner stopped before saving its MD5 receipt.
+    sid, exchange, last_weekly = INDICES[symbol]
+    if last_weekly and start <= last_weekly:
+        scope = list(dhan.index_series(sid, exchange, ("MONTH", "WEEK"), start, stop))
+        try:
+            return dhan.verified_bundle(path, scope)
+        except dhan.DATA_ERRORS:
+            pass  # Normal collection checks the monthly plan and retains any damaged archive.
 
 
 def verify_destination(credentials, folder_id):
@@ -79,7 +143,7 @@ def archive(root, mirror, report, save, session):
                 save()
             continue
         remote = mirror.archive_files.get(name)
-        if remote and receipt.get("md5") == remote.get("md5Checksum") and receipt.get("md5"):
+        if window_verified(mirror, report, symbol, start, stop):
             continue
         if dhan.RUN_DEADLINE is not None and monotonic() >= dhan.RUN_DEADLINE:
             raise dhan.RunTimeBudgetReached()
@@ -89,8 +153,16 @@ def archive(root, mirror, report, save, session):
             mirror.pull_in_progress(folder, stem + ".in-progress")
         print("Requesting", stem, flush=True)
         try:
-            stats = dhan.collect_bundle(folder, symbol, start, stop, False, session,
-                                        selectors=selectors(symbol, start, stop), allow_empty_spot=True)
+            if not remote and before_relaunch(symbol, stop):
+                if not probe_sensex(session, start, stop, folder / (stem + ".in-progress")):
+                    report[name] = EMPTY_SENSEX_RECEIPT.copy()
+                    save()
+                    print("Four validated empty SENSEX ATM probes", stem, flush=True)
+                    continue
+            stats = legacy_coverage(folder / name, symbol, start, stop) if remote else None
+            if stats is None:
+                stats = dhan.collect_bundle(folder, symbol, start, stop, False, session,
+                                            selectors=selectors(symbol, start, stop), allow_empty_spot=True)
         except dhan.IncompleteOptionWindow as exc:
             report[name] = {"attempts": receipt.get("attempts", 0) + 1, "unresolved": sorted(exc.gaps)}
             mirror.push_in_progress_all()
@@ -114,7 +186,7 @@ def archive(root, mirror, report, save, session):
         }
         save()
         print("Verified on Drive", stem, report[name], flush=True)
-    return all("md5" in report.get(f"{symbol}_{start}_{stop}.zip", {}) for symbol, start, stop in windows
+    return all(window_verified(mirror, report, symbol, start, stop) for symbol, start, stop in windows
                if not before_options_listing(symbol, stop))
 
 
@@ -186,13 +258,8 @@ def run(root, staging_id, credentials):
         dhan.save_json(progress, report)
         mirror.upload_summary(progress)
 
-    def verified(symbol, start, stop):
-        name = f"{symbol}_{start}_{stop}.zip"
-        signature = report.get(name, {}).get("md5")
-        return signature and signature == mirror.archive_files.get(name, {}).get("md5Checksum")
-
     completion = root / HISTORY / "completed.json"
-    if completion.name in existing and all(verified(*window) for window in planned):
+    if completion.name in existing and all(window_verified(mirror, report, *window) for window in planned):
         print("All", len(planned), "verified window receipts already match Drive.")
         return
     minutes = int(os.getenv("MAX_RUN_MINUTES", "58"))
@@ -201,11 +268,11 @@ def run(root, staging_id, credentials):
     dhan.RUN_DEADLINE = monotonic() + minutes * 60
     dhan.request_pacer = dhan.DownloadPacer(root / "options-request-budget.json")
     with dhan.open_dhan_session_from_env() as session:
-        profile = dhan.call_api_with_retries(session, "profile")
-        if str(profile.get("dataPlan", "")).lower() != "active":
-            raise RuntimeError("Dhan did not confirm an active Data API entitlement.")
-        session.headers["client-id"] = str(profile.get("dhanClientId") or profile["clientId"])
         try:
+            profile = dhan.call_api_with_retries(session, "profile")
+            if str(profile.get("dataPlan", "")).lower() != "active":
+                raise RuntimeError("Dhan did not confirm an active Data API entitlement.")
+            session.headers["client-id"] = str(profile.get("dhanClientId") or profile["clientId"])
             spot_complete = archive_spot(root, mirror, session)
             complete = archive(root, mirror, report, save, session) and spot_complete
         except dhan.RunTimeBudgetReached:
@@ -218,7 +285,9 @@ def run(root, staging_id, credentials):
             return
     if not complete:
         raise RuntimeError("Some broker requests remain unresolved. See the private progress and coverage reports.")
-    dhan.save_json(completion, {"verified_options_windows": len(planned), "indices": sorted(INDICES)})
+    skipped = sum(report[f"{sym}_{start}_{stop}.zip"] == EMPTY_SENSEX_RECEIPT for sym, start, stop in planned)
+    dhan.save_json(completion, {"verified_options_windows": len(planned) - skipped,
+                                "before_relaunch_windows": skipped, "indices": sorted(INDICES)})
     mirror.upload_summary(completion)
 
 
