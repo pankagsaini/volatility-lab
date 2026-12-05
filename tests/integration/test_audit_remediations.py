@@ -10,7 +10,6 @@ import gc
 from contextlib import closing
 import sys
 import tempfile
-import time
 import unittest
 from types import SimpleNamespace
 import numpy as np
@@ -67,9 +66,7 @@ import futures_backtest_download
 import backtest_download
 import backtest_engine
 import strategy_backtest
-import backtest_jobs
 import refresh_policy
-import background_refresh
 import market_calendar
 
 
@@ -256,7 +253,6 @@ class TestTrack3BacktestEngines(unittest.TestCase):
         self.assertGreaterEqual(margin, 0.05 * 24500.0 * 75)
 
         # 3. A missing monitoring minute makes the first stop/target unknowable.
-        # and backtest_jobs._options() dispatches arguments in the right order
         contracts = [
             {"instrument_key": "NFO|CE24500", "trading_symbol": "NIFTY24500CE", "expiry": "2026-10-22", "instrument_type": "CE", "strike_price": 24500, "lot_size": 75},
             {"instrument_key": "NFO|PE24500", "trading_symbol": "NIFTY24500PE", "expiry": "2026-10-22", "instrument_type": "PE", "strike_price": 24500, "lot_size": 75},
@@ -282,26 +278,18 @@ class TestTrack3BacktestEngines(unittest.TestCase):
             "target": 50000.0,
             "use_upstox_fees": True,
         }
-        trades, skips = backtest_jobs._options({
-            "settings": settings,
-            "contracts": contracts,
-            "series": series,
-            "signals": None,
-        })
+        trades, skips = strategy_backtest.simulate(settings, contracts, series)
         self.assertTrue(trades.empty)
         self.assertEqual(skips.iloc[0]["Status"], "UNKNOWN_EXIT_PATH")
         self.assertIn("09:22", skips.iloc[0]["Reason"])
         # A scheduled exit alone requires only the observed entry and exit legs.
-        trades, skips = backtest_jobs._options({
-            "settings": dict(settings, stop=None, target=None),
-            "contracts": contracts, "series": series, "signals": None,
-        })
+        trades, skips = strategy_backtest.simulate(dict(settings, stop=None, target=None), contracts, series)
         self.assertEqual(len(trades), 1)
         self.assertEqual(len(skips), 0)
 
 
 class TestTrack4UIAndCloudCaching(unittest.TestCase):
-    """Track 4: UI/UX, IST Refresh Policy & Background Refresh tests."""
+    """Verify the Indian market refresh schedule."""
 
     def test_refresh_policy_utc_to_ist_normalization(self):
         # 04:30 UTC is 10:00 IST (inside 09:15-15:40 IST live market session!)
@@ -313,41 +301,8 @@ class TestTrack4UIAndCloudCaching(unittest.TestCase):
         utc_night = datetime(2026, 10, 16, 14, 0, tzinfo=timezone.utc)
         self.assertFalse(refresh_policy.refresh_due(utc_night, result=None, elapsed=999.0))
 
-    def test_background_refresh_ttl_and_atomic_collect(self):
-        state = {}
-        self.assertTrue(background_refresh.is_stale(state, "quotes", ttl=60.0))
-        submitted = background_refresh.submit(state, "quotes", lambda x: x + 1, 41)
-        self.assertTrue(submitted)
-        # Wait briefly for worker completion
-        time.sleep(0.05)
-        ok, val = background_refresh.take(state, "quotes")
-        self.assertTrue(ok)
-        self.assertEqual(val, 42)
-        # Now state should NOT be stale within the 60s TTL window
-        self.assertFalse(background_refresh.is_stale(state, "quotes", ttl=60.0))
-        self.assertTrue(background_refresh.is_stale(state, "quotes", ttl=0.0))
-
-
-
 
 class TestTrack5SecondaryModulesAndClassicModernUI(unittest.TestCase):
-    """Track 5: Secondary Modules (google_archive_sync, futures_view_cache, option_context,
-    options_context_cache, web_server), requirements.txt, and Classic & Modern UI Theme Engine.
-    """
-
-    def test_futures_view_cache_no_st_ino_and_defensive_copy(self):
-        import futures_view_cache
-        with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "sample.txt"
-            p.write_text("hello", encoding="utf-8")
-            rev = futures_view_cache.file_revision(p)
-            self.assertEqual(len(rev), 2)  # (st_mtime_ns, st_size) without st_ino
-
-            rev1 = futures_view_cache.rolling_revision(tmp, "NIFTY")
-            rev2 = futures_view_cache.rolling_revision(tmp, "NIFTY")
-            self.assertEqual(rev1, rev2)
-            self.assertEqual(rev1[0], "missing")
-
     def test_option_context_configurable_150_iv_ceiling(self):
         from types import SimpleNamespace
         sys.modules.setdefault("history_policy", SimpleNamespace(compatible=lambda path, val: [val]))
@@ -383,16 +338,16 @@ class TestTrack5SecondaryModulesAndClassicModernUI(unittest.TestCase):
             cache.close()
 
 
-    def test_requirements_txt_valid_pypi_specifiers(self):
-        req_path = Path(__file__).resolve().parents[2] / "requirements.txt"
-        if req_path.exists():
-            req_text = req_path.read_text(encoding="utf-8")
-            self.assertNotIn("streamlit", req_text.lower())
-            self.assertNotIn("plotly==7.1.0", req_text)
-            self.assertNotIn("pypdf==6.20.1", req_text)
+    def test_requirements_match_package_runtime_dependencies(self):
+        import tomllib
 
-
-
+        root = Path(__file__).resolve().parents[2]
+        package = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        requirements = [
+            line.strip() for line in (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        self.assertCountEqual(requirements, package["project"]["dependencies"])
 
     def test_v4_vectorized_intraday_greeks_and_garch_horizon_cache(self):
         from types import SimpleNamespace
@@ -774,7 +729,6 @@ class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
         import backtest_common
         import market_calendar
         import strategy_backtest
-        import backtest_jobs
 
         # 1. collector_support full export & dual-order atomic_csv verification
         for sym in ("ROOT", "DATA", "PRIVATE", "STATE", "IST", "atomic_json", "read_json", "atomic_csv", "data_lock", "serialized", "protect", "unprotect", "decompress_gzip", "validate_schema", "parse_ist_timestamp"):
@@ -840,10 +794,9 @@ class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
         self.assertIsInstance(backtest_common.load_blacklist(), dict)
         self.assertTrue(issubclass(market_calendar.CalendarHorizonError, ValueError))
 
-        # 5. strategy_backtest legacy helpers & backtest_jobs pandas import
+        # 5. Strategy sizing and broker lot size
         self.assertEqual(strategy_backtest.sizing({"sizing_mode": "broker_lot_size", "lots": 2}), ("broker_lot_size", 2))
         self.assertEqual(strategy_backtest.broker_lot_size({"lot_size": 75}), 75)
-        self.assertTrue(hasattr(backtest_jobs, "pd"))
 
 
 

@@ -1,7 +1,7 @@
 """Ui implementation modules; imports are lazy."""
 from importlib import import_module
 
-__all__ = ['download_control', 'model_comparison', 'model_view', 'web_server']
+__all__ = ['web_server']
 
 def __getattr__(name):
     if name in __all__:

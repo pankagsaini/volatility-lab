@@ -27,27 +27,20 @@ def test_import_paths_share_one_module_and_mutable_state():
 
 
 def test_lightweight_packages_do_not_load_ui_or_numeric_dependencies():
-    result = subprocess.run([sys.executable, '-c', "import volatility_lab.pricing, volatility_lab.ui; import sys; assert 'streamlit' not in sys.modules; assert 'numpy' not in sys.modules"], capture_output=True,text=True)
+    code = """
+import sys
+import volatility_lab.pricing
+import volatility_lab.ui
+assert {"numpy", "pandas", "plotly", "fastapi", "uvicorn"}.isdisjoint(sys.modules)
+"""
+    result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
 
-
-
-
-
-
-
-
-
-def test_shared_services_import_without_streamlit():
+def test_research_and_cli_work_without_optional_web_server():
     code = """
-import importlib.abc
 import sys
-class RejectStreamlit(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == 'streamlit' or fullname.startswith('streamlit.'):
-            raise AssertionError('Retired UI dependency requested: ' + fullname)
-sys.meta_path.insert(0, RejectStreamlit())
+sys.modules.update({"fastapi": None, "uvicorn": None})
 import volatility_lab.backtest.forward_test
 import volatility_lab.backtest.backtest_report
 import volatility_lab.ingestion.upstox_data

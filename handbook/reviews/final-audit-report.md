@@ -1,6 +1,6 @@
 # Final Audit & Production Lock Report
 
-> Streamlit was subsequently retired at the owner’s request. Its UI and startup references below describe the historical audit baseline.
+> The UI and startup checks below describe the Python dashboard in use on 14 November. The current website runs on GitHub Pages.
 
 14 November 2026 · baseline `cd7a9986eebc4a03cde5cd1550e1f70b768fca33` · local branch `codex/final-systems-audit`
 
@@ -72,7 +72,7 @@ These are the recorded pre-publication footprint counts. They include regular wo
 
 The duplicate files were reconciled against canonical CSV/JSON inputs before relocation to `C:\Users\panka\AppData\Local\Temp\vl-audit-legacy-data-cd7a998`. Canonical chain prices/Greeks were compared with the original compressed capture SHA-256 `b58885f08fb4fc0b464317d1b5aad5904da548e1f0987240613ab50828ba853d`. Unique raw Drive archives were preserved. No duplicate spaced package directory was found. Runtime stores remain separate from bundled reference data by design; forcing writable databases into a wheel installation would regress packaging safety.
 
-The exact final `git status -s` and command outputs are retained in [audit-evidence.txt](audit-evidence.txt).
+The exact final `git status -s` and command outputs are retained in [audit-evidence.txt](https://github.com/pankagsaini/volatility-lab/blob/0843baac7b32fdbace17c71b47ddc9324653e6ba/handbook/reviews/audit-evidence.txt).
 
 ## Verification
 
@@ -93,7 +93,7 @@ Python 3.12.14 on Windows. The four named unittest modules now reside under `tes
 | Locked dependency audit | `No known vulnerabilities found` |
 | Source/payload integrity | All Python sources parsed, JSON payloads validated; HTML parity and no prohibited gold tokens verified |
 
-The four requested unittest suites are included in the 214-test run, not additional independent tests. Python 3.11/3.13 and Ubuntu checks are configured in CI but were not executed locally in this audit. Headless Streamlit startup and HTTP endpoint behavior passed; every Streamlit interaction and a real market session were not exercised. The last frontend-only spread correction was rechecked by all five Node suites after the Python run.
+The four requested unittest suites are included in the 214-test run, not additional independent tests. Python 3.11/3.13 and Ubuntu checks are configured in CI but were not executed locally in this audit. Headless startup and HTTP endpoint checks passed for the dashboard used in this audit. The audit did not cover every interaction or a live market session. The last frontend-only spread correction was rechecked by all five Node suites after the Python run.
 
 ## Production lock and branch synchronization commands
 
