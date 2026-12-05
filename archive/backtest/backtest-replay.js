@@ -11,9 +11,13 @@
       if (!Array.isArray(c.legs) || !c.legs.length) throw new Error('Add an option to build your trade.');
       const contracts=new Set();
       for (const leg of c.legs) {
-        if (!Array.isArray(leg) || leg.length!==4) throw new Error('Check each option.');
-        const [side,kind,offset,ratio]=leg, key=kind+'|'+offset;
-        if (![1,-1].includes(side) || !['CE','PE'].includes(kind) || !Number.isSafeInteger(offset) ||
+        if (!Array.isArray(leg) || (leg.length!==4 && leg.length!==5)) throw new Error('Check each option.');
+        const [side,kind,value,ratio,mode='offset']=leg, key=[kind,mode,value].join('|');
+        const validStrike = mode==='offset' ? Number.isSafeInteger(value)
+          : mode==='fixed' || mode==='premium' ? finite(value) && value>0
+          : mode==='delta' && finite(value) && value>0 && value<=1;
+        if (!validStrike) throw new Error('Check the strike rule and its value for each option.');
+        if (![1,-1].includes(side) || !['CE','PE'].includes(kind) ||
             !Number.isSafeInteger(ratio) || ratio<1) throw new Error('Check the side, strike and quantity for each option.');
         if (contracts.has(key)) throw new Error('Use the quantity field for repeated options at the same strike.');
         contracts.add(key);
@@ -24,6 +28,7 @@
       throw new Error('Use a valid entry window ending before the time exit.');
     for (const key of ['stop','target','trail','hold','spotMove','ivMove'])
       if (c[key] !== null && (!finite(c[key]) || c[key]<=0)) throw new Error('Exit limits must be positive or left blank.');
+    if (!['cash','premiumPercent'].includes(c.exitUnit ?? 'cash')) throw new Error('Choose a unit for the price exits.');
     for (const f of c.criteria || []) if ((f.min!==null && !finite(f.min)) || (f.max!==null && !finite(f.max)) ||
       (f.min!==null && f.max!==null && f.min>f.max)) throw new Error('Check the minimum and maximum entry bounds.');
     if (!Number.isInteger(c.lots) || c.lots<1 || c.lots>50 || !finite(c.slip) || c.slip<0 || c.slip>10)
@@ -53,6 +58,31 @@
   function marks(chain,legs) {
     const values=legs.map(l=>chain.get(l.strike)?.[l.kind==='CE'?1:6]);
     return values.every(x=>finite(x)&&x>0)?values:null;
+  }
+  function entryStrike(point,kind,target,mode='offset') {
+    if (mode==='offset') return point.atm+target;
+    if (mode==='fixed') return target;
+    const premiumColumn=kind==='CE'?1:6;
+    let below=false, above=false, best=null, bestError=Infinity;
+    for (const row of point.chain) {
+      const strike=row[0], price=row[premiumColumn];
+      if (!(finite(strike) && strike>0 && finite(price) && price>0)) continue;
+      const delta=row[premiumColumn+2];
+      if (mode==='delta' && !finite(delta)) continue;
+      const value=mode==='delta' ? delta*(kind==='CE'?1:-1) : price;
+      if (!finite(value) || value<=0 || (mode==='delta' && value>1)) continue;
+      below ||= value<=target;
+      above ||= value>=target;
+      // Round floating-point noise away when two recorded values are equidistant.
+      const error=Math.round(Math.abs(value-target)*1e9)/1e9;
+      if (error<bestError || (error===bestError &&
+          (Math.abs(strike-point.atm)<Math.abs(best-point.atm) ||
+          (Math.abs(strike-point.atm)===Math.abs(best-point.atm) && strike<best)))) {
+        best=strike;
+        bestError=error;
+      }
+    }
+    return below && above ? best : null;
   }
   function atmIv(chain,strike) {
     const atm=chain.get(strike);
@@ -104,6 +134,7 @@
     const first=clock(c.start), last=clock(c.end), exit=clock(c.exit);
     let previousSlot=first-1;
     let unknownEntry=false;
+    let strikeIssue='';
     let entry=null;
     for (let i=0;i<points.length;i++) {
       const p=points[i],t=minute(p.at);
@@ -113,23 +144,46 @@
       if (slot>previousSlot+1) unknownEntry=true;
       previousSlot=slot;
       if (!(p.atm>0 && p.spot>0)) { unknownEntry=true; continue; }
-      const legs=geometry.map(([side,kind,offset,ratio])=>({side,kind,strike:p.atm+offset,ratio,quantity:s.lot*ratio}));
+      const legs=geometry.map(([side,kind,value,ratio,mode])=>({
+        side,kind,strike:entryStrike(p,kind,value,mode),ratio,quantity:s.lot*ratio
+      }));
       const chain=new Map(p.chain.map(x=>[x[0],x]));
       const m=metrics(s,p,legs,chain);
       const rule=matches(m,c);
       if (rule===false) continue;
+      if (legs.some(l=>l.strike===null) || new Set(legs.map(l=>l.kind+'|'+l.strike)).size!==legs.length) {
+        unknownEntry=true;
+        strikeIssue=legs.some(l=>l.strike===null) ? 'The recorded option chain does not cover the requested premium or delta'
+          : 'Two strike rules picked the same option. Use one leg with the combined quantity';
+        continue;
+      }
       const prices=marks(chain,legs);
       if (rule===null || !prices) { unknownEntry=true; continue; }
-      legs.forEach((l,j)=>{l.entry=prices[j];});
-      entry={i,p,legs,m};break;
+      const selections=[];
+      legs.forEach((leg,j)=>{
+        leg.entry=prices[j];
+        const mode=geometry[j][4], requested=geometry[j][2];
+        if (mode==='premium' || mode==='delta') {
+          const actual=mode==='premium' ? leg.entry : Math.abs(chain.get(leg.strike)[leg.kind==='CE'?3:8]);
+          selections.push(leg.strike+leg.kind+' '+mode+' '+requested+' → '+actual);
+        }
+      });
+      entry={i,p,legs,m,selections};break;
     }
     if (!entry) {
-      if (unknownEntry || previousSlot<last) return {skip:'Entry times, prices or rule inputs are missing',incomplete:true};
+      if (unknownEntry || previousSlot<last) return {skip:strikeIssue || 'Entry times, prices or rule inputs are missing',incomplete:true};
       return {skip:'No qualifying entry'};
     }
     if (unknownEntry) return {skip:'An earlier entry could not be evaluated from the recorded data',incomplete:true};
     const {i,p,legs,m}=entry,cap=capital(legs,p.spot,s.symbol)*c.lots;
     if (!(cap>0)) return {skip:'Capital unavailable',incomplete:true};
+    let exitScale=c.lots;
+    const percentExit=c.exitUnit==='premiumPercent' && [c.stop,c.target,c.trail].some(v=>v!==null);
+    if (percentExit) {
+      const netPremium=round(legs.reduce((sum,l)=>sum+l.side*l.entry*l.quantity,0)*c.lots);
+      if (netPremium===0) return {skip:'The entry premium is zero. A percentage exit is undefined',incomplete:true};
+      exitScale=Math.abs(netPremium)/100;
+    }
     const deadline=Math.min(exit,c.hold===null?Infinity:minute(p.at)+c.hold);
     const conditional=[c.stop,c.target,c.trail,c.spotMove,c.ivMove].some(v=>v!==null);
     let peak=0,low=0,high=0,used=0,total=0,maxGap=0,lastTime=Date.parse(p.at);
@@ -151,9 +205,9 @@
       // All rules act on this same observed mark. Never fill at a threshold or
       // infer which unseen intrabar level was touched first.
       const reasons=[];
-      if (c.stop!==null && result.net<=-c.stop*c.lots) reasons.push('Stop loss');
-      if (c.target!==null && result.net>=c.target*c.lots) reasons.push('Profit target');
-      if (c.trail!==null && peak>0 && peak-result.net>=c.trail*c.lots) reasons.push('Trailing stop');
+      if (c.stop!==null && result.net<=-c.stop*exitScale) reasons.push('Stop loss');
+      if (c.target!==null && result.net>=c.target*exitScale) reasons.push('Profit target');
+      if (c.trail!==null && peak>0 && peak-result.net>=c.trail*exitScale) reasons.push('Trailing stop');
       if (c.spotMove!==null && q.spot>0 && 100*Math.abs(q.spot/p.spot-1)>=c.spotMove) reasons.push('Spot move');
       const iv=c.ivMove!==null?atmIv(chain,q.atm):null;
       if (c.ivMove!==null && finite(iv)&&finite(m.iv)&&Math.abs(iv-m.iv)>=c.ivMove) reasons.push('ATM IV change');
@@ -163,6 +217,8 @@
       if (!reasons.length) continue;
       const legText=legs.map((l,j)=>(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')').join(' / ');
       return {row:{...m,...result,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,
+        ...(entry.selections.length ? {strikeSelection:entry.selections.join(' / ')} : {}),
+        ...(percentExit ? {entryPremiumBasis:round(exitScale*100)} : {}),
         capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,slipTicks:c.slip,entryAt:p.at.slice(11,19),exitAt:q.at.slice(11,19),
         holdMin:round((at-Date.parse(p.at))/60000),entrySpot:p.spot,hvAsOf:s.hvAsOf,
         pathN:used,pathTotal:total,maePct:round(-low/cap*100),mfePct:round(high/cap*100),
@@ -190,6 +246,21 @@
     rows.sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)||a.strat.localeCompare(b.strat));
     return {rows,skips};
   }
-  root.RecordedReplay={structures,replay,sessionTrade,validate,fees,capital};
+  // Rows are in exit order. Drawdown starts at zero and uses only closed trades.
+  function performance(rows) {
+    let balance=0,peak=0,drawdown=0,gains=0,losses=0,wins=0;
+    for (const row of rows) {
+      const cents=Math.round(row.net*100);
+      balance+=cents;
+      peak=Math.max(peak,balance);
+      drawdown=Math.max(drawdown,peak-balance);
+      gains+=Math.max(cents,0);
+      losses+=Math.max(-cents,0);
+      if (cents>0) wins++;
+    }
+    return {net:balance/100,wins,average:rows.length ? balance/100/rows.length : null,
+      drawdown:drawdown/100,profitFactor:losses ? gains/losses : null};
+  }
+  root.RecordedReplay={structures,replay,sessionTrade,validate,fees,capital,performance};
   if (typeof module!=='undefined') module.exports=root.RecordedReplay;
 })(typeof globalThis!=='undefined'?globalThis:this);

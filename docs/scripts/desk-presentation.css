@@ -68,6 +68,9 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .bt-outcome h2,.bt-recordings h2{font-size:18px;font-weight:650;margin:0 0 8px}
 #btSimpleAmount{display:block;font-size:clamp(24px,4vw,38px);line-height:1.3;font-variant-numeric:tabular-nums}
 .bt-outcome p,.bt-recordings p{margin:6px 0}#workspaceBacktest .bt-days{width:100%;min-width:0;max-width:600px;margin-top:14px;border-collapse:collapse}
+.bt-performance:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:12px 0}
+.bt-performance dt{font-size:13px;color:#a6b4c8}
+.bt-performance dd{margin:2px 0;font-weight:650;font-variant-numeric:tabular-nums}
 .bt-days th,.bt-days td{text-align:left;padding:6px 0;border-bottom:1px solid var(--border)}
 .bt-days th:last-child,.bt-days td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .bt-recordings summary{cursor:pointer;margin:12px 0}.bt-more>div{padding:0 14px 14px}

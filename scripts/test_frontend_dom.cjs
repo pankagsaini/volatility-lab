@@ -203,6 +203,44 @@ const server = http.createServer((request,response) => {
       assert.match(await page.locator('#btLedgerBody').textContent(),/expiry .+units per lot/);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Result fits a phone');
     }
+    const dec4=JSON.parse(fs.readFileSync(path.join(root,'archive/backtest/replay/MIDCPNIFTY-2026-12-04.json')));
+    const first=dec4.points[0], atmPut=first.chain.find(row=>row[0]===first.atm);
+    const picker=page.locator('#btLegs [data-field="strikeMode"]').first();
+    const strikeValue=page.locator('#btLegs [data-field="offset"]').first();
+    for (const [mode,value] of [['fixed',first.atm],['delta',Math.abs(atmPut[8])],['premium',atmPut[6]]]) {
+      assert(value>0);
+      await picker.selectOption(mode);
+      assert.equal(await strikeValue.inputValue(),'');
+      await strikeValue.fill(String(value));
+      await page.locator('#runBacktestBtn').click();
+      await page.locator('#btResults').waitFor();
+      const ledger=await page.locator('#btLedgerBody').textContent();
+      assert(ledger.includes(first.atm+'PE'),mode+' selection: '+(ledger||await page.locator('#cxSkipped').textContent()));
+      assert.match(await page.locator('#btLedgerBody').textContent(),/Time exit/);
+    }
+    await page.locator('#btAdvanced > summary').click();
+    await page.locator('#btExitUnit').selectOption('premiumPercent');
+    assert.equal(await page.locator('[data-exit-unit]').first().innerText(),'% of entry premium');
+    await page.locator('#cxTarget').fill('1');
+    await page.locator('#cxStop').fill('1');
+    await page.locator('#runBacktestBtn').click();
+    await page.locator('#btResults').waitFor();
+    assert.match(await page.locator('#btLedgerBody').textContent(),/Stop loss|Profit target/);
+    await page.locator('.bt-trade-details > summary').click();
+    assert(await page.locator('#btPerformance').isVisible());
+    assert.match(await page.locator('#btDrawdown').textContent(),/₹/);
+    await page.locator('.bt-trade-details > summary').click();
+    await page.locator('#cxTarget').fill('');
+    await page.locator('#cxStop').fill('');
+    await page.locator('#btExitUnit').selectOption('cash');
+    await page.locator('#btAdvanced > summary').click();
+    await strikeValue.fill('10000000');
+    await page.locator('#runBacktestBtn').click();
+    await page.locator('#btResults').waitFor();
+    assert.match(await page.locator('#cxSkipped').textContent(),/does not cover/);
+    assert(await page.locator('#downloadBtCsvBtn').isEnabled());
+    assert(await page.locator('#btPerformance').isHidden());
+    await picker.selectOption('offset');
     await page.locator('#btPriceHistory summary').click();
     assert((await page.locator('#btPriceDate option').count())>0);
     await page.locator('#btAddLeg').click();
