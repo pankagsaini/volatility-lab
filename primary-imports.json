@@ -1,6 +1,59 @@
 {
   "2026-12-04": {
-    "digest": "6291a0ba0fd7af4c84eac0cb81f2a1de101a5c9d64f49412f50dcd6965935ae8",
+    "coverage": {
+      "BANKNIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 379,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 386,
+        "missingBookRanges": [
+          "10:02",
+          "10:18",
+          "10:30",
+          "11:21",
+          "12:29",
+          "12:52",
+          "13:01"
+        ],
+        "missingNativeRanges": [
+          "10:02",
+          "10:18",
+          "11:21",
+          "12:29",
+          "12:52",
+          "13:01"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 380
+      },
+      "NIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 379,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 386,
+        "missingBookRanges": [
+          "10:02",
+          "10:18",
+          "10:30",
+          "11:21",
+          "12:29",
+          "12:52",
+          "13:01"
+        ],
+        "missingNativeRanges": [
+          "10:02",
+          "10:18",
+          "11:21",
+          "12:29",
+          "12:52",
+          "13:01"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 380
+      }
+    },
+    "coverageVersion": 1,
+    "digest": "5e9b00517d4019aeef6ee6c1248c25e3b5234f6051fd1d15a91700bf2e0c6787",
     "files": 386,
     "missing": [],
     "pendingDailyClose": []
