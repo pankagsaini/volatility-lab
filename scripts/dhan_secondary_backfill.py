@@ -20,6 +20,14 @@ INDICES = {
 }
 
 
+# NSE/FAOP/50968 introduced MIDCPNIFTY options on 24 January 2022.
+MIDCAP_OPTION_LAUNCH = date(2022, 1, 24)
+
+
+def before_options_listing(symbol, stop):
+    return symbol == "MIDCPNIFTY" and stop <= MIDCAP_OPTION_LAUNCH
+
+
 def plan():
     # First prove current broker access for each index, then prioritize the oldest
     # history while it remains within the broker's rolling retention period.
@@ -64,6 +72,12 @@ def archive(root, mirror, report, save, session):
         stem = f"{symbol}_{start}_{stop}"
         name = stem + ".zip"
         receipt = report.get(name, {})
+        if before_options_listing(symbol, stop):
+            if receipt.get("state") != "before_listing" and not receipt.get("md5"):
+                report[name] = {"state": "before_listing", "first_listing": str(MIDCAP_OPTION_LAUNCH),
+                                "source": "NSE/FAOP/50968"}
+                save()
+            continue
         remote = mirror.archive_files.get(name)
         if remote and receipt.get("md5") == remote.get("md5Checksum") and receipt.get("md5"):
             continue
@@ -100,7 +114,8 @@ def archive(root, mirror, report, save, session):
         }
         save()
         print("Verified on Drive", stem, report[name], flush=True)
-    return all("md5" in report.get(f"{symbol}_{start}_{stop}.zip", {}) for symbol, start, stop in windows)
+    return all("md5" in report.get(f"{symbol}_{start}_{stop}.zip", {}) for symbol, start, stop in windows
+               if not before_options_listing(symbol, stop))
 
 
 def archive_spot(root, mirror, session):
@@ -165,7 +180,7 @@ def run(root, staging_id, credentials):
     if progress.name in existing:
         mirror._download_file(existing[progress.name]["id"], progress)
     report = json.loads(progress.read_bytes()) if progress.is_file() else {}
-    planned = list(plan())
+    planned = [window for window in plan() if not before_options_listing(window[0], window[2])]
 
     def save():
         dhan.save_json(progress, report)
