@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const html = fs.readFileSync(path.join(__dirname, '../docs/index.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../../docs/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {
   if (!elements.has(id)) elements.set(id, {value:'', textContent:'', innerHTML:'', classList:{toggle(){}}});
@@ -13,9 +13,9 @@ const web = vm.createContext({console, window:{innerWidth:390}, document:{getEle
   deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
   regimeChart:null, termChart:null});
-const optionsAsset = fs.readFileSync(path.join(__dirname, '../docs/scripts/options-charts.js'), 'utf8');
+const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','normCdf','normPdf','currentRow','chartOpts',
   'formatIv','deskIv','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
@@ -25,7 +25,7 @@ for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','ob
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
 }
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/eod-desk.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/eod-desk.js'),'utf8'),web);
 const schedule = vm.runInContext('TradingSessions', web);
 for (const d of ['2024-03-02','2024-05-18']) {
   for (const [time, status] of [['09:15','LIVE'],['10:00','MARKET CLOSED'],['11:29','MARKET CLOSED'],['11:30','LIVE'],['12:30','MARKET CLOSED']]) {
@@ -446,12 +446,12 @@ assert.equal(tooltip({dataset:{label:'Captured IV (%)'},parsed:{y:15.725}}),'IV:
 assert.equal(tooltip({dataset:{label:'DTE-matched EGARCH RV (%)'},parsed:{y:17}}),'EGARCH: 17.00%');
 // Exercise the actual release as well as the synthetic fixtures above.
 if (process.argv.includes('--published-history')) {
-  const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/live_state.json'),'utf8'));
+  const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/live_state.json'),'utf8'));
   if (state.surface_archive_status === 'available' || Object.keys(state.atm_iv_history || {}).length) {
     web.Date = Date;
     web.marketCatalog = {};
     web.window.VL_PUBLIC_STATE = state;
-    const seed = JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/eod-iv-history.json'),'utf8'));
+    const seed = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/eod-iv-history.json'),'utf8'));
     web.eod.setHistory(seed);
     web.REAL_HISTORICAL_1Y = JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
     web.activeRange = '1Y';

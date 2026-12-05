@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
-const root=path.resolve(__dirname,'..'),html=fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
+const root=path.resolve(__dirname,'../..'),html=fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
 const start=html.indexOf('      async function refreshDesk() {');
 assert(start>=0);
 const elements=new Map();

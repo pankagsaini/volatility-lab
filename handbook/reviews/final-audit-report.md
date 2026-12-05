@@ -43,7 +43,7 @@ References identify canonical implementations rather than compatibility aliases.
 | 4 · Archived straddle filled missing history from the selected snapshot | High | Confirmed & Fixed | `volatility_lab/research/restored_lab.py:52`, `:132`: fixed-strike captured prices replace inferred historical price/delta curves; missing observations stay blank. Separate model helpers require explicit rate/forward and sum both leg gammas. |
 | 4 · Offline performance, forecasts and public state lacked consistent provenance | High | Confirmed & Fixed | `scripts/publish_live_state.py:18`; `docs/index.html:17`, `:1771`, `:3774`; `docs/live_state.json:1`: source-hashed dated state hydrates offline. Forecasts identify GARCH(1,1)/EWMA and training date; invalid fits remain unavailable. |
 | 4 · Header/term HV spread disagreed | Medium | Confirmed & Fixed | `docs/index.html:1494`, `:1780`: both use the same completed-session HV30 when available. Actual Chrome regression compares the displayed table spread with its inputs. |
-| 4 · Controls, chart reuse, mobile clipping and palette | Medium | Confirmed & Fixed | `scripts/test_frontend_dom.cjs:1`; `volatility_lab/ui/ui_theme.py:1`: Chrome exercises all workspaces/tabs, both indices, 10 expiries, 60 setups and real Chart.js/Plotly. The 390px stress table fits. Root/published HTML are byte-identical; prohibited gold tokens are absent. |
+| 4 · Controls, chart reuse, mobile clipping and palette | Medium | Confirmed & Fixed | `tests/browser/test_frontend_dom.cjs:1`; `volatility_lab/ui/ui_theme.py:1`: Chrome exercises all workspaces/tabs, both indices, 10 expiries, 60 setups and real Chart.js/Plotly. The 390px stress table fits. Root/published HTML are byte-identical; prohibited gold tokens are absent. |
 | 4 · Captured IV fidelity | High | Verified Clean | `scripts/verify_dashboard_iv.py:1`; `scripts/publish_snapshot_history.py:23`: 2,396 IV observations and every embedded chain IV reconcile with the private Upstox archive. Invalid/incomplete archives cannot overwrite published history. |
 | Repository · Duplicate data and generated clutter | Medium | Confirmed & Fixed | Root `data/` removed after reconciliation; `volatility_lab/` is canonical. Compatibility aliases remain intentionally identity-preserving. Cache/build artifacts moved outside the repository; `.gitignore` prevents recurrence. |
 
@@ -106,7 +106,7 @@ git diff --stat
 git add -A
 git commit -m "Fix final audit findings across pricing, capture, API and desk"
 git push -u origin codex/final-systems-audit
-gh pr create --base master --head codex/final-systems-audit --title "Fix final systems audit findings" --body "Correct pricing and capture provenance, quarantine unverified performance, verify frontend/API behavior, and remove duplicate data. Audit details and exact test evidence are in handbook/final-audit-report.md and handbook/audit-evidence.txt."
+gh pr create --base master --head codex/final-systems-audit --title "Fix final systems audit findings" --body "Correct pricing and capture provenance, quarantine unverified performance, verify frontend/API behavior, and remove duplicate data. Audit details and exact test evidence are in handbook/reviews/final-audit-report.md and handbook/audit-evidence.txt."
 gh pr checks codex/final-systems-audit --watch
 gh pr merge codex/final-systems-audit --squash
 git switch master

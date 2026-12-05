@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {gzipSync, gunzipSync} = require('node:zlib');
-const source = fs.readFileSync(process.env.COLLECTOR_SOURCE_PATH || path.join(__dirname, '../volatility_lab/cloud/apps_script/Code.gs'), 'utf8').replace(/\r\n/g,'\n');
+const source = fs.readFileSync(process.env.COLLECTOR_SOURCE_PATH || path.join(__dirname, '../../volatility_lab/cloud/apps_script/Code.gs'), 'utf8').replace(/\r\n/g,'\n');
 const values = new Map();
 const cached = new Map();
 const cloud = vm.createContext({
@@ -68,10 +68,10 @@ assert.deepEqual(JSON.parse(status.last_snapshot),{status:'complete'});
 assert.throws(() => cloud.capture_('eod'), /Unsupported capture mode/);
 // The expiry desk accepts only paired two-sided books at the fixed anchor and
 // the nearest listed strike to spot; no LTP fallback and no distance synthesis.
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-metrics.js'),'utf8'),cloud);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/snapshot-metrics.js'),'utf8'),cloud);
 // Apps Script and Pages deploy separately. Compare the shipped functions in isolated runtimes.
 const pilotMetrics = {};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../volatility_lab/cloud/index_pilot/SnapshotMetrics.gs'),'utf8'),pilotMetrics);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../volatility_lab/cloud/index_pilot/SnapshotMetrics.gs'),'utf8'),pilotMetrics);
 for (const name of ['pairedBookMid_', 'dualStraddlePoint_', 'timestampMillis_', 'captureQuoteFresh_']) {
   assert.equal(String(pilotMetrics[name]).replaceAll('\r\n','\n'),String(cloud[name]).replaceAll('\r\n','\n'),
     name+' differs between the collector and dashboard');

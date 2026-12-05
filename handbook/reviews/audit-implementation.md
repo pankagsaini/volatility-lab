@@ -25,6 +25,6 @@ Each stage must pass full CI and retain browser pricing/provenance tests. Struct
 
 The desk and local service use validated environment settings. Profiles have separate stores by default. The health CLI reports SQLite readability, archive sync and saved snapshot age. Broker, official-source and cloud snapshot reads now have bounded retries, backoff and a process-local circuit breaker. The archive importer supplies the seed utility with verified records. Bundled reference inputs have a checksummed versioned manifest.
 
-CI uses a checked dependency lock, audits resolved packages, enforces a 50% package-wide coverage floor and tests numerical properties. Archived 3D surfaces use recorded broker IV. Interpolation is a display calculation restricted to the observed strike range. See the [operator runbook](operations.md).
+CI uses a checked dependency lock, audits resolved packages, enforces a 50% package-wide coverage floor and tests numerical properties. Archived 3D surfaces use recorded broker IV. Interpolation is a display calculation restricted to the observed strike range. See the [operator runbook](../operations.md).
 
 The package supports Python 3.11 and newer. Python 3.10 dependency resolution selected vulnerable releases whose available fixes require Python 3.11. CI exercises Python 3.11, 3.12 and 3.13. The bundled snapshot was reconciled against its original private Upstox archive, and each row records the archive filename and hash.

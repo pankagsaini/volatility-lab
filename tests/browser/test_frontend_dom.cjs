@@ -1,11 +1,11 @@
 // Browser integration checks exercise the actual shipped page and chart libraries.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-require('./stage_backtest.cjs').stageProject();
+require('../../scripts/stage_backtest.cjs').stageProject();
 const path = require('node:path');
 const http = require('node:http');
 const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const root = path.resolve(__dirname,'..');
+const root = path.resolve(__dirname,'../..');
 const html = fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
 assert(!/#(?:d4af37|eab308)/i.test(html));
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);

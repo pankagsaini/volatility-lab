@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(__dirname, '../..');
 const html = fs.readFileSync(path.join(root, 'docs/index.html'), 'utf8');
 const gs = fs.readFileSync(process.env.COLLECTOR_SOURCE_PATH || path.join(root, 'volatility_lab/cloud/apps_script/Code.gs'), 'utf8');
 assert(!gs.includes('function evaluateForwardTest_'));
@@ -29,8 +29,8 @@ const web = vm.createContext({ Date: Clock, console, window: {}, B76_RISK_FREE_R
   populateExpiryDropdown() {}, renderActiveOptionsTab() {}, renderForwardWorkspace() {},
   setLiveCaptureIntegrity(message) { web.message = message; }
 });
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8'),web);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/snapshot-metrics.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/snapshot-metrics.js'),'utf8'),web);
 for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
   'black76IvDec', 'black76Iv', 'bsmIvDec', 'bsmGreeks', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
   'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',

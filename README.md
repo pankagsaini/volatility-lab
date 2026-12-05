@@ -2,50 +2,48 @@
 
 [![CI](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml)
 
-NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY options research, broker-data monitoring and historical strategy evaluation.
+Volatility Lab is an Indian index-options research desk. It shows option chains, implied and historical volatility, expiry forecasts and custom backtests for NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY.
 
-The public website is **[volatilitylab.in](https://volatilitylab.in)**: a static GitHub Pages application backed by read-only Apps Script snapshots. The Python package supplies research, data collection and an optional HTTP API.
+[Open the desk](https://volatilitylab.in/) · [Build a backtest](https://volatilitylab.in/#backtest) · [Find recorded data](archive/README.md)
 
-## Local development
+## Find your way around
 
-Python **3.11–3.13** is tested. Python 3.11 is the default development version.
+| If you want to… | Start here |
+| --- | --- |
+| Understand a price, forecast or simulated trade | [Data sources and trust](handbook/data-and-trust.md) · [Backtest rules](handbook/custom-backtests.md) |
+| Find a session, its expiry coverage or its import receipt | [Data catalog](archive/README.md) |
+| Change the website or a model | [Website source](docs/) · [Python package](volatility_lab/) · [Architecture](handbook/architecture.md) |
+| Maintain the two collectors | [NIFTY and BANKNIFTY](volatility_lab/cloud/apps_script/SETUP.md) · [SENSEX, FINNIFTY and MIDCPNIFTY](volatility_lab/cloud/index_pilot/README.md) |
+| Run a data job or diagnose a missed close | [Publishing and archive commands](scripts/README.md) · [Operator runbook](handbook/operations.md) |
+| Review a past audit or reproduce a study | [Historical reviews](handbook/reviews/README.md) · [Research evidence](archive/research/) |
+
+The default branch, `master`, supplies the application and the baseline replay archive. The scheduled importer writes new verified sessions to `backtest-session-data`. GitHub Pages combines both when publishing the desk. [Session archive branch](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data) · [Archive runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)
+
+## Run locally
+
+With Node.js and npm installed, preview the website from the repository root.
 
 ```sh
-python -m venv .venv
-# Activate .venv using your shell's activation command.
+npm ci --ignore-scripts
+npm run dev
+```
+
+For Python development, use Python 3.11–3.13. The following commands install the locked environment and run its health check.
+
+```sh
 python -m pip install uv==0.13.8
-uv sync --locked --extra dev
-python -m volatility_lab --health
+uv sync --locked --extra dev --extra web
+uv run python -m volatility_lab --health
 ```
 
-Preview the website with `npm run dev`. For a Python preview, run `node scripts/stage_backtest.cjs` and then `python -m http.server 8000 --directory docs`. The production build (`npm run build`) copies the dashboard and verified archive to `dist/`. The health command inspects local research data.
+The health check reports missing or stale local research inputs. The operator runbook covers initializing a workstation and selecting an existing archive. Keep broker credentials in the configured private store. [Deployment guide](handbook/deployment.md) · [Operator runbook](handbook/operations.md)
 
-Do not commit credentials. See [configuration and deployment](handbook/deployment.md) before connecting a broker.
-
-## Validation
+## Verify a change
 
 ```sh
-python -m pytest
-ruff check volatility_lab/ scripts/ pyproject.toml
-node scripts/test_live_connection.cjs
-node scripts/test_frontend.cjs
-node scripts/test_pricing_policy.cjs
+uv run --locked --extra dev --extra web python -m pytest
+node tests/browser/test_frontend.cjs
+node tests/browser/test_pricing_policy.cjs
 ```
 
-Tests live under `tests/unit`, `tests/integration` and `tests/smoke`. CI builds a wheel, installs it in a clean environment, checks browser calculations and exercises the dashboard in Chrome.
-
-## Data and pricing
-
-- Black-76 prefers a fresh future with the **exact option expiry**; otherwise synchronized ATM call/put books may supply a synthetic forward.
-- Synthetic pricing requires both spreads **strictly below 3% of midpoint**. The alternative is dividend-aware BSM with verified inputs.
-- Rates come from RBI's 91-day T-bill auction yield; dividends come from dated NSE index factsheets. Missing inputs receive no invented defaults.
-- Model IV remains separate from broker-captured historical IV. Missing observations remain missing.
-- A past capture gap does not disable later complete, fresh snapshots.
-
-Open the [Backtest tab](https://volatilitylab.in/#backtest) to build a custom replay across the five indices. See [Custom backtests](handbook/custom-backtests.md) for coverage and methodology.
-
-## Documentation
-
-Start with the **[documentation index](handbook/README.md)** for architecture, deployment, data flow, operations and audit status. `docs/` is the source for the dashboard, browser assets and replay files. Pages refreshes its data in the deployment artifact.
-
-The software is for research and historical replay. Model results are estimates and do not guarantee trading outcomes.
+CI also checks archive staging, collector behavior, the browser interface and an installed Python wheel. Standalone broker commands have their own offline fixtures. [Test suites](tests/README.md) · [Documentation index](handbook/README.md)

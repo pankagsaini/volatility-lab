@@ -16,8 +16,8 @@ The builder deliberately excludes model-forecast levels (EWMA or EGARCH). The ar
 
 Validation:
 
-- `node scripts/test_frontend.cjs`
-- `node scripts/test_live_connection.cjs`
+- `node tests/browser/test_frontend.cjs`
+- `node tests/browser/test_live_connection.cjs`
 - `python scripts/verify_dashboard_iv.py PATH_TO_PRIVATE_ARCHIVE_DIRECTORY` verifies 94 embedded observations and all embedded option-chain IVs against the original files. It does not modify the archives.
 - Headless Chrome checks both indices, all workspaces, expiry selectors and scenario controls at desktop and mobile widths. The local test intercepts the cloud request to exercise the disconnected state without changing any cloud data.
 

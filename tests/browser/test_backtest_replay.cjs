@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
 const context = {module:{exports:{}}};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../archive/backtest/backtest-replay.js'),'utf8'),context);
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../archive/backtest/backtest-replay.js'),'utf8'),context);
 const engine = context.module.exports;
 const rates = {opt_exch:0,opt_stt:0,ipft_opt:0,sebi:0,opt_stamp:0};
 const point = (time, price, extras={}) => ({at:'2026-11-18T'+time+':00+05:30',spot:100,atm:100,
@@ -164,7 +164,7 @@ assert.equal(engine.performance([]).average,null);
 assert.equal(engine.replay([session([point('09:20',100),point('15:15',120)])],manifest,{...config,weekday:'1'}).rows.length,0);
 
 // Audit every published file and exercise all real sessions with the supported structures.
-const root=path.resolve(__dirname,'..'), folder=path.join(root,'archive/backtest/replay');
+const root=path.resolve(__dirname,'../..'), folder=path.join(root,'archive/backtest/replay');
 const published=JSON.parse(fs.readFileSync(path.join(folder,'manifest.json')));
 const sessions=published.sessions.map(item=>{
   const raw=fs.readFileSync(path.join(folder,item.file));

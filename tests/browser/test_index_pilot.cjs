@@ -66,7 +66,7 @@ const context = vm.createContext({
     assert.equal(req.headers.Authorization,'Bearer fixture');return {getResponseCode:()=>200,
       getContentText:()=>JSON.stringify({status:'success',data:reply(req.url)})};});}}
 });
-const project = path.join(__dirname,'../volatility_lab/cloud/index_pilot');
+const project = path.join(__dirname,'../../volatility_lab/cloud/index_pilot');
 for (const file of fs.readdirSync(project).filter(name=>name.endsWith('.gs')).sort()) {
   vm.runInContext(fs.readFileSync(path.join(project,file),'utf8'),context,{filename:file});
 }

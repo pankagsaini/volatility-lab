@@ -9,7 +9,7 @@ import json
 import sqlite3
 import zipfile
 
-from scripts.alpha_research_extract import BASE
+from scripts.research.alpha_research_extract import BASE
 from volatility_lab.core.market_calendar import HOLIDAYS
 
 EARLY_CLOSURES = set(

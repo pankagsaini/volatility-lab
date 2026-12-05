@@ -1,12 +1,12 @@
 /* Compare the historical pre-separation evaluator with the Python freeze cohort using read-only archives.
-   Run from the repository: node scripts/freeze_gas_parity.cjs <private archive directory> */
+   Run from the repository: node scripts/research/freeze_gas_parity.cjs <private archive directory> */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {gunzipSync} = require('node:zlib');
 
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(__dirname, '../..');
 const day = '2026-11-19';
 const folder = process.argv[2];
 if (!folder) throw Error('Provide the private archive directory.');
@@ -50,7 +50,7 @@ for (const [name] of [...sources].sort((a,b)=>a[1]-b[1])) {
   ledger=env.evaluateForwardTest_(report,ledger,{});
   processed++;
 }
-const csv=fs.readFileSync(path.join(root,'handbook','freeze-policy-closed.csv'),'utf8').trim().split(/\r?\n/);
+const csv=fs.readFileSync(path.join(root,'archive','research','freeze','freeze-policy-closed.csv'),'utf8').trim().split(/\r?\n/);
 const header=csv.shift().split(',');
 const expected=csv.map(line=>Object.fromEntries(line.split(',').map((v,i)=>[header[i],v]))).filter(r=>r.date===day && r.ticks==='0');
 const got=ledger.closed_trades.map(t=>({sym:t.sym,strat:t.strat,expiry:t.exp,entry:t.triggerTime,exit:t.exit_at,reason:t.exitReason,

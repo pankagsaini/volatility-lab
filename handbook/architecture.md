@@ -20,4 +20,4 @@ Root modules are **compatibility aliases only**. Add implementation to its ownin
 Old imports (`import option_math`, `volatility_lab.option_math`) and canonical imports (`volatility_lab.pricing.option_math`) resolve to the same module object, preserving caches, monkeypatches and public APIs. New code should use canonical imports. Subpackages load lazily.
 
 
-Tests are separated into unit, integration and smoke directories. Node regressions execute shipped browser/Apps Script functions against fixtures. Tests must not require production credentials, place trades or overwrite live archives. Calculation changes need numerical/behavioral assertions.
+Python package tests live under unit, integration and smoke. Standalone command fixtures live in [tests/cli](../tests/cli/) and browser and collector checks in [tests/browser](../tests/browser/). Node regressions execute shipped browser/Apps Script functions against fixtures. Tests must not require production credentials, place trades or overwrite live archives. Calculation changes need numerical/behavioral assertions.

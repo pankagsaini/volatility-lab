@@ -9,8 +9,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.alpha_research_extract import STAGING
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.research.alpha_research_extract import STAGING
 from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR  # noqa: E402
 from volatility_lab.research.experimental_models import har_forecast, candidate_forecasts
 from volatility_lab.research.forecast_validation import ValidationConfig

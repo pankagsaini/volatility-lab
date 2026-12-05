@@ -9,10 +9,10 @@ from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT/"volatility_lab")]
 from volatility_lab.backtest import forward_test as engine  # noqa: E402
-from scripts.freeze_expectancy import summarize  # noqa: E402
+from scripts.research.freeze_expectancy import summarize  # noqa: E402
 
 
 def main():

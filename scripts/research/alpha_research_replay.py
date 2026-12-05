@@ -10,8 +10,8 @@ import sys
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.alpha_research_calendar import contract_reference, front_next, session_before_or_on, units
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.research.alpha_research_calendar import contract_reference, front_next, session_before_or_on, units
 from scripts.rebuild_backtest_archive import GEOMETRY
 from volatility_lab.backtest.broker_charges import charge
 from volatility_lab.core.freeze_policy import RULES

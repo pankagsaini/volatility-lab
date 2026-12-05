@@ -5,9 +5,9 @@ import argparse
 import sys
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.alpha_research_replay import BASES, TICKS, Tape, run
-from scripts.alpha_research_cycles import metrics
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.research.alpha_research_replay import BASES, TICKS, Tape, run
+from scripts.research.alpha_research_cycles import metrics
 
 
 def compare(folder, features, out):

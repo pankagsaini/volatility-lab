@@ -8,8 +8,8 @@ import sys
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.alpha_research_replay import BASES, TICKS, Candidate, Tape, run
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.research.alpha_research_replay import BASES, TICKS, Candidate, Tape, run
 
 
 def metrics(frame, tick):

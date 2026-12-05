@@ -1,6 +1,6 @@
 """Audit archived S1–S6 endpoint prices and slippage, without rewriting a ledger.
 
-Run python scripts/freeze_expectancy.py --archive PATH --output DIRECTORY
+Run python scripts/research/freeze_expectancy.py --archive PATH --output DIRECTORY
 on the published snapshot cohort. Output contains aggregates and file hashes only.
 """
 import argparse
@@ -15,7 +15,7 @@ import re
 import statistics
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from volatility_lab.backtest.contract_units import contract_units  # noqa: E402
 from volatility_lab.core.option_book import book_issue  # noqa: E402

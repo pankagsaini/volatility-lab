@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const {stage} = require('./stage_backtest.cjs');
+const {stage} = require('../../scripts/stage_backtest.cjs');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vl-stage-test-'));
 const destination = path.join(temp, 'site');
 const archive = path.join(temp, 'baseline');
@@ -73,7 +73,7 @@ async function test() {
   assert.equal(history.NIFTY[latest.date].indexClose,15499);
   assert.equal(fs.readFileSync(path.join(destination,'backtest-replay.js'),'utf8'),'baseline');
   const app=vm.createContext({crypto:crypto.webcrypto,TextDecoder});
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/backtest-workspace.js'),'utf8'),app);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/backtest-workspace.js'),'utf8'),app);
   const cold=m.sessions[1];
   assert(!fs.existsSync(path.join(destination,'replay',cold.file)));
   for(const item of m.sessions) {
