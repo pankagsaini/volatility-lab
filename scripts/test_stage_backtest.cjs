@@ -32,6 +32,11 @@ function publish(dir, sessions, extras={}) {
 async function test() {
   const original=payload('2026-12-01');
   original.otherExpiries={'2026-12-22':{...payload(original.date),expiry:'2026-12-22'}};
+  const unpriced={...payload(original.date),expiry:'2026-12-29'};
+  unpriced.points[0].chain[0][1]=null;
+  unpriced.points[0].chain[0][6]=0;
+  original.otherExpiries[unpriced.expiry]=unpriced;
+  original.otherExpiries['2026-12-22'].points[0].chain[0][1]=null; // A recorded put alone qualifies.
   publish(archive,[original],{geometry:{NIFTY:{S2:[]}}});
   for(const name of ['backtest-replay.js','ledger.json','research-v1-replay.csv']) fs.writeFileSync(path.join(archive,name),'baseline');
   write(path.join(archive,'historical-prices.json'),{NIFTY:{[original.date]:{marks:{'09:25':[15500,101,99]},indexClose:15501}}});

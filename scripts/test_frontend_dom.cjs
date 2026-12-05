@@ -140,7 +140,10 @@ const server = http.createServer((request,response) => {
     await page.locator('#wsBacktestBtn').click();
     await page.locator('#btAddLeg').waitFor();
     assert.equal(await page.locator('#btPresetSelect,#cxStructure,#btModeRules').count(),0);
-    assert(await page.locator('#btExpirySelect option').count()>1);
+    const expiryPicker=page.locator('#btAdvanced #btExpirySelect');
+    const expiryValues=()=>expiryPicker.locator('option').evaluateAll(options=>options.map(o=>o.value));
+    assert(await expiryPicker.isHidden());
+    assert.equal(await expiryPicker.inputValue(),'');
     assert.equal(await page.locator('#btLegs [data-leg]').count(),0);
     assert(await page.locator('#runBacktestBtn').isDisabled());
     assert(await page.locator('#btResults').isHidden());
@@ -154,6 +157,8 @@ const server = http.createServer((request,response) => {
     await page.locator('#btSymbolSelect').selectOption('FINNIFTY');
     await page.locator('#cxFrom').fill('2026-03-30');
     await page.locator('#cxTo').fill('2026-03-30');
+    assert.deepEqual(await expiryValues(),['']);
+    assert(await expiryPicker.isDisabled());
     await page.locator('#runBacktestBtn').click();
     await page.locator('#btResults').waitFor();
     assert.match(await page.locator('#cxSkipped').textContent(),/option recording is missing/);
@@ -163,18 +168,28 @@ const server = http.createServer((request,response) => {
     await page.locator('#btSymbolSelect').selectOption('NIFTY');
     await page.locator('#cxFrom').fill('2026-11-27');
     await page.locator('#cxTo').fill('2026-11-30');
-    await page.locator('#btExpirySelect').selectOption('2026-12-08');
+    await page.locator('#btAdvanced > summary').click();
+    assert(await expiryPicker.isVisible());
+    assert.deepEqual(await expiryValues(),['','2026-12-01','2026-12-08']);
+    await expiryPicker.selectOption('2026-12-08');
+    await page.locator('#cxWeekday').selectOption('5');
+    assert.deepEqual(await expiryValues(),['','2026-12-01']);
+    assert.equal(await expiryPicker.inputValue(),'','Dropping the selected contract restores automatic expiry');
+    await page.locator('#cxWeekday').selectOption('ALL');
+    await expiryPicker.selectOption('2026-12-08');
     await page.locator('#runBacktestBtn').click();
     await page.locator('#btResults').waitFor();
     assert.match(await page.locator('#cxSkipped').textContent(),/27 Nov 2026.*option recording is missing/);
     assert.match(await page.locator('#btSimpleTrades').textContent(),/Total profit and win rate are unavailable/);
     // Sessions after a selected expiry cannot have a trade in that contract.
     await page.locator('#cxTo').fill('2026-12-02');
+    assert.equal(await expiryPicker.inputValue(),'2026-12-08','A still-recorded selection survives a date change');
     await page.locator('#btExpirySelect').selectOption('2026-12-01');
     await page.locator('#runBacktestBtn').click();
     await page.locator('#btResults').waitFor();
     assert.doesNotMatch(await page.locator('#cxSkipped').textContent(),/2 Dec 2026/);
     await page.locator('#btExpirySelect').selectOption('');
+    await page.locator('#btAdvanced > summary').click();
     for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
       await page.locator('#btSymbolSelect').selectOption(symbol);
       assert((await page.locator('#btLatest').textContent()).includes('trading days'));
@@ -183,6 +198,10 @@ const server = http.createServer((request,response) => {
       assert(newest>=fixture.date);
       await page.locator('#cxFrom').fill(fixture.date);
       await page.locator('#cxTo').fill(fixture.date);
+      const publicDay=JSON.parse(fs.readFileSync(path.join(root,'docs/backtest-data/replay',fixture.file)));
+      const priced=[publicDay,...Object.values(publicDay.otherExpiries||{})].filter(contract=>
+        contract.points.some(point=>point.chain.some(row=>row[1]>0 || row[6]>0)));
+      assert.deepEqual(await expiryValues(),['',...priced.map(c=>c.expiry).sort()],symbol+' lists only priced contracts');
       await page.locator('#cxStart').fill(fixture.first.slice(11,16));
       await page.locator('#cxExit').fill(fixture.last.slice(11,16));
       if (symbol==='MIDCPNIFTY') {
