@@ -6,11 +6,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import re
 import tempfile
 
 import duckdb
 
+# The standalone Dhan downloader also serves the hosted backfill workflow.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from broker_history_year import extract, publish_years, year_plan, year_report
 from broker_history_database import init, load, resolve_expiries
 from broker_history_legacy import build_legacy

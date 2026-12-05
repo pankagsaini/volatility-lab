@@ -2,6 +2,8 @@
 
 from datetime import datetime
 import tempfile
+import subprocess
+import sys
 from pathlib import Path
 import unittest
 
@@ -22,6 +24,18 @@ T = int(datetime.fromisoformat(DAY + "T09:15:00+05:30").timestamp())
 
 
 class BrokerHistoryTests(unittest.TestCase):
+    def test_command_entry_points_run_outside_the_checkout(self):
+        commands = Path(__file__).resolve().parents[2] / "scripts" / "broker_history"
+        with tempfile.TemporaryDirectory() as work:
+            for command in sorted(commands.glob("*.py")):
+                with self.subTest(command=command.name):
+                    result = subprocess.run(
+                        [sys.executable, "-E", str(command), "--help"], cwd=work,
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("usage:", result.stdout)
+
     def setUp(self):
         self.db = duckdb.connect()
         init(self.db)

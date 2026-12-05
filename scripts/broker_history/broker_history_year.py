@@ -6,12 +6,15 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 import duckdb
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+# The standalone Dhan downloader also serves the hosted backfill workflow.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from broker_history_database import init, load, resolve_expiries
 from broker_history_store import COLUMNS, START, day_start, revision, write_shard
 from dhan_options_downloader import START as FIRST, END, SYMBOLS, windows
