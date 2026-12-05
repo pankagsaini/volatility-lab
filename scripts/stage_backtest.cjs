@@ -1,42 +1,202 @@
-// Stage the public archive alongside the static site. Keep archive/backtest as its source.
+// Publish only the known public files. Application code and replay settings
+// always come from the application checkout, including on repeat staging.
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const {execFileSync} = require('node:child_process');
+const {isDeepStrictEqual} = require('node:util');
+const root = path.resolve(__dirname, '..');
+const symbols = new Set(['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY']);
+const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-const root = path.join(__dirname, '..');
-const archive = path.join(root, 'archive', 'backtest');
-const destination = path.join(root, 'docs', 'backtest-data');
-const manifest = JSON.parse(fs.readFileSync(path.join(archive, 'replay', 'manifest.json')));
-let replayBytes = 0;
-fs.mkdirSync(path.join(destination, 'replay'), {recursive:true});
-for (const item of manifest.sessions) {
-  if (item.file !== item.symbol + '-' + item.date + '.json' ||
-      !/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)-\d{4}-\d{2}-\d{2}\.json$/.test(item.file)) {
-    throw new Error('Unexpected replay filename: ' + item.file);
-  }
-  const bytes = fs.readFileSync(path.join(archive, 'replay', item.file));
-  if (crypto.createHash('sha256').update(bytes).digest('hex') !== item.sha256) {
-    throw new Error('Replay checksum mismatch for ' + item.file);
-  }
+function loadSession(directory, item) {
+  assert(symbols.has(item.symbol) && day(item.date) && item.file === item.symbol + '-' + item.date + '.json',
+    'Unexpected replay filename ' + item.file);
+  const bytes = fs.readFileSync(path.join(directory, 'replay', item.file));
+  const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+  assert.equal(digest, item.sha256, 'Replay checksum mismatch for ' + item.file);
   const session = JSON.parse(bytes);
-  item.expiry = session.expiry;
-  item.expiries = [session.expiry];
+  const points = session.points;
+  assert(session.schema === 1 && session.symbol === item.symbol && session.date === item.date &&
+    day(session.expiry) && session.expiry >= session.date && Array.isArray(points) && points.length > 0 &&
+    points.length === item.points && points[0].at === item.first && points.at(-1).at === item.last &&
+    session.source === item.source, 'Replay metadata mismatch for ' + item.file);
+  validateContract(session, item);
   for (const [expiry, alternate] of Object.entries(session.otherExpiries || {})) {
-    if (alternate.symbol !== item.symbol || alternate.date !== item.date || alternate.expiry !== expiry ||
-        expiry < item.date || item.expiries.includes(expiry) || !alternate.points?.length)
-      throw new Error('Invalid alternate expiry in ' + item.file);
-    item.expiries.push(expiry);
+    assert(alternate.expiry === expiry && expiry !== session.expiry, 'Invalid alternate expiry in ' + item.file);
+    validateContract(alternate, item);
   }
-  fs.writeFileSync(path.join(destination, 'replay', item.file), bytes);
-  replayBytes += bytes.length;
+  if (item.candlePoints !== undefined || session.backfill !== undefined) {
+    const native = points.filter(point => point.source !== 'Upstox 1-minute candle close');
+    assert(native.length > 0 && item.capturePoints === native.length && item.candlePoints > 0 &&
+      item.candlePoints === points.length - native.length && native.at(-1).at === item.lastSnapshot &&
+      session.backfill?.expiry === session.expiry, 'Invalid recovered-minute metadata in ' + item.file);
+  }
+  return {bytes, session};
 }
-for (const file of ['ledger.json', 'historical-prices.json', 'research-v1-replay.csv', 'backtest-replay.js']) {
-  fs.copyFileSync(path.join(archive, file), path.join(destination, file));
+
+function validateContract(session, item) {
+  assert(session.schema === 1 && session.symbol === item.symbol && session.date === item.date &&
+    day(session.expiry) && session.expiry >= item.date && Array.isArray(session.points) && session.points.length > 0,
+    'Invalid replay contract in ' + item.file);
+  assert(Number.isSafeInteger(session.lot) && session.lot > 0 &&
+    (!session.hvAsOf || (day(session.hvAsOf) && session.hvAsOf < item.date)), 'Invalid replay contract or HV date in ' + item.file);
+  for (const key of ['opt_exch','opt_stt','opt_stamp','ipft_opt','sebi']) {
+    assert(Number.isFinite(session.rates?.[key]) && session.rates[key] >= 0, 'Invalid charge ' + key + ' in ' + item.file);
+  }
+  let previous = -Infinity;
+  for (const p of session.points) {
+    const time = Date.parse(p.at);
+    assert(typeof p.at === 'string' && p.at.startsWith(item.date + 'T') && p.at.endsWith('+05:30') &&
+      time > previous && typeof p.source === 'string' && p.source.length > 0 && Array.isArray(p.chain) &&
+      p.chain.every(cell => Array.isArray(cell) && cell.length === 11 && Number.isFinite(cell[0]) && cell[0] > 0 &&
+        cell.every(value => value === null || Number.isFinite(value))),
+      'Invalid replay point in ' + item.file);
+    previous = time;
+  }
 }
-fs.writeFileSync(path.join(destination, 'replay', 'manifest.json'), JSON.stringify(manifest));
-// Early warning leaves market-data publication available while archive growth is reviewed.
-const replayMiB = replayBytes / (1024 * 1024);
-const sizeReport = 'Backtest replay: ' + manifest.sessions.length + ' session files, ' + replayMiB.toFixed(1) + ' MiB uncompressed.';
-console.log(sizeReport);
-if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, sizeReport + '\n');
-if (replayMiB > 256) console.warn('::warning::Replay data exceeds the 256 MiB review threshold. Check growth and compression before adding a larger batch.');
+
+function preserveSession(old, updated, filename) {
+  const byTime = new Map(updated.points.map(point => [point.at, point]));
+  for (const point of old.points) {
+    assert(isDeepStrictEqual(point, byTime.get(point.at)), 'Recorded point removed or changed in ' + filename + ' at ' + point.at);
+  }
+  for (const [key, value] of Object.entries(old)) {
+    if (key === 'otherExpiries') {
+      for (const [expiry, contract] of Object.entries(value)) {
+        assert(updated.otherExpiries?.[expiry], 'Recorded expiry removed in ' + filename);
+        preserveSession(contract, updated.otherExpiries[expiry], filename);
+      }
+    } else if (key !== 'points' && value !== null) {
+      assert(isDeepStrictEqual(value, updated[key]), 'Recorded session metadata changed in ' + filename + ' (' + key + ')');
+    }
+  }
+}
+
+function mergePrices(history, delta) {
+  assert(isObject(delta), 'Invalid historical prices object');
+  for (const [symbol, dates] of Object.entries(delta)) {
+    assert(symbols.has(symbol) && isObject(dates), 'Invalid historical prices symbol');
+    const byDate = history[symbol] ||= {};
+    for (const [date, row] of Object.entries(dates)) {
+      assert(day(date) && isObject(row) && isObject(row.marks), 'Invalid historical prices date or marks');
+      const existing = byDate[date] ||= {marks:{}};
+      for (const [key, value] of Object.entries(row)) {
+        if (key === 'marks') {
+          for (const [clock, mark] of Object.entries(value)) {
+            assert(/^([01]\d|2[0-3]):[0-5]\d$/.test(clock) && Array.isArray(mark) &&
+              mark.length === 3 && mark.every(v => Number.isFinite(v) && v > 0), 'Invalid historical mark');
+            assert(!Object.hasOwn(existing.marks, clock) || isDeepStrictEqual(existing.marks[clock], mark), 'Historical mark changed ' + date);
+            existing.marks[clock] = mark;
+          }
+          continue;
+        }
+        const valid = ['indexClose','atmIv'].includes(key) ? Number.isFinite(value) && value > 0
+          : key === 'expiry' ? day(value) && value >= date
+          : key === 'minutes' ? Number.isSafeInteger(value) && value > 0
+          : key === 'ivSource' && typeof value === 'string' && value.length > 0;
+        assert(valid, 'Invalid historical prices field ' + key);
+        assert(existing[key] == null || existing[key] === value, 'Historical prices changed ' + date + ' (' + key + ')');
+        existing[key] = value;
+      }
+    }
+  }
+  return history;
+}
+
+function stage(archive, overlay, destination, revision) {
+  const manifest = read(path.join(archive, 'replay', 'manifest.json'));
+  const hasOverlay = fs.existsSync(overlay);
+  const delta = hasOverlay ? read(path.join(overlay, 'replay', 'manifest.json')) : {schema:1, sessions:[]};
+  assert(manifest.schema === 1 && Array.isArray(manifest.sessions) && delta.schema === 1 && Array.isArray(delta.sessions), 'Invalid replay manifest');
+  if (hasOverlay && fs.existsSync(path.join(overlay, '.git'))) {
+    const changes = execFileSync('git', ['-C', overlay, 'status', '--porcelain', '--', 'replay', 'historical-prices.json'], {encoding:'utf8'});
+    assert(!changes.trim(), 'Commit archived replay files and historical prices before referencing their revision');
+    const head = execFileSync('git', ['-C', overlay, 'rev-parse', '--verify', 'HEAD'], {encoding:'utf8'}).trim();
+    assert(revision === undefined || revision === head, 'Recorded-session revision differs from checkout');
+    revision = head;
+  }
+  if (hasOverlay && revision !== undefined) {
+    assert(/^[a-f0-9]{40}$/.test(revision), 'Invalid recorded-session revision');
+    manifest.archiveRevision = revision;
+  }
+  const baseline = new Set(manifest.sessions.map(item => item.file));
+  const latest = new Map();
+  for (const item of [...manifest.sessions, ...delta.sessions]) {
+    if ((latest.get(item.symbol) || '') < item.date) latest.set(item.symbol, item.date);
+  }
+  const entries = new Map();
+  let replayBytes = 0;
+  fs.mkdirSync(path.dirname(destination), {recursive:true});
+  const temp = fs.mkdtempSync(path.join(path.dirname(destination), '.backtest-stage-'));
+  const output = path.join(temp, 'next');
+  const backup = path.join(temp, 'previous');
+  try {
+    fs.mkdirSync(path.join(output, 'replay'), {recursive:true});
+    for (const [directory, list] of [[archive, manifest], [overlay, delta]]) {
+      const seen = new Set();
+      for (const item of list.sessions) {
+        assert(!seen.has(item.file), 'Duplicate replay manifest entry ' + item.file);
+        seen.add(item.file);
+        const {bytes, session} = loadSession(directory, item);
+        const old = entries.get(item.file);
+        const staged = path.join(output, 'replay', item.file);
+        if (old) {
+          if (old.sha256 !== item.sha256) preserveSession(read(staged), session, item.file);
+          replayBytes -= fs.statSync(staged).size;
+        }
+        const published = {expiry:session.expiry, expiries:[session.expiry, ...Object.keys(session.otherExpiries || {}).sort()]};
+        for (const key of ['symbol','date','file','sha256','points','first','last','source','capturePoints','candlePoints','lastSnapshot']) {
+          if (Object.hasOwn(item,key)) published[key] = item[key];
+        }
+        if (baseline.has(item.file) || latest.get(item.symbol) === item.date) {
+          fs.writeFileSync(staged, bytes);
+          replayBytes += bytes.length;
+        } else {
+          assert(manifest.archiveRevision, 'A checked-out data revision is required for older replay files');
+          published.storage = 'archive';
+        }
+        entries.set(item.file, published);
+      }
+    }
+    manifest.sessions = [...entries.values()].sort((a, b) => a.date.localeCompare(b.date) || a.symbol.localeCompare(b.symbol));
+    fs.writeFileSync(path.join(output, 'replay', 'manifest.json'), JSON.stringify(manifest));
+    const prices = 'historical-prices.json';
+    if (hasOverlay && fs.existsSync(path.join(overlay, prices))) {
+      const merged = mergePrices(read(path.join(archive, prices)), read(path.join(overlay, prices)));
+      fs.writeFileSync(path.join(output, prices), JSON.stringify(merged) + '\n');
+    } else {
+      fs.copyFileSync(path.join(archive, prices), path.join(output, prices));
+    }
+    for (const name of ['ledger.json', 'research-v1-replay.csv', 'backtest-replay.js']) {
+      fs.copyFileSync(path.join(archive, name), path.join(output, name));
+    }
+    if (fs.existsSync(destination)) fs.renameSync(destination, backup);
+    try {
+      fs.renameSync(output, destination);
+    } catch (error) {
+      if (fs.existsSync(backup)) fs.renameSync(backup, destination);
+      throw error;
+    }
+  } finally {
+    // If recovery itself failed, retain the last good directory for the operator.
+    if (!fs.existsSync(backup) || fs.existsSync(destination)) fs.rmSync(temp, {recursive:true, force:true});
+  }
+  return {sessions:entries.size, bytes:replayBytes, overlaySessions:delta.sessions.length};
+}
+
+function stageProject() {
+  const result = stage(path.join(root, 'archive', 'backtest'), path.join(root, '.session-archive'), path.join(root, 'docs', 'backtest-data'));
+  const mib = result.bytes / (1024 * 1024);
+  const report = 'Backtest replay: ' + result.sessions + ' session files, ' + mib.toFixed(1) + ' MiB uncompressed, ' +
+    result.overlaySessions + ' manifest entries from the persistent archive.';
+  console.log(report);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n');
+  if (mib > 256) console.warn('::warning::Replay data exceeds the 256 MiB review threshold.');
+}
+if (require.main === module) stageProject();
+module.exports = {stage, stageProject};
