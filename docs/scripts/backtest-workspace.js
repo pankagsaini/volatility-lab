@@ -1,3 +1,19 @@
+// Verify every file before its prices can reach a replay, from either location.
+async function readRecordedSession(item, revision, read) {
+  const name = item.file;
+  if (!/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)-\d{4}-\d{2}-\d{2}\.json$/.test(name) ||
+      name !== item.symbol + '-' + item.date + '.json') throw new Error('Invalid archived session name.');
+  let location = 'replay/' + name;
+  if (item.storage !== undefined) {
+    if (item.storage !== 'archive' || !/^[a-f0-9]{40}$/.test(revision)) throw new Error('Invalid archived session location.');
+    location = 'https://raw.githubusercontent.com/pankagsaini/volatility-lab/' + revision + '/' + location;
+  }
+  const bytes = await (await read(location)).arrayBuffer();
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), n => n.toString(16).padStart(2,'0')).join('');
+  if (digest !== item.sha256) throw new Error('The archive changed. Reload the page to use the new prices.');
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
 // Load recorded prices when the Backtest tab is opened.
 function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
   const asset=document.querySelector('script[src*="scripts/backtest-workspace.js"]');
@@ -10,7 +26,7 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
   const cache = new Map();
 
   async function read(path) {
-    const response=await fetch(new URL(path,root),{cache:'no-cache',signal:AbortSignal.timeout(45000)});
+    const response=await fetch(new URL(path,root),{cache:'no-cache',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(45000)});
     if (!response.ok) throw new Error('Could not load the recorded prices. Please try again.');
     return response;
   }
@@ -183,10 +199,7 @@ function initBacktestWorkspace(chartOpts, drawChart, listedExpiries) {
           const i=next++, item=selected[i];
           let session=cache.get(item.sha256);
           if (!session) {
-            const bytes=await (await read('replay/'+item.file)).arrayBuffer();
-            const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
-            if(digest!==item.sha256) throw new Error('The archive changed. Reload the page to use the new prices.');
-            session=JSON.parse(new TextDecoder().decode(bytes));
+            session=await readRecordedSession(item,manifest.archiveRevision,read);
             if(cache.size>=8) cache.delete(cache.keys().next().value);
             cache.set(item.sha256,session);
           }

@@ -1,0 +1,143 @@
+"""One-session replay importing, using local broker-shaped observation fixtures."""
+from datetime import datetime
+import gzip
+import json
+
+import pytest
+
+from scripts import import_replay_sessions as importer
+
+DAY = '2026-12-04'
+OTHER = '2026-12-17'
+EXPIRY = '2026-12-10'
+AT = datetime.fromisoformat('2026-12-04T16:30:00+05:30')
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(importer.encode(value))
+
+
+def snapshot(folder, clock, *, valid=True, price=10.0, day=DAY, expiries=(EXPIRY, OTHER), symbols=importer.SECONDARY):
+    dt = datetime.fromisoformat(f'{day}T{clock}+05:30')
+    date = lambda time: int(datetime.fromisoformat(f'{day}T{time}+05:30').timestamp()*1000)
+    bounds = {'start':date('09:15:00'), 'end':date('15:40:00')}
+    scopes, records = {}, []
+    for sym in symbols:
+        scopes[sym] = {'option_expiries':list(expiries), 'contracts':{e:{'lot_size':20} for e in expiries}}
+        for n, exp in enumerate(expiries):
+            prefix='BSE_FO|' if sym=='SENSEX' else 'NSE_FO|'
+            row={'underlying_key':importer.SPOT_TOKENS[sym], 'underlying_spot_price':101, 'strike_price':100,'expiry':exp}
+            for i,field in enumerate(['call_options','put_options']):
+                row[field] = {'instrument_key':prefix+str(1000+10*n+i),'market_data':{'ltp':price}}
+            records.append({'label':sym+'|'+exp,'chain_retrieved_at':dt.isoformat(),'retrieved_at':dt.isoformat(),'data':[row]})
+    doc={'schema':1,'provider':'Upstox','mode':'snapshot','status':'complete','feed':'index-pilot','day':day,
+         'retrieved_at':dt.isoformat(),'exchange_session':{'day':day,'exchanges':{'BFO':bounds,'NFO':bounds}},
+         'catalogue':{'day':day,'indices':scopes}, 'records':records}
+    if not valid:
+        records[0]['data'][0]['call_options']['instrument_key']='NSE_FO|1'
+    path=folder/f'{day}_snapshot_{clock.replace(":","")}_complete.json.gz'
+    path.write_bytes(gzip.compress(importer.encode(doc)))
+    return path
+
+
+def setup(tmp):
+    base=tmp/'checked-in'/'replay'
+    out=tmp/'incremental'/'replay'
+    root=tmp/'raw'
+    root.mkdir()
+    write(base/'manifest.json',{'schema':1,'sessions':[]})
+    research=tmp/'research.json'
+    write(research,{'indices':{sym:{'series':[['2026-12-03',100],['2026-12-04',105]]} for sym in importer.SECONDARY}})
+    return base,out,root,lambda **kwargs:importer.import_sessions(DAY,'secondary',root,out,base,None,research,**{'now':AT,**kwargs})
+
+
+def test_import_extends_each_expiry_preserves_candles_and_retries(tmp_path):
+    base,out,raw,run=setup(tmp_path)
+    t1=snapshot(raw,'09:20:05')
+    first=run()
+    assert set(first['availableSymbols'])==set(importer.SECONDARY)
+    assert first['missingSymbols']==[] and len(first['historyUpdated'])==3
+    first_bytes={p.name:p.read_bytes() for p in out.iterdir()}
+    assert run()['writtenSymbols']==[]
+    assert all((out/name).read_bytes()==b for name,b in first_bytes.items())
+    # Promote the first receipt to baseline, including a closing candle that the
+    # next, partial source batch cannot supply.
+    data=json.loads((out/f'SENSEX-{DAY}.json').read_bytes())
+    p=dict(data['points'][0],at=DAY+'T15:40:00+05:30',source=importer.CANDLE)
+    data['points'].append(p)
+    data['backfill']={'provider':'Upstox','evidence':'retained'}
+    name=f'SENSEX-{DAY}.json'
+    write(base/name,data)
+    item=next(r for r in importer.read(out/'manifest.json')['sessions'] if r['symbol']=='SENSEX')
+    item.update(sha256=importer.digest((base/name).read_bytes()),points=2,last=p['at'],candlePoints=1,capturePoints=1,lastSnapshot=data['points'][0]['at'])
+    write(base/'manifest.json',{'schema':1,'sessions':[item]})
+    (out/'manifest.json').unlink()
+    (out/name).unlink()
+    t1.unlink()
+    snapshot(raw,'09:21:05')
+    res=run()
+    assert res['historyUpdated']==[]
+    merged=importer.read(out/name)
+    assert merged['backfill']==data['backfill'] and merged['points'][-1]==p
+    assert len(merged['points'])==3 and len(merged['otherExpiries'][OTHER]['points'])==2
+    assert run()['writtenSymbols']==[]
+    h=importer.read(out.parent/'historical-prices.json')
+    assert h['SENSEX'][DAY]=={'indexClose':105,'marks':{}}
+
+
+def test_corrupt_conflicting_and_ineligible_sources_leave_catalog_unchanged(tmp_path):
+    base,out,raw,run=setup(tmp_path)
+    f=snapshot(raw,'09:20:05')
+    with pytest.raises(ValueError,match='not closed'):
+        run(now=datetime.fromisoformat(DAY+'T15:00:00+05:30'))
+    run()
+    prior={p.name:p.read_bytes() for p in out.iterdir()}
+    f.write_bytes(b'bad gzip')
+    with pytest.raises(ValueError,match='invalid or duplicate'):
+        run()
+    snapshot(raw,'09:20:05',valid=False)
+    with pytest.raises(ValueError,match='invalid or duplicate'):
+        run()
+    snapshot(raw,'09:20:05',price=11)
+    with pytest.raises(ValueError,match='Conflicting prices'):
+        run()
+    assert {p.name:p.read_bytes() for p in out.iterdir()}==prior
+    f.unlink()
+    assert set(run()['missingSymbols'])==set(importer.SECONDARY)
+
+
+def test_broker_confirmed_session_beyond_static_calendar(tmp_path):
+    base,out,raw,_=setup(tmp_path)
+    day='2027-01-05'
+    snapshot(raw,'09:20:05',day=day,expiries=('2027-01-07','2027-01-28'))
+    local=lambda clock:datetime.fromisoformat(day+'T'+clock+'+05:30')
+    windows=dict.fromkeys(importer.SECONDARY,(local('09:15:00'),local('15:45:00')))
+    inputs=(day,'secondary',raw,out,base,None,tmp_path/'research.json')
+    with pytest.raises(importer.CalendarHorizonError):
+        importer.import_sessions(*inputs,now=local('16:47:00'))
+    with pytest.raises(ValueError,match='not closed'):
+        importer.import_sessions(*inputs,now=local('16:15:00'),market_windows=windows)
+    report=importer.import_sessions(*inputs,now=local('16:47:00'),market_windows=windows)
+    assert set(report['availableSymbols'])==set(importer.SECONDARY)
+    s=importer.read(out/('SENSEX-'+day+'.json'))
+    assert all(s[k] is None for k in ('previousClose','hv10','hv30','hvAsOf'))
+
+
+@pytest.mark.parametrize('open_symbols',[('SENSEX',),('FINNIFTY','MIDCPNIFTY')])
+def test_only_expect_indices_on_open_exchanges(tmp_path,open_symbols):
+    _,out,raw,run=setup(tmp_path)
+    start=datetime.fromisoformat(DAY+'T09:15:00+05:30')
+    end=datetime.fromisoformat(DAY+'T15:40:00+05:30')
+    windows=dict.fromkeys(open_symbols,(start,end))
+    snapshot(raw,'09:20:05',symbols=open_symbols)
+    result=run(market_windows=windows)
+    assert set(result['expectedSymbols'])==set(result['availableSymbols'])==set(open_symbols)
+    assert not result['missingSymbols']
+    assert {r['symbol'] for r in importer.read(out/'manifest.json')['sessions']}==set(open_symbols)
+    snapshot(raw,'09:21:05')
+    with pytest.raises(ValueError,match='invalid or duplicate') as error:
+        run(market_windows=windows)
+    assert 'exchange is closed' in str(error.value.__cause__)
+    with pytest.raises(ValueError,match='same exchange'):
+        run(market_windows={'FINNIFTY':(start,end)})

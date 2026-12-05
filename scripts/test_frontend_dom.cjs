@@ -1,7 +1,7 @@
 // Browser integration checks exercise the actual shipped page and chart libraries.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-require('./stage_backtest.cjs');
+require('./stage_backtest.cjs').stageProject();
 const path = require('node:path');
 const http = require('node:http');
 const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -158,11 +158,19 @@ const server = http.createServer((request,response) => {
     await page.locator('#btResults').waitFor();
     assert.match(await page.locator('#cxSkipped').textContent(),/option recording is missing/);
     assert.match(await page.locator('#btSimpleTrades').textContent(),/Days with incomplete entry data: 1/);
+    const fixtureDays=JSON.parse(fs.readFileSync(path.join(root,'archive/backtest/replay/manifest.json'))).sessions;
     for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
       await page.locator('#btSymbolSelect').selectOption(symbol);
       assert((await page.locator('#btLatest').textContent()).includes('trading days'));
-      if (symbol==='MIDCPNIFTY' && await page.locator('#cxTo').inputValue()==='2026-12-04') {
-        assert((await page.locator('#btLatest').textContent()).includes('18 recovered minute closes'));
+      const fixture=fixtureDays.find(s=>s.symbol===symbol && s.date==='2026-12-04');
+      const newest=await page.locator('#cxTo').inputValue();
+      assert(newest>=fixture.date);
+      await page.locator('#cxFrom').fill(fixture.date);
+      await page.locator('#cxTo').fill(fixture.date);
+      await page.locator('#cxStart').fill(fixture.first.slice(11,16));
+      await page.locator('#cxExit').fill(fixture.last.slice(11,16));
+      if (symbol==='MIDCPNIFTY') {
+        if (newest===fixture.date) assert((await page.locator('#btLatest').textContent()).includes('recovered minute closes'));
         assert.equal(await page.locator('#cxExit').inputValue(),'15:40');
         await page.locator('#runBacktestBtn').click();
         await page.locator('#btResults').waitFor();

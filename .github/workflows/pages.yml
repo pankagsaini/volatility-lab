@@ -22,6 +22,12 @@ jobs:
       dashboard_script: ${{ steps.state_digest.outputs.dashboard_script }}
     steps:
       - uses: actions/checkout@v6
+      - name: Check out the persistent recorded-session archive
+        uses: actions/checkout@v6
+        with:
+          ref: backtest-session-data
+          path: .session-archive
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -30,6 +36,7 @@ jobs:
           node-version: '22'
       - name: Verify browser calculations
         run: |
+          node scripts/test_stage_backtest.cjs
           node scripts/stage_backtest.cjs
           node scripts/test_live_connection.cjs
           node scripts/test_collector_audit.cjs

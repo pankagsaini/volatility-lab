@@ -1,0 +1,327 @@
+"""Import one collector's completed session into a sparse replay overlay."""
+import argparse
+import gzip
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.build_replay_data import build  # noqa: E402
+from scripts.rebuild_backtest_archive import PRIMARY, SECONDARY, SPOT_TOKENS, published_closes  # noqa: E402
+from volatility_lab.core.market_calendar import CalendarHorizonError, IST, session_window, last_trading_day_on_or_before  # noqa: E402
+
+GROUPS = {'primary': PRIMARY, 'secondary': SECONDARY}
+SNAPSHOT = re.compile(r'(\d{4}-\d\d-\d\d)_snapshot_(\d{6})_(complete|partial)\.json\.gz')
+CANDLE = 'Upstox 1-minute candle close'
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def stamp(value):
+    parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if parsed.utcoffset() is None:
+        raise ValueError('Capture timestamp lacks a timezone')
+    return parsed.astimezone(IST)
+
+
+def inspect_capture(path, day, group, market_windows, now):
+    match = SNAPSHOT.fullmatch(path.name)
+    if not match or match[1] != day:
+        raise ValueError('Unexpected capture filename')
+    with gzip.open(path, 'rt', encoding='utf-8') as stream:
+        doc = json.load(stream)
+    at = stamp(doc['retrieved_at'])
+    if (doc.get('schema') != 1 or doc.get('provider') != 'Upstox' or doc.get('mode') != 'snapshot'
+            or doc.get('status') != match[3] or doc.get('day') != day or at.date().isoformat() != day):
+        raise ValueError('Capture envelope or date is inconsistent')
+    if group == 'secondary':
+        if doc.get('feed') != 'index-pilot':
+            raise ValueError('Missing secondary feed identity')
+        windows = doc['exchange_session']['exchanges']
+    else:
+        if doc.get('feed') or doc.get('nfo_session_validated') is not True:
+            raise ValueError('Missing primary exchange validation')
+        windows = {}
+    labels = set()
+    for book in [doc, doc.get('option_only', {})]:
+        indices = book.get('catalogue', {}).get('indices', {}) if book is doc else book.get('indices', {})
+        if set(indices).difference(GROUPS[group]):
+            raise ValueError('Unexpected index in capture catalogue')
+        for rec in book.get('records', []):
+            label = rec['label']
+            if label == 'quotes':
+                continue
+            sym, expiry = label.split('|')
+            if (label in labels or sym not in indices or expiry not in indices[sym]['option_expiries']
+                    or date.fromisoformat(expiry).isoformat() != expiry or expiry < day):
+                raise ValueError('Unexpected chain label, expiry or symbol')
+            labels.add(label)
+            if sym not in market_windows:
+                raise ValueError('Chain for an index whose exchange is closed')
+            start, end = market_windows[sym]
+            if group == 'secondary':
+                bounds = windows['BFO' if sym == 'SENSEX' else 'NFO']
+                observed_start, observed_end = [datetime.fromtimestamp(bounds[key]/1000, IST) for key in ('start', 'end')]
+                if not observed_start <= at < observed_end+timedelta(minutes=1):
+                    raise ValueError('Capture outside its archived exchange session')
+            if (start.date().isoformat() != day or end.date().isoformat() != day or end <= start
+                    or not start <= at < end+timedelta(minutes=1) or now < end+timedelta(minutes=1)):
+                raise ValueError('Capture outside confirmed exchange session')
+            # A primary chain without book enrichment has only its original retrieval time.
+            captured = stamp(rec.get('chain_retrieved_at') or rec['retrieved_at'])
+            if not start <= captured <= at or at-captured > timedelta(minutes=1):
+                raise ValueError('Option chain time does not match capture')
+            strikes = set()
+            for row in rec['data']:
+                k = row['strike_price']
+                if (row.get('underlying_key') != SPOT_TOKENS[sym] or row.get('expiry') != expiry
+                        or not isinstance(k, (int, float)) or isinstance(k, bool) or not math.isfinite(k) or k <= 0 or k in strikes):
+                    raise ValueError('Invalid source contract or duplicate strike')
+                strikes.add(k)
+                for side in ('call_options', 'put_options'):
+                    leg = row.get(side)
+                    if leg and not re.fullmatch(('BSE_FO' if sym == 'SENSEX' else 'NSE_FO') + r'\|\d+', leg['instrument_key']):
+                        raise ValueError('Unknown option contract identifier')
+    if not labels and doc['status'] == 'partial':
+        return None
+    if not labels:
+        raise ValueError('No verified chains')
+    return at
+
+
+def read_sessions(directory):
+    path = directory/'manifest.json'
+    if not path.exists():
+        return {}
+    doc = read(path)
+    if doc['schema'] != 1 or not isinstance(doc['sessions'], list):
+        raise ValueError('Invalid replay manifest')
+    rows = {(r['symbol'], r['date']):r for r in doc['sessions']}
+    if len(rows) != len(doc['sessions']):
+        raise ValueError('Duplicate replay session in manifest')
+    return rows
+
+
+def previous_payload(directory, row, name):
+    if row['file'] != name:
+        raise ValueError('Replay filename differs from its index and date')
+    raw = (directory/name).read_bytes()
+    if digest(raw) != row['sha256']:
+        raise ValueError('Existing replay checksum mismatch')
+    payload = json.loads(raw)
+    points = payload['points']
+    if (payload['symbol'] != row['symbol'] or payload['date'] != row['date'] or len(points) != row['points']
+            or points[0]['at'] != row['first'] or points[-1]['at'] != row['last']):
+        raise ValueError('Existing replay metadata mismatch')
+    return payload
+
+
+def merge_expiry(existing, incoming):
+    for field in ('date', 'symbol', 'expiry', 'lot'):
+        if existing[field] != incoming[field]:
+            raise ValueError(f'Cannot combine sessions with different {field}')
+    for fee in ('opt_exch', 'ipft_opt', 'opt_stt', 'sebi', 'opt_stamp'):
+        if existing['rates'][fee] != incoming['rates'][fee]:
+            raise ValueError(f'Cannot combine different option fee schedules for {fee}')
+    points = {stamp(p['at']):p for p in existing['points']}
+    if len(points) != len(existing['points']):
+        raise ValueError('Duplicate existing replay time')
+    for p in incoming['points']:
+        at = stamp(p['at'])
+        old = points.get(at)
+        if old is None:
+            points[at] = p
+        elif old['source'] == CANDLE:
+            continue  # Preserve independently receipted candles until explicitly reconciled.
+        elif {k:v for k,v in old.items() if k != 'source'} != {k:v for k,v in p.items() if k != 'source'}:
+            raise ValueError(f'Conflicting prices for {existing["symbol"]} {at.isoformat()}')
+    merged = dict(existing, points=[points[t] for t in sorted(points)])
+    if existing.get('hvAsOf') in (None, incoming.get('hvAsOf')):
+        for key in ('hvAsOf', 'previousClose', 'hv10', 'hv30'):
+            if merged.get(key) is None and incoming.get(key) is not None:
+                merged[key] = incoming[key]
+    return merged
+
+
+def combine(existing, incoming):
+    """Retain the published default expiry and union every independently captured expiry."""
+    merged = {**existing.get('otherExpiries', {}),
+              existing['expiry']: {k:v for k,v in existing.items() if k != 'otherExpiries'}}
+    samples = {**incoming.get('otherExpiries', {}),
+               incoming['expiry']: {k:v for k,v in incoming.items() if k != 'otherExpiries'}}
+    for expiry, item in samples.items():
+        merged[expiry] = merge_expiry(merged[expiry], item) if expiry in merged else item
+    result = merged.pop(existing['expiry'])
+    if merged:
+        result = {**result, 'otherExpiries':merged}
+    return result
+
+
+def checked_closes(symbols, day, candles, research):
+    closes = published_closes(symbols, candles, research)
+    try:
+        latest = last_trading_day_on_or_before(date.fromisoformat(day)-timedelta(days=1), include_special=True)
+    except CalendarHorizonError:
+        latest = None
+    for sym, series in closes.items():
+        prior = [(d,p) for d,p in series if d <= day]
+        if len({d for d,_ in prior}) != len(prior) or any(not math.isfinite(p) or p <= 0 for _,p in prior):
+            raise ValueError(f'Invalid published closes for {sym}')
+        # Use only a continuous history ending at the immediate prior trading day.
+        by_day = dict(prior)
+        cursor, window = latest, []
+        while cursor and len(window)<31 and cursor.isoformat() in by_day:
+            window.append((cursor.isoformat(), by_day[cursor.isoformat()]))
+            try:
+                cursor = last_trading_day_on_or_before(cursor-timedelta(days=1), include_special=True)
+            except CalendarHorizonError:
+                break
+        closes[sym] = list(reversed(window))
+        if day in by_day:
+            closes[sym].append((day, by_day[day]))
+    return closes
+
+
+def atomic_bytes(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        try:
+            handle.write(data)
+            handle.close()
+            os.replace(handle.name, path)
+        finally:
+            Path(handle.name).unlink(missing_ok=True)
+
+
+def import_sessions(day, group, archive, output, baseline, candles, research, *, now=None, market_windows=None):
+    """Return verified group coverage. The caller commits this local overlay only on success."""
+    target = date.fromisoformat(day)
+    now = now or datetime.now(IST)
+    if now.utcoffset() is None or target.isoformat() != day:
+        raise ValueError('Invalid date or current time')
+    group_symbols = GROUPS[group]
+    if market_windows is None:
+        market_windows = dict.fromkeys(group_symbols, session_window(target))
+    if not market_windows or set(market_windows).difference(group_symbols):
+        raise ValueError('Exchange windows must identify open indices in this collector group')
+    cutoff = datetime.combine(target,time(16,30),IST)
+    for window in market_windows.values():
+        if not window or len(window) != 2 or any(t.utcoffset() is None or t.astimezone(IST).date() != target for t in window):
+            raise ValueError('Missing or undated exchange session window')
+        if window[0] >= window[1] or now < max(window[1]+timedelta(minutes=30),cutoff):
+            raise ValueError('Requested trading session has not closed')
+    # All indices on the same exchange share the same trading session.
+    nfo = set(group_symbols)-{'SENSEX'}
+    open_nfo = nfo.intersection(market_windows)
+    if open_nfo and (open_nfo != nfo or len({tuple(market_windows[s]) for s in open_nfo}) != 1):
+        raise ValueError('Inconsistent windows for the same exchange')
+    symbols = [s for s in group_symbols if s in market_windows]
+    if output.resolve() == baseline.resolve():
+        raise ValueError('Use a separate overlay directory')
+    old_manifest, overlay = read_sessions(baseline), read_sessions(output)
+    if not (baseline/'manifest.json').is_file():
+        raise ValueError('Missing baseline manifest')
+    files = sorted(archive.glob(day+'_snapshot_*.json.gz'))
+    rejected, empty, available, changed, updates, seen = [], [], [], [], {}, set()
+    closes = checked_closes(symbols, day, candles, research)
+    with tempfile.TemporaryDirectory() as tmp:
+        raw, result = Path(tmp)/'raw', Path(tmp)/'build'
+        raw.mkdir()
+        for f in files:
+            try:
+                observed = inspect_capture(f, day, group, market_windows, now)
+                if observed is None:
+                    empty.append(f.name)
+                    continue
+                if observed in seen:
+                    raise ValueError('Duplicate source timestamp')
+                seen.add(observed)
+                try:
+                    os.link(f, raw/f.name)
+                except OSError:
+                    shutil.copyfile(f, raw/f.name)
+            except (ValueError, KeyError, TypeError, EOFError, OSError, OverflowError, AttributeError) as exc:
+                rejected.append((f.name, exc))
+        if rejected:
+            name, cause = rejected[0]
+            raise ValueError(f'{len(rejected)} invalid or duplicate capture(s), first: {name}') from cause
+        build(raw, result, symbols=symbols, closes=closes)
+        generated = read(result/'manifest.json')
+        if any(x.get('unreadableCaptures') for x in generated['excluded']):
+            raise ValueError('The replay exporter encountered unreadable captures')
+        for row in generated['sessions']:
+            sym, name = row['symbol'], row['file']
+            key = sym, day
+            new = previous_payload(result, row, f'{sym}-{day}.json')
+            if not any((c[i] or 0) > 0 for book in [new, *new.get('otherExpiries',{}).values()]
+                       for p in book['points'] for c in p['chain'] for i in (1,6)):
+                continue
+            available.append(sym)
+            source = output if key in overlay else baseline
+            known = overlay.get(key,old_manifest.get(key))
+            if known:
+                old = previous_payload(source, known, name)
+                new = combine(old, new)
+                if new == old:
+                    continue
+            points = new['points']
+            data = encode(new)
+            entry = dict(known or row, sha256=digest(data), points=len(points), first=points[0]['at'], last=points[-1]['at'])
+            if new.get('backfill'):
+                native = [p for p in points if p['source'] != CANDLE]
+                entry.update(capturePoints=len(native), candlePoints=len(points)-len(native), lastSnapshot=native[-1]['at'])
+            updates[output/name] = data
+            overlay[key] = entry
+            changed.append(sym)
+    history_path = output.parent/'historical-prices.json'
+    history = read(history_path) if history_path.exists() else {}
+    base_history = baseline.parent/'historical-prices.json'
+    baseline_prices = read(base_history) if base_history.is_file() else {}
+    history_updated = []
+    for sym in available:
+        close = dict(closes[sym]).get(day)
+        if close is None:
+            continue
+        sources = [prices.get(sym,{}).get(day,{}) for prices in (baseline_prices, history)]
+        prior = [x['indexClose'] for x in sources if x.get('indexClose') is not None]
+        if any(n != close for n in prior):
+            raise ValueError(f'Conflicting daily index close for {sym} on {day}')
+        if not prior:
+            history.setdefault(sym,{}).setdefault(day,{'marks':{}})['indexClose'] = close
+            history_updated.append(sym)
+    if history_updated:
+        updates[history_path] = encode(history)
+    if changed:
+        updates[output/'manifest.json'] = encode({'schema':1,'sessions':[overlay[k] for k in sorted(overlay)],'excluded':[]})
+    for path, data in updates.items():
+        atomic_bytes(path, data)
+    return {'day':day,'group':group,'rawFiles':len(files),'expectedSymbols':symbols,'availableSymbols':available,'writtenSymbols':changed,
+            'missingSymbols':[s for s in symbols if s not in available], 'rejectedCaptures':rejected,
+            'emptyCaptures':empty, 'historyUpdated':history_updated}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--day', required=True)
+    parser.add_argument('--group', choices=GROUPS, required=True)
+    for key in ('archive','output','baseline','candles','research'):
+        parser.add_argument('--'+key, type=Path, required=True)
+    print(json.dumps(import_sessions(**vars(parser.parse_args())),sort_keys=True))

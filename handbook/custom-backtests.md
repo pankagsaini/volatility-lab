@@ -1,5 +1,9 @@
 # Custom backtests
 
+The public archive updates automatically from both private collectors. GitHub Actions checks the NFO and BFO session times every day, including special weekend sessions. The first scheduled check runs at 16:47 IST. Later checks at 18:47, 21:47 and 02:47 pick up delayed files or exchange closes. GitHub may delay the start of a scheduled job.
+
+Each import verifies source checksums and preserves previously published observations. An incomplete session retains the recorded prices and leaves missing prices unavailable. Validated sessions are saved on the `backtest-session-data` branch. The job verifies the replay files served to the Backtest tab after publication. [Archive update runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)
+
 Open the [Backtest tab](https://volatilitylab.in/#backtest), choose an index and select **Add an option**. The workspace starts empty. For each option, choose buy or sell, call or put, the strike offset in index points and the number of lots. Zero offset means the nearest strike at entry. Quantity controls repeated contracts. Select the dates and times, then **Run my backtest**.
 
 Choose an exact expiry to replay its own recorded contracts, or keep the default recorded expiry for each day. Dates with no matching recording report missing prices. The default dates and times are the latest recorded day and its observed hours for that index. Under **More settings** you can choose a wider entry window, filter entry metrics, change position size and slippage or set exits. Entries require recorded prices for every option. The engine holds the same strikes and expiry until exit. A time exit needs a complete mark at the deadline or within five minutes after it. Unclosed trades and skipped days are listed with reasons.
