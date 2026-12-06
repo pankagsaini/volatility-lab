@@ -32,6 +32,15 @@ class WriterRecoveryTests(unittest.TestCase):
                 self.assertTrue(worker.finished_github_writer(owner))
                 self.assertEqual(self.get.call_args.args[0], f"https://api.github.com/repos/{self.repository}{suffix}")
 
+    def test_recovery_writer_requires_its_exact_completed_attempt(self):
+        self.run.update(path=".github/workflows/dhan-backtest-recovery.yml", conclusion="cancelled")
+        self.assertTrue(worker.finished_github_writer(self.previous))
+        self.assertFalse(worker.finished_github_writer(self.legacy))
+        self.run["run_attempt"] = 3
+        self.assertFalse(worker.finished_github_writer(self.previous))
+        self.run.update(run_attempt=2, status="in_progress")
+        self.assertFalse(worker.finished_github_writer(self.previous))
+
     def test_colab_unknown_and_local_are_never_recovered(self):
         for owner in ["colab-1234:" + "0" * 32, "github-local:" + "0" * 32, "github-1234:oops", "old-run"]:
             self.assertFalse(worker.finished_github_writer(owner))

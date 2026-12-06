@@ -1449,7 +1449,7 @@ def read_owner(docs, document_id):
 
 
 def finished_github_writer(owner):
-    """Only a completed run of this repository's backfill can relinquish an orphaned lock."""
+    """Check that the archive workflow which claimed the lock has finished."""
     match = re.fullmatch(r"github-([1-9][0-9]*)(?:-attempt-([1-9][0-9]*))?:[0-9a-f]{32}", owner)
     if not match or os.environ.get("GITHUB_ACTIONS") != "true":
         return False
@@ -1471,7 +1471,8 @@ def finished_github_writer(owner):
     record = result.json()
     return (result.status_code == 200 and str(record.get("id")) == run_id
             and record.get("repository", {}).get("full_name", "").casefold() == repository.casefold()
-            and record.get("path") == ".github/workflows/dhan-options-backfill.yml"
+            and (record.get("path") == ".github/workflows/dhan-options-backfill.yml"
+                 or (attempt is not None and record.get("path") == ".github/workflows/dhan-backtest-recovery.yml"))
             and (not attempt or str(record.get("run_attempt")) == attempt)
             and record.get("status") == "completed")
 
