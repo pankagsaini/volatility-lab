@@ -69,7 +69,6 @@ def probe_sensex(session, start, stop, partial):
     sid, exchange, _ = INDICES["SENSEX"]
     grid = dhan.index_series(sid, exchange, ("MONTH", "WEEK"), start, stop, pilot=True)
     next(grid)  # The underlying has independent coverage.
-    responses = []
     for key, endpoint, request in grid:
         path = partial / (key + ".days") / "_full_partial.json"
         if path.is_file():
@@ -91,13 +90,15 @@ def probe_sensex(session, start, stop, partial):
             raise dhan.IncompleteOptionWindow({key: str(exc)}) from exc
         except dhan.DATA_ERRORS as exc:
             raise dhan.IncompleteOptionWindow({key: str(exc)}) from exc
-        responses.append((path, dict(request=request, response=response,
-                                     retrieved_utc=datetime.now(timezone.utc).isoformat())))
+        # The next probe can hit the deadline or fail. Keep this reply for resume
+        # and for normal collection if a later probe finds candles.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        dhan.save_json(path, dict(request=request, response=response,
+                                  retrieved_utc=datetime.now(timezone.utc).isoformat()))
+        if dhan.DRIVE_MIRROR is not None:
+            dhan.DRIVE_MIRROR.checkpoint_receipt(path)
+            dhan.DRIVE_MIRROR.flush_checkpoints()
         if rows:
-            # Let normal collection reuse the exact responses and fill any missing days.
-            for path, entry in responses:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                dhan.save_json(path, entry)
             return True
     return False
 

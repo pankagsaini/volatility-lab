@@ -511,15 +511,19 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
     side = "ce" if wire["drvOptionType"] == "CALL" else "pe"
     merged = {f: [] for f in ("timestamp", *OPTION_FIELDS)}
     originals = []
-    present = set()
-    single_checked = set()
+    answered_days = set()
     failures = []
     attempt = None
 
     def consume(entry):
-        data, _ = normalize_candles(entry["response"], endpoint, entry["request"])
-        stats = measure_candles(data, endpoint, entry["request"])
-        present.update(stats["dates"])
+        request = entry["request"]
+        data, _ = normalize_candles(entry["response"], endpoint, request)
+        stats = measure_candles(data, endpoint, request)
+        if stats["rows"]:
+            answered_days.update(stats["dates"])
+        else:
+            # A valid empty range answers this selector for the entire requested span.
+            answered_days.update(day for day in days if request["fromDate"] <= day < request["toDate"])
         for field in merged:
             merged[field].extend(data[field])
         originals.append(entry)
@@ -549,8 +553,6 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
         buffered.append(entry)
         if len(buffered) >= 8:
             flush_batch()
-        if first == last:
-            single_checked.add(first)
 
     # Support day checkpoints from either older notebook, including numeric strings.
     def restore(entry):
@@ -564,8 +566,6 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
         if repair and not single and (day_folder / "_daily_replay").exists():
             return
         consume(entry)
-        if single:
-            single_checked.add(first)
 
     saved = sorted((*day_folder.glob("*.json"), *day_folder.glob("*.batch")))
     for path in saved:
@@ -592,7 +592,7 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
             quarantine(path)
 
     family = (wire["securityId"], wire["expiryFlag"], wire["expiryCode"], wire["fromDate"], wire["toDate"])
-    if not saved and not repair:
+    if not originals and attempt is None and not repair:
         with span_lock:
             full_rejected = (family, 30) in rejected_spans
         if not full_rejected:
@@ -616,7 +616,7 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
                 except DATA_ERRORS:
                     save_json(day_folder / (uuid.uuid4().hex + ".rejected"), entry)
                 else:
-                    if set(days) <= present:
+                    if set(days) <= answered_days:
                         return dict(response=response, wire_request=wire)
                     path = day_folder / "_full_partial.json"
                     save_json(path, entry)
@@ -635,13 +635,13 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
                     continue
             i = 0
             while i < len(days):
-                if days[i] in present or days[i] in single_checked:
+                if days[i] in answered_days:
                     i += 1
                     continue
                 first = days[i]
                 end = str(date.fromisoformat(first) + timedelta(days=limit))
                 i += 1
-                while i < len(days) and days[i] < end and days[i] not in present and days[i] not in single_checked:
+                while i < len(days) and days[i] < end and days[i] not in answered_days:
                     i += 1
                 last = days[i - 1]
                 if first == last and limit > 1:
@@ -671,10 +671,8 @@ def get_option_window(session, req, spot_days, day_folder, repair=False):
                     break
     finally:
         flush_batch()
-    # A successful validated one-day response with zero rows is a broker gap.
-    # Retain its raw arrays and let the coverage report identify the missing day.
     failures.extend(dict(date=d, error="No validated option response on a spot trading date")
-                    for d in sorted(set(days) - present - single_checked - {f.get("date") for f in failures}))
+                    for d in sorted(set(days) - answered_days - {f.get("date") for f in failures}))
     if failures:
         raise UnresolvedOptionRequests(failures)
     result = dict(response={"data": {side: merged}}, source_responses=originals)
