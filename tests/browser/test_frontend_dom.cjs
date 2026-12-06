@@ -138,6 +138,17 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#panel-trades,#panel-straddle').count(),0);
     assert(await page.locator('#workspaceBacktest').isHidden());
     await page.locator('#wsBacktestBtn').click();
+    await page.locator('#rollingFolder').waitFor();
+    const zip=require('./test_rolling_replay.cjs').fixture();
+    await page.locator('#rollingFiles').setInputFiles({name:zip.name,mimeType:'application/zip',buffer:Buffer.from(await zip.arrayBuffer())});
+    await page.locator('#rollingExit').fill('09:30');
+    await page.locator('#rollingRun').click();
+    await page.locator('#rollingResults').waitFor();
+    assert.match(await page.locator('#rollingAmount').textContent(),/-6.00 premium points/);
+    const csvDownload=page.waitForEvent('download');
+    await page.locator('#rollingCsv').click();
+    assert.equal((await csvDownload).suggestedFilename(),'rolling-options-replay.csv');
+    await page.locator('#recordedMode').click();
     await page.locator('#btAddLeg').waitFor();
     assert.equal(await page.locator('#btPresetSelect,#cxStructure,#btModeRules').count(),0);
     const expiryPicker=page.locator('#btAdvanced #btExpirySelect');
@@ -306,6 +317,7 @@ const server = http.createServer((request,response) => {
     await page.setViewportSize({width:1440,height:1000});
     await page.route('**/backtest-data/replay/manifest.json',route=>route.fulfill({status:503,body:''}),{times:1});
     await page.reload();
+    await page.locator('#recordedMode').click();
     await page.locator('#btRetry').waitFor({state:'visible'});
     await page.locator('#btRetry').click();
     await page.locator('#btContent').waitFor();

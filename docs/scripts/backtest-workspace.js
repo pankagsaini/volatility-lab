@@ -290,7 +290,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     }
     el('workspaceTitle').textContent=active?'Backtest archive':'Volatility research';
     el('workspaceDescription').textContent=active?'Build a trade and see how it did on past trading days.':'Indian index option volatility by expiry.';
-    if(!active || manifest || loading)return;
+    if(!active || el('recordedPanel').hidden || manifest || loading)return;
     loading=true;el('btRetry').hidden=true;el('btLoadStatus').textContent='Loading the archive…';
     try {
       const [,m,h]=await Promise.all([import(new URL('backtest-replay.js'+replayVersion,root).href),
@@ -315,6 +315,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   el('btExpirySelect').addEventListener('change',priceDay);
   el('downloadBtCsvBtn').addEventListener('click',download);
   el('btRetry').addEventListener('click',workspace);
+  window.addEventListener('recorded-backtest-open',workspace);
   window.addEventListener('hashchange',workspace);
   workspace();
 }

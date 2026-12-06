@@ -1,0 +1,86 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const crypto=require('node:crypto'),{zipSync,unzipSync}=require('fflate');
+const {File}=require('node:buffer');
+const dir=path.resolve(__dirname,'../../docs/scripts');
+const ctx=vm.createContext({TextDecoder,Uint8Array,crypto:crypto.webcrypto,fflate:{unzipSync},importScripts(){},onmessage:null});
+for (const name of ['trading-sessions.js','rolling-replay.js','rolling-worker.js']) vm.runInContext(fs.readFileSync(path.join(dir,name),'utf8'),ctx);
+const engine=vm.runInContext('RollingReplay',ctx);
+const c={symbol:'NIFTY',cycle:'WEEK',distance:0,width:1,loss:25,slip:.25,from:'2026-11-18',to:'2026-11-18',
+  start:'09:25',exit:'09:30',hvMin:null,hvMax:null,spreadMin:null,spreadMax:null};
+const bars=new Map();
+for (let t=565;t<=570;t++) {
+  const quotes=new Map();
+  for (const side of ['CE','PE']) {
+    quotes.set('100'+side,{close:t===565?99:t===566?10:t===570?(side==='CE'?13:15):15,iv:20});
+    quotes.set((side==='CE'?150:50)+side,{close:t===568?(side==='CE'?3:4):t===570?(side==='CE'?7:6):22,iv:21});
+  }
+  bars.set(t,{spot:t<567?100:150,quotes});
+}
+const row=engine.trade(c.from,bars,15,c);
+assert.equal(row.status,'Closed');assert.equal(row.trigger,'09:27');
+assert.equal(row.legs[2].at,'09:28');assert.equal(row.net,-4);assert.equal(row.credit,20);assert.equal(row.spread,5);
+assert.equal(engine.trade(c.from,bars,15,{...c,loss:null}).net,-9);
+assert.equal(engine.trade(c.from,bars,15,{...c,spreadMin:5.1}).status,'Filtered');
+assert.equal(engine.trade(c.from,bars,null,{...c,hvMax:20}).status,'Incomplete');
+assert.equal(engine.trade(c.from,bars,15,{...c,distance:1,loss:null}).legs[0].strike,50);
+const early=engine.trade(c.from,bars,15,{...c,exit:'09:28'});
+assert.equal(early.legs.length,2);assert.equal(early.trigger,'09:27');
+bars.get(568).quotes.delete('150CE');
+assert.equal(engine.trade(c.from,bars,15,c).status,'Unresolved');
+bars.delete(567);
+assert.equal(engine.trade(c.from,bars,15,c).status,'Unresolved');
+assert.equal(engine.trade(c.from,bars,15,{...c,loss:null}).status,'Closed');
+assert.throws(()=>engine.validate({...c,distance:10,width:1}));
+const past=new Map(Array.from({length:31},(_,i)=>[i+1,100+i]));
+const hv=engine.hv30(32,past,{previous:day=>day-1});
+past.set(32,10000);assert.equal(engine.hv30(32,past,{previous:day=>day-1}),hv);
+past.delete(12);assert.equal(engine.hv30(32,past,{previous:day=>day-1}),null);
+
+function fixture({badHash=false,conflict=false,spotGap=false}={}) {
+  const day='2026-11-18',end='2026-11-19',name='NIFTY_'+day+'_'+end+'.zip', members={}, manifest={sha256:{},plan_hash:'a'.repeat(64)};
+  function add(k,endpoint,request,response) {
+    const bytes=Buffer.from(JSON.stringify({provider:'Dhan',endpoint,request,response}));
+    members[k+'.json']=bytes;manifest.sha256[k]=crypto.createHash('sha256').update(bytes).digest('hex');
+  }
+  const stamp=clock=>Date.parse(day+'T'+clock+':00+05:30')/1000;
+  const ts=['09:24','09:25','09:29'].map(stamp);
+  add('spot','charts/intraday',{securityId:'13',exchangeSegment:'IDX_I',instrument:'INDEX',interval:'1',
+    fromDate:day+' 00:00:00',toDate:day+' 23:59:59'},{timestamp:spotGap?ts.slice(0,1):ts,close:spotGap?[100]:[100,100,150]});
+  for(let o=-10;o<=10;o++) for(const kind of ['CALL','PUT']) {
+    const strike='ATM'+(o>0?'+'+o:o<0?o:''),side=kind==='CALL'?'ce':'pe';
+    const tsHere=o===0?ts:o===-1||conflict&&o===1?[ts[2]]:[];
+    const d={timestamp:tsHere,strike:tsHere.map((_,i)=>o===0&&i===2?150:100),iv:tsHere.map(()=>20),
+      volume:tsHere.map(()=>1),low:tsHere.map(()=>1), high:tsHere.map(()=>110),
+      close:tsHere.map((_,i)=>o===0?(i===0?99:10):o===1?2:13)};
+    add('WEEK_1_'+strike+'_'+kind,'charts/rollingoption',{securityId:13,exchangeSegment:'NSE_FNO',instrument:'OPTIDX',
+      interval:'1',fromDate:day,toDate:end,expiryFlag:'WEEK',expiryCode:1,drvOptionType:kind,strike},{data:{[side]:d}});
+  }
+  if (badHash) manifest.sha256.WEEK_1_ATM_CALL='0'.repeat(64);
+  members['manifest.json']=Buffer.from(JSON.stringify(manifest));
+  return new File([zipSync(members)],name);
+}
+async function verify() {
+  const options={...c,loss:null,slip:0};
+  const [r]=await ctx.run([fixture()],options,()=>{});
+  assert.equal(r.net,-6,'Original strike recovered from another selector after ATM moved');
+  const [gap]=await ctx.run([fixture({spotGap:true})],options,()=>{});
+  assert.equal(gap.net,-6,'The spot mark is only needed for selecting strikes at the signal');
+  const [missing]=await ctx.run([fixture({conflict:true})],options,()=>{});
+  assert.equal(missing.status,'Unresolved');
+  await assert.rejects(ctx.run([fixture({badHash:true})],options,()=>{}),/Checksum/);
+  await assert.rejects(ctx.run([fixture(),fixture()],options,()=>{}),/Overlapping/);
+  const [withRule]=await ctx.run([fixture()],{...options,loss:5},()=>{});
+  assert.equal(withRule.status,'Unresolved');
+  assert.equal(withRule.unhedged,-6,'Preserve the hedge-free comparison even if its matched adjustment is unknowable');
+  const chunks=unzipSync(new Uint8Array(await fixture().arrayBuffer())),spot=JSON.parse(Buffer.from(chunks['spot.json']));
+  spot.response={timestamp:[Date.parse(c.from+'T15:29:00+05:30')/1000],close:[130]};
+  const raw=Buffer.from(JSON.stringify(spot)), hash=crypto.createHash('sha256').update(raw).digest('hex');
+  const spotFile=new File([zipSync({'spot.json':raw,'manifest.json':Buffer.from(JSON.stringify({index_schema:2,raw_sha256:hash}))})],c.from+'_2026-11-19.zip');
+  const daily=new Map();await ctx.readSpotChunk(spotFile,'NIFTY',daily);
+  assert.equal(daily.get(c.from),130);
+  await assert.rejects(ctx.readSpotChunk(spotFile,'BANKNIFTY',daily),/Unexpected underlying/);
+  console.log('Rolling replay and private ZIP regressions passed.');
+}
+if (require.main===module) verify().catch(err=>{console.error(err);process.exitCode=1;});
+module.exports={fixture,verify};
