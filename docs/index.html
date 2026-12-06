@@ -43,8 +43,8 @@
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js?v=exchange-sessions-2"></script>
   <script src="scripts/rolling-replay.js?v=1"></script>
-  <script src="scripts/rolling-workspace.js?v=drive-1"></script>
-  <script src="scripts/backtest-workspace.js?v=custom-2"></script>
+  <script src="scripts/rolling-workspace.js?v=drive-2"></script>
+  <script src="scripts/backtest-workspace.js?v=custom-3"></script>
   <script src="scripts/index-pilot.js"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
   <script src="scripts/eod-desk.js"></script>
@@ -650,7 +650,7 @@
           <p id="rollingStatus" role="status" aria-live="polite"></p>
         </form>
         <section class="desk-panel bt-outcome" id="rollingResults" hidden aria-label="Rolling backtest results">
-          <h2>What happened?</h2><strong id="rollingAmount"></strong><p id="rollingCounts"></p><p id="rollingStats"></p><p id="rollingComparison"></p>
+          <h2>What happened?</h2><strong id="rollingAmount" tabindex="-1"></strong><p id="rollingCounts"></p><p id="rollingStats"></p><p id="rollingComparison"></p>
           <details><summary>Trades and skipped days</summary><div class="overflow-x-auto"><table class="w-full"><thead><tr><th>Date</th><th>Status</th><th>Legs and fills (IST)</th><th>Hedge signal</th><th>Points</th><th>Reason</th></tr></thead><tbody id="rollingLedger"></tbody></table></div></details>
           <button type="button" id="rollingCsv" class="seg-btn">Download results (CSV)</button>
         </section>
@@ -674,7 +674,7 @@
           <select id="btSymbolSelect" class="desk-select"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>FINNIFTY</option><option value="MIDCPNIFTY">MIDCPNIFTY (MIDNIFTY)</option></select>
           <fieldset><legend>Build your trade</legend>
             <div class="bt-picker">
-              <label>Leg template<select class="desk-select" id="btTemplate">
+              <label>Template to apply<select class="desk-select" id="btTemplate">
                 <option value="shortStraddle">Short ATM straddle</option><option value="longStraddle">Long ATM straddle</option>
                 <option value="stoppedStraddle">Short ATM straddle · 25% stop per leg</option>
                 <option value="shortStrangle">Short strangle · one step OTM</option><option value="bullCall">Bull call spread · one step wide</option>
@@ -709,7 +709,9 @@
           <p id="cxReplayStatus" role="status" aria-live="polite" class="research-caption"></p>
         </form>
         <section class="desk-panel bt-outcome" id="btResults" hidden aria-labelledby="btResultTitle">
-          <h2 id="btResultTitle">What happened?</h2><strong id="btSimpleAmount"></strong><p id="btSimpleTrades"></p>
+          <h2 id="btResultTitle">What happened?</h2><strong id="btSimpleAmount" tabindex="-1"></strong><p id="btSimpleTrades"></p>
+          <p id="btCoverageReason" class="research-caption" hidden></p>
+          <button type="button" id="btRetryMarks" class="seg-btn" hidden>Rerun with historical marks (trade times may be unknown)</button>
           <section id="btRuleComparison" hidden aria-labelledby="btComparisonTitle">
             <h3 id="btComparisonTitle" class="font-semibold mt-4">Entry condition comparison</h3>
             <p class="research-caption">Both runs use the same dates, option setup, prices, exits and costs. Entry conditions can change which day or minute a trade opens.</p>
@@ -733,7 +735,7 @@
             <section id="btPeriods" hidden aria-labelledby="btPeriodTitle">
               <h3 id="btPeriodTitle" class="font-semibold mt-4">Performance by period</h3>
               <label>Group trades by <select class="desk-select" id="btGroupBy"><option value="month">Calendar month</option><option value="weekday">Weekday</option></select></label>
-              <p class="research-caption">Each row covers the selected dates. An incomplete trading day withholds that row’s P&amp;L and win rate.</p>
+              <p class="research-caption">P&amp;L, win rate and worst trade use completed trades only. The last column shows any gaps in each period.</p>
               <div class="overflow-x-auto"><table class="w-full" aria-labelledby="btPeriodTitle">
                 <thead><tr><th scope="col">Period</th><th scope="col">Closed trades</th><th scope="col">Net after costs</th><th scope="col">Win rate</th><th scope="col">Worst net trade</th><th scope="col">Trading days</th></tr></thead>
                 <tbody id="btPeriodRows"></tbody>

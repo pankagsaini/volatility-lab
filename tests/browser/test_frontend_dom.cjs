@@ -150,6 +150,12 @@ const server = http.createServer((request,response) => {
     await page.locator('#rollingRun').click();
     await page.locator('#rollingResults').waitFor();
     assert.match(await page.locator('#rollingAmount').textContent(),/-6.00 premium points/);
+    await page.locator('#rollingFrom').fill('2026-11-17');
+    await page.locator('#rollingRun').click();
+    await page.locator('#rollingResults').waitFor();
+    assert.match(await page.locator('#rollingAmount').textContent(),/-6.00 premium points on completed trades only/);
+    assert.match(await page.locator('#rollingCounts').textContent(),/1 closed.*1 incomplete/);
+    assert(await page.locator('#rollingStats').isHidden());
     const csvDownload=page.waitForEvent('download');
     await page.locator('#rollingCsv').click();
     assert.equal((await csvDownload).suggestedFilename(),'rolling-options-replay.csv');
@@ -160,12 +166,38 @@ const server = http.createServer((request,response) => {
     const expiryValues=()=>expiryPicker.locator('option').evaluateAll(options=>options.map(o=>o.value));
     assert(await expiryPicker.isHidden());
     assert.equal(await expiryPicker.inputValue(),'');
-    assert.equal(await page.locator('#btLegs [data-leg]').count(),0);
-    assert(await page.locator('#runBacktestBtn').isDisabled());
+    assert.equal(await page.locator('#btLegs [data-leg]').count(),2);
+    assert(await page.locator('#runBacktestBtn').isEnabled());
     assert(await page.locator('#btResults').isHidden());
+    // The initial template runs as shown. Archived marks are a separate, explicit retry.
+    await page.locator('#cxFrom').fill('2026-11-11');
+    await page.locator('#cxTo').fill('2026-11-11');
+    await page.locator('#cxStart').fill('09:22');
+    await page.locator('#cxExit').fill('15:15');
+    await page.locator('#runBacktestBtn').click();
+    await page.locator('#btResults').waitFor();
+    if (await page.locator('#btRetryMarks').isVisible()) {
+      await page.locator('#btRetryMarks').click();
+      await page.locator('#btResults').waitFor();
+      assert.match(await page.locator('#btSimpleTrades').textContent(),/Historical marks only/);
+      assert(await page.locator('#btRetryMarks').isHidden());
+    }
+    assert.equal(await page.locator('#btLedgerBody tr').count(),1);
+    await page.route('**/backtest-data/replay/NIFTY-2026-11-12.json', route=>route.abort());
+    await page.locator('#cxTo').fill('2026-11-12');
+    await page.locator('#runBacktestBtn').click();
+    await page.locator('#btResults').waitFor();
+    assert.equal(await page.locator('#btLedgerBody tr').count(),1);
+    assert.match(await page.locator('#btSimpleAmount').textContent(),/on completed trades only/);
+    assert.match(await page.locator('#btCoverageReason').textContent(),/Recording unavailable/);
+    assert(await page.locator('#btChartFrame').isHidden());
+    await page.unroute('**/backtest-data/replay/NIFTY-2026-11-12.json');
+    await page.locator('#btAdvanced > summary').click();
+    await page.locator('#btPriceMode').selectOption('verified');
+    await page.locator('#btAdvanced > summary').click();
     assert.equal(await page.locator('#btAdvanced').getAttribute('open'),null);
     await page.setViewportSize({width:390,height:844});
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Empty builder fits a phone');
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Default template fits a phone');
     await page.locator('#btTemplate').selectOption('stoppedStraddle');
     await page.locator('#btApplyTemplate').click();
     const legStops=page.locator('#btLegs input[data-field="stopPct"]');
@@ -214,8 +246,8 @@ const server = http.createServer((request,response) => {
         await page.locator('#cxTo').fill('2026-11-08');
         await page.locator('#runBacktestBtn').click();
         await page.locator('#btResults').waitFor();
-        assert.match(await page.locator('#cxSkipped').textContent(),/8 Nov 2026.*option recording is missing/);
-        assert.match(await page.locator('#btSimpleTrades').textContent(),/Days with incomplete entry data: 1/);
+        assert.match(await page.locator('#cxSkipped').textContent(),/8 Nov 2026.*outside exchange trading hours/);
+        assert(await page.locator('#btRetryMarks').isHidden());
       }
     // NIFTY has a recording on Nov 27 but no Dec 8 contract in that file. Daily closes are optional.
     await page.locator('#btSymbolSelect').selectOption('NIFTY');
@@ -362,10 +394,10 @@ const server = http.createServer((request,response) => {
       assert.match(await page.locator('#cxReplayStatus').textContent(),/Dhan recordings follow the nearest strike/);
       await page.locator('#runBacktestBtn').click();
       await page.locator('#btResults').waitFor();
-      assert.equal(await page.locator('#btSimpleAmount').textContent(),'Incomplete price history');
+      assert.match(await page.locator('#btSimpleAmount').textContent(),/₹[\d,.]+ .*on completed trades only/);
       assert.match(await page.locator('#btSimpleTrades').textContent(),/Total profit and win rate are unavailable/);
       assert(await page.locator('#btChartFrame').isHidden());
-      assert.equal(await page.locator('#btTotals').textContent(),'');
+      assert.match(await page.locator('#btTotals').textContent(),/Completed trades only/);
       const csvDone=page.waitForEvent('download');
       await page.locator('#downloadBtCsvBtn').click();
       const csv=fs.readFileSync(await (await csvDone).path(),'utf8');

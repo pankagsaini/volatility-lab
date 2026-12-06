@@ -57,7 +57,11 @@ function initRollingWorkspace() {
     el('rollingMode').setAttribute('aria-pressed',String(rolling));el('recordedMode').setAttribute('aria-pressed',String(!rolling));
     if (!rolling) {clear();window.dispatchEvent(new Event('recorded-backtest-open'));} else load();
   }
-  el('rollingMode').onclick=()=>mode(true);el('recordedMode').onclick=()=>mode(false);
+  function route() {
+    if (location.hash==='#backtest' || location.hash==='#backtest/recorded') mode(location.hash==='#backtest');
+  }
+  el('rollingMode').onclick=()=>{location.hash='backtest';};
+  el('recordedMode').onclick=()=>{location.hash='backtest/recorded';};
   el('rollingRefresh').onclick=load;
   el('rollingIndex').onchange=()=>{cycles();coverage();};
   el('rollingCycle').onchange=coverage;
@@ -75,17 +79,19 @@ function initRollingWorkspace() {
       hvMin:optional('rollingHvMin'),hvMax:optional('rollingHvMax'),spreadMin:optional('rollingSpreadMin'),spreadMax:optional('rollingSpreadMax'),
       from:value('rollingFrom'),to:value('rollingTo'),start:value('rollingStart'),exit:value('rollingExit')};
   }
-  function display(rows,c) {
+  function display(rows,c,failedWindows) {
     el('rollingResults').hidden=false;
     const closed=rows.filter(r=>r.status==='Closed'), issues=rows.filter(r=>['Incomplete','Unresolved'].includes(r.status));
     const filtered=rows.filter(r=>r.status==='Filtered').length;
     const fmt=n=>Number.isFinite(n)?n.toFixed(2):'';
     const amount=el('rollingAmount'), net=closed.reduce((n,r)=>n+r.net,0);
-    amount.textContent=issues.length?'Total withheld — incomplete prices or rule inputs':closed.length?fmt(net)+' premium points':'No completed trades';
+    const partial=issues.length>0 || failedWindows.length>0;
+    amount.textContent=closed.length ? fmt(net)+' premium points'+(partial?' on completed trades only':'') : 'No completed trades';
     el('rollingCounts').textContent=closed.length+' closed · '+filtered+' filtered · '+issues.length+' incomplete or unresolved · '+
-      closed.filter(r=>r.legs.length===4).length+' hedged. One unit per leg, after modeled slippage, before brokerage and taxes.';
+      closed.filter(r=>r.legs.length===4).length+' hedged. One unit per leg, after modeled slippage, before brokerage and taxes.'+
+      (partial?' Full-period P&L is unavailable.':'');
     const stats=el('rollingStats'), comparison=el('rollingComparison');
-    stats.hidden=!closed.length || !!issues.length;
+    stats.hidden=!closed.length || partial;
     if (!stats.hidden) {
       let balance=0,peak=0,drawdown=0;
       for (const r of closed) {
@@ -98,7 +104,7 @@ function initRollingWorkspace() {
     if (!comparison.hidden) {
       const paired=closed.filter(r=>Number.isFinite(r.unhedged));
       const without=paired.reduce((n,r)=>n+r.unhedged,0), withWings=paired.reduce((n,r)=>n+r.net,0);
-      comparison.textContent=issues.length || paired.length!==closed.length || !paired.length
+      comparison.textContent=partial || paired.length!==closed.length || !paired.length
         ? 'Full-period hedge comparison unavailable. The CSV includes both outcomes wherever priced.'
         : 'Same '+paired.length+' trades: without the adjustment '+fmt(without)+' points · with the adjustment '+
           fmt(withWings)+' points · difference '+fmt(withWings-without)+' points.';
@@ -117,8 +123,10 @@ function initRollingWorkspace() {
       const tr=body.insertRow();
       for (const cell of [r.date,r.status,r.legs,r.trigger_ist,r.net_points_before_fees,r.reason]) tr.insertCell().textContent=cell;
     }
-    el('rollingStatus').textContent='Checked '+rows.length+' sessions. The table shows the latest 100.';
+    el('rollingStatus').textContent='Checked '+rows.length+' sessions. The table shows the latest 100.'+
+      (failedWindows.length?' '+failedWindows.length+' archive window(s) could not be verified. Run again to retry.':'');
     el('rollingCsv').disabled=!rows.length;
+    if (location.hash==='#backtest' && !el('rollingPanel').hidden) amount.focus();
   }
   form.onsubmit=async e=>{
     e.preventDefault();clear();
@@ -129,30 +137,39 @@ function initRollingWorkspace() {
       await catalog();
       if (controller.signal.aborted) return;
       const selected=windows.filter(w=>w.symbol===c.symbol && w.cycles.includes(c.cycle) && w.from<=c.to && w.to>c.from);
-      const rows=new Map();let next=0,done=0;
+      const rows=new Map(), failedWindows=[];let next=0,done=0;
       for (let i=1;i<selected.length;i++) if (selected[i].from<selected[i-1].to) throw Error('Overlapping Drive windows.');
       async function consume() {
         while (next<selected.length && !controller.signal.aborted) {
           const w=selected[next++];
-          const result=await request({action:'replay',window:w.name,revision:w.revision,config:JSON.stringify(c)},controller.signal);
-          if (result.window!==w.name || result.revision!==w.revision || !Array.isArray(result.rows)) throw Error('Drive replay revision changed. Please retry.');
-          for (const r of result.rows) {
-            if (r.day<w.from || r.day>=w.to || r.day<c.from || r.day>c.to || rows.has(r.day) || r.window!==w.name ||
-                !['Closed','Filtered','Incomplete','Unresolved'].includes(r.status) ||
-                (r.status==='Closed' && !Number.isFinite(r.net))) throw Error('Invalid rolling replay result.');
-            rows.set(r.day,r);
+          try {
+            const result=await request({action:'replay',window:w.name,revision:w.revision,config:JSON.stringify(c)},controller.signal);
+            if (result.window!==w.name || result.revision!==w.revision || !Array.isArray(result.rows)) throw Error('Drive replay revision changed.');
+            const days=new Set();
+            for (const r of result.rows) {
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(r.day) || r.day<w.from || r.day>=w.to || r.day<c.from || r.day>c.to || days.has(r.day) || r.window!==w.name ||
+                  !['Closed','Filtered','Incomplete','Unresolved'].includes(r.status) ||
+                  (r.status==='Closed' && (!Number.isFinite(r.net) || !Array.isArray(r.legs)))) throw Error('Invalid rolling replay result.');
+              days.add(r.day);
+            }
+            for (const r of result.rows) rows.set(r.day,r);
+          } catch(error) {
+            if (controller.signal.aborted) return;
+            failedWindows.push({...w,reason:'Archive window unavailable. '+error.message});
           }
-          if (!controller.signal.aborted) el('rollingStatus').textContent='Replayed '+(++done)+' of '+selected.length+' Drive windows.';
+          if (!controller.signal.aborted) el('rollingStatus').textContent='Checked '+(++done)+' of '+selected.length+' Drive windows.';
         }
       }
       await Promise.all(Array.from({length:Math.min(3,selected.length)},consume));
       if (controller.signal.aborted) return;
       for (let ms=Date.parse(c.from);ms<=Date.parse(c.to);ms+=86400000) {
         const day=new Date(ms).toISOString().slice(0,10);
-        if (!rows.has(day) && (TradingSessions.session(day) || (!TradingSessions.sourced(day) && ![0,6].includes(new Date(ms).getUTCDay()))))
-          rows.set(day,{day,status:'Incomplete',reason:'No verified Drive recording for this session'});
+        if (!rows.has(day) && (TradingSessions.session(day) || (!TradingSessions.sourced(day) && ![0,6].includes(new Date(ms).getUTCDay())))) {
+          const failed=failedWindows.find(w=>day>=w.from && day<w.to);
+          rows.set(day,{day,status:'Incomplete',reason:failed?.reason || 'No verified Drive recording for this session',window:failed?.name});
+        }
       }
-      display([...rows.values()].sort((a,b)=>a.day.localeCompare(b.day)),c);
+      display([...rows.values()].sort((a,b)=>a.day.localeCompare(b.day)),c,failedWindows);
     } catch(error) {
       if (!controller.signal.aborted) {controller.abort();el('rollingStatus').textContent=error.message;}
     } finally {if (activeRun===controller) activeRun=null;}
@@ -165,8 +182,8 @@ function initRollingWorkspace() {
     const a=document.createElement('a');a.href=url;a.download='rolling-options-replay.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
   cycles();refresh();
-  window.addEventListener('hashchange',load);
+  window.addEventListener('hashchange',route);
   window.addEventListener('focus',load);
-  load();
+  route();
 }
 document.addEventListener('DOMContentLoaded',initRollingWorkspace);
