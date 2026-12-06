@@ -228,6 +228,28 @@ class SensexProbeTests(unittest.TestCase):
             secondary.run(self.root, "stage", None)
             connect.assert_not_called()
 
+    def test_interrupted_probe_resumes_at_first_unanswered_selector(self):
+        partial = self.folder / (self.name[:-4] + ".in-progress")
+        checked = []
+        def fetch(http, ep, req):
+            if len(checked) == 2:
+                raise secondary.dhan.RunTimeBudgetReached()
+            checked.append(req)
+            return self.candles(req)
+
+        self.api.side_effect = fetch
+        with patch.object(secondary.dhan, "DRIVE_MIRROR", self.mirror), \
+                self.assertRaises(secondary.dhan.RunTimeBudgetReached):
+            secondary.probe_sensex(None, self.start, self.stop, partial)
+        self.assertEqual(self.mirror.checkpoint_receipt.call_count, 2)
+        self.assertFalse(self.report)
+        self.api.reset_mock()
+        self.api.side_effect = lambda http, ep, req: self.candles(req)
+        self.assertTrue(self.archive())
+        remaining = [call.args[2] for call in self.api.call_args_list]
+        self.assertEqual(len(remaining), 2)
+        self.assertTrue(all(req not in checked for req in remaining))
+
     def test_nonempty_weekly_put_runs_full_grid_and_reuses_probe_prices(self):
         def fetch(http, ep, req):
             return self.candles(req, (req["expiryFlag"], req["drvOptionType"]) == ("WEEK", "PUT"))

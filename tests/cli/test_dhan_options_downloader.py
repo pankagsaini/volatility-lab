@@ -161,6 +161,83 @@ class RecoveryTests(unittest.TestCase):
             return {"data": {"ce" if req["drvOptionType"] == "CALL" else "pe": values}}
         return values
 
+    def test_empty_option_grid_is_requested_once_and_remains_empty_on_resume(self):
+        start, end = date(2023, 8, 27), date(2023, 9, 26)
+        scope = list(worker.index_series(51, "BSE_FNO", ["WEEK"], start, end, pilot=True))
+        days = [start + worker.timedelta(days=i) for i in range((end - start).days)]
+        epochs = [int(worker.datetime.combine(day, worker.time(9, 15), worker.IST).timestamp())
+                  for day in days if day.weekday() < 5]
+        def reply(_, endpoint, req):
+            if endpoint == "charts/intraday":
+                return self.candles(epochs)
+            return self.candles([], req)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "call_api", side_effect=reply) as api:
+            folder = Path(tmp)
+            stats = worker.collect_bundle(folder, "SENSEX", start, end, False, Mock(headers={}), selectors=scope)
+            self.assertCountEqual([call.args[2] for call in api.call_args_list], [req for _, _, req in scope])
+            for key, _, _ in scope[1:]:
+                self.assertEqual((stats[key]["rows"], stats[key]["missing_spot_minutes"]), (0, len(epochs)))
+            api.reset_mock()
+            self.assertEqual(worker.collect_bundle(folder, "SENSEX", start, end, False, None, selectors=scope), stats)
+            api.assert_not_called()
+
+    def test_sparse_window_only_rechecks_unanswered_dates(self):
+        start, end = date(2022, 1, 3), date(2022, 1, 8)
+        _, ep, req = list(worker.series("NIFTY", start, end, False))[1]
+        days = [f"2022-01-0{i}" for i in range(3, 8)]
+        ranges = []
+        def reply(_, endpoint, request):
+            span = request["fromDate"], request["toDate"]
+            ranges.append(span)
+            # Full range has one candle. The left gap is empty. The right gap
+            # is sparse and returns its last candle on the narrower request.
+            day = {(days[0], str(end)): 2, (days[3], str(end)): 3, (days[4], str(end)): 4}.get(span)
+            times = [] if day is None else [self.first + day * 86400]
+            return self.candles(times, request, iv=[0] * len(times))
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "call_api", side_effect=reply) as api:
+            folder = Path(tmp)
+            item = worker.get_option_window(None, req, days, folder)
+            self.assertEqual(ranges, [(days[0], str(end)), (days[0], days[2]), (days[3], str(end)), (days[4], str(end))])
+            self.assertEqual(worker.measure(item["response"], ep, req)["rows"], 3)
+            api.reset_mock()
+            restored = worker.get_option_window(None, req, days, folder, repair=True)
+            self.assertEqual(worker.normalize_candles(restored["response"], ep, req)[0],
+                             worker.normalize_candles(item["response"], ep, req)[0])
+            api.assert_not_called()
+
+    def test_legacy_empty_window_reuses_receipt_and_keeps_overlapping_prices(self):
+        _, ep, req = list(worker.series("NIFTY", self.left, self.right, False))[1]
+        daily = worker.daily_request(req, str(self.left))
+        entry = dict(request=daily, response=self.candles([self.first], daily))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(worker, "call_api") as api:
+            folder = Path(tmp)
+            (folder / "_full_partial.json").write_text(json.dumps(dict(request=req, response=self.candles([], req))))
+            batch = json.dumps([entry]).encode()
+            (folder / (worker.digest(batch) + ".batch")).write_bytes(batch)
+            item = worker.get_option_window(None, req, ["2022-01-03", "2022-01-04"], folder)
+            self.assertEqual(worker.measure(item["response"], ep, req)["rows"], 1)
+            self.assertEqual(len(item["source_responses"]), 2)
+            api.assert_not_called()
+
+    def test_invalid_or_failed_option_reply_never_settles_a_range(self):
+        _, _, req = list(worker.series("NIFTY", self.left, self.right, False))[1]
+        days = ["2022-01-03", "2022-01-04"]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with patch.object(worker, "call_api", return_value={"data": {"ce": {"timestamp": []}}}):
+                with self.assertRaises(worker.UnresolvedOptionRequests):
+                    worker.get_option_window(None, req, days, folder)
+            error = worker.DhanHTTPError("options", 401, "DH-901")
+            with patch.object(worker, "call_api", side_effect=error) as api:
+                with self.assertRaises(worker.DhanHTTPError):
+                    worker.get_option_window(None, req, days, folder)
+                api.assert_called_once()
+            with patch.object(worker, "call_api", return_value=self.candles([], req)) as api:
+                worker.get_option_window(None, req, days, folder)
+                api.assert_called_once_with(None, "charts/rollingoption", req)
+
     def test_archive_repair_on_resume_keeps_raw_and_updates_coverage(self):
         from zipfile import ZipFile
         from contextlib import redirect_stdout

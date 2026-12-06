@@ -8,7 +8,7 @@ The frozen plan covers 27 November 2021 through 26 November 2026 inclusive, by 3
 
 In **Dhan minute history staging**, the `history-v1_2021-11-27_2026-11-27` folder contains window ZIPs, coverage CSVs and partial work. Keep the `.in-progress` directories, pending queue, quota ledger, backups and writer document. The offline summary records each ZIP's SHA-256 and residual gaps. The hosted writer records revisions it changes in `options-integrity.json`.
 
-Validated one-day broker replies with empty candle arrays count as evidence of a gap. The raw reply and missing-day counts are retained. A malformed reply, request failure or unverified date stays unresolved. The worker charges every retry against its rate budget and resumes from checksummed checkpoints.
+A validated option reply with zero in-window candles settles that exact strike, expiry, side and date range during collection. The worker retains the raw reply and reports the missing spot dates and minutes. A partially populated range is still checked for missing trading dates. A malformed reply or failed request leaves the range unresolved. Restarts reuse the same evidence, including older partial-window and daily checkpoints.
 
 ## Five-year secondary-index download
 
