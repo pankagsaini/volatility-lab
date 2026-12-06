@@ -14,6 +14,35 @@ async function readRecordedSession(item, revision, read) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+function recordedPeriodStats(result, grouping) {
+  const periods = new Map();
+  function periodFor(date) {
+    // ISO weekdays keep special Saturday and Sunday sessions in trading-week order.
+    const key = grouping === 'month' ? date.slice(0, 7) : String(new Date(date + 'T12:00:00Z').getUTCDay() || 7);
+    if (!periods.has(key)) periods.set(key, {key, date, trades: [], noEntry: 0, incomplete: 0});
+    return periods.get(key);
+  }
+  for (const trade of result.rows) periodFor(trade.date).trades.push(trade);
+  for (const skip of result.skips) {
+    const period = periodFor(skip.date);
+    if (skip.incomplete) period.incomplete++;
+    else period.noEntry++;
+  }
+  return [...periods.values()].sort((a, b) => a.key.localeCompare(b.key)).map(period => {
+    const {date, trades, noEntry, incomplete} = period;
+    const summary = {date, closed: trades.length, noEntry, incomplete, net: null, winRate: null, worst: null};
+    if (!incomplete) {
+      const {net, wins} = RecordedReplay.performance(trades);
+      summary.net = net;
+      if (trades.length) {
+        summary.winRate = 100 * wins / trades.length;
+        summary.worst = trades.reduce((worst, trade) => Math.min(worst, trade.net), trades[0].net);
+      }
+    }
+    return summary;
+  });
+}
+
 // Load recorded prices when the Backtest tab is opened.
 function initBacktestWorkspace(chartOpts, drawChart) {
   const asset=document.querySelector('script[src*="scripts/backtest-workspace.js"]');
@@ -33,9 +62,8 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   function recordings() {
     return manifest.sessions.filter(s=>s.symbol===el('btSymbolSelect').value);
   }
-  function inRange(date) {
-    const weekday=el('cxWeekday').value;
-    return date>=el('cxFrom').value && date<=el('cxTo').value &&
+  function inRange(date, from=el('cxFrom').value, to=el('cxTo').value, weekday=el('cxWeekday').value) {
+    return date>=from && date<=to &&
       (weekday==='ALL'||new Date(date+'T12:00:00Z').getUTCDay()===Number(weekday));
   }
   function refreshExpiries() {
@@ -57,6 +85,9 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     version++;
     lastRun=null;
     el('btResults').hidden=true;
+    const compare=el('btCompareRules');
+    compare.disabled=!el('btAdvanced').querySelector('input[id^="cx_on_"]:checked');
+    if (compare.disabled) compare.checked=false;
     const selected=manifest ? selectedDays() : [];
     const item=selected.length===1 ? selected[0] : null;
     const expiry=el('btExpirySelect').value || item?.expiry;
@@ -116,7 +147,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     el('btPriceDate').replaceChildren(...Object.keys(older||{}).sort().reverse().map(d=>new Option(dayLabel(d),d)));
     refreshExpiries(); priceDay(); invalidate();
   }
-  function newLeg() {
+  function newLeg([side,kind,value,ratio,strikeMode='offset',stopPct=null]=[1,'CE',0,1]) {
     const row=document.createElement('div');
     row.className='bt-leg'; row.dataset.leg='true';
     const n=++legNumber;
@@ -125,35 +156,181 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       '<label>Choose strike by<select class="desk-select" data-field="strikeMode"><option value="offset">Distance from ATM</option><option value="fixed">Exact strike</option><option value="premium">Closest premium</option><option value="delta">Closest delta</option></select></label>'+
       '<label><span data-strike-label>Offset in points</span><input class="desk-input" type="number" step="1" value="0" required data-field="offset"></label>'+
       '<label>Quantity (lots)<input class="desk-input" type="number" min="1" step="1" value="1" required data-field="ratio"></label>'+
+      '<label>Leg stop (%)<input class="desk-input" type="number" min="0" step="any" data-field="stopPct" placeholder="Optional"></label>'+
       '<button class="seg-btn" type="button">Remove</button>';
     const remove=row.querySelector('button');
     const mode=row.querySelector('[data-field="strikeMode"]'), target=row.querySelector('[data-field="offset"]');
-    mode.addEventListener('change',()=>{
+    function setStrikeMode() {
       const labels={offset:'Offset in points',fixed:'Strike price',premium:'Premium per unit (₹)',delta:'Absolute delta (0–1)'};
       row.querySelector('[data-strike-label]').textContent=labels[mode.value];
       target.step=mode.value==='offset'?'1':'any';
       target.min=mode.value==='offset'?'':'0';
       target.max=mode.value==='delta'?'1':'';
       target.value=mode.value==='offset'?'0':'';
-    });
+    }
+    mode.addEventListener('change',setStrikeMode);
+    mode.value=strikeMode;
+    setStrikeMode();
+    target.value=value;
+    row.querySelector('[data-field="side"]').value=String(side);
+    row.querySelector('[data-field="kind"]').value=kind;
+    row.querySelector('[data-field="ratio"]').value=ratio;
+    row.querySelector('[data-field="stopPct"]').value=stopPct ?? '';
     remove.setAttribute('aria-label','Remove option '+n);
     remove.addEventListener('click',()=>{row.remove();invalidate();el('btAddLeg').focus();});
-    el('btLegs').append(row); invalidate(); row.querySelector('select').focus();
+    el('btLegs').append(row);
+    return row;
+  }
+  function replaceLegs(legs) {
+    el('btLegs').replaceChildren();
+    for (const leg of legs) newLeg(leg);
+    invalidate();
+  }
+  function applyTemplate() {
+    const step=RollingReplay.steps[el('btSymbolSelect').value];
+    const legs={
+      shortStraddle:[[-1,'CE',0,1],[-1,'PE',0,1]],
+      stoppedStraddle:[[-1,'CE',0,1,'offset',25],[-1,'PE',0,1,'offset',25]],
+      longStraddle:[[1,'CE',0,1],[1,'PE',0,1]],
+      shortStrangle:[[-1,'CE',step,1],[-1,'PE',-step,1]],
+      bullCall:[[1,'CE',0,1],[-1,'CE',step,1]]
+    };
+    replaceLegs(legs[el('btTemplate').value]);
+    el('btLegs').querySelector('select').focus();
   }
   function config() {
-    const value=id=>el(id).value, optional=id=>value(id)===''?null:Number(value(id));
-    const criteria=Array.from(document.querySelectorAll('#btAdvanced input[id^="cx_on_"]:checked'),input=>{
-      const key=input.id.slice('cx_on_'.length);
-      return {key,min:optional('cx_min_'+key),max:optional('cx_max_'+key)};
-    });
     const legs=Array.from(el('btLegs').children,row=>{
       const get=k=>row.querySelector('[data-field="'+k+'"]').value;
-      return [Number(get('side')),get('kind'),Number(get('offset')),Number(get('ratio')),get('strikeMode')];
+      const leg=[Number(get('side')),get('kind'),Number(get('offset')),Number(get('ratio')),get('strikeMode')];
+      if (get('stopPct')!=='') leg.push(Number(get('stopPct')));
+      return leg;
     });
+    return setupConfig(currentFields(),legs);
+  }
+  function setupConfig(fields,legs) {
+    const value=id=>fields[id], optional=id=>value(id)===''?null:Number(value(id));
+    const criteria=[];
+    for (const input of el('btAdvanced').querySelectorAll('input[id^="cx_on_"]')) {
+      if (!fields[input.id]) continue;
+      const key=input.id.slice('cx_on_'.length);
+      criteria.push({key,min:optional('cx_min_'+key),max:optional('cx_max_'+key)});
+    }
     return {symbol:value('btSymbolSelect'),structure:'CUSTOM',legs,criteria,logic:value('cxLogic'),priceMode:value('btPriceMode'),
       from:value('cxFrom'),to:value('cxTo'),weekday:value('cxWeekday'),start:value('cxStart'),end:value('cxEnd')||value('cxStart'),exit:value('cxExit'),
-      lots:Number(value('btLotsInput')),slip:Number(value('btSlippageTicks')),stop:optional('cxStop'),target:optional('cxTarget'),
+      lots:Number(value('btLotsInput')),slipUnit:value('btSlipUnit'),slip:Number(value('btSlippageTicks')),stop:optional('cxStop'),target:optional('cxTarget'),
       trail:optional('cxTrail'),exitUnit:value('btExitUnit'),hold:optional('cxHold'),spotMove:optional('cxSpotMove'),ivMove:optional('cxIvMove')};
+  }
+  const setupPrefix='volatilitylab.recordedSetup.v1.';
+  const setupPicker=el('btSetupPicker'), setupName=el('btSetupName'), setupStatus=el('btSetupStatus');
+  function setupFields() {
+    return [...el('btForm').querySelectorAll('input[id], select[id]')].filter(field=>field.id!=='btTemplate');
+  }
+  function currentFields() {
+    return Object.fromEntries(setupFields().map(field=>[
+      field.id,field.type==='checkbox'?field.checked:field.value
+    ]));
+  }
+  function setupButtons() {
+    const name=setupName.value.trim();
+    const exists=[...setupPicker.options].some(option=>option.value && option.value===name);
+    el('btSaveSetup').textContent=exists?'Update saved setup':'Save current setup';
+    el('btSaveSetup').disabled=!name;
+    el('btLoadSetup').disabled=el('btDeleteSetup').disabled=!setupPicker.value;
+  }
+  function listSetups(selected=setupPicker.value) {
+    setupPicker.replaceChildren(new Option('Choose a setup',''));
+    try {
+      const names=Object.keys(localStorage).filter(key=>key.startsWith(setupPrefix))
+        .map(key=>key.slice(setupPrefix.length)).sort((a,b)=>a.localeCompare(b));
+      for (const name of names) setupPicker.add(new Option(name,name));
+      setupPicker.value=names.includes(selected)?selected:'';
+    } catch {
+      setupStatus.textContent='This browser could not access saved setups on this device.';
+    }
+    setupButtons();
+  }
+  function saveSetup() {
+    const name=setupName.value.trim();
+    if (!name || !el('btForm').reportValidity()) return;
+    const c=config();
+    try { RecordedReplay.validate(c); } catch(error) { setupStatus.textContent=error.message; return; }
+    const fields=currentFields();
+    try {
+      localStorage.setItem(setupPrefix+name,JSON.stringify({fields,legs:c.legs}));
+      listSetups(name);
+      setupStatus.textContent='Saved “'+name+'” on this device.';
+    } catch {
+      setupStatus.textContent='This browser could not save the setup. Check device storage or browser settings.';
+    }
+  }
+  function loadSetup() {
+    const name=setupPicker.value;
+    let fields, legs;
+    try {
+      ({fields,legs}=JSON.parse(localStorage.getItem(setupPrefix+name)));
+      // Earlier setups used tick slippage and had no comparison checkbox.
+      if (!Object.hasOwn(fields,'btSlipUnit')) fields.btSlipUnit='ticks';
+      if (!Object.hasOwn(fields,'btCompareRules')) fields.btCompareRules=false;
+      // Validate before applying any saved field. A malformed value assigned to
+      // a number input or select can silently become an empty field.
+      for (const field of setupFields()) {
+        const stored=fields[field.id];
+        if (field.type==='checkbox') {
+          if (typeof stored!=='boolean') throw Error();
+          continue;
+        }
+        if (typeof stored!=='string') throw Error();
+        if (field.id==='btExpirySelect') continue;
+        const input=field.cloneNode(true);
+        if (input.type==='date' || input.id==='btSlippageTicks') {
+          // The eligible dates and slippage limits depend on other saved fields.
+          input.removeAttribute('min');
+          input.removeAttribute('max');
+          input.step='any';
+        }
+        input.value=stored;
+        if (input.value!==stored || !input.checkValidity()) throw Error();
+      }
+      const candidate=setupConfig(fields,legs);
+      RecordedReplay.validate(candidate);
+      if (candidate.slipUnit==='ticks' && !Number.isInteger(candidate.slip*2)) throw Error();
+    } catch {
+      setupStatus.textContent='This saved setup could not be read.';
+      return;
+    }
+    const days=manifest.sessions.filter(day=>day.symbol===fields.btSymbolSelect);
+    const eligible=days.filter(day=>inRange(day.date,fields.cxFrom,fields.cxTo,fields.cxWeekday));
+    if (!days.length || fields.cxFrom<days[0].date || fields.cxTo>days.at(-1).date ||
+        (fields.btExpirySelect && !eligible.some(day=>day.expiries?.includes(fields.btExpirySelect)))) {
+      setupStatus.textContent='The saved index, date range or expiry is unavailable in this archive.';
+      return;
+    }
+    el('btSymbolSelect').value=fields.btSymbolSelect;
+    selectIndex();
+    for (const field of setupFields()) {
+      if (field.id==='btExpirySelect') continue;
+      if (field.type==='checkbox') field.checked=fields[field.id];
+      else field.value=fields[field.id];
+    }
+    refreshExpiries();
+    el('btExpirySelect').value=fields.btExpirySelect;
+    updateExitUnit();
+    updateSlipUnit();
+    replaceLegs(legs);
+    priceDay();
+    setupName.value=name;
+    setupButtons();
+    setupStatus.textContent='Loaded “'+name+'”. Review the settings or run the backtest.';
+  }
+  function deleteSetup() {
+    const name=setupPicker.value;
+    try {
+      localStorage.removeItem(setupPrefix+name);
+      listSetups();
+      setupStatus.textContent='Deleted “'+name+'” from this device.';
+    } catch {
+      setupStatus.textContent='This browser could not delete the saved setup.';
+    }
   }
   function appendCells(tableRow,values) {
     for (const value of values) tableRow.insertCell().textContent=value;
@@ -168,6 +345,52 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     const data={labels:['Start',...rows.map(r=>dayLabel(r.date))],
       datasets:[{label:'After costs (₹)',data:values,borderColor:'#38bdf8',pointRadius:2}]};
     curve=drawChart(curve,el('btEquity'),'line',data,chartOpts('₹',true));
+  }
+  function showPeriods() {
+    if (!lastRun) return;
+    const grouping = el('btGroupBy').value;
+    const periods = recordedPeriodStats(lastRun, grouping);
+    el('btPeriods').hidden = !periods.length;
+    const body = el('btPeriodRows');
+    body.replaceChildren();
+    const format = new Intl.DateTimeFormat('en-IN', grouping === 'month'
+      ? {month: 'short', year: 'numeric', timeZone: 'UTC'} : {weekday: 'long', timeZone: 'UTC'});
+    for (const period of periods) {
+      const row = body.insertRow();
+      const heading = document.createElement('th');
+      heading.scope = 'row';
+      heading.textContent = format.format(new Date(period.date + 'T12:00:00Z'));
+      row.append(heading);
+      const coverage = [];
+      if (period.incomplete) coverage.push(period.incomplete + ' incomplete');
+      if (period.noEntry) coverage.push(period.noEntry + ' with no entry');
+      appendCells(row, [period.closed, period.net === null ? '—' : money(period.net),
+        period.winRate === null ? '—' : period.winRate.toLocaleString('en-IN', {maximumFractionDigits: 1}) + '%',
+        period.worst === null ? '—' : money(period.worst), coverage.join(' · ') || 'Complete']);
+    }
+  }
+  const signalFields = ['iv','hv10','hv30','vrp','ivhv10','ivhvRatio','rr25','bf25','dte','spotChange','netDelta','minOi','maxSpread'];
+  function entryReadings(trade) {
+    const details=document.createElement('details');
+    const summary=document.createElement('summary');
+    summary.textContent='Entry readings';
+    const values=document.createElement('dl');
+    values.className='bt-signals';
+    for (const key of signalFields) {
+      const checkbox=el('cx_on_'+key);
+      const term=document.createElement('dt'), value=document.createElement('dd');
+      term.textContent=checkbox.closest('label').textContent.trim();
+      value.textContent=Number.isFinite(trade[key]) ? trade[key].toLocaleString('en-IN',{maximumFractionDigits:4}) : 'Unavailable';
+      if (checkbox.checked) {
+        const low=el('cx_min_'+key).value, high=el('cx_max_'+key).value;
+        term.textContent+=' ('+[low && '≥ '+low,high && '≤ '+high].filter(Boolean).join(', ')+')';
+        term.className='text-sky-300';
+      }
+      values.append(term,value);
+    }
+    details.append(summary,values);
+    if (trade.hvAsOf) details.append('HV through '+dayLabel(trade.hvAsOf));
+    return details;
   }
   function show(result,selected) {
     const rows=result.rows, {net,wins,average,drawdown,profitFactor}=RecordedReplay.performance(rows);
@@ -192,10 +415,14 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     const log=el('btLedgerBody'); log.replaceChildren();
     const sources={recorded_ltp_replay:'Upstox captured prices',dhan_minute_close:'Dhan minute closes',
       upstox_minute_close:'Upstox minute closes',upstox_snapshot_and_minute_close:'Upstox capture and minute close'};
-    for(const r of rows) appendCells(log.insertRow(),[dayLabel(r.date),
+    for (const r of rows) {
+      const row=log.insertRow();
+      appendCells(row,[dayLabel(r.date),
       r.legs+' · expiry '+dayLabel(r.exp)+' · '+r.lotSize+' units per lot · trade multiplier '+r.lots+
         (r.strikeSelection?' · '+r.strikeSelection:''),
       r.entryAt+' / '+r.exitAt+' · '+sources[r.source]+' · '+(r.priceMode==='marks'?'historical marks':'time-verified prices'),r.exitReason,money(r.cost),money(r.net)]);
+      row.cells[1].append(entryReadings(r));
+    }
     el('cxSkipped').replaceChildren(...result.skips.map(r=>{
       const li=document.createElement('li');li.textContent=dayLabel(r.date)+' · '+r.reason;return li;
     }));
@@ -204,12 +431,41 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     const stats=el('btPerformance');
     stats.hidden=!rows.length || incomplete>0;
     if (!stats.hidden) {
+      let winsInRow=0, lossesInRow=0, maxWins=0, maxLosses=0;
+      for (const trade of rows) {
+        winsInRow=trade.net>0 ? winsInRow+1 : 0;
+        lossesInRow=trade.net<0 ? lossesInRow+1 : 0;
+        maxWins=Math.max(maxWins,winsInRow);
+        maxLosses=Math.max(maxLosses,lossesInRow);
+      }
+      el('btStreaks').textContent=maxWins+' / '+maxLosses;
+      el('btBestTrade').textContent=money(Math.max(...rows.map(r=>r.net)));
+      el('btWorstTrade').textContent=money(Math.min(...rows.map(r=>r.net)));
       el('btAvgTrade').textContent=money(average);
       el('btDrawdown').textContent=money(drawdown);
       el('btProfitFactor').textContent=profitFactor!==null ? profitFactor.toFixed(2) : wins ? 'No losing trades' : '—';
     }
     el('downloadBtCsvBtn').disabled=!rows.length && !result.skips.length;
+    showPeriods();
     drawEquity();
+  }
+  function showRuleComparison(filtered, baseline) {
+    const panel=el('btRuleComparison');
+    panel.hidden=!baseline || !(filtered.rows.length || filtered.skips.length);
+    if (panel.hidden) return;
+    const body=el('btComparisonRows');
+    body.replaceChildren();
+    const totals=[filtered,baseline].map((result,i)=>{
+      const incomplete=result.skips.filter(s=>s.incomplete).length;
+      const noEntry=result.skips.length-incomplete;
+      const net=incomplete ? null : RecordedReplay.performance(result.rows).net;
+      appendCells(body.insertRow(),[i===0?'On':'Off',result.rows.length,noEntry,incomplete,
+        net===null?'Unavailable':money(net)]);
+      return net;
+    });
+    el('btComparisonChange').textContent=totals.includes(null)
+      ? 'The difference is unavailable because at least one run has incomplete price or signal data.'
+      : 'Switching on the entry conditions changed net P&L by '+money(totals[0]-totals[1])+'.';
   }
   async function run(event) {
     event.preventDefault();invalidate();
@@ -217,6 +473,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     try {
       const expiry=el('btExpirySelect').value;
       const c=config(); RecordedReplay.validate(c);
+      const baseline=el('btCompareRules').checked && c.criteria.length ? {...c,criteria:[]} : null;
       const selected=selectedDays();
       const recorded=new Set(selected.map(s=>s.date));
       const knownDays = new Set(recordings().map(item => item.date));
@@ -236,6 +493,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
           reason:'The index traded, but this option recording is missing'}));
       el('runBacktestBtn').disabled=true; status.textContent='Loading recorded prices…';
       let next=0,done=0; const outcomes=new Array(selected.length);
+      const baselineOutcomes=baseline ? new Array(selected.length) : null;
       const workers=await Promise.allSettled(Array.from({length:Math.min(4,selected.length)},async()=>{
         while(next<selected.length && version===current) {
           const i=next++, item=selected[i];
@@ -251,14 +509,19 @@ function initBacktestWorkspace(chartOpts, drawChart) {
           const contract=expiry && expiry!==session.expiry ? session.otherExpiries?.[expiry] : session;
           if (!contract || (expiry && contract.expiry!==expiry)) throw new Error('Expiry does not match the recorded contract.');
           outcomes[i]=RecordedReplay.replay([contract],manifest,c);
+          if (baseline) baselineOutcomes[i]=RecordedReplay.replay([contract],manifest,baseline);
           if(current===version)status.textContent='Loaded '+(++done)+' of '+selected.length+' trading days…';
         }
       }));
       if(current!==version)return;
       const failure=workers.find(r=>r.status==='rejected'); if(failure)throw failure.reason;
-      lastRun={priceMode:c.priceMode,rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
+      lastRun={priceMode:c.priceMode,slippage:c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip},
+        rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
         skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
       show(lastRun,selected);
+      showRuleComparison(lastRun,baseline && {
+        rows:baselineOutcomes.flatMap(r=>r.rows),skips:baselineOutcomes.flatMap(r=>r.skips).concat(missing)
+      });
       status.textContent='Checked '+(selected.length+missing.length)+' trading days · '+lastRun.skips.length+' skipped.';
     } catch(error) {
       if(current===version)status.textContent=error.message;
@@ -266,13 +529,13 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   }
   function download() {
     if(!lastRun || (!lastRun.rows.length && !lastRun.skips.length))return;
-    const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis','priceMode'];
+    const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis','priceMode','entrySpot','hvAsOf',...signalFields,'slipPercent'];
     const esc=value=>{
       const safe=typeof value==='string' && /^[=+@\-\t\r]/.test(value) ? "'"+value : value;
       return '"'+String(safe??'').replaceAll('"','""')+'"';
     };
     const outcomes=lastRun.rows.map(r=>({...r,outcome:'Completed'})).concat(lastRun.skips.map(s=>({
-      date:s.date,sym:el('btSymbolSelect').value,priceMode:lastRun.priceMode,
+      date:s.date,sym:el('btSymbolSelect').value,priceMode:lastRun.priceMode,...lastRun.slippage,
       outcome:s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
     const csv=[keys.join(','),...outcomes.sort((a,b)=>a.date.localeCompare(b.date)).map(r=>keys.map(k=>esc(r[k])).join(','))].join('\r\n');
     const a=document.createElement('a');
@@ -301,16 +564,36 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     finally{loading=false;}
   }
   document.querySelector('.bt-trade-details')?.addEventListener('toggle',drawEquity);
+  el('btGroupBy').addEventListener('change', showPeriods);
   el('btForm').addEventListener('submit',run);
-  el('btForm').addEventListener('input',invalidate);
-  el('btForm').addEventListener('change',invalidate);
-  el('btExitUnit').addEventListener('change',()=>{
+  function formEdited(event) {
+    if (event.target.id!=='btTemplate') invalidate();
+  }
+  el('btForm').addEventListener('input',formEdited);
+  el('btForm').addEventListener('change',formEdited);
+  function updateExitUnit() {
     const unit=el('btExitUnit').value==='cash'?'₹ per lot':'% of entry premium';
     for (const label of el('btAdvanced').querySelectorAll('[data-exit-unit]')) label.textContent=unit;
-  });
+  }
+  el('btExitUnit').addEventListener('change',updateExitUnit);
+  function updateSlipUnit() {
+    const percent=el('btSlipUnit').value==='percent', amount=el('btSlippageTicks');
+    el('btSlipLabel').textContent=percent?'%':'ticks';
+    amount.max=percent?'100':'10';
+    amount.step=percent?'any':'0.5';
+  }
+  el('btSlipUnit').addEventListener('change',updateSlipUnit);
   el('btSymbolSelect').addEventListener('change',selectIndex);
   for (const id of ['cxFrom','cxTo','cxWeekday']) el(id).addEventListener('change',refreshExpiries);
-  el('btAddLeg').addEventListener('click',newLeg);
+  el('btAddLeg').addEventListener('click',()=>{newLeg().querySelector('select').focus();invalidate();});
+  el('btApplyTemplate').addEventListener('click',applyTemplate);
+  el('btSaveSetup').addEventListener('click',saveSetup);
+  el('btLoadSetup').addEventListener('click',loadSetup);
+  el('btDeleteSetup').addEventListener('click',deleteSetup);
+  setupPicker.addEventListener('change',setupButtons);
+  setupName.addEventListener('input',setupButtons);
+  el('btSavedSetups').addEventListener('toggle',()=>{if (el('btSavedSetups').open) listSetups();});
+  window.addEventListener('storage',event=>{if (event.key===null || event.key.startsWith(setupPrefix)) listSetups();});
   el('btPriceDate').addEventListener('change',priceDay);
   el('btExpirySelect').addEventListener('change',priceDay);
   el('downloadBtCsvBtn').addEventListener('click',download);

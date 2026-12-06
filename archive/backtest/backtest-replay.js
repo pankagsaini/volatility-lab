@@ -12,8 +12,10 @@
       if (!Array.isArray(c.legs) || !c.legs.length) throw new Error('Add an option to build your trade.');
       const contracts=new Set();
       for (const leg of c.legs) {
-        if (!Array.isArray(leg) || (leg.length!==4 && leg.length!==5)) throw new Error('Check each option.');
-        const [side,kind,value,ratio,mode='offset']=leg, key=[kind,mode,value].join('|');
+        if (!Array.isArray(leg) || leg.length<4 || leg.length>6) throw new Error('Check each option.');
+        const [side,kind,value,ratio,mode='offset',stopPct=null]=leg, key=[kind,mode,value].join('|');
+        if (stopPct!==null && (!finite(stopPct) || stopPct<=0 || (side===1 && stopPct>=100)))
+          throw new Error('Use a positive leg stop. A bought option needs a stop below 100% to trigger at a traded premium.');
         const validStrike = mode==='offset' ? Number.isSafeInteger(value)
           : mode==='fixed' || mode==='premium' ? finite(value) && value>0
           : mode==='delta' && finite(value) && value>0 && value<=1;
@@ -32,8 +34,11 @@
     if (!['cash','premiumPercent'].includes(c.exitUnit ?? 'cash')) throw new Error('Choose a unit for the price exits.');
     for (const f of c.criteria || []) if ((f.min!==null && !finite(f.min)) || (f.max!==null && !finite(f.max)) ||
       (f.min!==null && f.max!==null && f.min>f.max)) throw new Error('Check the minimum and maximum entry bounds.');
-    if (!Number.isInteger(c.lots) || c.lots<1 || c.lots>50 || !finite(c.slip) || c.slip<0 || c.slip>10)
-      throw new Error('Use 1–50 lots and 0–10 slippage ticks.');
+    if (!Number.isInteger(c.lots) || c.lots<1 || c.lots>50) throw new Error('Use 1–50 lots.');
+    if (!['ticks','percent'].includes(c.slipUnit ?? 'ticks')) throw new Error('Choose a slippage unit.');
+    if (c.slipUnit==='percent') {
+      if (!finite(c.slip) || c.slip<0 || c.slip>=100) throw new Error('Slippage must be at least 0% and below 100%.');
+    } else if (!finite(c.slip) || c.slip<0 || c.slip>10) throw new Error('Use 0–10 slippage ticks.');
     if (c.from && c.to && c.from>c.to) throw new Error('Start date must be before end date.');
   }
   function fees(price,quantity,buy,r) {
@@ -144,13 +149,23 @@
   function pnl(session,legs,exit,c) {
     let gross=0,cost=0;
     legs.forEach((l,i)=>{
-      const quantity=l.quantity*c.lots, slip=c.slip*.05;
-      const buy=l.side>0, entryFill=l.entryFill, exitFill=Math.max(0,exit[i]-l.side*slip);
+      const quantity=l.quantity*c.lots;
+      const buy=l.side>0, entryFill=l.entryFill, exitFill=legExitFill(l,exit[i],c);
       const raw=l.side*(exit[i]-l.entry)*quantity;
       const filled=l.side*(exitFill-entryFill)*quantity;
       gross+=raw;cost+=raw-filled+fees(entryFill,quantity,buy,session.rates)+fees(exitFill,quantity,!buy,session.rates);
     });
     return {gross:round(gross),cost:round(cost),net:round(gross-cost)};
+  }
+  function adverseFill(mark,side,c) {
+    const adjustment=c.slipUnit==='percent' ? mark*c.slip/100 : c.slip*.05;
+    return Math.max(0,mark+side*adjustment);
+  }
+  function legExitFill(leg,mark,c) {
+    return adverseFill(mark,-leg.side,c);
+  }
+  function fillLabel(price) {
+    return Math.abs(price-round(price))<1e-8 ? price.toFixed(2) : String(Math.round(price*1e6)/1e6);
   }
   // Net P&L is recorded in paise. A fractional-paise limit needs the next whole
   // paise, while an exact boundary must survive binary floating-point arithmetic.
@@ -181,8 +196,8 @@
       if (slot>previousSlot+1) unknownEntry=true;
       previousSlot=slot;
       if (!(p.atm>0 && p.spot>0)) { unknownEntry=true; continue; }
-      const legs=geometry.map(([side,kind,value,ratio,mode])=>({
-        side,kind,strike:entryStrike(p,kind,value,mode,priceMode,s,closes),ratio,quantity:s.lot*ratio
+      const legs=geometry.map(([side,kind,value,ratio,mode,stopPct=null])=>({
+        side,kind,strike:entryStrike(p,kind,value,mode,priceMode,s,closes),ratio,quantity:s.lot*ratio,stopPct
       }));
       const chain=new Map(p.chain.map(x=>[x[0],x]));
       const m=metrics(s,p,legs,chain);
@@ -200,7 +215,7 @@
       const selections=[];
       legs.forEach((leg,j)=>{
         leg.entry=prices[j];
-        leg.entryFill=Math.max(0,leg.entry+leg.side*c.slip*.05);
+        leg.entryFill=adverseFill(leg.entry,leg.side,c);
         const mode=geometry[j][4], requested=geometry[j][2];
         if (mode==='premium' || mode==='delta') {
           const actual=mode==='premium' ? leg.entry : Math.abs(chain.get(leg.strike)[leg.kind==='CE'?3:8]);
@@ -216,6 +231,9 @@
     if (unknownEntry) return {skip:'An earlier entry could not be evaluated from the recorded data',incomplete:true};
     const {i,p,legs,m}=entry,cap=capital(legs,p.spot,s.symbol)*c.lots;
     if (!(cap>0)) return {skip:'Capital unavailable',incomplete:true};
+    const legStops=legs.some(leg=>leg.stopPct!==null);
+    if (legStops && legs.some(leg=>leg.stopPct!==null && !(leg.entryFill>0)))
+      return {skip:'A leg premium stop requires a positive entry fill',incomplete:true};
     let scalePaise=c.lots*100, premiumBasis=0;
     const percentExit=c.exitUnit==='premiumPercent' && [c.stop,c.target,c.trail].some(v=>v!==null);
     if (percentExit) {
@@ -229,19 +247,33 @@
     const deadline=Math.min(exit,c.hold===null?Infinity:minute(p.at)+c.hold);
     const conditional=[c.stop,c.target,c.trail,c.spotMove,c.ivMove].some(v=>v!==null);
     let peak=0,low=0,high=0,used=0,total=0,maxGap=0,lastTime=Date.parse(p.at);
+    let previousMinute=Math.floor(lastTime/60000);
     for (const q of points.slice(i+1)) {
       if (minute(q.at)>deadline+5) break;
-      if (conditional && Math.floor(Date.parse(q.at)/60000)-Math.floor(lastTime/60000)>1)
+      const at=Date.parse(q.at), slot=Math.floor(at/60000);
+      const watchingLeg=legStops && legs.some(leg=>leg.stopPct!==null && !leg.closed);
+      if ((conditional || watchingLeg) && slot-previousMinute>1)
         return {skip:'Missing observation minutes while a conditional exit was active',open:true};
+      previousMinute=slot;
       total++;
       const chain=new Map(q.chain.map(x=>[x[0],x]));
-      const values=marks(q,chain,legs,priceMode,s,closes);
-      if (!values) {
+      const values=legs.map(leg=>leg.closed?.mark ?? observedPrice(q,chain.get(leg.strike),leg.kind,priceMode,s,closes));
+      if (watchingLeg) {
+        for (const [j,leg] of legs.entries()) {
+          if (leg.stopPct===null || leg.closed) continue;
+          const mark=values[j];
+          if (mark===null) return {skip:'Missing contract price while a leg premium stop was active',open:true};
+          const loss=(leg.entryFill-mark)*leg.side*100, trigger=leg.entryFill*leg.stopPct;
+          if (loss>0 && (loss>=trigger || Math.abs(loss-trigger)<=Number.EPSILON*Math.max(1,leg.entryFill*100)*2))
+            leg.closed={mark,at:q.at,source:q.source,reason:leg.stopPct+'% leg stop'};
+        }
+      }
+      if (values.includes(null)) {
         if (conditional)
           return {skip:'Missing contract prices while a conditional exit was active',open:true};
         continue;
       }
-      used++;const at=Date.parse(q.at);maxGap=Math.max(maxGap,(at-lastTime)/60000);lastTime=at;
+      used++;maxGap=Math.max(maxGap,(at-lastTime)/60000);lastTime=at;
       const result=pnl(s,legs,values,c);
       peak=Math.max(peak,result.net);low=Math.min(low,result.net);high=Math.max(high,result.net);
       // All rules act on this same observed mark. Never fill at a threshold or
@@ -255,20 +287,34 @@
       const iv=c.ivMove!==null?atmIv(chain,q.atm):null;
       if (c.ivMove!==null && finite(iv)&&finite(m.iv)&&Math.abs(iv-m.iv)>=c.ivMove) reasons.push('ATM IV change');
       if (minute(q.at)>=deadline) reasons.push(deadline<exit?'Maximum holding time':'Time exit');
+      const allStopped=legStops && legs.every(leg=>leg.closed);
+      if (allStopped) reasons.push('All legs stopped');
       if (!reasons.length && ((c.spotMove!==null && !(q.spot>0)) || (c.ivMove!==null && !(finite(iv) && finite(m.iv)))))
         return {skip:'Missing spot or volatility required to test the exit',open:true};
       if (!reasons.length) continue;
-      const legText=legs.map((l,j)=>(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')').join(' / ');
+      const legText=legs.map((l,j)=>{
+        const label=(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind;
+        if (!legStops && c.slipUnit!=='percent') return label+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')';
+        const when=(l.closed?.at ?? q.at).slice(11,-6);
+        return label+' (fills '+fillLabel(l.entryFill)+'→'+fillLabel(legExitFill(l,values[j],c))+
+          ' at '+when+' IST, '+(l.closed?.reason ?? reasons.join(' + '))+')';
+      }).join(' / ');
+      if (!allStopped && legStops && legs.some(leg=>leg.closed)) reasons.unshift('Leg premium stop');
+      const candle='Upstox 1-minute candle close';
+      const exitSources=legs.map(l=>l.closed?.source ?? q.source);
+      const usedCandle=q.source===candle || (legStops && (p.source===candle || exitSources.includes(candle)));
       return {row:{...m,...result,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,priceMode,
         ...(entry.selections.length ? {strikeSelection:entry.selections.join(' / ')} : {}),
         ...(percentExit ? {entryPremiumBasis:premiumBasis} : {}),
-        capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,slipTicks:c.slip,entryAt:p.at.slice(11,19),exitAt:q.at.slice(11,19),
+        capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,
+        ...(c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip}),
+        entryAt:p.at.slice(11,19),exitAt:q.at.slice(11,19),
         holdMin:round((at-Date.parse(p.at))/60000),entrySpot:p.spot,hvAsOf:s.hvAsOf,
         pathN:used,pathTotal:total,maePct:round(-low/cap*100),mfePct:round(high/cap*100),
         exitReason:reasons.join(' + '),maxGap:round(maxGap),entrySource:p.source,exitSource:q.source,
         rulePass:true,ruleFail:'',sig:'Custom entry rules',sigCalc:'Custom entry rules',legs:legText,
-        dteBand:null,dteInBand:true,expiryKind:'listed',source:q.source==='Upstox 1-minute candle close'
-          ? (p.source===q.source?'upstox_minute_close':'upstox_snapshot_and_minute_close')
+        dteBand:null,dteInBand:true,expiryKind:'listed',source:usedCandle
+          ? (p.source===candle && exitSources.every(src=>src===candle)?'upstox_minute_close':'upstox_snapshot_and_minute_close')
           : s.source==='Dhan traded minute close'?'dhan_minute_close':'recorded_ltp_replay'}};
     }
     return {skip:'No complete exit capture within five minutes of the exit deadline',open:true};

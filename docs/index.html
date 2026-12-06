@@ -39,12 +39,12 @@
      "isPartOf":{"@id":"https://volatilitylab.in/#website"},"about":{"@id":"https://volatilitylab.in/#organization"},"inLanguage":"en-IN"}
   ]}
   </script>
-  <link rel="stylesheet" href="vendor/dashboard.css?v=20261204" />
+  <link rel="stylesheet" href="vendor/dashboard.css?v=20261206" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js?v=exchange-sessions-2"></script>
   <script src="scripts/rolling-replay.js?v=1"></script>
   <script src="scripts/rolling-workspace.js?v=drive-1"></script>
-  <script src="scripts/backtest-workspace.js?v=rolling-1"></script>
+  <script src="scripts/backtest-workspace.js?v=custom-2"></script>
   <script src="scripts/index-pilot.js"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
   <script src="scripts/eod-desk.js"></script>
@@ -204,7 +204,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=strategy-rules-3" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=custom-2" />
 </head>
 <body class="min-h-screen">
 
@@ -659,12 +659,31 @@
       <p id="btLoadStatus" role="status" aria-live="polite"></p>
       <button id="btRetry" type="button" class="seg-btn" hidden>Retry archive</button>
       <div id="btContent" hidden>
+        <details class="desk-panel bt-more" id="btSavedSetups"><summary>Saved setups on this device</summary>
+          <div class="bt-picker">
+            <label>Setup name<input id="btSetupName" class="desk-input" maxlength="80" autocomplete="off"></label>
+            <button type="button" class="seg-btn" id="btSaveSetup">Save current setup</button>
+            <label>Saved setup<select id="btSetupPicker" class="desk-select"></select></label>
+            <button type="button" class="seg-btn" id="btLoadSetup" disabled>Load setup</button>
+            <button type="button" class="seg-btn" id="btDeleteSetup" disabled>Delete saved setup</button>
+          </div>
+          <p class="research-caption" id="btSetupStatus" role="status" aria-live="polite"></p>
+        </details>
         <form id="btForm" class="desk-panel bt-form">
           <label for="btSymbolSelect">Index</label>
           <select id="btSymbolSelect" class="desk-select"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>FINNIFTY</option><option value="MIDCPNIFTY">MIDCPNIFTY (MIDNIFTY)</option></select>
           <fieldset><legend>Build your trade</legend>
+            <div class="bt-picker">
+              <label>Leg template<select class="desk-select" id="btTemplate">
+                <option value="shortStraddle">Short ATM straddle</option><option value="longStraddle">Long ATM straddle</option>
+                <option value="stoppedStraddle">Short ATM straddle · 25% stop per leg</option>
+                <option value="shortStrangle">Short strangle · one step OTM</option><option value="bullCall">Bull call spread · one step wide</option>
+              </select></label>
+              <button type="button" class="seg-btn" id="btApplyTemplate">Replace legs with template</button>
+            </div>
             <div id="btLegs"></div><button type="button" class="seg-btn" id="btAddLeg">Add an option</button>
             <p class="research-caption">An offset of 0 picks the nearest strike (ATM). Premium and delta use the closest recorded option within the range available at entry.</p>
+            <p class="research-caption">A leg stop closes that option at its first observed adverse premium move from the entry fill. Other legs keep their own exit rules. Leave the stop blank to hold the leg until a strategy exit.</p>
           </fieldset>
           <div class="bt-picker"><label>From date<input id="cxFrom" type="date" class="desk-input" required></label>
             <label>To date<input id="cxTo" type="date" class="desk-input" required></label>
@@ -674,11 +693,13 @@
             <div class="bt-picker"><label>Lots<input class="desk-input" id="btLotsInput" type="number" min="1" max="50" value="1" required></label>
               <label>Expiry<select id="btExpirySelect" class="desk-select"></select></label>
               <label>Backtest prices<select id="btPriceMode" class="desk-select"><option value="verified">Recent trades and traded minute closes</option><option value="marks">Historical marks (trade time may be unknown)</option></select></label>
-              <label>Slippage in ticks per option<input class="desk-input" id="btSlippageTicks" type="number" min="0" max="10" step="0.5" value="0" required></label>
+              <label>Slippage unit<select id="btSlipUnit" class="desk-select"><option value="ticks">Ticks (₹0.05 each)</option><option value="percent">% of each option premium</option></select></label>
+              <label>Slippage per fill (<span id="btSlipLabel">ticks</span>)<input class="desk-input" id="btSlippageTicks" type="number" min="0" max="10" step="0.5" value="0" required></label>
               <label>Latest entry (IST)<input id="cxEnd" type="time" class="desk-input"></label>
               <label>Weekday<select id="cxWeekday" class="desk-select"><option value="ALL">All days</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
               <label>Entry rules<select id="cxLogic" class="desk-select"><option value="AND">Match all</option><option value="OR">Match any</option></select></label></div>
             <details><summary class="cursor-pointer text-sm font-bold text-sky-300">Entry conditions</summary><p class="text-xs text-slate-400 my-2">Optional bounds, checked at each capture. Missing inputs fail the condition. HV uses prior completed closes.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_vrp" class="accent-sky-400" />IV − HV30 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_vrp" aria-label="IV − HV30 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_vrp" aria-label="IV − HV30 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_dte" class="accent-sky-400" />Days to expiry</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_dte" aria-label="Days to expiry minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_dte" aria-label="Days to expiry maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_iv" class="accent-sky-400" />ATM IV (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_iv" aria-label="ATM IV (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_iv" aria-label="ATM IV (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv30" class="accent-sky-400" />HV30 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv30" aria-label="HV30 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv30" aria-label="HV30 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv10" class="accent-sky-400" />HV10 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv10" aria-label="HV10 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv10" aria-label="HV10 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhv10" class="accent-sky-400" />IV − HV10 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhv10" aria-label="IV − HV10 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhv10" aria-label="IV − HV10 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_rr25" class="accent-sky-400" />25Δ risk reversal (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_rr25" aria-label="25Δ risk reversal (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_rr25" aria-label="25Δ risk reversal (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_bf25" class="accent-sky-400" />25Δ butterfly (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_bf25" aria-label="25Δ butterfly (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_bf25" aria-label="25Δ butterfly (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhvRatio" class="accent-sky-400" />IV / HV30</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhvRatio" aria-label="IV / HV30 minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhvRatio" aria-label="IV / HV30 maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_spotChange" class="accent-sky-400" />Spot vs prior close (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_spotChange" aria-label="Spot vs prior close (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_spotChange" aria-label="Spot vs prior close (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_netDelta" class="accent-sky-400" />Absolute net delta / unit</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_netDelta" aria-label="Absolute net delta / unit minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_netDelta" aria-label="Absolute net delta / unit maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_minOi" class="accent-sky-400" />Minimum leg OI (units)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_minOi" aria-label="Minimum leg OI (units) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_minOi" aria-label="Minimum leg OI (units) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_maxSpread" class="accent-sky-400" />Maximum leg bid/ask spread (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_maxSpread" aria-label="Maximum leg bid/ask spread (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_maxSpread" aria-label="Maximum leg bid/ask spread (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div></div></details>
+            <label class="flex gap-2 text-sm"><input type="checkbox" id="btCompareRules" disabled>Compare with entry conditions switched off</label>
         <details open><summary class="cursor-pointer text-sm font-bold text-sky-300">Exit conditions</summary><p class="text-xs text-slate-400 my-2">The first recorded trigger closes the position. Limits use profit or loss after estimated costs. Leave unused limits blank.</p>
             <label>Stop and target units<select id="btExitUnit" class="desk-select"><option value="cash">Rupees per strategy lot</option><option value="premiumPercent">Percentage of net entry premium</option></select></label>
             <p class="research-caption">Percentage limits use the combined premium paid or received after entry slippage, before charges.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"><label class="text-xs text-slate-300">Stop loss · <span data-exit-unit>₹ per lot</span><input id="cxStop" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Profit target · <span data-exit-unit>₹ per lot</span><input id="cxTarget" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Trailing loss from peak · <span data-exit-unit>₹ per lot</span><input id="cxTrail" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Maximum hold · minutes<input id="cxHold" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute spot move · %<input id="cxSpotMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute ATM IV change · pp<input id="cxIvMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label></div></details>
@@ -689,14 +710,35 @@
         </form>
         <section class="desk-panel bt-outcome" id="btResults" hidden aria-labelledby="btResultTitle">
           <h2 id="btResultTitle">What happened?</h2><strong id="btSimpleAmount"></strong><p id="btSimpleTrades"></p>
+          <section id="btRuleComparison" hidden aria-labelledby="btComparisonTitle">
+            <h3 id="btComparisonTitle" class="font-semibold mt-4">Entry condition comparison</h3>
+            <p class="research-caption">Both runs use the same dates, option setup, prices, exits and costs. Entry conditions can change which day or minute a trade opens.</p>
+            <div class="overflow-x-auto"><table class="bt-days" aria-labelledby="btComparisonTitle">
+              <thead><tr><th scope="col">Entry conditions</th><th scope="col">Trades</th><th scope="col">No entry</th><th scope="col">Incomplete days</th><th scope="col">After costs</th></tr></thead>
+              <tbody id="btComparisonRows"></tbody>
+            </table></div>
+            <p id="btComparisonChange" class="research-caption"></p>
+          </section>
           <div id="btRecent"></div>
           <details class="bt-trade-details"><summary>See trades, costs and skipped days</summary>
             <dl id="btPerformance" class="bt-performance" hidden>
               <div><dt>Average trade after costs</dt><dd id="btAvgTrade"></dd></div>
               <div><dt>Max drawdown at trade close</dt><dd id="btDrawdown"></dd></div>
               <div><dt>Profit factor</dt><dd id="btProfitFactor"></dd></div>
+              <div><dt>Best net trade</dt><dd id="btBestTrade"></dd></div>
+              <div><dt>Worst net trade</dt><dd id="btWorstTrade"></dd></div>
+              <div><dt>Longest win / loss streak</dt><dd id="btStreaks"></dd></div>
             </dl>
             <p id="btTotals" class="research-caption"></p><div id="btChartFrame" style="position:relative;height:220px" hidden><canvas id="btEquity" role="img" aria-label="Cumulative profit or loss after costs"></canvas></div>
+            <section id="btPeriods" hidden aria-labelledby="btPeriodTitle">
+              <h3 id="btPeriodTitle" class="font-semibold mt-4">Performance by period</h3>
+              <label>Group trades by <select class="desk-select" id="btGroupBy"><option value="month">Calendar month</option><option value="weekday">Weekday</option></select></label>
+              <p class="research-caption">Each row covers the selected dates. An incomplete trading day withholds that row’s P&amp;L and win rate.</p>
+              <div class="overflow-x-auto"><table class="w-full" aria-labelledby="btPeriodTitle">
+                <thead><tr><th scope="col">Period</th><th scope="col">Closed trades</th><th scope="col">Net after costs</th><th scope="col">Win rate</th><th scope="col">Worst net trade</th><th scope="col">Trading days</th></tr></thead>
+                <tbody id="btPeriodRows"></tbody>
+              </table></div>
+            </section>
             <div class="overflow-x-auto"><table class="w-full"><thead><tr><th>Date</th><th>Options</th><th>Entry / exit (IST)</th><th>Exit reason</th><th>Costs</th><th>After costs</th></tr></thead><tbody id="btLedgerBody"></tbody></table></div>
             <ul id="cxSkipped"></ul><button type="button" class="seg-btn" id="downloadBtCsvBtn">Download trades (CSV)</button>
           </details>
