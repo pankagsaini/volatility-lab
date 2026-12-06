@@ -137,10 +137,15 @@ const server = http.createServer((request,response) => {
     assert.deepEqual(await page.locator('[data-tab]').evaluateAll(es=>es.map(e=>e.dataset.tab)),['regime','term','smile','zerodte']);
     assert.equal(await page.locator('#panel-trades,#panel-straddle').count(),0);
     assert(await page.locator('#workspaceBacktest').isHidden());
+    const archive=await require('./test_rolling_replay.cjs').driveFixture();
+    const endpoint=fs.readFileSync(path.join(root,'docs/scripts/rolling-workspace.js'),'utf8').match(/const endpoint='([^']+)'/)[1];
+    await page.route(endpoint+'*',route=>{
+      const params=Object.fromEntries(new URL(route.request().url()).searchParams);
+      return route.fulfill({json:archive.reply(params),headers:{'Access-Control-Allow-Origin':'*'}});
+    });
     await page.locator('#wsBacktestBtn').click();
-    await page.locator('#rollingFolder').waitFor();
-    const zip=require('./test_rolling_replay.cjs').fixture();
-    await page.locator('#rollingFiles').setInputFiles({name:zip.name,mimeType:'application/zip',buffer:Buffer.from(await zip.arrayBuffer())});
+    await page.locator('#rollingRun:enabled').waitFor();
+    assert.equal(await page.locator('#rollingFolder,#rollingFiles').count(),0);
     await page.locator('#rollingExit').fill('09:30');
     await page.locator('#rollingRun').click();
     await page.locator('#rollingResults').waitFor();

@@ -127,6 +127,21 @@ def verify_destination(credentials, folder_id):
     print("Verified Pankaj1 historical Drive. Storage quota in bytes:", account.get("storageQuota", {}).get("limit"), flush=True)
 
 
+def queue_rolling_sync():
+    token = os.getenv("GITHUB_TOKEN")
+    if not token or os.getenv("QUEUE_ROLLING_SYNC") != "true" or os.getenv("GITHUB_REF") != "refs/heads/master":
+        return
+    import requests
+
+    url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/rolling-drive.yml/dispatches"
+    try:
+        response = requests.post(url, headers={"Authorization": f"Bearer {token}"},
+                                 json={"ref": "master"}, timeout=10)
+        response.raise_for_status()
+    except requests.RequestException:
+        print("Immediate Backtest sync unavailable. The hourly reconciliation will retry.", flush=True)
+
+
 def archive(root, mirror, report, save, session):
     folder = root / HISTORY
     coverage_path = folder / "coverage.csv"
@@ -186,6 +201,7 @@ def archive(root, mirror, report, save, session):
             "spot_first_epoch": stats["spot"]["first"], "spot_last_epoch": stats["spot"]["last"],
         }
         save()
+        queue_rolling_sync()
         print("Verified on Drive", stem, report[name], flush=True)
     return all(window_verified(mirror, report, symbol, start, stop) for symbol, start, stop in windows
                if not before_options_listing(symbol, stop))
