@@ -30,6 +30,14 @@ After a collector release, record the active script version, trigger owner, rece
 
 ContentService responses use application status fields; an authorization failure is not necessarily HTTP 401. Public reads must remain separate from privileged collection/configuration actions.
 
+### Rolling Backtest reader
+
+The rolling Backtest has a dedicated versioned web-app deployment in Pankaj1’s already-authorized Apps Script project. Its public endpoint accepts a catalogue request or a replay request for one verified window, revision, and strategy. It uses the same engine and trading calendar as the dashboard. The website never receives Drive credentials or raw packs.
+
+For a reader release, include `volatility_lab/cloud/rolling_backtest/Gateway.gs`, `docs/scripts/rolling-replay.js` and `docs/scripts/trading-sessions.js` in the version snapshot. Route its `doGet(e)` exclusively to the gateway. When updating this deployment in the shared project, save the exact current editor source before staging the version and restore that source after versioning. Verify that the normal collector deployment still points at its original version. A reader change and a Pages release are independent. Test `action=catalog` and real `action=replay` outputs for all five symbols. The endpoint URL is in `docs/scripts/rolling-workspace.js`.
+
+The **Sync rolling Backtest from first Drive** workflow reads the same Pankaj1 staging folder and credentials as the Dhan downloader. Packs live in the private `verified-rolling-replay-v1` subfolder. Per-window catalogue publication occurs after the uploaded pack checksum has been verified. A failed or interrupted sync resumes from the catalogue on the next run. Trigger the workflow manually to reconcile immediately.
+
 ### Fixed-clock option history
 
 The Volatility tab shows the spot-nearest front ATM mark at 15:15 IST, NIFTY weekly and BANKNIFTY monthly. Each dot represents a recorded session. The comparison table reports the underlying broker counts per metric and lookback. Empty statistics indicate unavailable input or fewer than the required observations. The original last-capture chart retains its separate sampling rule.

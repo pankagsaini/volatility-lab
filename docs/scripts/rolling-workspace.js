@@ -1,62 +1,52 @@
 function initRollingWorkspace() {
   const el=id=>document.getElementById(id), form=el('rollingForm'), source=el('rollingSource');
-  const folders=['history-v1_2021-11-27_2026-11-27','secondary-five-year_2021-12-05_2026-12-04'];
+  const endpoint='https://script.google.com/macros/s/AKfycbyKPzm7zMINuVxQzkDbF0JUtBvWuVAUWgsD_pHYDp9VWYsRYeY0OOFFQyo3m0I0gQRBoQ/exec';
   const namePattern=/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.zip$/;
-  let handle, files=[], worker, exportRows, rangeSymbol, selection=0;
-  async function remember(value) {
-    const db=await new Promise((ok,fail)=>{
-      const request=indexedDB.open('volatility-lab-archive-folder',1);
-      request.onupgradeneeded=()=>request.result.createObjectStore('folders');
-      request.onsuccess=()=>ok(request.result);request.onerror=()=>fail(request.error);
-    });
-    try {
-      return await new Promise((ok,fail)=>{
-        const tx=db.transaction('folders',value?'readwrite':'readonly'), store=tx.objectStore('folders');
-        const req=value?store.put(value,'dhan'):store.get('dhan');
-        tx.oncomplete=()=>ok(req.result);tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error);
-      });
-    } finally {db.close();}
-  }
-  async function scan(dir) {
-    const entries=[];
-    for await (const h of dir.values()) {
-      if (h.kind==='file' && namePattern.test(h.name)) entries.push(h);
-      if (h.kind==='directory' && (folders.includes(h.name) || h.name==='Dhan minute history staging'))
-        entries.push(...await scan(h));
-    }
-    return entries;
-  }
-  async function spotChunks(dir,symbol) {
-    const result=[];
-    for await (const h of dir.values()) {
-      if (h.kind!=='directory') continue;
-      if (h.name==='index-candles-1m') {
-        try {
-          const folder=await h.getDirectoryHandle(symbol);
-          for await (const file of folder.values()) if (file.kind==='file' && /^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.zip$/.test(file.name))
-            result.push(await file.getFile());
-        } catch(error) {if (error.name!=='NotFoundError') throw error;}
-      } else if (h.name==='Dhan minute history staging' || h.name===folders[1]) result.push(...await spotChunks(h,symbol));
-    }
-    return result;
+  let windows=[], exportRows, rangeSymbol, activeRun, catalogRequest;
+  async function request(params, signal) {
+    const url=new URL(endpoint);
+    for (const [key,value] of Object.entries(params)) url.searchParams.set(key,value);
+    const timeout=AbortSignal.timeout(90000);
+    const response=await fetch(url,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',
+      signal:signal?AbortSignal.any([timeout,signal]):timeout});
+    if (!response.ok) throw Error('Drive replay request failed. Please retry.');
+    const data=await response.json();
+    if (data.error || data.schema!==1) throw Error(data.error || 'Unexpected replay response.');
+    return data;
   }
   function clear() {
-    worker?.terminate();worker=null;
-    el('rollingResults').hidden=true; exportRows=null;el('rollingStatus').textContent='';
+    activeRun?.abort();activeRun=null;
+    el('rollingResults').hidden=true;exportRows=null;el('rollingStatus').textContent='';
   }
-  function coverage(reset=false) {
-    const symbol=el('rollingIndex').value;
-    const found=files.map(f=>namePattern.exec(f.name)).filter(m=>m?.[1]===symbol).sort((a,b)=>a[2].localeCompare(b[2]));
-    if (found.length) {
-      const first=found[0][2], last=new Date(Date.parse(found.at(-1)[3])-86400000).toISOString().slice(0,10);
-      // A ZIP window can end on a weekend. Start with its most recent listed session.
-      let day=last;
-      while (day>first && TradingSessions.sourced(day) && !TradingSessions.session(day))
-        day=new Date(Date.parse(day)-86400000).toISOString().slice(0,10);
-      if (reset || symbol!==rangeSymbol || !el('rollingFrom').value) el('rollingFrom').value=el('rollingTo').value=day;
-      source.textContent=found.length+' completed ZIP windows for '+symbol+' · '+first+' to '+last+'. Coverage varies by strike and day.';
-    } else source.textContent=files.length?'No completed ZIP windows for '+symbol+' in this folder.':'Choose “Dhan minute history staging” on your historical Drive. ZIPs are read on this device.';
-    rangeSymbol=symbol; el('rollingRun').disabled=!found.length;
+  function coverage() {
+    const symbol=el('rollingIndex').value,cycle=el('rollingCycle').value;
+    const selected=windows.filter(w=>w.symbol===symbol && w.cycles.includes(cycle));
+    const first=selected.map(w=>w.first).filter(Boolean).sort()[0];
+    const last=selected.map(w=>w.last).filter(Boolean).sort().at(-1);
+    if (last && (rangeSymbol!==symbol || !el('rollingFrom').value)) el('rollingFrom').value=el('rollingTo').value=last;
+    if (last) rangeSymbol=symbol;
+    source.textContent=last ? 'First Drive · '+selected.length+' verified windows for '+symbol+' · '+first+' to '+last+'.'
+      : 'No verified recordings for this index and expiry series yet.';
+    el('rollingRun').disabled=!last;
+  }
+  async function catalog() {
+    if (!catalogRequest) catalogRequest=request({action:'catalog'}).then(data=>{
+      if (!Array.isArray(data.windows)) throw Error('Invalid Drive catalogue.');
+      const seen=new Set();
+      windows=data.windows.map(w=>{
+        const m=namePattern.exec(w.name);
+        if (!m || m[2]>=m[3] || seen.has(w.name) || !/^[a-f0-9]{32}$/.test(w.revision) ||
+            !Array.isArray(w.cycles) || !w.cycles.every(v=>['WEEK','MONTH'].includes(v)) ||
+            [w.first,w.last].some(d=>d!==null && !(d>=m[2] && d<m[3]))) throw Error('Invalid Drive window.');
+        seen.add(w.name);return {...w,symbol:m[1],from:m[2],to:m[3]};
+      }).sort((a,b)=>a.name.localeCompare(b.name));
+      coverage();
+    }).finally(()=>{catalogRequest=null;});
+    return catalogRequest;
+  }
+  function load() {
+    if (location.hash!=='#backtest' || el('rollingPanel').hidden) return;
+    catalog().catch(()=>{source.textContent='Could not read the first Drive catalogue. Use Refresh coverage to retry.';});
   }
   function cycles() {
     const sym=el('rollingIndex').value, select=el('rollingCycle');
@@ -65,30 +55,19 @@ function initRollingWorkspace() {
   function mode(rolling) {
     el('rollingPanel').hidden=!rolling; el('recordedPanel').hidden=rolling;
     el('rollingMode').setAttribute('aria-pressed',String(rolling));el('recordedMode').setAttribute('aria-pressed',String(!rolling));
-    if (!rolling) {selection++;clear();window.dispatchEvent(new Event('recorded-backtest-open'));}
+    if (!rolling) {clear();window.dispatchEvent(new Event('recorded-backtest-open'));} else load();
   }
   el('rollingMode').onclick=()=>mode(true);el('recordedMode').onclick=()=>mode(false);
-  const folderButton=el('rollingFolder');
-  folderButton.onclick=async()=>{
-    const token=++selection;clear();
-    if (!window.showDirectoryPicker) {el('rollingFiles').click();return;}
-    try {
-      const dir=await window.showDirectoryPicker({id:'dhan-archive',mode:'read',...(handle?{startIn:handle}:{})});
-      const found=await scan(dir);
-      if (token!==selection) return;
-      handle=dir;files=found;coverage(true);
-      await remember(dir).catch(()=>{});  // The selected files also work without browser storage.
-    } catch(e) {if (e.name!=='AbortError') source.textContent='Folder access unavailable. Choose window ZIPs below.';}
-  };
-  el('rollingFiles').onchange=e=>{selection++;clear();handle=null;files=Array.from(e.target.files);coverage(true);};
-  el('rollingIndex').onchange=()=>{cycles();coverage(true);};
+  el('rollingRefresh').onclick=load;
+  el('rollingIndex').onchange=()=>{cycles();coverage();};
+  el('rollingCycle').onchange=coverage;
   const refresh=()=>{
     el('rollingDistance').disabled=el('rollingShape').value!=='strangle';
     const wings=el('rollingHedge').checked;
     el('rollingHedgeFields').hidden=!wings;
     el('rollingLoss').disabled=el('rollingWidth').disabled=!wings;
   };
-  form.addEventListener('input',()=>{selection++;clear();refresh();});
+  form.addEventListener('input',()=>{clear();refresh();});
   function config() {
     const value=id=>el(id).value, optional=id=>value(id)===''?null:Number(value(id));
     return {symbol:value('rollingIndex'),cycle:value('rollingCycle'),distance:value('rollingShape')==='straddle'?0:+value('rollingDistance'),
@@ -142,28 +121,41 @@ function initRollingWorkspace() {
     el('rollingCsv').disabled=!rows.length;
   }
   form.onsubmit=async e=>{
-    e.preventDefault();clear();const token=++selection;
+    e.preventDefault();clear();
+    const controller=new AbortController();activeRun=controller;
     try {
       const c=config();RollingReplay.validate(c);
-      if (handle) files=await scan(handle);
-      if (token!==selection) return;
-      const relevant=files.filter(f=>f.name.startsWith(c.symbol+'_'));
-      if (!relevant.length) throw Error('Choose a folder containing completed '+c.symbol+' ZIPs.');
-      el('rollingStatus').textContent='Opening the rolling archive…';
-      const selected=await Promise.all(relevant.map(f=>f.kind==='file'?f.getFile():f));
-      const wantsHV=[c.hvMin,c.hvMax,c.spreadMin,c.spreadMax].some(v=>v!==null);
-      const spotFiles=handle && wantsHV?await spotChunks(handle,c.symbol):[];
-      if (token!==selection) return;
-      worker=new Worker('scripts/rolling-worker.js?v=1');
-      worker.onmessage=({data})=>{
-        if (data.status) {el('rollingStatus').textContent=data.status;return;}
-        worker.terminate();worker=null;
-        if (data.error) el('rollingStatus').textContent=data.error;
-        else display(data.rows,c);
-      };
-      worker.onerror=e=>{clear();el('rollingStatus').textContent=e.message||'Could not read this archive.';};
-      worker.postMessage({files:selected,config:c,spotFiles});
-    } catch(error) {if (token===selection) el('rollingStatus').textContent=error.message;}
+      el('rollingStatus').textContent='Checking the latest Drive windows…';
+      await catalog();
+      if (controller.signal.aborted) return;
+      const selected=windows.filter(w=>w.symbol===c.symbol && w.cycles.includes(c.cycle) && w.from<=c.to && w.to>c.from);
+      const rows=new Map();let next=0,done=0;
+      for (let i=1;i<selected.length;i++) if (selected[i].from<selected[i-1].to) throw Error('Overlapping Drive windows.');
+      async function consume() {
+        while (next<selected.length && !controller.signal.aborted) {
+          const w=selected[next++];
+          const result=await request({action:'replay',window:w.name,revision:w.revision,config:JSON.stringify(c)},controller.signal);
+          if (result.window!==w.name || result.revision!==w.revision || !Array.isArray(result.rows)) throw Error('Drive replay revision changed. Please retry.');
+          for (const r of result.rows) {
+            if (r.day<w.from || r.day>=w.to || r.day<c.from || r.day>c.to || rows.has(r.day) || r.window!==w.name ||
+                !['Closed','Filtered','Incomplete','Unresolved'].includes(r.status) ||
+                (r.status==='Closed' && !Number.isFinite(r.net))) throw Error('Invalid rolling replay result.');
+            rows.set(r.day,r);
+          }
+          if (!controller.signal.aborted) el('rollingStatus').textContent='Replayed '+(++done)+' of '+selected.length+' Drive windows.';
+        }
+      }
+      await Promise.all(Array.from({length:Math.min(3,selected.length)},consume));
+      if (controller.signal.aborted) return;
+      for (let ms=Date.parse(c.from);ms<=Date.parse(c.to);ms+=86400000) {
+        const day=new Date(ms).toISOString().slice(0,10);
+        if (!rows.has(day) && (TradingSessions.session(day) || (!TradingSessions.sourced(day) && ![0,6].includes(new Date(ms).getUTCDay()))))
+          rows.set(day,{day,status:'Incomplete',reason:'No verified Drive recording for this session'});
+      }
+      display([...rows.values()].sort((a,b)=>a.day.localeCompare(b.day)),c);
+    } catch(error) {
+      if (!controller.signal.aborted) {controller.abort();el('rollingStatus').textContent=error.message;}
+    } finally {if (activeRun===controller) activeRun=null;}
   };
   el('rollingCsv').onclick=()=>{
     if (!exportRows?.length) return;
@@ -172,14 +164,9 @@ function initRollingWorkspace() {
     const url=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8;'}));
     const a=document.createElement('a');a.href=url;a.download='rolling-options-replay.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
-  cycles();refresh();coverage();
-  const token=selection;
-  remember().then(async saved=>{
-    if (!saved || token!==selection) return;
-    if (await saved.queryPermission({mode:'read'})==='granted') {
-      const found=await scan(saved);
-      if (token===selection) {handle=saved;files=found;coverage(true);}
-    } else if (token===selection) {handle=saved;source.textContent='Reconnect your saved Drive folder to read its latest ZIPs.';}
-  }).catch(()=>{});
+  cycles();refresh();
+  window.addEventListener('hashchange',load);
+  window.addEventListener('focus',load);
+  load();
 }
 document.addEventListener('DOMContentLoaded',initRollingWorkspace);

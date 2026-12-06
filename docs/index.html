@@ -43,7 +43,7 @@
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js?v=exchange-sessions-2"></script>
   <script src="scripts/rolling-replay.js?v=1"></script>
-  <script src="scripts/rolling-workspace.js?v=1"></script>
+  <script src="scripts/rolling-workspace.js?v=drive-1"></script>
   <script src="scripts/backtest-workspace.js?v=rolling-1"></script>
   <script src="scripts/index-pilot.js"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
@@ -620,9 +620,8 @@
       <section id="rollingPanel" class="space-y-3.5">
         <form id="rollingForm" class="desk-panel bt-form">
           <fieldset><legend>Rolling options archive</legend>
-            <button type="button" id="rollingFolder" class="seg-btn">Connect Drive folder</button>
-            <details><summary>Choose individual ZIPs instead</summary><input type="file" multiple accept=".zip" id="rollingFiles" aria-label="Completed Dhan windows"></details>
-            <p class="research-caption" id="rollingSource" role="status"></p>
+            <p class="research-caption" id="rollingSource" role="status">Loading verified windows from the first Drive…</p>
+            <button type="button" id="rollingRefresh" class="seg-btn">Refresh coverage</button>
           </fieldset>
           <div class="bt-picker">
             <label>Index<select id="rollingIndex" class="desk-select"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>FINNIFTY</option><option value="MIDCPNIFTY">MIDCPNIFTY (MIDNIFTY)</option></select></label>

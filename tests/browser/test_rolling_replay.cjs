@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const crypto=require('node:crypto'),{zipSync,unzipSync}=require('fflate');
+const os=require('node:os'), {gunzipSync}=require('node:zlib');
 const {File}=require('node:buffer');
 const dir=path.resolve(__dirname,'../../docs/scripts');
 const ctx=vm.createContext({TextDecoder,Uint8Array,crypto:crypto.webcrypto,fflate:{unzipSync},importScripts(){},onmessage:null});
@@ -47,18 +48,53 @@ function fixture({badHash=false,conflict=false,spotGap=false}={}) {
   const ts=['09:24','09:25','09:29'].map(stamp);
   add('spot','charts/intraday',{securityId:'13',exchangeSegment:'IDX_I',instrument:'INDEX',interval:'1',
     fromDate:day+' 00:00:00',toDate:day+' 23:59:59'},{timestamp:spotGap?ts.slice(0,1):ts,close:spotGap?[100]:[100,100,150]});
-  for(let o=-10;o<=10;o++) for(const kind of ['CALL','PUT']) {
+  for(const cycle of ['WEEK','MONTH']) for(let o=-10;o<=10;o++) for(const kind of ['CALL','PUT']) {
     const strike='ATM'+(o>0?'+'+o:o<0?o:''),side=kind==='CALL'?'ce':'pe';
     const tsHere=o===0?ts:o===-1||conflict&&o===1?[ts[2]]:[];
     const d={timestamp:tsHere,strike:tsHere.map((_,i)=>o===0&&i===2?150:100),iv:tsHere.map(()=>20),
       volume:tsHere.map(()=>1),low:tsHere.map(()=>1), high:tsHere.map(()=>110),
-      close:tsHere.map((_,i)=>o===0?(i===0?99:10):o===1?2:13)};
-    add('WEEK_1_'+strike+'_'+kind,'charts/rollingoption',{securityId:13,exchangeSegment:'NSE_FNO',instrument:'OPTIDX',
-      interval:'1',fromDate:day,toDate:end,expiryFlag:'WEEK',expiryCode:1,drvOptionType:kind,strike},{data:{[side]:d}});
+      close:tsHere.map((_,i)=>o===0?(i===0?99:10):o===1?2:cycle==='WEEK'?13:12)};
+    add(cycle+'_1_'+strike+'_'+kind,'charts/rollingoption',{securityId:13,exchangeSegment:'NSE_FNO',instrument:'OPTIDX',
+      interval:'1',fromDate:day,toDate:end,expiryFlag:cycle,expiryCode:1,drvOptionType:kind,strike},{data:{[side]:d}});
   }
   if (badHash) manifest.sha256.WEEK_1_ATM_CALL='0'.repeat(64);
   members['manifest.json']=Buffer.from(JSON.stringify(manifest));
   return new File([zipSync(members)],name);
+}
+// The real converter and Apps Script gateway share only their Drive and Utilities adapters with this fixture.
+async function driveFixture(file=fixture()) {
+  const {build}=require('../../scripts/build_rolling_drive_pack.cjs');
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'vl-rolling-'));
+  let packs, range;
+  try {
+    const source=path.join(temp,file.name);
+    fs.writeFileSync(source,Buffer.from(await file.arrayBuffer()));
+    range=await build(source,temp);
+    packs=Object.fromEntries(range.cycles.map(cycle=>[cycle,fs.readFileSync(path.join(temp,cycle+'.zip'))]));
+  } finally { fs.rmSync(temp,{recursive:true,force:true}); }
+  const revision=crypto.createHash('md5').update(new Uint8Array(await file.arrayBuffer())).digest('hex');
+  const cycles=Object.fromEntries(range.cycles.map(cycle=>[cycle,{id:cycle,sha256:crypto.createHash('sha256').update(packs[cycle]).digest('hex')}]));
+  const record={name:file.name,symbol:'NIFTY',revision,cycles,first:range.first,last:range.last};
+  const catalog={schema:1,windows:{[file.name]:record},closes:{NIFTY:{}}};
+  function blob(bytes,name) {return {getBytes:()=>bytes,getName:()=>name,setContentType(){return this;},
+    getDataAsString:()=>Buffer.from(bytes).toString('utf8')};}
+  function iterator(item) {let available=true;return {hasNext:()=>available,next:()=>{available=false;return item;}};}
+  const folder={getFilesByName:name=>{assert.equal(name,'catalog.json');return iterator({
+    getBlob:()=>blob(Buffer.from(JSON.stringify(catalog)),name)
+  });}};
+  const drive={
+    getFolderById:()=>({getFoldersByName:()=>iterator(folder)}),
+    getFileById:id=>({getBlob:()=>blob(packs[id],id)})
+  };
+  const utilities={
+    DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(algorithm,bytes)=>Array.from(crypto.createHash(algorithm).update(bytes).digest()),
+    unzip:item=>Object.entries(unzipSync(item.getBytes())).map(([name,bytes])=>blob(bytes,name)),
+    ungzip:item=>blob(gunzipSync(item.getBytes()),item.getName())
+  };
+  const gas=vm.createContext({DriveApp:drive,Utilities:utilities});
+  for (const filename of ['trading-sessions.js','rolling-replay.js','../../volatility_lab/cloud/rolling_backtest/Gateway.gs'])
+    vm.runInContext(fs.readFileSync(path.resolve(dir,filename),'utf8'),gas);
+  return {file,packs,catalog,revision,reply:params=>JSON.parse(JSON.stringify(gas.rollingReply_(params)))};
 }
 async function verify() {
   const options={...c,loss:null,slip:0};
@@ -80,7 +116,24 @@ async function verify() {
   const daily=new Map();await ctx.readSpotChunk(spotFile,'NIFTY',daily);
   assert.equal(daily.get(c.from),130);
   await assert.rejects(ctx.readSpotChunk(spotFile,'BANKNIFTY',daily),/Unexpected underlying/);
+  const drive=await driveFixture();
+  const summary=drive.reply({action:'catalog'});
+  assert.deepEqual(summary.windows,[{name:drive.file.name,revision:drive.revision,cycles:['WEEK','MONTH'],first:c.from,last:c.to}]);
+  for (const [cycle,loss,net] of [['WEEK',null,-6],['MONTH',null,-4],['WEEK',5,undefined]]) {
+    const config={...options,cycle,loss};
+    const expected=await ctx.run([drive.file],config,()=>{});
+    const params={action:'replay',window:drive.file.name,revision:drive.revision,config:JSON.stringify(config)};
+    const answer=drive.reply(params);
+    assert.deepEqual(answer.rows,JSON.parse(JSON.stringify(expected)));
+    assert.equal(answer.rows[0].net,net);
+    assert.throws(()=>drive.reply({...params,revision:'f'.repeat(32)}),/archive changed/);
+  }
+  const repeated=await driveFixture(drive.file);
+  assert.deepEqual(repeated.packs,drive.packs,'An unchanged source must keep its content-addressed pack names on retry');
+  const damaged=drive.packs.WEEK;
+  damaged[0]^=1;
+  assert.throws(()=>drive.reply({action:'replay',window:drive.file.name,revision:drive.revision,config:JSON.stringify(options)}),/checksum/i);
   console.log('Rolling replay and private ZIP regressions passed.');
 }
 if (require.main===module) verify().catch(err=>{console.error(err);process.exitCode=1;});
-module.exports={fixture,verify};
+module.exports={fixture,driveFixture,verify};
