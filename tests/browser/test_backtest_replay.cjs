@@ -91,12 +91,69 @@ assert.equal(out.row.lotSize,10);
 assert.throws(()=>engine.sessionTrade({...session([]),rates:{}},'S2',geometry,config),/fee schedule/);
 assert.equal(trade([point('09:20',100),point('15:15',120)],{lots:2}).row.cost,94.4,'Brokerage is per leg order, not per lot');
 assert.equal(trade([point('09:20',100),point('15:15',120)],{slip:1}).row.cost,96.4);
+const percentSlip={slipUnit:'percent',slip:0.5};
+const slippedLong=trade([point('09:20',100),point('15:15',120)],percentSlip).row;
+assert.equal(slippedLong.gross,400);
+assert.equal(slippedLong.cost,116.4,'Each of 20 units pays ₹0.50 at entry and ₹0.60 at exit plus order charges');
+assert.equal(slippedLong.net,283.6);
+assert.equal(slippedLong.slipPercent,0.5);
+assert.equal(slippedLong.slipTicks,undefined);
+assert.match(slippedLong.legs,/fills 100\.50→119\.40/);
+assert.equal(trade([point('09:20',100),point('15:15',120)],{slip:1,slipUnit:'ticks'}).row.slipTicks,1);
+assert.throws(()=>engine.validate({...config,slipUnit:'unknown'}),/slippage unit/);
+for(const slip of [-1,100,Infinity,NaN]) assert.throws(()=>engine.validate({...config,...percentSlip,slip}),/Slippage/);
 assert.throws(()=>engine.validate({...config,start:'09:99'}),/valid entry/);
 assert.throws(()=>engine.validate({...config,stop:-1}),/positive/);
 assert.throws(()=>engine.sessionTrade({...session([]),hvAsOf:'2026-11-18'},'S2',geometry,config),/precede/);
 const manifest={geometry:{NIFTY:{S2:geometry}}};
 // The entry chain, including the option side, determines the contracts held through exit.
 const optionRow=(strike,call,put,callDelta,putDelta)=>[strike,call,15,callDelta,10,1,put,15,putDelta,10,1];
+// Independent premium stops settle each original contract exactly once. Realized
+// legs contribute to the strategy total even after their quotes disappear.
+const stopPoint=(time,call,put)=>point(time,0,{chain:[optionRow(100,call,put,.5,-.5)]});
+const shortCall=[-1,'CE',0,1,'offset',25], shortPut=[-1,'PE',0,1,'offset'];
+const stopped=(legs,points,exits={})=>engine.replay([session(points)],manifest,
+  {...config,structure:'CUSTOM',legs,end:'09:20',exit:'09:22',...exits});
+const staggered=[stopPoint('09:20',100,100),stopPoint('09:21',130,null),stopPoint('09:22',null,66)];
+const partial=stopped([shortCall,shortPut],staggered,{lots:2,slip:1}).rows[0];
+const percentageStopped=stopped([shortCall,shortPut],staggered,percentSlip).rows[0];
+assert.equal(percentageStopped.net,-74.2,'The call settles once at 130.65 and the put at 66.33 after two 99.50 entries');
+assert.match(percentageStopped.legs,/fills 99\.50→130\.65/);
+assert.match(percentageStopped.legs,/fills 99\.50→66\.33/);
+assert.equal(stopped([shortCall],[staggered[0],stopPoint('09:21',124.4,100)],percentSlip).rows[0].exitAt,
+  '09:21:00','A 25% short stop uses the 99.50 fill as its basis');
+assert.equal(partial.gross,80);
+assert.equal(partial.cost,98.4);
+assert.equal(partial.net,-18.4);
+assert.match(partial.legs,/100CE \(fills 99.95→130.05 at 09:21:00 IST, 25% leg stop\)/);
+assert.match(partial.legs,/100PE \(fills 99.95→66.05 at 09:22:00 IST, Time exit\)/);
+assert.equal(partial.exitReason,'Leg premium stop + Time exit');
+assert(stopped([shortCall,shortPut],[staggered[0],staggered[2]]).skips[0].unclosed,
+  'A missing minute can conceal the stop');
+assert(stopped([shortCall,shortPut],[staggered[0],stopPoint('09:21',null,130),staggered[2]]).skips[0].unclosed,
+  'A missing price on a monitored leg can conceal the stop');
+const stopBoth=stopped([shortCall,[...shortPut,25]],[staggered[0],stopPoint('09:21',125,140)]);
+assert.equal(stopBoth.rows[0].exitAt,'09:21:00');
+assert.equal(stopBoth.rows[0].gross,-650,'A gap beyond the threshold fills at the observed price');
+assert.equal(stopBoth.rows[0].exitReason,'All legs stopped');
+const slipTrigger=stopped([shortCall],[stopPoint('09:20',100,100),stopPoint('09:21',124.95,100)],{slip:1});
+assert.equal(slipTrigger.rows[0].exitAt,'09:21:00','The short stop uses the slipped entry fill as its basis');
+assert(stopped([shortCall],[priced('09:20',100),priced('09:21',135,120001)],
+  {priceMode:'verified'}).skips[0].unclosed,'An older trade cannot trigger a verified premium stop');
+const longWing=[1,'PE',0,1,'offset',25];
+const hedge=stopped([shortCall,longWing],[staggered[0],stopPoint('09:21',105,75),stopPoint('09:22',26,null)],
+  {target:200,exit:'09:24'}).rows[0];
+assert.equal(hedge.gross,490);
+assert.equal(hedge.net,395.6);
+assert.match(hedge.legs,/100PE \(fills 100.00→75.00 at 09:21:00 IST, 25% leg stop\)/);
+assert.match(hedge.legs,/100CE \(fills 100.00→26.00 at 09:22:00 IST, Profit target\)/);
+assert.equal(hedge.exitReason,'Leg premium stop + Profit target');
+const noStops=[shortCall.slice(0,5),shortPut];
+const common=[staggered[0],stopPoint('09:21',130,95),stopPoint('09:22',40,80)];
+assert.deepEqual(stopped(noStops,common),stopped(noStops.map(l=>[...l,null]),common));
+assert.equal(stopped(noStops,common).rows[0].gross,800);
+assert.throws(()=>stopped([[1,'PE',0,1,'offset',100]],common),/below 100/);
+assert.throws(()=>stopped([[-1,'CE',0,1,'offset',0]],common),/positive leg stop/);
 const openingChain=[optionRow(90,130,80,.7,-.3),optionRow(100,100,100,.5,-.5),optionRow(110,80,120,.3,-.7)];
 const closingChain=[optionRow(90,130,95,.9,-.1),optionRow(100,108,95,.7,-.3),optionRow(110,100,100,.5,-.5)];
 const rulePoints=[point('09:20',0,{chain:openingChain}),point('09:21',0,{atm:110,chain:closingChain})];
@@ -161,6 +218,39 @@ assert.equal(stats.drawdown,100); assert.equal(stats.average,18); assert.equal(s
 assert.equal(engine.performance([{net:-25}]).drawdown,25);
 assert.equal(engine.performance([{net:10},{net:0}]).profitFactor,null);
 assert.equal(engine.performance([]).average,null);
+
+// Period tables include verified no-entry days and withhold only groups with an unknown outcome.
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/backtest-workspace.js'),'utf8'),context);
+const periodResult = {
+  rows: [{date:'2026-10-02', net:-12.34}, {date:'2026-10-09', net:42.99}, {date:'2026-11-06', net:100}],
+  skips: [{date:'2026-11-02', incomplete:true}, {date:'2026-11-08', incomplete:false}, {date:'2026-12-04', incomplete:false}]
+};
+const [october, november, december] = context.recordedPeriodStats(periodResult,'month');
+assert.equal(october.net,30.65);
+assert.equal(october.closed,2);
+assert.equal(october.winRate,50);
+assert.equal(october.worst,-12.34);
+assert.equal(november.incomplete,1);
+assert.equal(november.closed,1);
+assert.equal(november.noEntry,1);
+assert.equal(november.net,100);
+assert.equal(november.winRate,100);
+assert.equal(november.worst,100);
+assert.equal(december.closed,0);
+assert.equal(december.noEntry,1);
+assert.equal(december.net,0);
+assert.equal(december.winRate,null);
+assert.equal(december.worst,null);
+const [monday, friday, sunday] = context.recordedPeriodStats(periodResult,'weekday');
+assert.equal(monday.incomplete,1);
+assert.equal(monday.net,null);
+assert.equal(friday.net,130.65);
+assert.equal(friday.closed,3);
+assert.equal(friday.noEntry,1);
+assert.equal(friday.winRate,200/3);
+assert.equal(sunday.noEntry,1);
+assert.equal(sunday.net,0);
+assert.equal(context.recordedPeriodStats({rows:[],skips:[]},'month').length,0);
 assert.equal(engine.replay([session([point('09:20',100),point('15:15',120)])],manifest,{...config,weekday:'1'}).rows.length,0);
 
 // Audit every published file and exercise all real sessions with the supported structures.

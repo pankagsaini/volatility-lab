@@ -83,6 +83,10 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .bt-form details{margin:14px 0}.bt-form [type=submit]{padding:10px 20px;font-size:15px}
 .bt-leg{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:8px 0}.bt-leg label{font-size:13px;flex:1 1 100px}
 .bt-leg input,.bt-leg select{display:block;width:100%;margin-top:4px}.bt-form input,.bt-form select,.bt-form button{box-sizing:border-box;max-width:100%;min-width:0;min-height:38px}
+.bt-signals{display:grid;grid-template-columns:minmax(9rem,1fr) auto;gap:4px 12px;margin-bottom:8px;font-size:13px}
+.bt-signals dd{text-align:right;font-variant-numeric:tabular-nums}
+#btLedgerBody details{white-space:normal}
+#btLedgerBody summary{color:#7dd3fc;margin:6px 0}
 .bt-trade-details summary{cursor:pointer;margin:14px 0}.bt-trade-details td,.bt-trade-details th{padding:7px;text-align:left}
 
 /* Phone layouts share the same workspaces and controls as the wider desk. */
