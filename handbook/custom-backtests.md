@@ -1,5 +1,19 @@
 # Custom backtests
 
+The default **Rolling options** workspace reads completed Dhan ZIPs directly from the synced **Dhan minute history staging** folder on your device. Select **Connect Drive folder** once in a supported browser. The folder is rescanned for completed windows on each run. You can also select individual ZIPs. Raw data stays on your device. **Recorded chains** opens the existing custom-leg replay.
+
+## Rolling short premium
+
+Sell one front-expiry call and one put. A straddle sells both at the strike nearest the signal-minute index close. A strangle sells equally spaced OTM strikes. Strike distances are listed grid steps (NIFTY and FINNIFTY 50, BANKNIFTY and SENSEX 100, MIDCPNIFTY 25); every fill must have a recorded price at the actual numeric strike. Choose weekly or monthly for NIFTY and SENSEX; the other indices use monthly. Each trade opens and closes on one session, holding the same cycle, expiry rank, side and numeric strike. The broker ZIP does not supply an absolute expiry date or native contract ID. An expiry-rank replay across days would need stronger contract identification.
+
+Entry uses the next completed one-minute close after the signal. The optional loss trigger compares the increase in the two short premiums with a percentage of their original combined credit, before slippage. It buys both wings at the next completed minute close, once, at the chosen distance outside the original shorts. A scheduled close takes precedence over adding wings. The result compares that adjustment with holding the **same entry** unhedged. Both use positive-volume recorded closes. A missing or conflicting price needed to evaluate an adjustment or fill keeps the outcome unresolved.
+
+The optional HV30 filter uses the sample standard deviation of 30 log returns from 31 consecutive prior session closes, annualized with 245 trading days. The connected folder supplies prior option windows and independently saved index-candle chunks for this lookback. When using individually selected ZIPs, include the preceding option windows. The spread uses the mean of the signal-minute ATM call and put broker IVs (percent) minus HV30, in percentage points. This is a broker-native IV study. Results are in premium points per unit after user-selected adverse slippage, before brokerage and taxes. Minute closes model execution; they do not establish that all legs could trade together at those prices. Results include each leg's strike and fill time, missing-data reasons and a CSV. Portfolio totals and win rates require complete outcomes for the selected period.
+
+Cboe's published iron-condor rules select separate short options and protective outer wings and specify an explicit pricing convention. The Lab lets you test when to add those wings using its recorded minute closes. [Cboe Iron Condor Index methodology](https://cdn.cboe.com/api/global/us_indices/governance/CNDR_Methodology.pdf)
+
+## Recorded chains
+
 The public archive updates automatically from both private collectors. GitHub Actions checks the NFO and BFO session times every day, including special weekend sessions. The first scheduled check runs at 16:47 IST. Later checks at 18:47, 21:47 and 02:47 pick up delayed files or exchange closes. GitHub may delay the start of a scheduled job.
 
 Each import verifies source checksums and preserves previously published observations. An incomplete session retains the recorded prices and leaves missing prices unavailable. Validated sessions are saved on the `backtest-session-data` branch. The job verifies the replay files served to the Backtest tab after publication. [Archive update runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)

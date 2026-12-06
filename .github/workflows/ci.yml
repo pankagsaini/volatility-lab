@@ -139,7 +139,9 @@ jobs:
           node tests/browser/test_collector_audit.cjs
 
       - name: Verify research charts and archived replay
-        run: node tests/browser/test_frontend.cjs
+        run: |
+          node tests/browser/test_frontend.cjs
+          node tests/browser/test_rolling_replay.cjs
 
       - name: Verify model selection and official input guards
         run: node tests/browser/test_pricing_policy.cjs

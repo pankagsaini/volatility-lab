@@ -37,7 +37,7 @@ function output(name, data) {
 }
 async function build() {
   const fonts = [['jetbrains-mono', 'JetBrains Mono', 100], ['plus-jakarta-sans', 'Plus Jakarta Sans', 200]];
-  const licenses = ['chart.js/LICENSE.md','@kurkle/color/LICENSE.md','tailwindcss/LICENSE'];
+  const licenses = ['chart.js/LICENSE.md','@kurkle/color/LICENSE.md','tailwindcss/LICENSE','fflate/LICENSE'];
   let css = '';
   for (const [id, family, weight] of fonts) {
     const dir = '@fontsource-variable/' + id;
@@ -46,6 +46,7 @@ async function build() {
     css += `@font-face{font-family:'${family}';font-style:normal;font-weight:${weight} 800;font-display:swap;src:url('./${id}.woff2') format('woff2')}\n`;
   }
   output('licenses.txt', licenses.map(file => file + '\n' + lf(read(file).toString())).join('\n\n'));
+  output('fflate.js', lf(read('fflate/umd/index.js').toString()));
   output('chart.umd.js', lf(read('chart.js/dist/chart.umd.js').toString()).replace(/^\/\/# sourceMappingURL=.*$/m, '').trimEnd() + '\n');
   // Live values must never influence which utility classes get generated.
   const template = lf(sealed).replace(/<script type="application\/json"[^>]*>[\s\S]*?<\/script>/g, '')

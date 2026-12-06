@@ -42,7 +42,9 @@
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261204" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js?v=exchange-sessions-2"></script>
-  <script src="scripts/backtest-workspace.js?v=price-evidence-2"></script>
+  <script src="scripts/rolling-replay.js?v=1"></script>
+  <script src="scripts/rolling-workspace.js?v=1"></script>
+  <script src="scripts/backtest-workspace.js?v=rolling-1"></script>
   <script src="scripts/index-pilot.js"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
   <script src="scripts/eod-desk.js"></script>
@@ -611,6 +613,50 @@
     </main>
 
     <main id="workspaceBacktest" class="space-y-3.5" hidden aria-labelledby="workspaceTitle">
+      <div class="bt-picker" aria-label="Backtest data source">
+        <button type="button" id="rollingMode" class="seg-btn" aria-pressed="true">Rolling options</button>
+        <button type="button" id="recordedMode" class="seg-btn" aria-pressed="false">Recorded chains</button>
+      </div>
+      <section id="rollingPanel" class="space-y-3.5">
+        <form id="rollingForm" class="desk-panel bt-form">
+          <fieldset><legend>Rolling options archive</legend>
+            <button type="button" id="rollingFolder" class="seg-btn">Connect Drive folder</button>
+            <details><summary>Choose individual ZIPs instead</summary><input type="file" multiple accept=".zip" id="rollingFiles" aria-label="Completed Dhan windows"></details>
+            <p class="research-caption" id="rollingSource" role="status"></p>
+          </fieldset>
+          <div class="bt-picker">
+            <label>Index<select id="rollingIndex" class="desk-select"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>FINNIFTY</option><option value="MIDCPNIFTY">MIDCPNIFTY (MIDNIFTY)</option></select></label>
+            <label>Expiry series<select id="rollingCycle" class="desk-select"></select></label>
+            <label>Sell<select id="rollingShape" class="desk-select"><option value="straddle">ATM straddle</option><option value="strangle">OTM strangle</option></select></label>
+            <label>Short distance from ATM (steps)<input id="rollingDistance" class="desk-input" type="number" min="1" max="10" value="1" required></label>
+          </div>
+          <div class="bt-picker">
+            <label>From date<input type="date" class="desk-input" id="rollingFrom" required></label><label>To date<input type="date" class="desk-input" id="rollingTo" required></label>
+            <label>Entry signal (IST)<input type="time" class="desk-input" id="rollingStart" value="09:25" required></label><label>Close at (IST)<input type="time" class="desk-input" id="rollingExit" value="15:15" required></label>
+          </div>
+          <fieldset><legend>Adjust the trade</legend>
+            <label><input type="checkbox" id="rollingHedge"> Buy protective wings if the short pair loses money</label>
+            <div id="rollingHedgeFields" hidden><div class="bt-picker">
+              <label>Loss trigger (% of opening credit)<input type="number" class="desk-input" min="0.01" step="any" id="rollingLoss" value="25" required></label>
+              <label>Wing distance beyond each short (steps)<input type="number" class="desk-input" min="1" max="10" id="rollingWidth" value="2" required></label>
+            </div><p class="research-caption">Both wings open one minute after the trigger. The original shorts stay open. This creates an iron fly from a straddle or an iron condor from a strangle.</p></div>
+          </fieldset>
+          <details class="research-details bt-more"><summary>Volatility filters and slippage</summary><div class="bt-picker">
+            <label>HV30 min (%)<input type="number" min="0" step="any" id="rollingHvMin" class="desk-input"></label><label>HV30 max (%)<input type="number" min="0" step="any" id="rollingHvMax" class="desk-input"></label>
+            <label>ATM IV − HV30 min (pp)<input type="number" step="any" id="rollingSpreadMin" class="desk-input"></label><label>ATM IV − HV30 max (pp)<input type="number" step="any" id="rollingSpreadMax" class="desk-input"></label>
+            <label>Slippage per fill (premium points)<input type="number" min="0" step="0.01" id="rollingSlip" value="0" class="desk-input" required></label>
+          </div><p class="research-caption">HV30 uses 30 prior session returns and 245 trading days per year. Blank bounds allow any value.</p></details>
+          <p class="research-caption">Entry uses the next traded minute close after the signal. Each leg keeps its original strike and expiry series through the same-day exit.</p>
+          <button class="seg-btn" type="submit" id="rollingRun" disabled>Run rolling backtest</button>
+          <p id="rollingStatus" role="status" aria-live="polite"></p>
+        </form>
+        <section class="desk-panel bt-outcome" id="rollingResults" hidden aria-label="Rolling backtest results">
+          <h2>What happened?</h2><strong id="rollingAmount"></strong><p id="rollingCounts"></p><p id="rollingStats"></p><p id="rollingComparison"></p>
+          <details><summary>Trades and skipped days</summary><div class="overflow-x-auto"><table class="w-full"><thead><tr><th>Date</th><th>Status</th><th>Legs and fills (IST)</th><th>Hedge signal</th><th>Points</th><th>Reason</th></tr></thead><tbody id="rollingLedger"></tbody></table></div></details>
+          <button type="button" id="rollingCsv" class="seg-btn">Download results (CSV)</button>
+        </section>
+      </section>
+      <div id="recordedPanel" hidden>
       <p id="btLoadStatus" role="status" aria-live="polite"></p>
       <button id="btRetry" type="button" class="seg-btn" hidden>Retry archive</button>
       <div id="btContent" hidden>
@@ -661,6 +707,7 @@
           <label for="btPriceDate">Trading day</label><select id="btPriceDate" class="desk-select"></select>
           <p id="btPricePair"></p><p id="btPriceResult" class="research-caption"></p></details>
         </section>
+      </div>
       </div>
     </main>
 
