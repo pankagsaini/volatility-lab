@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-asBlxlVQpdU+riyVYOJKsobZAD4aLj6VdRyowT7/eYQ='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CnX28fM7Y8To0qRNuV7q6WWksV5kzWe6yRLOt6eAVK4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -162,7 +162,7 @@
     #regimeHistoryDates { white-space: nowrap; font-size: 11px; }
     #noResearchExpiry, .no-research-expiry #optionsKpis, .no-research-expiry #panel-smile > * { display:none; }
     .no-research-expiry #noResearchExpiry { display:block; }
-    #panel-zerodte.waiting > :not(:first-child), #panel-zerodte.waiting #zerodteDecayModeGroup { display:none; }
+    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview), #panel-zerodte.waiting #zerodteDecayModeGroup { display:none; }
     #regimeMainCanvas { touch-action: pan-y; }
     @media (max-width: 640px) {
       .desk-panel { padding: 12px; }
@@ -524,6 +524,11 @@
                 <button type="button" data-zmode="inr" class="zmode-btn seg-btn">₹ premium</button>
               </div>
             </div>
+          </div>
+
+          <div id="zerodtePreview" hidden class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-0.5">
+            <p id="zerodteSessionHours" class="text-sm font-bold text-white"></p>
+            <p id="zerodtePriorCapture" class="text-xs mono text-slate-300"></p>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
@@ -1043,6 +1048,8 @@
       var activeSymbol = 'NIFTY';
       var activeExpiryIdx = 0;
       var activeResTab = 'regime';
+      var lastResearchTab = 'regime';
+      var researchTabChoices = new Map();
       var activeMetric = 'levels';
       var deskWasOpen;
       var activeRange = '10D';
@@ -1505,6 +1512,9 @@
         var list = marketCatalog[activeSymbol] || [];
         const expiryTab = document.querySelector('[data-tab="zerodte"]');
         const expiring = list.some(row => row.expiry === deskSessionDay);
+        const choice = researchTabChoices.get(activeSymbol + '/' + deskSessionDay);
+        const tab = choice || (expiring ? 'zerodte' : lastResearchTab);
+        if (tab !== activeResTab) selectResearchTab(tab);
         expiryTab.textContent = expiring ? 'Expiry day (0DTE) · active' : 'Expiry day (0DTE)';
         expiryTab.title = expiring ? activeSymbol + ' · ' + deskSessionDay : 'No listed expiry for ' + deskSessionDay;
         document.getElementById('workspaceOptions').classList.toggle('no-research-expiry', activeExpiryIdx < 0);
@@ -2225,12 +2235,25 @@
         const badge = document.getElementById('zerodteContractBadge');
         const subtitle = document.getElementById('zerodteSubtitle');
         const captureTime = r?.ivCapturedAt;
-        const ready = !!r && !r.eod && !r.catalogueOnly && r.sessionDate === deskSessionDay &&
-          Date.parse(captureTime) <= Date.now() && istDayAndMinute(captureTime)?.day === deskSessionDay;
+        const capture = istDayAndMinute(captureTime);
+        const hours = r && TradingSessions.session(r.expiry);
+        const ready = !!hours && !r.eod && !r.catalogueOnly && r.sessionDate === deskSessionDay &&
+          capture?.day === deskSessionDay && capture.mins >= hours.startMins && capture.ms <= Date.now();
+        document.getElementById('zerodtePreview').hidden = !r || ready;
         document.getElementById('panel-zerodte').classList.toggle('waiting', !ready);
         if (!ready) {
-          if (badge) badge.textContent = r ? activeSymbol + ' ' + r.expiry + ' · armed' : 'No listed expiry for ' + deskSessionDay;
-          if (subtitle) subtitle.textContent = r ? 'Awaiting the first expiry-session capture.' : 'This desk activates at the market close preceding a listed expiry.';
+          if (badge) badge.textContent = r ? activeSymbol + ' ' + r.expiry + ' · active' : 'No listed expiry for ' + deskSessionDay;
+          if (subtitle) subtitle.textContent = r ? 'Awaiting the first expiry-session broker capture.' : 'This desk activates at the market close preceding a listed expiry.';
+          if (r) {
+            const cutoff = istDayAndMinute(TradingSessions.expiryMillis(r.expiry));
+            document.getElementById('zerodteSessionHours').textContent = hours && cutoff
+              ? 'Expiry trading hours · ' + r.expiry + ' · ' + fmtIstClockMin(hours.startMins) + '–' + fmtIstClockMin(cutoff.mins) + ' IST'
+              : 'Expiry trading hours awaiting confirmation';
+            const priorIv = !r.catalogueOnly && capture && capture.ms <= Date.now() && capture.day === r.sessionDate &&
+              capture.day === TradingSessions.previous(r.expiry) ? deskIv(r) : null;
+            document.getElementById('zerodtePriorCapture').textContent = priorIv === null ? ''
+              : 'Previous session ATM IV · ' + formatIv(priorIv) + ' · ' + capture.day + ' ' + fmtIstClockMin(capture.mins) + ' IST';
+          }
           return;
         }
         enrichItemWithBlack76(r, true);
@@ -2508,16 +2531,21 @@
         updateMarketClock();
       });
 
+      function selectResearchTab(tab) {
+        activeResTab = tab;
+        document.querySelectorAll('.res-tab-btn').forEach(function(b) {
+          const current = b.getAttribute('data-tab') === tab;
+          b.classList.toggle('active', current);
+          document.getElementById('panel-' + b.dataset.tab).classList.toggle('hidden', !current);
+        });
+      }
+
       document.querySelectorAll('.res-tab-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
-          activeResTab = this.getAttribute('data-tab');
-          document.querySelectorAll('.res-tab-btn').forEach(function(b) {
-            b.classList.toggle('active', b.getAttribute('data-tab') === activeResTab);
-          });
-          ['regime', 'term', 'smile', 'zerodte'].forEach(function(t) {
-            var el = document.getElementById('panel-' + t);
-            if (el) el.classList.toggle('hidden', t !== activeResTab);
-          });
+          const tab = this.getAttribute('data-tab');
+          researchTabChoices.set(activeSymbol + '/' + deskSessionDay, tab);
+          if (tab !== 'zerodte') lastResearchTab = tab;
+          selectResearchTab(tab);
           renderActiveOptionsTab();
         });
       });
