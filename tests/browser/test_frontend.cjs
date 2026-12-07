@@ -318,6 +318,16 @@ web.renderTab2Term();
 assert.match(element('termForecastSource').textContent,/1 of 3 expiries .*2027 calendar pending/);
 assert.match(comparisonBody.innerHTML,/54 days.*2027 calendar pending/);
 assert.equal(web.termChart.data.datasets[1].data[2].y,null);
+const references = web.window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries;
+references.push({expiry:'2027-01-05',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',
+  status:'Ready',calendar_status:'Estimated weekday horizon',estimated_egarch:16.25,estimated_sessions:37});
+web.renderTab2Term();
+assert.match(comparisonBody.innerHTML,/16.25%.*37 estimated sessions/);
+assert.match(element('termForecastSource').textContent,/2 of 3 expiries .*1 with estimated sessions/);
+assert.equal(web.termChart.data.datasets[1].data[2].y,16.25);
+assert.equal(web.termChart.data.datasets[1].pointStyle[2],'triangle');
+assert.equal(web.termChart.data.datasets[0].data[2].y,null);
+references.pop();
 web.marketCatalog.NIFTY.pop();
 web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/2026-12-29[\s\S]*?ATM call IV unavailable/);
@@ -588,18 +598,19 @@ if (process.argv.includes('--published-history') || process.argv.includes('--for
     const series = primary.forecasts[symbol] || secondary.indices[symbol]?.forecast;
     const dates = listings[symbol]?.option_expiries?.filter(d => d > (series?.training_through || '')) || [];
     const state = {forecasts:{[symbol]:series}};
-    const pending = [], missing = [];
+    const estimated = [], missing = [];
     let ready = 0;
     for (const expiry of dates) {
       const c = charts.comparison(state,symbol,{expiry});
-      if (!sessions.sourced(expiry)) {
-        assert.equal(c.egarch,null);
-        pending.push(expiry);
-      } else if (c.egarch === null) missing.push(expiry+' '+c.reason);
-      else ready++;
+      if (c.egarch === null) missing.push(expiry+' '+c.reason);
+      else {
+        assert.equal(Boolean(c.estimatedSessions), !sessions.sourced(expiry));
+        if (c.estimatedSessions) estimated.push(expiry);
+        ready++;
+      }
     }
     console.log(symbol+' EGARCH '+ready+'/'+dates.length+' listed expiries, trained through '+series?.training_through);
-    if (pending.length) console.log('::warning::'+symbol+' calendar pending for '+pending.join(', '));
+    if (estimated.length) console.log(symbol+' estimated session counts for '+estimated.join(', '));
     if (!dates.length || missing.length) console.log('::warning::'+symbol+' EGARCH coverage incomplete — '+(missing.join(', ') || 'no future listings'));
   }
 }

@@ -589,6 +589,14 @@ const server = http.createServer((request,response) => {
     const daily = await browser.newPage();
     try {
       const ref = JSON.parse(fs.readFileSync(path.join(root,'docs/index-research.json'),'utf8'));
+      for (const entry of Object.values(ref.indices)) {
+        const point = entry.forecast.expiries.find(p => p.expiry.startsWith('2027-'));
+        if (point) {
+          delete point.egarch;
+          Object.assign(point,{status:'Ready',calendar_status:'Estimated weekday horizon',estimated_sessions:24,estimated_egarch:15.25});
+        }
+      }
+      await daily.route('**/index-research.json*',route => route.fulfill({json:ref}));
       await daily.clock.setFixedTime(new Date(Date.parse(ref.published_at)+1000));
       await daily.route('https://script.google.com/**', route => route.abort());
       const errors = [];
@@ -609,7 +617,11 @@ const server = http.createServer((request,response) => {
             for (const point of series) {
               const record=entry.forecast.expiries.find(r=>r.expiry===point.expiry);
               const sourced=await daily.evaluate(expiry=>Number.isFinite(TradingSessions.expiryMillis(expiry)),point.expiry);
-              assert.equal(point.y,sourced ? record?.egarch ?? null : null);
+              assert.equal(point.y,sourced ? record?.egarch ?? null : record?.estimated_egarch ?? null);
+              if (!sourced && record?.estimated_egarch) {
+                assert.match(await daily.locator('#expiryComparisonBody').textContent(),/15.25%24 estimated sessions/);
+                assert.match(await daily.locator('#termForecastSource').textContent(),/estimated sessions/);
+              }
             }
           }
         }

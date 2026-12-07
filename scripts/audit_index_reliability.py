@@ -75,11 +75,14 @@ def reproduce(symbol, frame, forecast):
     engine = TermStructureForecast(frame, session_window(train)[1])
     differences = []
     for point in forecast["expiries"]:
-        if point.get("egarch") is None:
+        estimated = point.get("estimated_egarch") is not None
+        value = point.get("estimated_egarch" if estimated else "egarch")
+        if value is None:
             continue
-        ref = engine.for_expiry(point["expiry"])
-        error = abs(ref["EGARCH expiry RV"] - point["egarch"])
-        if (point["training_through"] != train or ref["Trading sessions"] != point["sessions"]
+        ref = engine.for_expiry(point["expiry"], estimate_calendar=estimated)
+        error = abs(ref["EGARCH expiry RV"] - value)
+        count = point["estimated_sessions" if estimated else "sessions"]
+        if (point["training_through"] != train or ref["Trading sessions"] != count
                 or ref["Training returns"] != point["training_returns"] or not error <= .00001):
             raise ValueError(f"{symbol} forecast for {point['expiry']} does not reproduce")
         differences.append(error)

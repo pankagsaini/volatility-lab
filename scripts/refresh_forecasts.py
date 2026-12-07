@@ -182,7 +182,7 @@ def refresh(now=None, candle_history=None):
         for series in state['forecasts'].values():
             if series['training_through'] != str(expected):
                 raise ValueError('Forecast training date does not match the latest completed session.')
-            verify_forecast_availability(series['expiries'])
+            verify_forecast_availability(series['expiries'], require_estimates=True)
         state['forecast_update'] = {'completed_session': str(expected), 'generated_at': datetime.now(IST).isoformat(),
                                     'provider': 'Upstox daily candles', 'status': 'complete'}
         for symbol in KEYS:
