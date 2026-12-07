@@ -448,13 +448,13 @@ const repairedIv = {NIFTY:13.6443540611, BANKNIFTY:16.9861869422};
   const desk = vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,bsm:bsmGreeks,blackIv:black76IvDec,bsmIv:bsmIvDec})',web);
   desk.setChains({schema:1,indices:{},historical_atm_closes:historicalCloses});
   for (const [symbol,expected] of Object.entries(repairedIv)) {
-    const [[day,iv,source]] = desk.history(symbol);
+    const [day,iv,source] = desk.history(symbol).find(row=>row[0]==='2026-11-27');
     assert.equal(day,'2026-11-27');
     assert(Math.abs(iv-expected)<1e-8);
     assert(source.includes(symbol==='NIFTY'?'BSM':'Black-76'));
     const capture = {date:day,expiry:Object.keys(historicalCloses[symbol][0].contracts)[0],
       atm_iv_pct:19,available_at:day+'T15:41:00+05:30'};
-    assert.equal(desk.history(symbol,{eod_observations:[capture]})[0][2],'upstox_close');
+    assert.equal(desk.history(symbol,{eod_observations:[capture]}).find(row=>row[0]===day)[2],'upstox_close');
   }
   web.Date=previousClock;
 }
@@ -496,10 +496,10 @@ if (process.argv.includes('--published-history')) {
         assert(obs.expiry > obs.date && obs.atm_iv_pct > 0 && Date.parse(obs.available_at) <= Date.now());
         closingIv.set(obs.date,obs.atm_iv_pct);
       }
-      if (!closingIv.has('2026-11-27') && Date.parse(historicalCloses[symbol][0].available_at)<=Date.now()) {
-        const repaired = web.eod.history(symbol).find(row=>row[0]==='2026-11-27');
-        assert(Math.abs(repaired[1]-repairedIv[symbol])<1e-8);
-        closingIv.set(repaired[0],repaired[1]);
+      const calculated = web.eod.history(symbol).filter(row=>row[2].includes('closing prices'));
+      for (const [day,iv] of calculated) {
+        if (day === '2026-11-27') assert(Math.abs(iv-repairedIv[symbol])<1e-8);
+        if (!closingIv.has(day)) closingIv.set(day,iv);
       }
       const latest = [...closingIv.keys(), ...closes.map(row=>row.d)].sort().at(-1);
       const cutoff = new Date(latest);

@@ -9,11 +9,28 @@ import pytest
 from scripts import audit_index_reliability, publish_index_research, publish_live_state, refresh_forecasts
 from scripts.close_surface_history import close_observation
 from scripts.publish_chart_history import captured_iv
-from scripts.publish_eod_chains import remember_forecasts
+from scripts.publish_eod_chains import remember_atm_close, remember_forecasts
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
 from volatility_lab.core.refresh_policy import refresh_due
 from volatility_lab.forecasting.expiry_forecast import TermStructureForecast, eligible_history, sessions
 from volatility_lab.services.market_table import aligned_spread, chart_iv_spread
+
+
+def test_closing_pair_receipt_survives_rebuild_and_withholds_ambiguous_or_untraded_atm():
+    seen = datetime(2026, 12, 4, 17, tzinfo=IST)
+    chain = {"future": 101, "strikes": [[100, 6, 10, 5, 12], [110, 3, 8, 11, 13]]}
+    entry = {"day": "2026-12-04", "spot": 101, "rate": .06, "contracts": {"2026-12-10": chain}}
+    history = {}
+    remember_atm_close(history, "SENSEX", entry, seen)
+    remember_atm_close(history, "SENSEX", entry, seen + timedelta(days=1))
+    [close] = history["SENSEX"]
+    assert close["available_at"] == seen.isoformat()
+    assert close["contracts"]["2026-12-10"]["strikes"] == [chain["strikes"][0]]
+    remember_atm_close(history, "SENSEX", {**entry, "spot": 105}, seen)
+    assert not history["SENSEX"]
+    chain["strikes"][0][1] = None
+    remember_atm_close(history, "SENSEX", entry, seen)
+    assert not history["SENSEX"]
 
 
 @pytest.mark.parametrize("day", [date(2024, 3, 2), date(2024, 5, 18)])

@@ -113,8 +113,14 @@ jobs:
       - name: Retain verified pricing inputs during an official source outage
         if: steps.pricing.outcome == 'failure'
         run: python scripts/refresh_pricing_inputs.py --retain --output docs/pricing-inputs.json
+      - name: Retain dated exchange closes across publications
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/eod-checkpoint
+          key: eod-chains-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: eod-chains-v1-
       - name: Publish official exchange closing option chains
-        run: python scripts/publish_eod_chains.py
+        run: python scripts/publish_eod_chains.py --checkpoint "$RUNNER_TEMP/eod-checkpoint/eod-chains.json"
       - name: Verify paper data is absent from the Pages artifact
         run: |
           test ! -e docs/paper-ledger.json

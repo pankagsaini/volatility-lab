@@ -8,7 +8,8 @@ const context=vm.createContext({Date,console,document:{getElementById:element},m
 vm.runInContext(html.slice(start,html.indexOf('\n      }',start)+8),context);
 async function verify(kind,forecastKind,expected) {
   context.syncLiveCloudSnapshot=async()=>{context.lastCloudRefresh={kind};return kind==='updated';};
-  context.refreshPublishedForecasts=async()=>({kind:forecastKind});
+  context.refreshPublications=async()=>[{kind:forecastKind}];
+  context.activeSymbol='NIFTY';
   await context.refreshDesk();
   assert.match(element('refreshStatus').textContent,expected);
   assert.equal(element('syncDesk').disabled,false);
@@ -66,6 +67,7 @@ async function verify(kind,forecastKind,expected) {
  poll.liveSnapshotRequest=null;poll.pollMarketDesk();await new Promise(r=>setImmediate(r));assert.equal(marketCalls,2);
  poll.getMarketSessionState=()=>({isOpen:false,day:'2026-11-19',mins:940});hiddenPanel=true;poll.pollMarketDesk();assert.equal(closingCalls,0);
  hiddenPanel=false;poll.pollMarketDesk(true);poll.pollMarketDesk();assert.equal(closingCalls,1);
+ now+=30000;poll.pollMarketDesk(true);assert.equal(marketCalls,3,'Returning after close fetches the final capture even after an intraday capture was loaded');
  now+=120000;poll.document.hidden=true;poll.pollMarketDesk();assert.equal(closingCalls,1);
  console.log('Refresh UI passed: updated, unchanged, failure, timeout, forecast status and concurrent clicks.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -184,6 +184,9 @@ function initRollingWorkspace() {
   cycles();refresh();
   window.addEventListener('hashchange',route);
   window.addEventListener('focus',load);
+  window.addEventListener('online',load);
+  document.addEventListener('visibilitychange',()=>{if (!document.hidden) load();});
+  setInterval(()=>{if (!document.hidden) load();},300000);
   route();
 }
 document.addEventListener('DOMContentLoaded',initRollingWorkspace);

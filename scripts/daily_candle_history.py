@@ -11,7 +11,8 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from volatility_lab.core.market_calendar import IST
+from volatility_lab.core.market_calendar import IST, completed_session
+from volatility_lab.ingestion.snapshot_risk import closing_risk_history
 from volatility_lab.core.vol_lib import validate_ohlc
 from volatility_lab.storage.references import REFERENCE_DIR, text_digest
 
@@ -39,6 +40,18 @@ def validate(bundle):
     return bundle
 
 
+def write_with_closes(bundle, output):
+    through = min(bundle["through"], completed_session(datetime.now(IST)).isoformat())
+    closes = {}
+    for name, entry in bundle["files"].items():
+        frame = pd.read_csv(StringIO(entry["csv"]), dtype={"Date": str})
+        symbol = name.split("_")[0].upper()
+        for day, risk in closing_risk_history(frame, frame.Date.iloc[0], through):
+            closes.setdefault(day, {})[symbol] = [risk[k] for k in ("close", "hv10", "hv20", "hv30", "ewma")]
+    bundle["closing_risk"] = closes
+    output.write_text(json.dumps(bundle, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+
+
 def write_bundle(source, output):
     files = {}
     for name in NAMES:
@@ -46,7 +59,7 @@ def write_bundle(source, output):
         files[name] = {"csv": csv, "sha256": text_digest(csv.encode())}
     through = files[NAMES[0]]["csv"].splitlines()[-1].split(",")[0]
     bundle = validate({"schema": 1, "provider": "Upstox daily candles", "through": through, "files": files})
-    output.write_text(json.dumps(bundle, separators=(",", ":")), encoding="utf-8")
+    write_with_closes(bundle, output)
     print(f"Published verified daily risk histories through {through}.")
 
 
@@ -76,7 +89,7 @@ def retain(output):
                 raise ValueError("Bundled daily history checksum mismatch")
         write_bundle(REFERENCE_DIR, output)
     else:
-        output.write_text(json.dumps(previous, separators=(",", ":")), encoding="utf-8")
+        write_with_closes(previous, output)
         print(f"Retained the previously published daily risk histories through {previous['through']}.")
 
 

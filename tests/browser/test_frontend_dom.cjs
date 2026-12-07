@@ -183,6 +183,16 @@ const server = http.createServer((request,response) => {
       assert(await page.locator('#btRetryMarks').isHidden());
     }
     assert.equal(await page.locator('#btLedgerBody tr').count(),1);
+    // New recordings update archive coverage without replacing the selected strategy or its result.
+    const originalManifest=JSON.parse(fs.readFileSync(path.join(root,'docs/backtest-data/replay/manifest.json'),'utf8'));
+    const nextManifest={...originalManifest, archiveRevision:'9'.repeat(40)};
+    await page.route('**/backtest-data/replay/manifest.json',route=>route.fulfill({json:nextManifest}));
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction(()=>document.getElementById('btLoadStatus').textContent.includes('Archive updated'));
+    assert.equal(await page.locator('#cxFrom').inputValue(),'2026-11-11');
+    assert(await page.locator('#btResults').isVisible());
+    assert.equal(await page.locator('#btLedgerBody tr').count(),1);
+    await page.unroute('**/backtest-data/replay/manifest.json');
     await page.route('**/backtest-data/replay/NIFTY-2026-11-12.json', route=>route.abort());
     await page.locator('#cxTo').fill('2026-11-12');
     await page.locator('#runBacktestBtn').click();
@@ -532,6 +542,16 @@ const server = http.createServer((request,response) => {
         assert.equal(await cold.locator('#kpiVrpSpread').textContent(),spread);
         assert.equal(await cold.evaluate(s=>window.marketCatalog[s][0].riskAsOf,sym),null);
       }
+      // An open tab receives corrected daily closes even when the broker snapshot stays unchanged.
+      const prices = {'2026-12-01':{NIFTY:[25000,21,19,17,18],BANKNIFTY:[55000,30,26,22,23]}};
+      await cold.route('**/daily-candle-history.json',route=>route.fulfill({json:{
+        schema:1,provider:'Upstox daily candles',through:'2026-12-01',closing_risk:prices,
+        files:Object.fromEntries(['nifty','banknifty'].map(s=>[s+'_one_year.csv',{sha256:'a'.repeat(64)}]))}}));
+      await cold.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      await cold.waitForFunction(()=>document.getElementById('kpiHvGarch').textContent==='30.00% / 22.00%');
+      await cold.locator('[data-sym="NIFTY"]').click();
+      assert.equal(await cold.locator('#kpiHvGarch').textContent(),'21.00% / 17.00%');
+      assert.equal(await cold.locator('[data-range].active').textContent(),'10D');
     } finally { await cold.close(); }
     // Each additional desk can open all four tabs before its first broker capture.
     const daily = await browser.newPage();
