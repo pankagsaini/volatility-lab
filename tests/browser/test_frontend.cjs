@@ -17,7 +17,7 @@ const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/op
 vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
-  'forwardInterval','black76Price','normCdf','normPdf','currentRow','chartOpts',
+  'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','chartOpts',
   'formatIv','deskIv','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
@@ -39,7 +39,7 @@ assert.equal(web.getMarketSessionState('2027-01-04T10:00:00+05:30').status,'CALE
 for (const day of ['2026-12-12','2026-12-25','2026-02-31','2027-01-04']) {
   assert(Number.isNaN(schedule.expiryMillis(day)));
 }
-web.eod=vm.runInContext('createEodDesk({clock:expiryClock})',web);
+web.eod=vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,bsm:bsmGreeks,blackIv:black76IvDec,bsmIv:bsmIvDec})',web);
 web.updateOrCreateChart = (prior, ctx, type, data, options) => ({data, options, update(){}});
 const oiStart = html.indexOf('      var OIDATA_MEDIAN_DECAY_POINTS');
 assert(oiStart >= 0, 'OIDATA_MEDIAN_DECAY_POINTS');
@@ -440,6 +440,24 @@ assert(!element('regimeHorizonTableBody').innerHTML.includes('Yang–Zhang'));
 assert(!html.includes('plotly.min.js'));
 assert.equal(charts.tooltipName('DTE-matched EGARCH RV (%)'),'EGARCH');
 assert.equal(charts.tooltipName('Captured ATM IV · term baseline'),'IV');
+const historicalCloses = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/eod-chains.json'))).historical_atm_closes;
+const repairedIv = {NIFTY:13.6443540611, BANKNIFTY:16.9861869422};
+{
+  const previousClock = web.Date;
+  web.Date = class extends Date {static now(){return Date.parse('2026-12-08T00:00:00+05:30')}};
+  const desk = vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,bsm:bsmGreeks,blackIv:black76IvDec,bsmIv:bsmIvDec})',web);
+  desk.setChains({schema:1,indices:{},historical_atm_closes:historicalCloses});
+  for (const [symbol,expected] of Object.entries(repairedIv)) {
+    const [[day,iv,source]] = desk.history(symbol);
+    assert.equal(day,'2026-11-27');
+    assert(Math.abs(iv-expected)<1e-8);
+    assert(source.includes(symbol==='NIFTY'?'BSM':'Black-76'));
+    const capture = {date:day,expiry:Object.keys(historicalCloses[symbol][0].contracts)[0],
+      atm_iv_pct:19,available_at:day+'T15:41:00+05:30'};
+    assert.equal(desk.history(symbol,{eod_observations:[capture]})[0][2],'upstox_close');
+  }
+  web.Date=previousClock;
+}
 const tooltip = web.chartOpts('%',false).plugins.tooltip.callbacks.label;
 assert.equal(tooltip({dataset:{label:'Captured IV (%)'},parsed:{y:15.725}}),'IV: 15.72%');
 assert.equal(tooltip({dataset:{label:'DTE-matched EGARCH RV (%)'},parsed:{y:17}}),'EGARCH: 17.00%');
@@ -452,6 +470,7 @@ if (process.argv.includes('--published-history')) {
     web.window.VL_PUBLIC_STATE = state;
     const seed = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/eod-iv-history.json'),'utf8'));
     web.eod.setHistory(seed);
+    web.eod.setChains({schema:1,indices:{},historical_atm_closes:historicalCloses});
     web.REAL_HISTORICAL_1Y = JSON.parse(html.match(/var REAL_HISTORICAL_1Y = (.*);/)[1]);
     web.activeRange = '1Y';
     web.activeMetric = 'levels';
@@ -477,6 +496,11 @@ if (process.argv.includes('--published-history')) {
         assert(obs.expiry > obs.date && obs.atm_iv_pct > 0 && Date.parse(obs.available_at) <= Date.now());
         closingIv.set(obs.date,obs.atm_iv_pct);
       }
+      if (!closingIv.has('2026-11-27') && Date.parse(historicalCloses[symbol][0].available_at)<=Date.now()) {
+        const repaired = web.eod.history(symbol).find(row=>row[0]==='2026-11-27');
+        assert(Math.abs(repaired[1]-repairedIv[symbol])<1e-8);
+        closingIv.set(repaired[0],repaired[1]);
+      }
       const latest = [...closingIv.keys(), ...closes.map(row=>row.d)].sort().at(-1);
       const cutoff = new Date(latest);
       cutoff.setUTCFullYear(cutoff.getUTCFullYear()-1);
@@ -485,7 +509,7 @@ if (process.argv.includes('--published-history')) {
         .sort(([a],[b])=>a.localeCompare(b));
       assert.deepEqual(Array.from(levels[0].data).filter(Number.isFinite),eligible.map(row=>row[1]));
       assert(total > 0);
-      console.log(symbol, total, 'observed closing ATM IV values in the one-year chart');
+      console.log(symbol, total, 'closing ATM IV values in the one-year chart');
     }
   } else {
     assert(['retained','unavailable'].includes(state.surface_archive_status));
