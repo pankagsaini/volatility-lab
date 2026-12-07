@@ -1,6 +1,6 @@
-"""Recover dated Dhan observations into the private archive."""
+"""Archive one NIFTY front-weekly put for the November 30, 2026 replay."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from hashlib import sha256
 import json
 from math import isfinite
@@ -35,45 +35,46 @@ def extract(request, response):
     return prices
 
 
-def archive_receipts(mirror, root, day, selectors):
-    folder = root / mirror.history_name
+def recover(root, staging, credentials):
+    mirror = dhan.DriveMirror(staging, root, credentials, history_name=DIRECTORY)
+    dhan.DRIVE_MIRROR = mirror
+    mirror.pull_startup_state()
+    if dhan.legacy_busy(root):
+        raise RuntimeError("The legacy Drive writer is still active.")
+    folder = root / DIRECTORY
     files = mirror._list_children(mirror.history_id)
+    selectors = [
+        item for item in dhan.series("NIFTY", DAY, END, False)
+        if item[0].startswith("WEEK_1_") and item[0].endswith("_PUT")
+    ]
+    prices = {clock: set() for clock in GAPS}
+    hashes = {}
     dhan.RUN_DEADLINE = monotonic() + 320 * 60
     dhan.request_pacer = dhan.DownloadPacer(root / "options-request-budget.json")
     with dhan.open_dhan_session_from_env() as session:
-        if any(f"{symbol}_{day}_{key}.json" not in files for symbol, key, _, _ in selectors):
+        if any(f"NIFTY_{DAY}_{key}.json" not in files for key, _, _ in selectors):
             profile = dhan.call_api_with_retries(session, "profile")
             if str(profile.get("dataPlan", "")).lower() != "active":
                 raise RuntimeError("Dhan did not confirm an active historical data subscription.")
             session.headers["client-id"] = str(profile.get("dhanClientId") or profile["clientId"])
-        for symbol, key, endpoint, request in selectors:
-            path = folder / f"{symbol}_{day}_{key}.json"
+        for key, endpoint, request in selectors:
+            path = folder / f"NIFTY_{DAY}_{key}.json"
             if path.name in files:
                 mirror._download_file(files[path.name]["id"], path)
                 packet = json.loads(path.read_bytes())
-                if (packet["provider"], packet["endpoint"], packet["request"]) != ("Dhan", endpoint, request):
+                if packet["provider"] != "Dhan" or packet["endpoint"] != endpoint or packet["request"] != request:
                     raise ValueError("Private receipt does not match the requested contract.")
+                marks = extract(request, packet["response"])
             else:
                 response = dhan.call_api_with_retries(session, endpoint, request)
-                dhan.normalize_candles(response, endpoint, request)
+                marks = extract(request, response)
                 packet = dict(provider="Dhan", endpoint=endpoint, request=request, response=response)
                 path.write_bytes(json.dumps(packet, separators=(",", ":"), allow_nan=False).encode())
                 mirror._upload_file(mirror.history_id, path, "application/json", children=files)
-            yield symbol, key, path, request, packet["response"]
-
-
-def recover(root, mirror):
-    selectors = [
-        ("NIFTY", key, endpoint, request) for key, endpoint, request in dhan.series("NIFTY", DAY, END, False)
-        if key.startswith("WEEK_1_") and key.endswith("_PUT")
-    ]
-    prices = {clock: set() for clock in GAPS}
-    hashes = {}
-    for _, _, path, request, response in archive_receipts(mirror, root, DAY, selectors):
-        hashes[path.name] = sha256(path.read_bytes()).hexdigest()
-        for clock, price in extract(request, response).items():
-            prices[clock].add(price)
-    receipt = root / mirror.history_name / f"NIFTY_{DAY}_{STRIKE}_PE.json"
+            hashes[path.name] = sha256(path.read_bytes()).hexdigest()
+            for clock, price in marks.items():
+                prices[clock].add(price)
+    receipt = folder / f"NIFTY_{DAY}_{STRIKE}_PE.json"
     verified = {clock: next(iter(values)) for clock, values in sorted(prices.items()) if len(values) == 1}
     missing = sorted(GAPS - verified.keys())
     receipt.write_text(json.dumps({
@@ -87,30 +88,6 @@ def recover(root, mirror):
         raise RuntimeError("Some requested minutes had missing or conflicting traded closes.")
 
 
-def recover_chart_close(root, mirror):
-    from dhan_chart_history import SYMBOL_SPEC, paired_iv
-    from volatility_lab.core.market_calendar import session_window
-
-    day = date(2026, 11, 27)
-    bar = int((session_window(day)[1] - timedelta(minutes=1)).timestamp())
-    selectors = []
-    # Neither index expires on this session. Use front weekly NIFTY and front monthly BANKNIFTY.
-    for symbol, (cycle, _, _) in SYMBOL_SPEC.items():
-        for key, endpoint, request in dhan.series(symbol, day, day + timedelta(days=1), False):
-            if key in (f"{cycle}_1_ATM_CALL", f"{cycle}_1_ATM_PUT"):
-                selectors.append((symbol, key, endpoint, request))
-    legs = {symbol: {} for symbol in SYMBOL_SPEC}
-    for symbol, key, _, request, response in archive_receipts(mirror, root, day, selectors):
-        data, _ = dhan.normalize_candles(response, "charts/rollingoption", request)
-        if bar in data["timestamp"]:
-            i = data["timestamp"].index(bar)
-            if data["volume"][i] > 0 and 0 < data["low"][i] <= data["close"][i] <= data["high"][i]:
-                legs[symbol][key.rsplit("_", 1)[1]] = tuple(data[k][i] for k in ("strike", "spot", "iv"))
-    for symbol, (_, step, _) in SYMBOL_SPEC.items():
-        value = paired_iv(legs[symbol].get("CALL"), legs[symbol].get("PUT"), step)
-        print(f"{symbol} {day} closing ATM IV (%):", round(value, 6) if value is not None else "unavailable")
-
-
 if __name__ == "__main__":
     staging = os.environ["DHAN_STAGING_FOLDER_ID"]
     credentials = dhan.drive_credentials()
@@ -120,14 +97,4 @@ if __name__ == "__main__":
         if not acquired:
             raise RuntimeError("Another archive job owns the shared writer lock. Retry after it finishes.")
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            chart = os.environ.get("RECOVERY_TARGET") == "nov27-chart"
-            mirror = dhan.DriveMirror(staging, root, credentials, history_name="chart-close-recovery" if chart else DIRECTORY)
-            dhan.DRIVE_MIRROR = mirror
-            mirror.pull_startup_state()
-            if dhan.legacy_busy(root):
-                raise RuntimeError("The legacy Drive writer is still active.")
-            if chart:
-                recover_chart_close(root, mirror)
-            else:
-                recover(root, mirror)
+            recover(Path(tmp), staging, credentials)
