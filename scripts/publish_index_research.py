@@ -209,7 +209,7 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 digest = sha256(frame.tail(751).to_csv(index=False, lineterminator="\n").encode()).hexdigest()
                 cached = entry.get("forecast", {}).get("expiries", [])
                 try:
-                    verify_forecast_availability(cached)
+                    verify_forecast_availability(cached, require_estimates=True)
                     complete = {row["expiry"] for row in cached} == {d for d in contracts if d > str(through)}
                 except (ValueError, KeyError, TypeError):
                     complete = False
@@ -217,7 +217,7 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                         or entry.get("forecast_version") != [TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR, CALENDAR_REVISION]):
                     catalog = {sym: [{"expiry": d} for d in contracts]}
                     forecast = build_catalog(catalog, data, now)["forecasts"][sym]
-                    verify_forecast_availability(forecast["expiries"])
+                    verify_forecast_availability(forecast["expiries"], require_estimates=True)
                     entry.update(forecast=dict(forecast, generated_at=datetime.now(IST).isoformat()), training_digest=digest,
                                  forecast_version=[TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR, CALENDAR_REVISION])
                 entry["contracts"] = contracts

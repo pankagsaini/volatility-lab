@@ -1,6 +1,6 @@
 """Expiry variance matching; consistent trading-session horizon annualization (with fast horizon caching)."""
 from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
-from datetime import timedelta
+from datetime import date, timedelta
 from functools import cached_property, lru_cache
 import numpy as np
 import pandas as pd
@@ -14,7 +14,8 @@ except ImportError:
 from market_calendar import MIN_SUPPORTED_YEAR, LAST_SOURCED_HOLIDAY_YEAR, expiry_close, is_trading_day, last_trading_day_on_or_before, session_window
 
 VERSION = 'expiry-v6-session-close-garch265'
-TERM_VERSION = 'term-v3-verified-session-egarch'
+TERM_VERSION = 'term-v4-listed-expiry-estimates'
+ESTIMATED_CALENDAR = 'Estimated weekday horizon'
 CALENDAR_SOURCE = 'https://nsearchives.nseindia.com/content/circulars/FAOP71777.pdf'
 
 
@@ -34,6 +35,18 @@ def sessions(start, end, *, allow_provisional=False):
     if start_d > end_d:
         return []
     return list(_cached_sessions(start_d.isoformat(), end_d.isoformat(), allow_provisional))
+
+
+def estimated_session_count(through, expiry):
+    """Count confirmed sessions first, then Mon–Fri until the listed expiry (inclusive)."""
+    start = pd.Timestamp(through).date() + timedelta(days=1)
+    end = pd.Timestamp(expiry).date()
+    boundary = date(LAST_SOURCED_HOLIDAY_YEAR, 12, 31)
+    if start > end or end <= boundary:
+        raise ValueError('Estimated horizon requires a future unsourced expiry.')
+    known = len(sessions(start, min(end, boundary)))
+    first = max(start, boundary + timedelta(days=1))
+    return known + int(np.busday_count(first, end + timedelta(days=1)))
 
 
 def _completed_history(frame, cutoff_date):
@@ -224,23 +237,25 @@ class TermStructureForecast:
         ewma_daily = rv_snapshot(year)['ewma_next_session_vol'] ** 2 / TRADING_SESSIONS_PER_YEAR
         return variances, status, observations, ewma_daily
 
-    def for_expiry(self, expiry):
+    def for_expiry(self, expiry, *, estimate_calendar=False):
         from volatility_lab.core.market_calendar import require_sourced
-        require_sourced(expiry)
-        if session_window(expiry) is None:
+        estimated = estimate_calendar and pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR
+        if not estimated:
+            require_sourced(expiry)
+        if not estimated and session_window(expiry) is None:
             raise ValueError("Expiry is not a verified trading session.")
         if same_day(expiry, self.quote):
             raise ValueError(SAME_DAY_STATUS)
         _, year, anchor = self._training
         last = anchor.date()
-        count = len(sessions(last + timedelta(days=1), expiry))
+        count = estimated_session_count(last, expiry) if estimated else len(sessions(last + timedelta(days=1), expiry))
         if not 0 < count <= HORIZON_CAP:
             raise ValueError('Unsupported expiry forecast horizon.')
         from volatility_lab.forecasting.egarch import SIMULATIONS, SEED
         variances, status, observations, ewma_daily = self._models
         value = np.nan if variances is None else float(100 * np.sqrt(TRADING_SESSIONS_PER_YEAR * variances[:count].mean()))
         ewma_total = float(ewma_daily * count)
-        matched = last == self.quote.date() and self.quote >= anchor
+        matched = not estimated and last == self.quote.date() and self.quote >= anchor
         return {
             'Expiry': str(expiry), 'Training through': str(last),
             'EGARCH expiry RV': value, 'EGARCH status': status,
@@ -251,11 +266,11 @@ class TermStructureForecast:
             'Trading sessions': count, 'Training returns': observations,
             'Model': 'EGARCH(1,1,1) Gaussian', 'Simulations': SIMULATIONS,
             'Simulation seed': SEED, 'Version': TERM_VERSION,
-            'Calendar status': 'Provisional future holidays' if pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR else 'Sourced annual calendar',
+            'Calendar status': ESTIMATED_CALENDAR if estimated else 'Sourced annual calendar',
             'Forecast as of': anchor.isoformat(),
             'Quote as of': self.quote.isoformat(),
             'Comparison ready': matched,
-            'Forecast basis': 'Same close' if matched else 'Previous close · reference',
+            'Forecast basis': 'Estimated session count' if estimated else ('Same close' if matched else 'Previous close · reference'),
         }
 
 

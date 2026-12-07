@@ -75,7 +75,12 @@ def test_current_risk_can_publish_when_all_listed_expiries_await_calendar():
     catalog = {'BANKNIFTY': [{'expiry': '2027-01-25'}]}
     series = publisher.build_catalog(catalog, data, as_of)['forecasts']['BANKNIFTY']
     assert series['closing_risk']['as_of'] == '2026-11-17'
-    assert series['expiries'][0]['status'] == 'Awaiting sourced exchange calendar'
+    point = series['expiries'][0]
+    assert point['estimated_egarch'] > 0 and point['estimated_sessions'] > 0
+    assert point['calendar_status'] == 'Estimated weekday horizon'
+    publisher.verify_forecast_availability([point], require_estimates=True)
+    with pytest.raises(ValueError, match='estimated EGARCH horizon'):
+        publisher.verify_forecast_availability([dict(point, estimated_sessions=1)], require_estimates=True)
     assert 'egarch' not in series['expiries'][0]
     publisher.verify_forecast_availability(series['expiries'])
     with pytest.raises(ValueError, match='No eligible EGARCH'):

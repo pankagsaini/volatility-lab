@@ -43,12 +43,15 @@ def forecast_fields(state, now):
             if (expiry <= through or expiry in expiries or anchor != window[1] or row["training_through"] != through.isoformat()
                     or not isinstance(row["status"], str)):
                 raise ValueError("Inconsistent dated expiry forecast")
-            if row.get("egarch") is not None and (
-                    not finite(row["egarch"]) or row["egarch"] <= 0 or row.get("model") != "EGARCH(1,1,1) Gaussian"
-                    or any(type(row.get(key)) is not int or row[key] <= 0 for key in ("sessions", "training_returns", "simulations"))):
+            estimated = row.get("estimated_egarch") is not None
+            value = row.get("estimated_egarch" if estimated else "egarch")
+            count = "estimated_sessions" if estimated else "sessions"
+            if value is not None and (
+                    not finite(value) or value <= 0 or row.get("model") != "EGARCH(1,1,1) Gaussian"
+                    or any(type(row.get(key)) is not int or row[key] <= 0 for key in (count, "training_returns", "simulations"))):
                 raise ValueError("Invalid expiry EGARCH estimate")
             fields = ("expiry", "as_of", "training_through", "status", "model", "sessions", "training_returns",
-                      "calendar_status", "simulations", "seed", "egarch")
+                      "calendar_status", "simulations", "seed", "egarch", "estimated_egarch", "estimated_sessions")
             points.append({key: row[key] for key in fields if key in row})
             expiries.add(expiry)
         publish_live_state.withhold_provisional_forecasts(points)

@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ffUgXo45QVF2LlbasqKFdQlnpcOHBNV81/eqPVTyJa0='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-asBlxlVQpdU+riyVYOJKsobZAD4aLj6VdRyowT7/eYQ='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=drive-4"></script>
   <script src="scripts/backtest-workspace.js?v=custom-5"></script>
   <script src="scripts/index-pilot.js?v=20261207-recovery"></script>
-  <script src="scripts/options-charts.js?v=20261207-coverage"></script>
+  <script src="scripts/options-charts.js?v=20261207-estimates"></script>
   <script src="scripts/eod-desk.js?v=20261207-refresh"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="vendor/chart.umd.js?v=4.4.1"></script>
@@ -2013,10 +2013,12 @@
           : ' · generation time unavailable';
         const comparisons = list.map(row => OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, row));
         const ready = comparisons.filter(c => c.egarch !== null).length;
+        const estimated = comparisons.filter(c => c.estimatedSessions).length;
         const reasons = new Map();
         for (const {reason} of comparisons) if (reason) reasons.set(reason, (reasons.get(reason) || 0) + 1);
         document.getElementById('termForecastSource').textContent = [
           'DTE-matched EGARCH', ready + ' of ' + list.length + ' expiries' + (ready === 1 ? ' (single point)' : ''),
+          estimated ? '▲ ' + estimated + ' with estimated sessions (weekdays until holidays are confirmed)' : '',
           ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')'),
           forecastThrough ? 'Trained through ' + forecastThrough + ' close' + generationLabel : ''
         ].filter(Boolean).join(' · ');
@@ -2070,7 +2072,7 @@
           return '<tr class="'+(item.expiry === selected?.expiry ? 'bg-sky-500/15' : '')+'">'+
             '<td class="text-left"><button type="button" class="expiry-link" data-compare-expiry="'+escapeHtml(item.expiry)+'" aria-label="Inspect smile for '+escapeHtml(item.expiry)+'">'+escapeHtml(item.expiry)+'</button><div class="text-slate-400">'+formatLiveNumber(axisDays[i],0)+' days</div></td>'+
             '<td class="text-sky-300">'+formatIv(ivArr[i])+'<div class="text-slate-400">'+stamp+ivStatus+'</div></td>'+
-            '<td class="text-violet-300" title="'+escapeHtml(c.context)+'">'+(c.reason ? escapeHtml(c.reason) : formatIv(c.egarch))+'</td>'+
+            '<td class="text-violet-300" title="'+escapeHtml(c.context)+'">'+(c.reason ? escapeHtml(c.reason) : formatIv(c.egarch))+(c.estimatedSessions ? '<div class="text-slate-400">'+c.estimatedSessions+' estimated sessions</div>' : '')+'</td>'+
             '<td>'+escapeHtml(c.training || '—')+'</td>'+
             '<td class="text-left">'+(books ? escapeHtml(books.fresh+'/'+books.sides+' sides fresh · '+books.oneLot+' with a one-lot bid and ask') : '—')+'</td></tr>';
         }).join('');
@@ -2099,6 +2101,7 @@
           ]
         };
         termData.datasets.push({label:'DTE-matched EGARCH RV (%)', data:comparisons.map(c => c.egarch),
+          pointStyle:comparisons.map(c => c.estimatedSessions ? 'triangle' : 'circle'),
           borderColor:'#a78bfa', pointRadius:5, borderWidth:3, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0});
         termData.datasets.forEach(ds => {
           ds.data = ds.data.map((y, i) => ({x:axisDays[i], y, expiry:list[i].expiry}));

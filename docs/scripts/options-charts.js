@@ -44,9 +44,14 @@ const OptionsCharts = (() => {
     const series = state?.forecasts?.[symbol];
     const matches = (series?.expiries || []).filter(item => item.expiry === expiry);
     const record = matches[0];
-    if (!TradingSessions.sourced(expiry) || record?.calendar_status === 'Provisional future holidays')
+    const sourced = TradingSessions.sourced(expiry);
+    const estimated = !sourced && record?.calendar_status === 'Estimated weekday horizon' &&
+      TradingSessions.sourced(record.training_through) && Number.isInteger(record.estimated_sessions) &&
+      record.estimated_sessions > 0 && record.estimated_sessions <= 265 && record.egarch == null;
+    if ((!sourced && !estimated) || record?.calendar_status === 'Provisional future holidays')
       return {reason:String(expiry).slice(0,4) + ' calendar pending'};
-    if (!Number.isFinite(TradingSessions.expiryMillis(expiry)) || record?.calendar_status === 'Closed or unverified session')
+    if (sourced && record?.calendar_status === 'Estimated weekday horizon') return {reason:'Forecast refresh pending'};
+    if ((!estimated && !Number.isFinite(TradingSessions.expiryMillis(expiry))) || record?.calendar_status === 'Closed or unverified session')
       return {reason:'Expiry session unverified'};
     if (!record) return {reason:'Forecast pending'};
     if (matches.length !== 1) return {reason:'Duplicate forecasts'};
@@ -55,15 +60,16 @@ const OptionsCharts = (() => {
         record.training_through !== new Date(anchor + 19800000).toISOString().slice(0,10) ||
         (series.training_through && series.training_through !== record.training_through))
       return {reason:'Training date unverified'};
-    if (!positive(record.egarch) || !['Ready', 'PerformanceWarning'].includes(record.status === undefined ? 'Ready' : record.status))
+    if (!positive(estimated ? record.estimated_egarch : record.egarch) || !['Ready', 'PerformanceWarning'].includes(record.status === undefined ? 'Ready' : record.status))
       return {reason:'Model unavailable'};
-    return {record};
+    return {record, estimated};
   }
   function forecast(state, symbol, row) {
-    return resolveForecast(state, symbol, row).record || null;
+    const {record, estimated} = resolveForecast(state, symbol, row);
+    return estimated ? null : record || null;
   }
   function comparison(state, symbol, row) {
-    const {record, reason} = resolveForecast(state, symbol, row);
+    const {record, reason, estimated} = resolveForecast(state, symbol, row);
     const captured = Date.parse(row.ivCapturedAt || row.archivedAsOf);
     const forecastAt = Date.parse(record?.as_of);
     const day = stamp => Number.isFinite(stamp) ? new Date(stamp + 19800000).toISOString().slice(0,10) : '';
@@ -83,8 +89,8 @@ const OptionsCharts = (() => {
       context = record.training_through === expected ? 'Available at capture' : 'Stale training session';
     }
     const iv = positive(row.brokerAtmIv) ? row.brokerAtmIv : null;
-    const egarch = positive(record?.egarch) ? record.egarch : null;
-    return {iv, egarch, reason, context, training:record?.training_through || null,
+    const egarch = estimated ? record.estimated_egarch : record?.egarch ?? null;
+    return {iv, egarch, reason, context, estimatedSessions:estimated ? record.estimated_sessions : null, training:record?.training_through || null,
       egarchGap:null}; // Native broker IV annualization is unverified.
   }
   return {smile, straddleSeries, tooltipName, forecast, comparison};
