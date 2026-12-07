@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-HWV42BETCYG9bfZpd/YLmu0HsoxO4LPyUvqWD5rjuxs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-W2NZPFXLUyKMJWWhVusi+e3UUMU0gTfneWx50kv5DhM='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -1658,7 +1658,7 @@
         }
       }
 
-      function regimePlotRows(nativeRows, observations, finalMinutes = []) {
+      function regimePlotRows(nativeRows, observations) {
         // Intraday snapshots can add today's row before its daily chart inputs exist.
         const sessionRows = nativeRows.filter(row => row.hvCloseDate === row.d);
         const rows = new Map(sessionRows.map(row => [row.d, {
@@ -1672,15 +1672,6 @@
               !Number.isFinite(value) || value <= 0) continue;
           const row = rows.get(day) || {d:day, l:format.format(Date.parse(day))};
           rows.set(day, {...row, dailyIv:value});
-        }
-        for (const mark of finalMinutes) {
-          const at = istDayAndMinute(mark.chain_at), session = TradingSessions.session(mark.date);
-          if (!at || !session || at.day !== mark.date || at.mins !== session.endMins - 1 ||
-              !(mark.expiry > mark.date && mark.atm_iv_pct > 0 && Number.isFinite(mark.atm_iv_pct)) ||
-              !(Date.parse(mark.available_at) <= Date.now() && Date.now() >=
-                Date.parse(mark.date + 'T00:00:00+05:30') + session.endMins * 60000)) continue;
-          const row = rows.get(mark.date) || {d:mark.date, l:format.format(Date.parse(mark.date))};
-          if (!Number.isFinite(row.dailyIv)) rows.set(mark.date, {...row, finalMinute:mark});
         }
         const dates = Array.from(rows.keys()).sort();
         if (!dates.length) return [];
@@ -1730,10 +1721,8 @@
           if (observations.at(-1)?.[0] === latest.sessionDate) observations.pop();
           observations.push([latest.sessionDate,latest.brokerAtmIv,'upstox_close']);
         }
-        const finalMinutes = window.VL_PUBLIC_STATE?.surface_history?.[activeSymbol]?.final_minute_observations;
-        const fullSeries = regimePlotRows(nativeRows, observations, finalMinutes);
+        const fullSeries = regimePlotRows(nativeRows, observations);
         const slice = regimeLookback(fullSeries, activeRange);
-        const showFinalMinutes = activeMetric === 'levels' && slice.some(pt => pt.finalMinute);
         const archived = window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '';
         const datedIv = slice.filter(pt => Number.isFinite(pt.dailyIv));
         const coverage = archived + (activeMetric === 'spread'
@@ -1758,8 +1747,7 @@
         const crossesGap = plottedIv.some(values =>
           values.slice(values.findIndex(Number.isFinite), values.findLastIndex(Number.isFinite)).includes(null));
         document.getElementById('regimeCoverage').textContent = coverage +
-          (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '') +
-          (showFinalMinutes ? ' Diamonds show final-minute captures when the closing IV is missing.' : '');
+          (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '');
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
           ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
         const sample = recordedDistributionRows(fullSeries, null);
@@ -1844,18 +1832,6 @@
               }
             ]
           };
-          if (showFinalMinutes) {
-            levelsData.datasets.push({
-              label: 'Final-minute ATM IV (%)', data: slice.map(pt => pt.finalMinute?.atm_iv_pct ?? null),
-              showLine: false, pointStyle: 'rectRot', pointRadius: 5,
-              borderColor: '#38bdf8', backgroundColor: '#38bdf8',
-              tooltip: {callbacks: {afterLabel: item => {
-                const mark = slice[item.dataIndex].finalMinute;
-                const at = new Date(mark.chain_at).toLocaleTimeString('en-GB', {timeZone:'Asia/Kolkata'});
-                return 'Upstox · ' + at + ' IST';
-              }}}
-            });
-          }
           regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, chartOpts('%', false));
         }
 
