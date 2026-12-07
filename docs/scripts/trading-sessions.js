@@ -27,8 +27,12 @@ const TradingSessions = (() => {
     ['2026-11-08', {startMins:860, endMins:940, label:'MUHURAT'}],
     ['2025-10-21', {startMins:825, endMins:885, label:'MUHURAT'}]
   ]);
-  // Advance only after the annual exchange schedule is incorporated.
-  const lastSourcedYear = 2026;
+  const annual = {}; // verified annual schedules
+  for (const record of Object.values(annual)) {
+    record.closed.forEach(day => holidays.add(day));
+    holidays.add(record.muhurat); // The session clock requires separately confirmed hours.
+  }
+  const lastSourcedYear = 2026 + Object.keys(annual).length;
   function sourced(day) {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
     const year = Number(day.slice(0, 4)), parsed = new Date(day + 'T00:00:00Z');

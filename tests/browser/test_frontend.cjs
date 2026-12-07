@@ -15,7 +15,9 @@ const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'
   regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
+const calendarSource = fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8');
+// The dated fixtures reproduce the desk before the 2027 calendar was published.
+vm.runInContext(calendarSource.replace(/const annual = .*?; \/\/ verified annual schedules/, 'const annual = {};'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
@@ -576,6 +578,10 @@ assert.equal(tooltip({dataset:{label:'DTE-matched EGARCH RV (%)'},parsed:{y:17}}
 // precede the next model run, so warn without blocking unrelated live updates.
 if (process.argv.includes('--published-history') || process.argv.includes('--forecast-coverage')) {
   const read = name => JSON.parse(fs.readFileSync(path.join(process.env.VL_RELEASE_DIR || path.join(__dirname,'../../docs'), name+'.json'),'utf8'));
+  const release = vm.createContext({});
+  vm.runInContext(calendarSource,release);
+  vm.runInContext(optionsAsset,release);
+  const sessions = vm.runInContext('TradingSessions',release), charts = vm.runInContext('OptionsCharts',release);
   const primary = read('live_state'), secondary = read('index-research');
   const listings = {...read('latest-snapshot').catalogue?.indices,...read('secondary-latest-snapshot').catalogue?.indices};
   for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {

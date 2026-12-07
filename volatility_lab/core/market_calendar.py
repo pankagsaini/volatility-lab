@@ -1,29 +1,22 @@
-"""Centralized NSE trading calendar with 2023-2028 (including Leap Year 2028) holiday & special session support.
+"""Trading days and session times for NSE index derivatives.
 
-================================================================================
-ANNUAL CALENDAR MAINTENANCE PROTOCOL:
-================================================================================
-1. Horizon Verification:
-   - Calendar entries cover 2023-2028. The 2027-2028 entries are provisional
-     and require replacement with the annual NSE circular when published.
-   - Any query outside MIN_SUPPORTED_YEAR..MAX_SUPPORTED_YEAR raises `CalendarHorizonError`
-     to prevent synthetic or silent calculation errors.
-
-2. Annual Update Checklist (Each November/December):
-   a. Download the official NSE Trading Holidays Circular for the upcoming calendar year
-      from https://www.nseindia.com/resources/exchange-communication-circulars
-   b. Add newly declared trading holidays to `HOLIDAYS` set with date(YYYY, MM, DD).
-   c. Add special trading sessions (e.g. Diwali Laxmi Pujan / Muhurat Trading) to `SPECIAL_SESSIONS`.
-   d. Advance LAST_SOURCED_HOLIDAY_YEAR only after checking the annual circular and special sessions.
-   e. Run `python test_audit_remediations.py` to assert calendar continuity and leap-year rules.
-================================================================================
+Scheduled publication incorporates verified NSE and BSE annual holiday schedules.
 """
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
+import hashlib
+import json
+import os
+from pathlib import Path
+
+from volatility_lab.core.annual_calendar import BASE_YEAR, validate_calendar, validate_year
 
 MIN_SUPPORTED_YEAR = 2023
-MAX_SUPPORTED_YEAR = 2028
-LAST_SOURCED_HOLIDAY_YEAR = 2026
+_annual_path = os.environ.get('VL_EXCHANGE_CALENDAR')
+_annual = validate_calendar(json.loads(Path(_annual_path).read_bytes())) if _annual_path else {}
+LAST_SOURCED_HOLIDAY_YEAR = BASE_YEAR + len(_annual)
+MAX_SUPPORTED_YEAR = max(2028, LAST_SOURCED_HOLIDAY_YEAR)
+CALENDAR_REVISION = hashlib.sha256(json.dumps(_annual, sort_keys=True).encode()).hexdigest()[:16]
 
 
 class CalendarHorizonError(ValueError):
@@ -78,6 +71,11 @@ SPECIAL_SESSIONS = {
     date(2027, 10, 29),
     date(2028, 10, 17),
 }
+
+for _year, _record in _annual.items():
+    _closed, _special = validate_year(int(_year), _record)
+    HOLIDAYS = {d for d in HOLIDAYS if d.year != int(_year)} | set(_closed)
+    SPECIAL_SESSIONS = {d for d in SPECIAL_SESSIONS if d.year != int(_year)} | {_special}
 
 IST = ZoneInfo('Asia/Kolkata')
 # Exchange continuous-session windows, excluding pre-open and trade modification.

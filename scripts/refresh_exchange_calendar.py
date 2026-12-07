@@ -1,0 +1,190 @@
+"""Refresh the shared derivatives holiday schedule before publishing the desk."""
+import argparse
+import hashlib
+import json
+import re
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from volatility_lab.core.annual_calendar import BASE_YEAR, validate_calendar, validate_year
+
+NSE = 'https://www.nseindia.com/api/holiday-master?type=trading'
+BSE = 'https://www.bseindia.com/static/markets/marketinfo/listholi'
+SITE = 'https://volatilitylab.in/'
+FILE = 'exchange-calendar.json'
+
+
+def fetch(url):
+    host = urlsplit(url).hostname
+    request = urllib.request.Request(url, headers={
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+        'Referer': f'https://{host}/', 'Accept': '*/*'})
+    with urllib.request.urlopen(request, timeout=18) as response:
+        dest = urlsplit(response.url)
+        if dest.scheme != 'https' or dest.hostname not in {host, host.replace('nseindia.com', 'nseindia.in')}:
+            raise ValueError('Unexpected calendar redirect')
+        body = response.read(5_000_001)
+        if len(body) > 5_000_000:
+            raise ValueError('Oversize calendar')
+        return body.decode('utf-8')
+
+
+def bse_page(read=fetch):
+    # BSE publishes the table as static Angular data. Read text only, never execute JS.
+    html = read(BSE)
+    main = re.search(r'src="(/assets/includenew/js/main-[\w-]+\.js)"', html)
+    if not main:
+        raise ValueError('BSE application changed')
+    root = 'https://www.bseindia.com/assets/includenew/js/'
+    source = read('https://www.bseindia.com' + main[1])
+    for route in ('static', 'markets'):
+        link = re.search(r'path:"' + route + r'",loadChildren:\(\)=>import\("\./(chunk-[\w-]+\.js)"', source)
+        if not link:
+            raise ValueError('BSE calendar route changed')
+        source = read(root + link[1])
+    return source
+
+
+def annual(rows, special):
+    dates = [d for d in rows if d.weekday() < 5]
+    if len(set(rows)) != len(rows) or any(d.year != special.year for d in rows):
+        raise ValueError('Mixed or duplicate exchange dates')
+    result = {'closed': sorted(d.isoformat() for d in dates), 'muhurat': special.isoformat()}
+    validate_year(special.year, result)
+    return special.year, result
+
+
+def nse_calendar(text):
+    rows, specials = [], []
+    for row in json.loads(text)['FO']:
+        day = datetime.strptime(row['tradingDate'], '%d-%b-%Y').date()
+        if day.strftime('%A') != row['weekDay']:
+            raise ValueError('NSE weekday mismatch')
+        rows.append(day)
+        if re.search(r'laxmi|lakshmi|muhurat', row['description'], re.I):
+            specials.append(day)
+    special, = specials
+    return annual(rows, special)
+
+
+def bse_calendar(text):
+    match = re.search(r'title:"Trading Holidays for (?:the Calendar Year )?(\d{4}) - Equity Segment, Equity Derivatives? Segment\.?"', text, re.I)
+    if not match:
+        raise ValueError('BSE equity derivatives table missing')
+    section = text[match.end():].split('},{id:"info', 1)[0]
+    table, notes = section.split('],notes:', 1)
+    rows = []
+    for stamp, weekday in re.findall(r'date:"([^"]+)",day:"([^"]+)"', table):
+        day = datetime.strptime(stamp, '%d-%b-%y' if len(stamp.split('-')[-1]) == 2 else '%d-%b-%Y').date()
+        if day.strftime('%A') != weekday or day.year != int(match[1]):
+            raise ValueError('BSE date mismatch')
+        rows.append(day)
+    if len(rows) != table.count('holiday:'):
+        raise ValueError('Incomplete BSE table')
+    note = re.search(r'Muhurat Trading[^"]{0,100}?([A-Za-z]+ \d{1,2}, \d{4})', notes, re.I)
+    if not note:
+        raise ValueError('BSE Muhurat date missing')
+    return annual(rows, datetime.strptime(note[1], '%B %d, %Y').date())
+
+
+def merge(years, nse, bse, today):
+    year, record = nse
+    if nse != bse:
+        raise ValueError(f'Exchange schedules differ (NSE {year}, BSE {bse[0]})')
+    validate_year(year, record)
+    if year == BASE_YEAR:
+        return
+    if not BASE_YEAR < year <= min(today.year + 1, BASE_YEAR + len(years) + 1):
+        raise ValueError('Unexpected calendar horizon')
+    previous = years.get(str(year))
+    if previous:
+        if previous['muhurat'] != record['muhurat'] or not set(previous['closed']) <= set(record['closed']):
+            raise ValueError('Calendar removal or special-session change requires review')
+        if any(d < today.isoformat() for d in set(record['closed']) - set(previous['closed'])):
+            raise ValueError('Historical calendar change requires review')
+    years[str(year)] = record
+
+
+def prior_release():
+    manifest = fetch(SITE + 'release.sha256')
+    match = re.search(r'^([0-9a-f]{64})  exchange-calendar\.json$', manifest, re.M)
+    if not match:
+        return {}
+    text = fetch(SITE + FILE)
+    if hashlib.sha256(text.encode()).hexdigest() != match[1]:
+        raise ValueError('Calendar release checksum mismatch')
+    return validate_calendar(json.loads(text))
+
+
+def publish(docs, data):
+    years = validate_calendar(data)
+    raw = json.dumps(years, sort_keys=True, separators=(',', ':'))
+    script = docs / 'scripts/trading-sessions.js'
+    source, count = re.subn(r'  const annual = .*?; // verified annual schedules',
+                            '  const annual = ' + raw + '; // verified annual schedules',
+                            script.read_text(encoding='utf8'), flags=re.ASCII)
+    if count != 1:
+        raise ValueError('Missing calendar insertion point')
+    script.write_text(source, encoding='utf8', newline='\n')
+    page = docs / 'index.html'
+    token = hashlib.sha256(source.encode()).hexdigest()[:16].encode()
+    html, count = re.subn(rb'trading-sessions\.js\?v=[\w-]+', b'trading-sessions.js?v=' + token, page.read_bytes())
+    if count != 1:
+        raise ValueError('Missing calendar asset')
+    page.write_bytes(html)
+    (docs / FILE).write_text(json.dumps(data, sort_keys=True, indent=2) + '\n', encoding='utf8', newline='\n')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--checkpoint', type=Path, required=True)
+    parser.add_argument('--published-only', action='store_true', help='Load the verified release for archive jobs')
+    parser.add_argument('--docs', type=Path, default=Path('docs'))
+    args = parser.parse_args()
+    checked = datetime.now(ZoneInfo('Asia/Kolkata'))
+    today = checked.date()
+    years = {}
+    if args.checkpoint.exists():
+        years = validate_calendar(json.loads(args.checkpoint.read_bytes()))
+    else:
+        try:
+            years = prior_release()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError('Previous calendar and checkpoint unavailable. Retry to preserve the verified release.') from exc
+    if args.published_only:
+        args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        if today.year > BASE_YEAR + len(years):
+            raise RuntimeError('Archive requires a verified current-year calendar')
+        args.checkpoint.write_text(json.dumps({'schema': 1, 'years': years}), encoding='utf8')
+        return
+    results = {}
+    for name, load in [('NSE', lambda: nse_calendar(fetch(NSE))), ('BSE', lambda: bse_calendar(bse_page()))]:
+        try:
+            results[name] = load()
+            print(name, results[name][0], len(results[name][1]['closed']), 'weekday holidays')
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f'::warning::{name} calendar unavailable: {type(exc).__name__} {str(exc)[:100]}')
+    if len(results) == 2:
+        try:
+            merge(years, results['NSE'], results['BSE'], today)
+        except ValueError as exc:
+            print('::warning::', exc)
+    through = BASE_YEAR + len(years)
+    print('Verified exchange calendar through', through)
+    if through < today.year:
+        print('::warning::Current-year exchange calendar unavailable. Expiry forecasts remain gated.')
+    if through == today.year and today.month >= 10:
+        print(f'::warning::Awaiting matching NSE and BSE trading holidays for {through + 1}')
+    data = {'schema': 1, 'years': years, 'verified_through': through,
+            'checked_at': checked.isoformat(), 'sources': [NSE, BSE],
+            'source_years': {name: result[0] for name, result in results.items()}}
+    publish(args.docs, data)
+    args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    args.checkpoint.write_bytes((args.docs / FILE).read_bytes())
+
+
+if __name__ == '__main__':
+    main()

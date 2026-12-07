@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics  # noqa: E402
 from volatility_lab.core.vol_lib import rv_snapshot  # noqa: E402
-from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR, completed_session, session_window  # noqa: E402
+from volatility_lab.core.market_calendar import BASE_YEAR, LAST_SOURCED_HOLIDAY_YEAR, completed_session, is_trading_day, session_window  # noqa: E402
 from volatility_lab.forecasting.expiry_forecast import TermStructureForecast  # noqa: E402
 
 
@@ -38,6 +38,13 @@ def withhold_provisional_forecasts(points):
             point.update(calendar_status='Provisional future holidays', status='Awaiting sourced exchange calendar')
         elif session_window(expiry) is None:
             point.update(calendar_status='Closed or unverified session', status='Expiry is not a verified trading session.')
+        elif expiry.year > BASE_YEAR and point.get('egarch') is not None:
+            through = date.fromisoformat(point['training_through'])
+            count = sum(is_trading_day(through + timedelta(days=i), include_special=True)
+                        for i in range(1, (expiry - through).days + 1))
+            if point.get('sessions') == count:
+                continue
+            point.update(status='Calendar revised; forecast refresh required')
         else:
             continue
         for field in ('egarch', 'sessions', 'observed_surface'):
