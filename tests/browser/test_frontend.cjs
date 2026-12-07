@@ -17,7 +17,7 @@ const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/op
 vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
-  'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','chartOpts',
+  'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
@@ -112,8 +112,9 @@ assert.equal(web.forwardInterval({iv:20,dte:1},{iv:10,dte:4}).vol,0);
 for(const bad of [{iv:null,dte:14},{iv:0,dte:14},{iv:20,dte:7}])
   assert.equal(web.forwardInterval({iv:20,dte:7},bad).vol,null);
 
+const lastObservation = {sessionDate:'2026-11-12',ivCapturedAt:'2026-11-12T15:40:05+05:30'};
 const chain=Array.from({length:21},(_,i)=>({k:24500+50*i,cLtp:100,pLtp:100,uCallIv:20,uPutIv:20}));
-web.marketCatalog={NIFTY:[{atm:25000,spot:25000,syn:25000,dte:1,expiry:'2026-11-17',chain,iv:20,brokerAtmIv:20,
+web.marketCatalog={NIFTY:[{...lastObservation,atm:25000,spot:25000,syn:25000,dte:1,expiry:'2026-11-17',chain,iv:20,brokerAtmIv:22,
   hv10:null,hv20:15,hv30:15,intraday:[{...observation,t:'09:15',strad:200,snapshotId:'2026-11-12T03:45:00Z'},{...observation,t:'11:30',iv:null,strad:null,snapshotId:'2026-11-12T06:00:00Z'},{...observation,t:'13:30',iv:19,strad:160,snapshotId:'2026-11-12T08:00:00Z'}]}]};
 // A year boundary changes neither the three-month window nor the identity of a live row.
 {
@@ -149,7 +150,7 @@ const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
 assert(!html.includes('Calibrated ATM IV observations'));
 assert(!html.includes('id="surfaceChart"'));
 const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
-assert.match(auditRow('Front ATM IV'), /22.00%[\s\S]*?>1<\//);
+assert.match(auditRow('Selected ATM IV'), /22.00%[\s\S]*?>1<\//);
 {
   const capture = {date:'2026-11-11', expiry:'2026-11-17', atm_iv_pct:14.16,
     chain_at:'2026-11-11T15:39:43+05:30', available_at:'2026-11-11T15:39:45+05:30'};
@@ -177,7 +178,7 @@ addDay('2024-12-31',90,80,70);
 addDay('2025-01-01',10,8,9);
 web.renderTab1Regime();
 assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
-for (const [metric, mean] of [['Front ATM IV','15.00%'],['HV10 (','10.00%'],['HV30 (','11.50%'],['VRP Spread','3.50 pp']]) {
+for (const [metric, mean] of [['Selected ATM IV','15.00%'],['HV10 (','10.00%'],['HV30 (','11.50%'],['VRP Spread','3.50 pp']]) {
   const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
   assert.deepEqual(cells.slice(2,6),[mean,mean,'100%','2'],metric+' displays the percentile beside its eligible sample size');
 }
@@ -187,6 +188,13 @@ const boundary = ['2025-02-27','2025-02-28','2027-02-28'].map(dated);
 assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,null),r=>r.d),['2025-02-28','2027-02-28']);
 assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,'2027-03-01'),r=>r.d),['2027-02-28']);
 assert.equal(web.recordedDistributionRows([dated('2024-12-31')],null).length,0);
+const archived = {...observation, d:'2026-11-12', archiveFile:'2026-11-12_snapshot_150000_complete.json.gz'};
+const priorClose = {d:'2026-11-11', hvCloseDate:'2026-11-11', h30:13};
+const fallback = web.regimePlotRows([priorClose,archived],[]).at(-1);
+assert.equal(fallback.dailyIv,20);
+assert.equal(fallback.spreadRisk.h30,13);
+assert.match(fallback.archiveLabel,/15:00 IST/);
+assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(-1).dailyIv,22);
 // During trading the selected contract drives both tables. Each capture uses the same prior closes.
 {
   const originalClock=vm.runInContext('Date',web), originalDay=web.window._simulatedNowIST, originalCatalogue=web.marketCatalog;
@@ -206,7 +214,8 @@ assert.equal(web.recordedDistributionRows([dated('2024-12-31')],null).length,0);
   assert.match(cells('VRP Spread')[1],/2\.42 pp/);
   assert.equal(riskCells()[2],'2.42 pp');
   assert.match(cells('HV30 (')[1],/15\.00%.*2026-11-12/);
-  assert(!web.regimeChart.data.datasets[0].data.includes(17.42));
+  assert.equal(web.regimeChart.data.datasets[0].data.at(-1),17.42);
+  assert.equal(web.regimeChart.data.datasets[1].data.at(-1),null);
   web.activeExpiryIdx=1;web.renderTab1Regime();
   assert.match(cells('Selected ATM IV')[1],/25\.00%/);
   assert.deepEqual(cells('Selected ATM IV').slice(4,6),['100%','2']);
@@ -214,6 +223,12 @@ assert.equal(web.recordedDistributionRows([dated('2024-12-31')],null).length,0);
   assert.equal(riskCells()[2],'10.00 pp');
   second.brokerAtmIv=24;web.renderTab1Regime();
   assert.match(cells('VRP Spread')[1],/9\.00 pp/);
+  web.window._simulatedNowIST=today+'T17:00:00+05:30';web.renderTab1Regime();
+  assert.match(cells('Selected ATM IV')[1],/24.00%.*11:05 IST/);
+  assert.equal(web.regimeChart.data.datasets[0].data.at(-1),24);
+  web.activeMetric='spread';web.renderTab1Regime();
+  assert.equal(web.regimeChart.data.datasets[0].data.at(-1),9);
+  web.activeMetric='levels';web.window._simulatedNowIST=stamp;
   for(const invalid of [{eod:true,eodAtmIv:19},{brokerAtmIv:null},{ivCapturedAt:'2026-11-12T15:40:00+05:30',sessionDate:'2026-11-12'},
       {ivCapturedAt:today+'T11:06:00+05:30'}]){
     web.marketCatalog.NIFTY[1]={...second,...invalid};web.renderTab1Regime();
@@ -244,9 +259,9 @@ web.activeRange='1M';
 eodFixture.NIFTY = [['2026-11-09',20,'upstox_live']];
 historyRows[2].iv=99;
 web.renderTab1Regime();
-assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,null]);
-assert(!element('regimeCoverage').textContent.includes('Dotted segments'));
-assert(!auditRow('Front ATM IV').includes('99.00%'));
+assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,22]);
+assert(element('regimeCoverage').textContent.includes('Dotted segments'));
+assert(!auditRow('Selected ATM IV').includes('99.00%'));
 web.window.VL_PUBLIC_STATE.surface_history = {NIFTY:{close_history:{
   observed_at:'2026-11-12T15:40:07+05:30',calculated_at:'2026-12-01T12:00:00+05:30',expiry:'2026-11-17',
   norms:{'5y':{iv_minus_egarch_pp:{value:1.75,n:2,status:'insufficient_history'}}}
@@ -258,11 +273,12 @@ assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[11]);
 eodFixture.FINNIFTY = [['2026-11-09',12],['2026-11-11',14],['2026-11-12',13]];
 web.window.VL_PUBLIC_STATE.atm_iv_history = {FINNIFTY:['2026-11-09','2026-11-10','2026-11-11','2026-11-12']
   .map(day=>[day,20,'dhan_historical'])};
+web.marketCatalog.FINNIFTY=[{...lastObservation,expiry:'2026-11-24',brokerAtmIv:13}];
 web.activeSymbol='FINNIFTY';web.renderTab1Regime();
-const finCells = Array.from(auditRow('Front ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
+const finCells = Array.from(auditRow('Selected ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
 assert.deepEqual(finCells.slice(4,6),['50%','2'],'FINNIFTY percentile uses strictly prior closing IV observations');
 web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
-assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,null]);
+assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,7]);
 assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));
 assert(!auditRow('VRP Spread').includes('84.00'));
 web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[0],expiry:'2026-12-29',dte:43,iv:25,brokerAtmIv:null});
@@ -279,10 +295,11 @@ web.renderTab2Term();
 assert.equal(web.termChart.data.datasets[1].data[0].y,17);
 const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
 assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
-assert.doesNotMatch(comparisonBody.innerHTML,/17.00%/,'The current forecast belongs in the term chart until a dated closing pair exists');
-assert.match(trainingCaption.textContent,/Closing chain pending/);
-assert.match(element('expiryComparisonTiming').textContent,/published before the close/);
-assert(element('termMainTableBody').innerHTML.includes('0.000110'),'Total variance must contain numeric annual variance times DTE');
+assert.match(comparisonBody.innerHTML,/17.00%/);
+assert.match(comparisonBody.innerHTML,/22.00%.*15:40 IST, 12 Nov/);
+assert.match(trainingCaption.textContent,/Last broker snapshot/);
+assert.match(element('expiryComparisonTiming').textContent,/daily forecast/);
+assert(element('termMainTableBody').innerHTML.includes('0.000133'),'Total variance must contain numeric annual variance times DTE');
 
 // Phase 1/2: minute-accurate 0DTE clock, expiry roll window and positional gate.
 const minutesClock = web.expiryClock('2026-11-17','2026-11-17T08:35:00Z'); // 14:05 IST
@@ -309,9 +326,9 @@ web.Date = class extends Date {static now(){return Date.parse('2026-11-17T10:00:
 // The main term curve and comparison tables include the expiry-day contract.
 web.window.VL_PUBLIC_STATE={forecasts:{}};
 web.marketCatalog={NIFTY:[
-  {expiry:'2026-11-17',kind:'Weekly',sessionDate:'2026-11-17',dte:.05,spot:25000,atm:25000,syn:25000,
+  {expiry:'2026-11-17',kind:'Weekly',sessionDate:'2026-11-17',ivCapturedAt:'2026-11-17T09:16:00+05:30',dte:.05,spot:25000,atm:25000,syn:25000,
     brokerAtmIv:24,chain:[],iv:24},
-  {expiry:'2026-11-24',kind:'Weekly',sessionDate:'2026-11-17',dte:6,spot:25000,atm:25000,syn:25000,
+  {expiry:'2026-11-24',kind:'Weekly',sessionDate:'2026-11-17',ivCapturedAt:'2026-11-17T09:16:00+05:30',dte:6,spot:25000,atm:25000,syn:25000,
     brokerAtmIv:14,chain:[],iv:14}]};
 web.renderTab2Term();
 assert.deepEqual(Array.from(web.termChart.data.datasets[0].data,p=>p.y),[24,14]);
@@ -328,11 +345,11 @@ const rolledRow = web.marketCatalog.NIFTY[1];
 web.Date = class extends Date {static now(){return Date.parse('2026-11-17T09:15:00+05:30')}};
 rolledRow.sessionDate='2026-11-16';
 rolledRow.spotQuoteAt=rolledRow.ivCapturedAt = '2026-11-16T15:40:04+05:30';
-web.activeMetric='levels';
+web.activeExpiryIdx=1;web.activeMetric='levels';
 web.renderTab1Regime();
 assert.match(web.regimeChart.data.labels.at(-1),/16 Nov/);
 assert.equal(web.regimeChart.data.datasets[0].data.at(-1),14);
-assert.match(auditRow('Front ATM IV'),/14.00%/);
+assert.match(auditRow('Selected ATM IV'),/14.00%/);
 assert.match(auditRow('VRP Spread'),/—/);
 rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
 // Phase 4: strike GEX uses recorded OI and model gamma only.
@@ -366,7 +383,9 @@ web.enrichItemWithBlack76 = () => {};
 web.lastSyncedRetrievedAt = '2026-11-17T15:40:00+05:30';
 web.zerodteStraddleChart = null; web.zerodteGexChart = null;
 web.activeZeroDteMode = 'pct';
-const zeroItem = {expiry:'2026-11-17',pricingAsOf:web.lastSyncedRetrievedAt,spot:25024,
+web.Date = class extends Date {static now(){return Date.parse('2026-11-17T15:41:00+05:30')}};
+const zeroItem = {expiry:'2026-11-17',sessionDate:'2026-11-17',ivCapturedAt:web.lastSyncedRetrievedAt,
+  brokerAtmIv:17.1,iv:30,pricingAsOf:web.lastSyncedRetrievedAt,spot:25024,
   atm:25000,straddleStrike:24900,chain:[],dualIntraday:[
     {markAt:'2026-11-16T12:00:00+05:30',rollStrad:999,anchorStrad:999,anchorK:24900,rollAtm:25000},
     {markAt:'2026-11-17T12:00:00+05:30',rollStrad:100,anchorStrad:200,anchorK:24900,rollAtm:25000},
@@ -374,6 +393,7 @@ const zeroItem = {expiry:'2026-11-17',pricingAsOf:web.lastSyncedRetrievedAt,spot
     {markAt:'2026-11-17T15:40:00+05:30',rollStrad:24,anchorStrad:124,anchorK:24900,rollAtm:25000}]};
 web.marketCatalog = {NIFTY:[zeroItem], BANKNIFTY:[zeroItem]};
 web.renderTab6ZeroDteDesk();
+assert.equal(element('zKpiClockIv').textContent,'17.10%');
 let zero = web.zerodteStraddleChart.data;
 assert.deepEqual(Array.from(zero.labels),['12:00','14:00','15:40'],'Old-session points excluded');
 assert.deepEqual(Array.from(zero.datasets[0].data),[0,-20,-76]);
@@ -505,6 +525,10 @@ if (process.argv.includes('--published-history')) {
   const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/live_state.json'),'utf8'));
   if (state.surface_archive_status === 'available' || Object.keys(state.atm_iv_history || {}).length) {
     web.Date = Date;
+    // A closed-market reference day after the published series isolates the historical rows.
+    const after = new Date(Date.now()+7*86400000);
+    after.setUTCDate(after.getUTCDate()+((6-after.getUTCDay()+7)%7));
+    web.window._simulatedNowIST=after.toISOString().slice(0,10)+'T12:00:00+05:30';
     web.marketCatalog = {};
     web.window.VL_PUBLIC_STATE = state;
     const seed = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/eod-iv-history.json'),'utf8'));
@@ -539,6 +563,13 @@ if (process.argv.includes('--published-history')) {
       for (const [day,iv] of calculated) {
         if (day === '2026-11-27') assert(Math.abs(iv-repairedIv[symbol])<1e-8);
         if (!closingIv.has(day)) closingIv.set(day,iv);
+      }
+      for (const row of web.REAL_HISTORICAL_1Y[symbol]) {
+        const iv = web.observedIv(row), at = web.istDayAndMinute(row.snapshotId);
+        const window = schedule.session(row.d);
+        if (!closingIv.has(row.d) && row.archiveFile?.startsWith(row.d+'_snapshot_') && iv > 0 && row.expiry > row.d &&
+            at?.day === row.d && at.ms <= Date.now() && window && at.mins >= window.startMins && at.mins <= window.endMins)
+          closingIv.set(row.d,iv);
       }
       const latest = [...closingIv.keys(), ...closes.map(row=>row.d)].sort().at(-1);
       const cutoff = new Date(latest);
