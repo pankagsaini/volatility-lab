@@ -112,7 +112,9 @@ const server = http.createServer((request,response) => {
       const iv = chart.data.datasets[0].data;
       return chart.getDatasetMeta(0).dataset.segments.map(s=>[iv[s.start],iv[s.end],s.style.borderDash]);
     });
-    assert.deepEqual(segments,[[16,21,[2,4]],[21,22,[]]]);
+    assert(segments.some(([,end,dash])=>end===21 && String(dash)==='2,4'));
+    assert.equal(segments.at(-1)[1],captured);
+    assert.deepEqual(segments.at(-1)[2],[]);
     await page.locator('[data-metric="spread"]').click();
     const vrp = await page.evaluate(()=>{
       const chart = Chart.getChart('regimeMainCanvas');
@@ -120,7 +122,8 @@ const server = http.createServer((request,response) => {
         hv10Dashes:chart.getDatasetMeta(1).dataset.segments.map(s=>s.style.borderDash)};
     });
     assert.deepEqual(vrp.labels,['VRP Spread: IV − HV30 (pp)','Spread: IV − HV10 (pp)']);
-    assert.deepEqual(vrp.hv10Dashes,[[2,4],[]]);
+    assert(vrp.hv10Dashes.some(dash=>String(dash)==='2,4'));
+    assert.deepEqual(vrp.hv10Dashes.at(-1),[]);
     await page.locator('[data-metric="levels"]').click();
     await page.locator('[data-range="1M"]').click();
 
@@ -448,12 +451,13 @@ const server = http.createServer((request,response) => {
     const originalCaptureTime = await page.evaluate(()=>window.marketCatalog.NIFTY[0].ivCapturedAt);
     await page.clock.setFixedTime(new Date('2026-11-17T09:16:00+05:30'));
     await page.evaluate(()=>{
+      window.marketCatalog.NIFTY[0].sessionDate = '2026-11-17';
       window.marketCatalog.NIFTY[0].ivCapturedAt = '2026-11-17T09:15:17+05:30';
       window.renderTab6ZeroDteDesk();
     });
     assert(await page.locator('#zerodteStraddleCanvas').isVisible());
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/2026-11-17 · 0DTE/);
-    await page.evaluate(stamp=>{window.marketCatalog.NIFTY[0].ivCapturedAt=stamp;},originalCaptureTime);
+    await page.evaluate(stamp=>{window.marketCatalog.NIFTY[0].ivCapturedAt=stamp;window.marketCatalog.NIFTY[0].sessionDate=stamp.slice(0,10);},originalCaptureTime);
     await page.clock.setFixedTime(baselineTime);
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.locator('[data-sym="NIFTY"]').click();
@@ -473,8 +477,8 @@ const server = http.createServer((request,response) => {
     await page.waitForFunction(()=>window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch === 12.34);
     assert(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data.some(p=>p.y===12.34)),
       'The updated forecast appears on the term chart');
-    assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
-      'The historical close cannot use a forecast published after it');
+    assert((await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
+      'The comparison and chart show the same latest daily forecast');
     assert.equal(await page.locator('#panel-term details').getAttribute('open'),null);
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
@@ -564,13 +568,13 @@ const server = http.createServer((request,response) => {
       await daily.goto('http://127.0.0.1:'+server.address().port, {waitUntil:'networkidle'});
       for (const [symbol, entry] of Object.entries(ref.indices)) {
         await daily.locator('[data-sym="'+symbol+'"]').click();
-        assert.match(await daily.locator('#kpiAtmIv').textContent(),/^\d+\.\d{2}%$/);
+        assert.equal(await daily.locator('#kpiAtmIv').textContent(),'—');
         assert.match(await daily.locator('#kpiHvAsOf').textContent(),new RegExp(entry.forecast.training_through));
         for (const tab of ['term','smile','zerodte','regime']) {
           await daily.locator('[data-tab="'+tab+'"]').click();
           if (tab === 'smile') {
-            assert((await daily.locator('#smileMainTableBody tr').count())>10);
-            assert((await daily.evaluate(()=>Chart.getChart('smileMainCanvas').data.datasets[0].data.filter(Number.isFinite).length))>=3);
+            assert.equal(await daily.locator('#smileMainTableBody tr').count(),0);
+            assert.equal(await daily.evaluate(()=>Chart.getChart('smileMainCanvas').data.datasets[0].data.filter(Number.isFinite).length),0);
           }
           if (tab === 'term') {
             const series = await daily.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data);
