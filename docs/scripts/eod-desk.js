@@ -1,6 +1,6 @@
 // Official traded closing prices. Derived IV stays separate from broker observations.
 function createEodDesk(math) {
-  let files = {}, seed = {}, forecasts = {}, cache = new Map();
+  let files = {}, seed = {}, historicalCloses = {}, forecasts = {}, cache = new Map();
   function setChains(data) {
     if (data?.schema !== 1 || !data.indices) return;
     for (const [sym, e] of Object.entries(data.indices)) {
@@ -9,6 +9,7 @@ function createEodDesk(math) {
       files[sym] = e;
     }
     forecasts = data.forecast_releases || {};
+    historicalCloses = data.historical_atm_closes || {};
     cache.clear();
   }
   function withContractMonths(symbol, rows, sessionDay) {
@@ -42,6 +43,16 @@ function createEodDesk(math) {
       if (r.expiry > r.date && r.atm_iv_pct > 0 && Date.parse(r.available_at) <= now)
         dates.set(r.date,[r.date,r.atm_iv_pct,'upstox_close']);
     }
+    for (const close of historicalCloses[sym] || []) {
+      const session = TradingSessions.session(close.day);
+      const cutoff = Date.parse(close.day+'T00:00:00+05:30') + session?.endMins*60000;
+      if (dates.has(close.day) || close.exchange !== 'NSE' || !close.contracts ||
+          Date.parse(close.as_of) !== cutoff || !(Date.parse(close.available_at) <= now) ||
+          !(Date.parse(close.as_of) <= Date.parse(close.available_at))) continue;
+      const [expiry] = Object.keys(close.contracts).sort();
+      const row = closingRow(sym, {expiry}, close);
+      if (row?.eodAtmIv > 0) dates.set(close.day,[close.day,row.eodAtmIv,'NSE closing prices ('+row.pricingModel+')']);
+    }
     return Array.from(dates.values()).sort((a,b)=>a[0].localeCompare(b[0]));
   }
   function isClose(row) {
@@ -52,12 +63,12 @@ function createEodDesk(math) {
     return !!session && t >= start && t < start+60000 && spot >= start && spot < start+60000 &&
       t <= Date.now() && spot <= Date.now() && row?.brokerAtmIv > 0;
   }
-  function closingRow(sym, item) {
+  function closingRow(sym, item, e = files[sym]) {
     if (!item) return null;
-    const e = files[sym], spec = e?.contracts[item.expiry];
+    const spec = e?.contracts[item.expiry];
     if (isClose(item) && (!e || item.sessionDate >= e.day)) return item;
     if (!spec || item.expiry <= e.day) return null;
-    const key = sym+'|'+item.expiry;
+    const key = e === files[sym] ? sym+'|'+item.expiry : sym+'|'+e.day+'|'+item.expiry;
     if (cache.has(key)) return cache.get(key);
     const t = math.clock(item.expiry,e.as_of)?.tCal;
     const future = Number.isFinite(spec.future) && spec.future > 0 ? spec.future : null;

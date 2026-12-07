@@ -101,6 +101,68 @@
       }
     ]
   },
+  "historical_atm_closes": {
+    "BANKNIFTY": [
+      {
+        "as_of": "2026-11-27T15:40:00+05:30",
+        "available_at": "2026-12-07T05:01:28+00:00",
+        "contracts": {
+          "2026-12-29": {
+            "future": 63281.2,
+            "strikes": [
+              [
+                63000.0,
+                1393.9,
+                532230.0,
+                1136.3,
+                625950.0
+              ]
+            ]
+          }
+        },
+        "day": "2026-11-27",
+        "exchange": "NSE",
+        "rate": 0.058418505606868204,
+        "rate_source": "https://www.rbi.org.in/SCRIPTS/BS_PressReleaseDisplay.aspx?prid=64040",
+        "rate_yield_percent": 5.8846,
+        "sha256": "3d488a19dbe868a664bc3392848fb2c961f03bcdd7b95c176a01984bcbd0c55d",
+        "source": "https://archives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_20261127_F_0000.csv.zip",
+        "spot": 63040.9
+      }
+    ],
+    "NIFTY": [
+      {
+        "as_of": "2026-11-27T15:40:00+05:30",
+        "available_at": "2026-12-07T05:01:28+00:00",
+        "contracts": {
+          "2026-12-01": {
+            "future": null,
+            "strikes": [
+              [
+                25600.0,
+                140.55,
+                5389150.0,
+                151.55,
+                5368870.0
+              ]
+            ]
+          }
+        },
+        "day": "2026-11-27",
+        "dividend": 0.014199999999999999,
+        "dividend_date": "2026-10-30",
+        "dividend_sha256": "3c98909d1e06ec7887f9288250edf7f88b20d069e84748eb1dfbbd998246c642",
+        "dividend_source": "https://www.niftyindices.com/Factsheet/ind_nifty50.pdf",
+        "exchange": "NSE",
+        "rate": 0.058418505606868204,
+        "rate_source": "https://www.rbi.org.in/SCRIPTS/BS_PressReleaseDisplay.aspx?prid=64040",
+        "rate_yield_percent": 5.8846,
+        "sha256": "3d488a19dbe868a664bc3392848fb2c961f03bcdd7b95c176a01984bcbd0c55d",
+        "source": "https://archives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_20261127_F_0000.csv.zip",
+        "spot": 25607.2
+      }
+    ]
+  },
   "indices": {
     "BANKNIFTY": {
       "as_of": "2026-12-03T15:40:00+05:30",

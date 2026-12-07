@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-W2NZPFXLUyKMJWWhVusi+e3UUMU0gTfneWx50kv5DhM='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-OutDh07L87YYejeuhDtFVXx5T2C4Z4OmDTDC6bngqWs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -47,7 +47,7 @@
   <script src="scripts/backtest-workspace.js?v=custom-3"></script>
   <script src="scripts/index-pilot.js"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
-  <script src="scripts/eod-desk.js"></script>
+  <script src="scripts/eod-desk.js?v=20261207-close"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="vendor/chart.umd.js?v=4.4.1"></script>
   <style>
@@ -1667,11 +1667,11 @@
         const format = new Intl.DateTimeFormat('en-GB', {day:'2-digit', month:'short', timeZone:'UTC'});
         for (const point of Array.isArray(observations) ? observations : []) {
           if (!Array.isArray(point) || point.length !== 3) continue;
-          const [day, value] = point;
+          const [day, value, source] = point;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
               !Number.isFinite(value) || value <= 0) continue;
           const row = rows.get(day) || {d:day, l:format.format(Date.parse(day))};
-          rows.set(day, {...row, dailyIv:value});
+          rows.set(day, {...row, dailyIv:value, ivBasis:typeof source === 'string' && source.startsWith('NSE closing prices (') ? source : null});
         }
         const dates = Array.from(rows.keys()).sort();
         if (!dates.length) return [];
@@ -1727,7 +1727,7 @@
         const datedIv = slice.filter(pt => Number.isFinite(pt.dailyIv));
         const coverage = archived + (activeMetric === 'spread'
           ? 'EOD ATM IV minus same-session closing HV.'
-          : datedIv.length ? 'Exchange close · nearest expiry after the session · ' + datedIv.length + ' observations'
+          : datedIv.length ? 'Exchange close · nearest expiry after the session · ' + datedIv.length + ' closing IV values'
           : 'No observed closing ATM IV in this range.');
 
         var labels = [], ivArr = [], hv10Arr = [], hv30Arr = [], spread30Arr = [], spread10Arr = [];
@@ -1750,7 +1750,16 @@
           (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '');
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
           ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
-        const sample = recordedDistributionRows(fullSeries, null);
+        const estimated = slice.filter(pt => pt.ivBasis);
+        if (estimated.length) {
+          document.getElementById('regimeCoverage').textContent += ' ' + estimated.map(pt => pt.l + ' IV calculated from ' + pt.ivBasis + '.').join(' ');
+        }
+        const options = activeMetric === 'spread' ? chartOpts(' pp', true) : chartOpts('%', false);
+        options.plugins.tooltip.callbacks.footer = items => {
+          const basis = slice[items[0]?.dataIndex]?.ivBasis;
+          return basis ? 'IV calculated from ' + basis : '';
+        };
+        const sample = recordedDistributionRows(fullSeries.map(pt => pt.ivBasis ? {...pt,dailyIv:null} : pt), null);
         document.getElementById('regimeHistoryDates').textContent = sample.length
           ? sample[0].d + ' – ' + sample.at(-1).d : 'No eligible observations';
         var ctx = document.getElementById('regimeMainCanvas');
@@ -1789,7 +1798,7 @@
               }
             ]
           };
-          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', spreadData, chartOpts(' pp', true));
+          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', spreadData, options);
         } else {
           document.getElementById('regimeGraphHeading').textContent = activeSymbol + ' volatility history';
           var levelsData = {
@@ -1832,7 +1841,7 @@
               }
             ]
           };
-          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, chartOpts('%', false));
+          regimeChart = updateOrCreateChart(regimeChart, ctx, 'line', levelsData, options);
         }
 
         const latestIv = sample.findLast(pt => Number.isFinite(pt.dailyIv));
