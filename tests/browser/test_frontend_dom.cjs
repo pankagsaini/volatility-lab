@@ -468,11 +468,16 @@ const server = http.createServer((request,response) => {
     assert.equal(await front.inputValue(),'0');
     assert.equal(await front.locator('option[value="0"]').count(),1);
     assert.match(await page.locator('[data-tab="zerodte"]').innerText(),/active/);
+    assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
+    assert(await page.locator('#zerodtePreview').isVisible());
+    assert.match(await page.locator('#zerodteSessionHours').innerText(),/09:15–15:40 IST/);
     await page.locator('[data-tab="term"]').click();
+    await page.locator('[data-sym="NIFTY"]').click();
+    assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'term');
     assert((await page.locator('#termMainTableBody').textContent()).includes('2026-11-17'));
     assert((await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
-    assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · armed/);
+    assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · active/);
     assert(!(await page.locator('#zerodteStraddleCanvas').isVisible()));
     const originalCaptureTime = await page.evaluate(()=>window.marketCatalog.NIFTY[0].ivCapturedAt);
     await page.clock.setFixedTime(new Date('2026-11-17T09:16:00+05:30'));
@@ -481,6 +486,7 @@ const server = http.createServer((request,response) => {
       window.marketCatalog.NIFTY[0].ivCapturedAt = '2026-11-17T09:15:17+05:30';
       window.renderTab6ZeroDteDesk();
     });
+    assert(await page.locator('#zerodtePreview').isHidden());
     assert(await page.locator('#zerodteStraddleCanvas').isVisible());
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/2026-11-17 · 0DTE/);
     await page.evaluate(stamp=>{window.marketCatalog.NIFTY[0].ivCapturedAt=stamp;window.marketCatalog.NIFTY[0].sessionDate=stamp.slice(0,10);},originalCaptureTime);
@@ -756,6 +762,8 @@ const server = http.createServer((request,response) => {
           assert(await tab.locator('#activeExpirySelect').isEnabled());
           assert.match(await tab.locator('#activeExpirySelect option:checked').innerText(), /2026-11-23/);
           assert.match(await tab.locator('[data-tab="zerodte"]').innerText(),/active/);
+          assert.equal(await tab.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
+          assert(await tab.locator('#zerodtePreview').isVisible());
         }
         await assertFriday();
         available = false;

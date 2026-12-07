@@ -413,6 +413,25 @@ for (const missing of [null,undefined,'',-1]) {
 }
 assert.equal(web.computeStrikeGexProfile({...gammaItem,spot:0},'NIFTY').rows.length,0);
 
+// The 8 December contract is active after Monday's close and before Tuesday's first quote.
+const decFront = {expiry:'2026-12-08',sessionDate:'2026-12-07',ivCapturedAt:'2026-12-07T15:45:20+05:30',brokerAtmIv:13.7};
+web.activeSymbol='NIFTY';
+web.marketCatalog={NIFTY:[decFront]};
+for (const now of ['2026-12-07T16:00','2026-12-08T00:30','2026-12-08T09:14','2026-12-08T09:17']) {
+  web.Date = class extends Date {static now(){return Date.parse(now+':00+05:30')}};
+  web.deskSessionDay=web.researchSessionDay();
+  web.renderTab6ZeroDteDesk();
+  assert.equal(element('zerodtePreview').hidden,false);
+  assert.match(element('zerodteContractBadge').textContent,/NIFTY 2026-12-08 · active/);
+  assert.match(element('zerodteSessionHours').textContent,/09:15–15:30 IST/);
+  assert.match(element('zerodtePriorCapture').textContent,/Previous session ATM IV · 13.70% · 2026-12-07 15:45 IST/);
+}
+decFront.sessionDate='2026-12-08';
+decFront.ivCapturedAt='2026-12-08T08:30:00+05:30';
+web.renderTab6ZeroDteDesk();
+assert.equal(element('zerodtePreview').hidden,false);
+assert.equal(element('zerodtePriorCapture').textContent,'');
+web.deskSessionDay='2026-11-17';
 // Run the real expiry desk on different anchor/rolling baselines and late capture.
 web.enrichItemWithBlack76 = () => {};
 web.lastSyncedRetrievedAt = '2026-11-17T15:40:00+05:30';
