@@ -2,7 +2,14 @@ function initRollingWorkspace() {
   const el=id=>document.getElementById(id), form=el('rollingForm'), source=el('rollingSource');
   const endpoint='https://script.google.com/macros/s/AKfycbyKPzm7zMINuVxQzkDbF0JUtBvWuVAUWgsD_pHYDp9VWYsRYeY0OOFFQyo3m0I0gQRBoQ/exec';
   const namePattern=/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.zip$/;
-  let windows=[], exportRows, rangeSymbol, activeRun, catalogRequest;
+  let windows=[], exportRows, rangeSymbol, activeRun, catalogRequest, completedRun;
+  let datesEdited=false;
+  const matchingWindows=c=>windows.filter(w=>w.symbol===c.symbol && w.cycles.includes(c.cycle) && w.from<=c.to && w.to>c.from);
+  const revisions=list=>JSON.stringify(list.map(w=>[w.name,w.revision]));
+  function checkResultRevision() {
+    if (completedRun && completedRun.revisions!==revisions(matchingWindows(completedRun.config)))
+      el('rollingStatus').textContent='The archive changed for these dates. Run the backtest again for updated results.';
+  }
   async function request(params, signal) {
     const url=new URL(endpoint);
     for (const [key,value] of Object.entries(params)) url.searchParams.set(key,value);
@@ -15,7 +22,7 @@ function initRollingWorkspace() {
     return data;
   }
   function clear() {
-    activeRun?.abort();activeRun=null;
+    activeRun?.abort();activeRun=null;completedRun=null;
     el('rollingResults').hidden=true;exportRows=null;el('rollingStatus').textContent='';
   }
   function coverage() {
@@ -23,8 +30,9 @@ function initRollingWorkspace() {
     const selected=windows.filter(w=>w.symbol===symbol && w.cycles.includes(cycle));
     const first=selected.map(w=>w.first).filter(Boolean).sort()[0];
     const last=selected.map(w=>w.last).filter(Boolean).sort().at(-1);
-    if (last && (rangeSymbol!==symbol || !el('rollingFrom').value)) el('rollingFrom').value=el('rollingTo').value=last;
-    if (last) rangeSymbol=symbol;
+    if (rangeSymbol!==symbol) datesEdited=false;
+    if (!datesEdited && !activeRun && !completedRun) el('rollingFrom').value=el('rollingTo').value=last || '';
+    rangeSymbol=symbol;
     source.textContent=last ? 'First Drive · '+selected.length+' verified windows for '+symbol+' · '+first+' to '+last+'.'
       : 'No verified recordings for this index and expiry series yet.';
     el('rollingRun').disabled=!last;
@@ -41,6 +49,7 @@ function initRollingWorkspace() {
         seen.add(w.name);return {...w,symbol:m[1],from:m[2],to:m[3]};
       }).sort((a,b)=>a.name.localeCompare(b.name));
       coverage();
+      checkResultRevision();
     }).finally(()=>{catalogRequest=null;});
     return catalogRequest;
   }
@@ -71,7 +80,10 @@ function initRollingWorkspace() {
     el('rollingHedgeFields').hidden=!wings;
     el('rollingLoss').disabled=el('rollingWidth').disabled=!wings;
   };
-  form.addEventListener('input',()=>{clear();refresh();});
+  form.addEventListener('input',event=>{
+    if (event.target.id==='rollingFrom' || event.target.id==='rollingTo') datesEdited=true;
+    clear();refresh();
+  });
   function config() {
     const value=id=>el(id).value, optional=id=>value(id)===''?null:Number(value(id));
     return {symbol:value('rollingIndex'),cycle:value('rollingCycle'),distance:value('rollingShape')==='straddle'?0:+value('rollingDistance'),
@@ -136,7 +148,7 @@ function initRollingWorkspace() {
       el('rollingStatus').textContent='Checking the latest Drive windows…';
       await catalog();
       if (controller.signal.aborted) return;
-      const selected=windows.filter(w=>w.symbol===c.symbol && w.cycles.includes(c.cycle) && w.from<=c.to && w.to>c.from);
+      const selected=matchingWindows(c);
       const rows=new Map(), failedWindows=[];let next=0,done=0;
       for (let i=1;i<selected.length;i++) if (selected[i].from<selected[i-1].to) throw Error('Overlapping Drive windows.');
       async function consume() {
@@ -170,6 +182,8 @@ function initRollingWorkspace() {
         }
       }
       display([...rows.values()].sort((a,b)=>a.day.localeCompare(b.day)),c,failedWindows);
+      completedRun={config:c,revisions:revisions(selected)};
+      checkResultRevision();
     } catch(error) {
       if (!controller.signal.aborted) {controller.abort();el('rollingStatus').textContent=error.message;}
     } finally {if (activeRun===controller) activeRun=null;}

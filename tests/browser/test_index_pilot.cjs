@@ -217,3 +217,70 @@ context.recoverPilotSchedule(); context.recoverPilotSchedule();
 assert.equal(status().minute_schedule,'enabled');
 assert.equal([...triggers.values()].filter(t=>t==='recurring').length,1);
 console.log('Pilot passed: five market-session slots, all three indices, private archives, duplicate and stale-quote handling.');
+
+// Exercise the deployed client with concurrent published, direct and per-index receipts.
+async function testPilotRecovery() {
+  const day = '2026-12-07';
+  now = Date.parse(day+'T12:00:00+05:30');
+  const start = now-3600000, end = now+7200000, names = Object.keys(keys);
+  const report = (at, symbols) => {
+    const stamp = new Date(at).toISOString();
+    return {feed:'index-pilot',schema:1,provider:'Upstox',status:symbols.length===3?'complete':'partial',mode:'snapshot',
+      day,retrieved_at:stamp,exchange_session:{day,start,end},catalogue:{day,indices:Object.fromEntries(symbols.map(sym=>
+        [sym,{option_expiries:[expiry],contracts:{[expiry]:{lot_size:30,weekly:false}}}]))},
+      records:[{label:'quotes',data:Object.fromEntries(symbols.map(sym=>[sym,{instrument_token:keys[sym],last_price:100,timestamp:stamp}]))},
+        ...symbols.map(sym=>({label:sym+'|'+expiry,data:[{underlying_key:keys[sym],expiry}]}))]};
+  };
+  const full=report(now-60000,names), partial=report(now,[names[0]]), recovered=report(now-10000,[names[1]]);
+  let published=full, direct=null, retryOK=false;
+  const lastCalls={}, applied={};
+  const client=vm.createContext({window:{},Date:Clock,AbortSignal,URL,fetch:async url=>{
+    let value;
+    if (url==='secondary-latest-snapshot.json') value=published;
+    else if (url.startsWith('https:')) {
+      const sym=new URL(url).searchParams.get('symbol');
+      if (sym) { lastCalls[sym]=(lastCalls[sym] || 0)+1; value=retryOK && sym===names[1] ? recovered : null; }
+      else value=direct;
+    }
+    return {ok:!!value,json:async()=>value};
+  }});
+  for (const file of ['snapshot-metrics.js','index-pilot.js'])
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts',file),'utf8'),client);
+  const pilot=client.window.IndexPilot;
+  pilot.setHandlers({loadPricingInputs:async()=>{},afterRefresh(){},apply(p,scoped){
+    for (const sym of Object.keys(scoped)) applied[sym]=p.retrieved_at;
+  }});
+  await Promise.all([pilot.refresh(true),pilot.loadPublishedSnapshot()]);
+  for (const sym of names) {
+    assert.equal(applied[sym],full.retrieved_at,'Cold start recovers all three indices during a direct-feed outage');
+    assert.equal(pilot.statusFor(sym).verified,false,'A published copy cannot assert a live connection');
+  }
+  direct=partial;
+  await pilot.refresh(true);
+  assert(pilot.statusFor(names[0]).verified);
+  assert(!pilot.statusFor(names[1]).verified);
+  assert.equal(lastCalls[names[1]],1,'A partial capture prompts recovery even with an older published receipt');
+  direct={feed:'index-pilot',unchanged:true,retrieved_at:partial.retrieved_at};
+  retryOK=true;
+  await pilot.refresh(true);
+  assert.equal(lastCalls[names[1]],1,'Throttle repeated requests for the retained archive');
+  now+=300000;
+  await pilot.refresh(true);
+  assert.equal(lastCalls[names[1]],2);
+  assert.equal(applied[names[1]],recovered.retrieved_at,'An unchanged response retries missing symbols after an outage');
+  assert(!pilot.statusFor(names[1]).verified);
+  await pilot.loadPublishedSnapshot();
+  assert.equal(applied[names[0]],partial.retrieved_at);
+  assert.equal(applied[names[1]],recovered.retrieved_at);
+  published=report(now-1000,names);
+  await pilot.loadPublishedSnapshot();
+  assert(!pilot.statusFor(names[0]).verified);
+  direct=report(now-2000,names);
+  await pilot.refresh(true);
+  assert.equal(applied[names[0]],published.retrieved_at,'An older direct capture cannot roll the display back');
+  assert(!pilot.statusFor(names[0]).verified);
+  direct=published;
+  await pilot.refresh(true);
+  assert(pilot.statusFor(names[0]).verified,'An equal direct observation can confirm the published receipt');
+}
+testPilotRecovery().catch(error=>{console.error(error);process.exitCode=1;});

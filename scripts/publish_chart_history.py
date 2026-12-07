@@ -121,6 +121,27 @@ def read_chart_history(reader, folder):
     return load_chart_seed(path.read_bytes(), checksum)
 
 
+def archive_reader(reader, folder):
+    # A rejected immutable capture may occur in both the 15:15 and closing scans.
+    rejected = {}
+
+    def read(item, historical=False):
+        identity = (item, historical)
+        if identity in rejected:
+            raise ValueError(rejected[identity])
+        path = folder / item.name
+        reader.download(item, path)
+        try:
+            return read_report(path, historical=historical)[0]
+        except ValueError as exc:
+            if item.md5 and len(rejected) < 512:
+                rejected[identity] = str(exc)
+            raise
+        finally:
+            path.unlink()
+    return read
+
+
 def publish(bundle_path, archive=None, root=ROOT):
     html = (root / "docs/index.html").read_text(encoding="utf-8")
     history = json.loads(HISTORY.search(html)[1])
@@ -153,13 +174,7 @@ def publish(bundle_path, archive=None, root=ROOT):
             chart_history = read_chart_history(reader, Path(tmp))
             files = list(reader.list_captures(SEED_FIRST))
 
-            def read(item, historical=False):
-                path = Path(tmp) / item.name
-                reader.download(item, path)
-                try:
-                    return read_report(path, historical=historical)[0]
-                finally:
-                    path.unlink()
+            read = archive_reader(reader, Path(tmp))
         else:
             chart_history = read_chart_history(None, Path(tmp))
             seed = {symbol: daily_surface(symbol, end=through) for symbol in SYMBOLS}

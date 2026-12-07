@@ -24,7 +24,10 @@ const web = vm.createContext({ Date: Clock, console, window: {}, B76_RISK_FREE_R
   marketCatalog: {NIFTY: [], BANKNIFTY: []}, REAL_HISTORICAL_1Y: {NIFTY: [], BANKNIFTY: []},
   activeSymbol: 'NIFTY', activeExpiryIdx: 0, lastSyncedRetrievedAt: '', loadedCloudCapture:false, liveSnapshotRequest: null,
   deskSessionDay:'2026-11-13', userSelectedExpiryManually: false,
-  CLOUD_EXEC_URL: 'https://example.invalid', updateMarketClock: () => ({isOpen: true}),
+  CLOUD_EXEC_URL: 'https://example.invalid', updateMarketClock() {
+    if (web.snapshotSource === 'cloud') web.showCaptureState(web.lastCloudIntegrity, true, web.liveSnapshotAccepted);
+    return {isOpen:true};
+  },
   loadPricingInputs: async () => {},
   populateExpiryDropdown() {}, renderActiveOptionsTab() {}, renderForwardWorkspace() {},
   setLiveCaptureIntegrity(message) { web.message = message; }
@@ -36,6 +39,23 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
   'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'snapshotRow', 'getMarketSessionState', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
   'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','syncDeskExpiry']) {
   vm.runInContext(browserFunction(name), web);
+}
+// A saved capture replaces the waiting badge on first paint, while the live clock stays off.
+{
+  const stamp=new Date(now).toISOString(), elements={};
+  const clock=vm.createContext({Date:Clock,activeSymbol:'NIFTY',window:{},liveTimestamp:Date.parse,
+    getMarketSessionState:()=>({isOpen:true}), currentRow:()=>null,liveSnapshotAccepted:false,snapshotSource:'archive',
+    lastCloudRefresh:{kind:'loading'},document:{getElementById(id){return elements[id] ||= {};}},
+    setLiveCaptureIntegrity(message){elements.integrity=message;}});
+  vm.runInContext(browserFunction('updateMarketClock'),clock);
+  clock.updateMarketClock();
+  assert.match(elements.integrity,/Awaiting option capture/);
+  clock.snapshotSource='saved';
+  clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp});
+  clock.updateMarketClock();
+  assert.equal(elements.integrity,'Last recorded broker capture');
+  assert.match(elements.snapshotAsOf.textContent,/13 Nov 2026/);
+  assert.match(elements.marketClockText.textContent,/quotes not live/);
 }
 vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/eod-desk.js'),'utf8'),web);
 web.eod = vm.runInContext('createEodDesk({clock:expiryClock})',web);
@@ -602,6 +622,17 @@ async function main() {
   delete noOiRow.call_options.market_data.oi;
   assert.equal(web.normalizeLiveSnapshot(missingOi).catalog.NIFTY[0].chain.find(n=>n.k===noOiRow.strike_price).cOi,null,'Missing OI must not become a recorded zero');
 
+  assert(Number.isNaN(web.normalizeLiveSnapshot(missingOi).catalog.NIFTY[0].pcr), 'A missing side cannot be counted as zero in PCR');
+  const books = clone(next);
+  const expiry = books.records.find(r=>r.label.startsWith('NIFTY|')).label.split('|')[1];
+  const legRows = books.records.find(r=>r.label.startsWith('NIFTY|')).data;
+  for (const row of legRows) for (const leg of [row.call_options,row.put_options])
+    Object.assign(leg.market_data,{bid_price:10,ask_price:12,bid_qty:65,ask_qty:65,quote_timestamp:books.retrieved_at});
+  assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad), 'One-lot straddle requires a known lot size');
+  books.catalogue = {indices:{NIFTY:{option_lot_sizes:{[expiry]:65}}}};
+  assert.equal(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad,22);
+  for (const row of legRows) row.put_options.market_data.quote_timestamp=new Date(Date.parse(books.retrieved_at)-31000).toISOString();
+  assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad), 'Straddle requires a synchronized pair of quotes');
   const savedCatalog = web.marketCatalog, savedHistory = web.REAL_HISTORICAL_1Y;
   const bad = clone(next); bad.retrieved_at = new Date(now + 1000).toISOString();
   bad.records = bad.records.filter(r => !r.label.startsWith('BANKNIFTY|'));

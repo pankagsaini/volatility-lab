@@ -35,9 +35,15 @@ FEED = re.search(r"const url = '([^']+)'", (ROOT / "docs/scripts/index-pilot.js"
 
 
 def relay(action, **params):
-    response = requests.get(FEED, params={"action": action, **params}, timeout=(8, 40))
-    response.raise_for_status()
-    return response.json()
+    limit = 20_000_000 if action in ("latest", "mark") else 1_000_000
+    with requests.get(FEED, params={"action": action, **params}, timeout=(8, 40), stream=True) as response:
+        response.raise_for_status()
+        body = bytearray()
+        for chunk in response.iter_content(65536):
+            if len(body) + len(chunk) > limit:
+                raise ValueError("Secondary relay response exceeds the size limit")
+            body.extend(chunk)
+        return json.loads(body)
 
 
 def exchange_listings(exchange, day):

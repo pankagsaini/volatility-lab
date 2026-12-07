@@ -142,13 +142,26 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#workspaceBacktest').isHidden());
     const archive=await require('./test_rolling_replay.cjs').driveFixture();
     const endpoint=fs.readFileSync(path.join(root,'docs/scripts/rolling-workspace.js'),'utf8').match(/const endpoint='([^']+)'/)[1];
+    let addWindow=false, correctedWindow=false;
     await page.route(endpoint+'*',route=>{
       const params=Object.fromEntries(new URL(route.request().url()).searchParams);
-      return route.fulfill({json:archive.reply(params),headers:{'Access-Control-Allow-Origin':'*'}});
+      const json=archive.reply(params);
+      if (params.action==='catalog') {
+        if (correctedWindow) json.windows[0].revision='b'.repeat(32);
+        if (addWindow) json.windows.push({...json.windows[0],name:'NIFTY_2026-11-19_2026-11-20.zip',
+          first:'2026-11-19',last:'2026-11-19'});
+      }
+      return route.fulfill({json,headers:{'Access-Control-Allow-Origin':'*'}});
     });
     await page.locator('#wsBacktestBtn').click();
     await page.locator('#rollingRun:enabled').waitFor();
     assert.equal(await page.locator('#rollingFolder,#rollingFiles').count(),0);
+    addWindow=true;
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await page.waitForFunction(()=>document.getElementById('rollingTo').value==='2026-11-19');
+    addWindow=false;
+    await page.locator('#rollingRefresh').click();
+    await page.waitForFunction(()=>document.getElementById('rollingFrom').value==='2026-11-18');
     await page.locator('#rollingExit').fill('09:30');
     await page.locator('#rollingRun').click();
     await page.locator('#rollingResults').waitFor();
@@ -162,8 +175,17 @@ const server = http.createServer((request,response) => {
     const csvDownload=page.waitForEvent('download');
     await page.locator('#rollingCsv').click();
     assert.equal((await csvDownload).suggestedFilename(),'rolling-options-replay.csv');
+    correctedWindow=true;
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await page.waitForFunction(()=>document.getElementById('rollingStatus').textContent.includes('archive changed'));
+    assert.equal(await page.locator('#rollingFrom').inputValue(),'2026-11-17');
+
+    await page.route('**/backtest-data/historical-prices.json',route=>route.abort());
     await page.locator('#recordedMode').click();
     await page.locator('#btAddLeg').waitFor();
+    await page.waitForFunction(()=>document.getElementById('btLoadStatus').textContent.includes('Older daily prices are unavailable'));
+    assert(await page.locator('#btPriceHistory').isHidden());
+    assert(await page.locator('#runBacktestBtn').isEnabled());
     assert.equal(await page.locator('#btPresetSelect,#cxStructure,#btModeRules').count(),0);
     const expiryPicker=page.locator('#btAdvanced #btExpirySelect');
     const expiryValues=()=>expiryPicker.locator('option').evaluateAll(options=>options.map(o=>o.value));
@@ -186,6 +208,10 @@ const server = http.createServer((request,response) => {
       assert(await page.locator('#btRetryMarks').isHidden());
     }
     assert.equal(await page.locator('#btLedgerBody tr').count(),1);
+    await page.unroute('**/backtest-data/historical-prices.json');
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction(()=>document.getElementById('btLoadStatus').textContent.includes('Archive updated')
+      && document.getElementById('btRetry').hidden);
     // New recordings update archive coverage without replacing the selected strategy or its result.
     const originalManifest=JSON.parse(fs.readFileSync(path.join(root,'docs/backtest-data/replay/manifest.json'),'utf8'));
     const nextManifest={...originalManifest, archiveRevision:'9'.repeat(40)};
@@ -538,6 +564,8 @@ const server = http.createServer((request,response) => {
           '2026-12-02':{NIFTY:[25000,90,90,90,90],BANKNIFTY:[55000,90,90,90,90]}}}}));
       await cold.goto('http://127.0.0.1:'+server.address().port);
       await cold.waitForFunction(()=>document.getElementById('snapshotAsOf').textContent.includes('02 Dec 2026'));
+      await cold.waitForFunction(()=>/Last recorded broker capture|showing the dated snapshot/.test(document.getElementById('liveCaptureIntegrity').textContent));
+      assert.match(await cold.locator('#marketClockText').textContent(),/quotes not live/);
       for (const [sym,hv,spread] of [['NIFTY','20.60% / 16.54%','+0.71 pp'],['BANKNIFTY','29.07% / 21.96%','-4.71 pp']]) {
         await cold.locator('[data-sym="'+sym+'"]').click();
         assert.equal(await cold.locator('[data-range].active').textContent(),'10D');

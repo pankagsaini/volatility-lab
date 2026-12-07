@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-1PZwTcqF6dlhrTkuwYG9jzKS9f9boF8vEYJBhC2VvHw='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-oPybPERxumdQAme/0IPhXeXh8a2edypvUsKRmMA3eaE='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -43,9 +43,9 @@
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js?v=exchange-sessions-2"></script>
   <script src="scripts/rolling-replay.js?v=1"></script>
-  <script src="scripts/rolling-workspace.js?v=drive-3"></script>
-  <script src="scripts/backtest-workspace.js?v=custom-4"></script>
-  <script src="scripts/index-pilot.js?v=20261207-refresh"></script>
+  <script src="scripts/rolling-workspace.js?v=drive-4"></script>
+  <script src="scripts/backtest-workspace.js?v=custom-5"></script>
+  <script src="scripts/index-pilot.js?v=20261207-recovery"></script>
   <script src="scripts/options-charts.js?v=20261204-eod"></script>
   <script src="scripts/eod-desk.js?v=20261207-refresh"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
@@ -973,6 +973,9 @@
           age >= 0 && age <= 120 && spotAge >= 0 && spotAge <= 120;
         if (!stamp) setLiveCaptureIntegrity('Awaiting option capture for this expiry', 'text-slate-300', true);
         else if (pilot) setLiveCaptureIntegrity(fresh ? 'Latest broker capture' : 'Last recorded pilot capture', 'text-slate-300', true);
+        else if (lastCloudRefresh.kind === 'unavailable') setLiveCaptureIntegrity('Connection unavailable · showing the dated snapshot', 'text-violet-300');
+        else if (snapshotSource === 'cloud') showCaptureState(lastCloudIntegrity, st.isOpen, fresh);
+        else setLiveCaptureIntegrity('Last recorded broker capture', 'text-slate-300');
         txt.textContent = st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
         const asOf = document.getElementById('snapshotAsOf');
         if (asOf) {
@@ -1073,6 +1076,7 @@
       var B76_RISK_FREE_RATE = NaN; // Never substitute an assumed rate for the official RBI input.
       var pricingInputs = null;
       var pricingInputsLoadedAt = 0;
+      var pricingInputsRequest = null;
       var B76_INV_SQRT_2PI = 0.3989422804014327;
 
       function normPdf(x) {
@@ -1214,7 +1218,8 @@
 
       function loadPricingInputs() {
         if (pricingInputs && Date.now() - pricingInputsLoadedAt < 3600000) return Promise.resolve();
-        return fetch('pricing-inputs.json', {cache:'no-store',
+        if (pricingInputsRequest) return pricingInputsRequest;
+        pricingInputsRequest = fetch('pricing-inputs.json', {cache:'no-store',
           signal:typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined}).then(response => {
           if (!response.ok) throw new Error('Official pricing inputs unavailable');
           return response.json();
@@ -1222,7 +1227,8 @@
           if (data.schema !== 1) throw new Error('Invalid pricing inputs schema');
           pricingInputs = data;
           pricingInputsLoadedAt = Date.now();
-        }).catch(() => {}); // Retain dated inputs; currentPricingInputs enforces their maximum age.
+        }).catch(() => {}).finally(() => { pricingInputsRequest = null; }); // Keep dated inputs within their maximum age.
+        return pricingInputsRequest;
       }
 
       function bsmGreeks(S, K, T, r, q, sigma, isCall) {
@@ -1545,16 +1551,14 @@
 
       // Display comparisons use completed closes. Signal checks use the risk available at capture.
       function displayedClosingRisk(symbol, item, atCapture = false) {
-        if (item.catalogueOnly && !atCapture) {
-          const risk = window.VL_PUBLIC_STATE?.forecasts?.[symbol]?.closing_risk;
-          return risk ? {asOf:risk.as_of, h10:risk.hv10, h30:risk.hv30} : {};
-        }
-        const at = istDayAndMinute(item.ivCapturedAt || item.snapshotId || item.archivedAsOf);
-        if (!at || at.day !== item.sessionDate) return {};
+        const pending = item.catalogueOnly && !atCapture;
+        const market = pending ? getMarketSessionState(undefined, symbol) : null;
+        const at = pending ? {day:market.day, mins:market.mins} : istDayAndMinute(item.ivCapturedAt || item.snapshotId || item.archivedAsOf);
+        if (!at || (!pending && at.day !== item.sessionDate)) return {};
         const session = TradingSessions.session(at.day);
-        if (!session) return {};
+        if (!session && !pending) return {};
         const days = [TradingSessions.previous(at.day)];
-        if (at.mins >= session.endMins) days.unshift(at.day);
+        if (session && at.mins >= session.endMins) days.unshift(at.day);
         const history = REAL_HISTORICAL_1Y[symbol] || [];
         const state = window.VL_PUBLIC_STATE;
         const published = !atCapture || Date.parse(state?.forecasts?.[symbol]?.generated_at || state?.forecast_update?.generated_at) <= at.ms
@@ -1581,6 +1585,14 @@
         return !row?.eod && Number.isFinite(iv) && iv > 0 ? iv : null;
       }
 
+      function missingAtmIv(row) {
+        if (!row || row.catalogueOnly) return 'Awaiting broker capture';
+        const atm = row.chain?.find(node => node.k === row.atm);
+        if (!atm) return 'ATM strike unavailable';
+        const call = atm.uCallIv > 0, put = atm.uPutIv > 0;
+        return !call && !put ? 'No positive ATM call or put IV' : !call ? 'ATM call IV unavailable' : !put ? 'ATM put IV unavailable' : '';
+      }
+
       function renderTopKpiStrip() {
         var r = currentRow();
         if (!r) {
@@ -1603,7 +1615,7 @@
         document.getElementById('kpiSpot').textContent = r.spot?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—';
         document.getElementById('kpiForwardSub').textContent = 'Matched fut: ' + formatLiveNumber(r.fut, 1) + ' · Syn. fut: ' + (dispFwd ? dispFwd.toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—');
         document.getElementById('kpiAtmIv').textContent = formatIv(atmIvVal);
-        document.getElementById('kpiIvRankSub').textContent = 'Strike ' + (r.atm?.toLocaleString('en-IN') ?? '—');
+        document.getElementById('kpiIvRankSub').textContent = [r.atm > 0 ? 'Strike ' + r.atm.toLocaleString('en-IN') : '', capturedIv === null ? missingAtmIv(r) : ''].filter(Boolean).join(' · ');
         document.getElementById('kpiForwardSub').title = r.fut > 0 ? 'Future with the same expiry as the selected option' : 'No eligible captured future with this option expiry. Monthly futures are not substituted for weekly contracts.';
         document.getElementById('kpiHvGarch').textContent = formatLiveNumber(completed.h10, 2, '%') + ' / ' + formatLiveNumber(completed.h30, 2, '%');
         document.getElementById('kpiHvAsOf').textContent = completed.asOf ? 'Close · ' + completed.asOf : 'Awaiting completed close';
@@ -2044,10 +2056,11 @@
           const c = OptionsCharts.comparison(window.VL_PUBLIC_STATE,activeSymbol,item);
           const at = istDayAndMinute(item.ivCapturedAt);
           const stamp = at ? fmtIstClockMin(at.mins)+' IST, '+shortDeskDate(at.day) : 'Awaiting capture';
+          const ivStatus = at && ivArr[i] === null ? ' · ' + missingAtmIv(item) : '';
           const books = item.bookCoverage;
           return '<tr class="'+(item.expiry === selected?.expiry ? 'bg-sky-500/15' : '')+'">'+
             '<td class="text-left"><button type="button" class="expiry-link" data-compare-expiry="'+escapeHtml(item.expiry)+'" aria-label="Inspect smile for '+escapeHtml(item.expiry)+'">'+escapeHtml(item.expiry)+'</button><div class="text-slate-400">'+formatLiveNumber(item.dte,0)+' days</div></td>'+
-            '<td class="text-sky-300"'+(at && ivArr[i] === null ? ' title="The snapshot has no positive IV for both ATM legs."' : '')+'>'+formatIv(ivArr[i])+'<div class="text-slate-400">'+stamp+'</div></td>'+
+            '<td class="text-sky-300">'+formatIv(ivArr[i])+'<div class="text-slate-400">'+stamp+ivStatus+'</div></td>'+
             '<td class="text-violet-300" title="'+escapeHtml(c.context)+'">'+formatIv(c.egarch)+'</td>'+
             '<td>'+escapeHtml(c.training || '—')+'</td>'+
             '<td class="text-left">'+(books ? escapeHtml(books.fresh+'/'+books.sides+' sides fresh · '+books.oneLot+' with a one-lot bid and ask') : '—')+'</td></tr>';
@@ -2134,6 +2147,7 @@
         document.getElementById('chainSource').textContent = 'Broker prices and IV · model Greeks where eligible, otherwise broker Greeks · Gamma per underlying point · vega per volatility point · theta per calendar day.';
         document.getElementById('smileSource').textContent = r.catalogueOnly ? r.expiry + ' · awaiting first option capture' : r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
           ' · Captured broker IV';
+        if (!r.catalogueOnly && !marks[2]) document.getElementById('smileSource').textContent += ' · '+missingAtmIv(r)+'.';
         if (!r.catalogueOnly && !marks.some(Boolean)) {
           const prefix = 'u';
           const hasIv = chain.some(n=>n[prefix+'CallIv'] > 0 || n[prefix+'PutIv'] > 0);
@@ -2222,7 +2236,7 @@
         const startMins = session ? session.startMins : 555;
 
         if (badge) badge.textContent = activeSymbol + ' ' + r.expiry + ' · ' +
-          (clock ? (clock.is0Dte ? '0DTE · ' + Math.round(clock.minsLeft) + ' min to close' : clock.rawCalendarDays + ' DTE front') : 'clock unavailable');
+          (clock ? (clock.is0Dte ? '0DTE · ' + fmtIstClockMin(clock.mins) + ' IST capture · ' + Math.round(clock.minsLeft) + ' min remaining' : clock.rawCalendarDays + ' DTE front') : 'clock unavailable');
         if (subtitle) subtitle.textContent = clock && clock.is0Dte
           ? 'Expiry-day clock active: T_cal = ' + clock.minsLeft.toFixed(0) + ' minutes, T_vol = ' + Math.round(clock.tVol * 245 * 375) + ' trading minutes. Pricing uses T_cal; T_vol is shown as a diagnostic.'
           : 'The front listed contract is not expiring today. Expiry-day series stay blank until a recorded expiry-day capture exists; no value is interpolated.';
@@ -2251,20 +2265,12 @@
         const rollPoints = dual.filter(p => p.rollStrad > 0);
         const anchorPoints = dual.filter(p => p.anchorStrad > 0);
         const intradaySeries = OptionsCharts.straddleSeries(r).filter(sessionPoint);
-        const spotByMark = new Map();
-        for (const p of intradaySeries) {
-          const ms = liveTimestamp(p.markAt || p.snapshotId);
-          if (Number(p.spot) > 0 && Number.isFinite(ms)) spotByMark.set(ms, Number(p.spot));
-        }
         const fallbackAnchor = intradaySeries
           .filter(p => p.strad > 0)
           .map(p => ({t: p.t, anchorStrad: p.strad, anchorK: r.straddleStrike || r.atm,
-            markAt: p.markAt || p.snapshotId, spot: Number(p.spot)}));
+            markAt: p.markAt || p.snapshotId, spot: p.spot, spotAt:p.spotAt}));
         const anchors = anchorPoints.length ? anchorPoints : fallbackAnchor;
-        // Spot prints come from the anchor series; a dual mark without a spot
-        // stays unlabelled rather than borrowing an unrelated print.
         anchors.forEach(p => {
-          if (!(Number(p.spot) > 0)) p.spot = spotByMark.get(liveTimestamp(p.markAt));
           if (!(Number(p.anchorK) > 0)) p.anchorK = r.straddleStrike || r.atm;
           if (!p.t && p.markAt) p.t = new Date(Date.parse(p.markAt) + 19800000).toISOString().slice(11, 16);
         });
@@ -2392,11 +2398,14 @@
           chartOpts(' Cr', true));
         const gexStrip = document.getElementById('zGexSummaryStrip');
         if (gexStrip) {
-          const maxCall = gex.rows.reduce((a, b) => b.cOiK > a.cOiK ? b : a, gex.rows[0] || {k: 0, cOiK: 0});
-          const maxPut = gex.rows.reduce((a, b) => b.pOiK > a.pOiK ? b : a, gex.rows[0] || {k: 0, pOiK: 0});
+          const largestOi = field => {
+            const top = (r.chain || []).reduce((best, node) =>
+              node.k > 0 && Number.isFinite(node[field]) && node[field] > (best?.[field] ?? 0) ? node : best, null);
+            return top ? top.k + ' (' + top[field].toFixed(0) + 'k)' : '—';
+          };
           gexStrip.innerHTML = [
-            ['Call wall', gex.rows.length ? maxCall.k + ' (' + maxCall.cOiK.toFixed(0) + 'k)' : '—'],
-            ['Put wall', gex.rows.length ? maxPut.k + ' (' + maxPut.pOiK.toFixed(0) + 'k)' : '—'],
+            ['Highest recorded call OI', largestOi('cOi')],
+            ['Highest recorded put OI', largestOi('pOi')],
             ['Cumulative balance', gex.flip ? gex.flip.toLocaleString('en-IN') : '—']
           ].map(([label, value]) => '<div class="bg-[#0d1522] p-2 rounded border border-[#24344d]"><div class="text-[10px] text-slate-400">' +
             label + '</div><div class="text-emerald-300 font-bold">' + escapeHtml(value) + '</div></div>').join('');
@@ -2413,11 +2422,18 @@
         const headerNote = document.getElementById('zVwapHeaderNote');
         const proxyEnd = closeMins === null ? null : session?.label ? closeMins : Math.min(930, closeMins);
         const winStart = proxyEnd === null ? null : Math.max(startMins, proxyEnd - 30);
-        const prints = anchors.filter(p => {
-          const mins = Number(String(p.t).slice(0, 2)) * 60 + Number(String(p.t).slice(3, 5));
-          return winStart !== null && mins >= winStart && mins <= proxyEnd && Number(p.spot) > 0;
-        }).sort((a, b) => Date.parse(a.markAt) - Date.parse(b.markAt));
-        if (headerNote && winStart !== null) headerNote.textContent = 'Window ' + fmtIstClockMin(winStart) + '–' + fmtIstClockMin(proxyEnd) + ' IST · arithmetic mean of recorded index prints. Use the published NSE settlement for expiry P&L.';
+        const anchorByMark = new Map(anchors.map(p => [liveTimestamp(p.markAt),p]));
+        const spotPrints = new Map();
+        for (const p of [...anchors,...intradaySeries]) {
+          const mark = liveTimestamp(p.markAt || p.snapshotId);
+          const at = istDayAndMinute(p.spotAt || mark);
+          if (!at || !(p.spot > 0) || at.day !== deskSessionDay || at.ms > mark || mark-at.ms > 120000 ||
+              winStart === null || at.mins < winStart || at.mins > proxyEnd) continue;
+          const paired = anchorByMark.get(mark);
+          spotPrints.set(at.ms,{spot:p.spot, t:fmtIstClockMin(at.mins), anchorStrad:paired?.anchorStrad});
+        }
+        const prints = [...spotPrints].sort(([a],[b]) => a-b).map(([,p]) => p);
+        if (headerNote && winStart !== null) headerNote.textContent = 'Window ' + fmtIstClockMin(winStart) + '–' + fmtIstClockMin(proxyEnd) + ' IST · arithmetic mean of recorded index prints. Use the published '+(activeSymbol === 'SENSEX' ? 'BSE' : 'NSE')+' settlement for expiry P&L.';
         if (prints.length) {
           let sum = 0, html = '';
           prints.forEach((p, i) => {
@@ -2425,16 +2441,16 @@
             sum += pointSpot;
             const mean = sum / (i + 1);
             const strad = p.anchorStrad > 0 ? p.anchorStrad : null;
-            const intrinsic = Math.abs(mean - anchorK);
-            const remaining = strad === null ? null : Math.max(0, strad - intrinsic);
+            const intrinsic = anchorK > 0 ? Math.abs(mean - anchorK) : null;
+            const remaining = strad === null || intrinsic === null ? null : Math.max(0, strad - intrinsic);
             html += '<tr class="hover:bg-[#111c2d]">' +
               '<td class="py-2 px-3 text-white font-bold">' + escapeHtml(p.t) + ' IST</td>' +
               '<td class="py-2 px-3 text-right text-slate-200">' + pointSpot.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</td>' +
               '<td class="py-2 px-3 text-right text-purple-300 font-bold">' + mean.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</td>' +
               '<td class="py-2 px-3 text-right ' + (pointSpot >= mean ? 'text-emerald-300' : 'text-rose-300') + '">' + (pointSpot >= mean ? '+' : '') + (pointSpot - mean).toFixed(2) + '</td>' +
-              '<td class="py-2 px-3 text-right text-slate-300">' + anchorK.toLocaleString('en-IN') + '</td>' +
+              '<td class="py-2 px-3 text-right text-slate-300">' + (anchorK > 0 ? anchorK.toLocaleString('en-IN') : '—') + '</td>' +
               '<td class="py-2 px-3 text-right text-amber-300">' + (strad === null ? '—' : '₹' + strad.toFixed(2)) + '</td>' +
-              '<td class="py-2 px-3 text-right text-emerald-300">₹' + intrinsic.toFixed(2) + '</td>' +
+              '<td class="py-2 px-3 text-right text-emerald-300">' + (intrinsic === null ? '—' : '₹' + intrinsic.toFixed(2)) + '</td>' +
               '<td class="py-2 px-3 text-right text-rose-300">' + (remaining === null ? '—' : '₹' + remaining.toFixed(2)) + '</td>' +
               '</tr>';
           });
@@ -2466,7 +2482,6 @@
       document.getElementById('symbolSegmented').addEventListener('click', function(event) {
           const button = event.target.closest('.sym-btn');
           if (!button) return;
-          const wasPilot = !!window.IndexPilot?.keys[activeSymbol];
           activeSymbol = button.dataset.sym;
           userSelectedExpiryManually = false;
           syncDeskExpiry();
@@ -2475,10 +2490,7 @@
           });
           populateExpiryDropdown();
           renderActiveOptionsTab();
-          const clock = updateMarketClock();
-          if (wasPilot && !window.IndexPilot?.keys[activeSymbol]) {
-            showCaptureState(null, clock.isOpen, liveSnapshotAccepted && Date.now() - Date.parse(lastSyncedRetrievedAt) <= 120000);
-          }
+          updateMarketClock();
       });
 
       document.getElementById('activeExpirySelect').addEventListener('change', function() {
@@ -2753,8 +2765,9 @@
           const lot = metadata?.option_lot_sizes?.[expiry] ?? spec?.lot_size ?? null;
           var future = metadata && (metadata.futures || []).find(function(f) { return String(f.expiry).slice(0, 10) === expiry; });
           var futureQuote = future && quotes.get(future.instrument_key);
-          var callOi = chain.reduce(function(sum, n) { return sum + (n.cOi || 0); }, 0);
-          var putOi = chain.reduce(function(sum, n) { return sum + (n.pOi || 0); }, 0);
+          const completeOi = chain.every(n => Number.isFinite(n.cOi) && Number.isFinite(n.pOi));
+          const callOi = chain.reduce((sum,n) => sum + n.cOi, 0);
+          const putOi = chain.reduce((sum,n) => sum + n.pOi, 0);
           var inputs = currentPricingInputs(sym, asOf);
           var futureDepth = futureQuote && futureQuote.depth || {};
           var bid = (futureDepth.buy || [])[0] || {}, ask = (futureDepth.sell || [])[0] || {};
@@ -2766,14 +2779,15 @@
             riskAsOf: validRisk ? risk.as_of : null, riskSource: validRisk ? risk.source : null,
             iv: (atm.cIv + atm.pIv) / 2, cIv: atm.cIv, pIv: atm.pIv,
             upstoxCallIv: atm.cIv, upstoxPutIv: atm.pIv, upstoxAtmIv: (atm.cIv + atm.pIv) / 2,
-            strad: ['c','p'].every(k => liveBookValid(atm, k, asOf)
+            strad: Number.isInteger(lot) && lot > 0 && Math.abs(liveTimestamp(atm.cQuoteAt) - liveTimestamp(atm.pQuoteAt)) <= 30000 &&
+              ['c','p'].every(k => liveBookValid(atm, k, asOf)
               && Math.min(atm[k+'BidQty'], atm[k+'AskQty']) >= lot)
               ? (atm.cBid + atm.cAsk + atm.pBid + atm.pAsk) / 2 : NaN,
             hv10: validRisk ? liveNumber(risk.hv10) : NaN, hv20: validRisk ? liveNumber(risk.hv20) : NaN,
             hv30: validRisk ? liveNumber(risk.hv30) : NaN, ewma: validRisk ? liveNumber(risk.ewma) : NaN,
             ivPct: NaN, rev25: NaN, bfly25: NaN, syn: NaN,
             fut: futureQuote ? liveNumber(futureQuote.last_price) : NaN,
-            vix: vixQuote ? liveNumber(vixQuote.last_price) : NaN, pcr: callOi > 0 ? putOi / callOi : NaN,
+            vix: vixQuote ? liveNumber(vixQuote.last_price) : NaN, pcr: completeOi && callOi > 0 ? putOi / callOi : NaN,
             quoteIntegrity: liveBookValid(atm, 'c', asOf) && liveBookValid(atm, 'p', asOf)
               ? 'VALIDATED_EVENT_TIME_TWO_SIDED_BOOK' : 'UNVALIDATED_BROKER_GREEKS' };
           item.brokerAtmIv = atm.uCallIv > 0 && atm.uPutIv > 0 ? (atm.uCallIv + atm.uPutIv) / 2 : null;
@@ -2816,7 +2830,7 @@
           }
           marks.delete(captured);
           item.intraday = Array.from(marks.values()).filter(p => p.markAt !== asOf);
-          item.intraday.push({t:new Date(captured + 19800000).toISOString().slice(11,16), spot, atm:item.straddleStrike,
+          item.intraday.push({t:new Date(captured + 19800000).toISOString().slice(11,16), spot, spotAt:spotQuote?.timestamp || item.ivCapturedAt, atm:item.straddleStrike,
             strad:paired ? (anchor.cBid + anchor.cAsk + anchor.pBid + anchor.pAsk) / 2 : null,
             markSource:paired ? 'paired_book_mid' : null, cQuoteAt:anchor?.cQuoteAt, pQuoteAt:anchor?.pQuoteAt,
             iv:anchor?.uCallIv > 0 && anchor.uPutIv > 0 ? (anchor.uCallIv + anchor.uPutIv) / 2 : null,
@@ -2909,6 +2923,7 @@
       var liveSnapshotAccepted = false;
       var snapshotSource = 'archive';
       var lastCloudBookCoverage = null;
+      var lastCloudIntegrity = null;
       var lastCloudBookEnrichment = null;
       function applyMarketSnapshot(payload) {
         var next = normalizeLiveSnapshot(payload); // Validate and derive everything before committing state.
@@ -2945,6 +2960,8 @@
           const response = await fetch('latest-snapshot.json', {cache:'no-cache',signal:AbortSignal.timeout(15000)});
           if (!response.ok) return;
           const payload = await response.json();
+          if (liveTimestamp(payload.retrieved_at) <= liveTimestamp(lastSyncedRetrievedAt)) return;
+          await loadPricingInputs();
           if (!restoreMarketSnapshot(payload)) return;
           rememberMarketSnapshot(payload);
           populateExpiryDropdown();
@@ -2968,19 +2985,21 @@
             lastCloudRefresh = {kind:'unchanged'};
             const stamp = liveTimestamp(payload.retrieved_at), previous = liveTimestamp(lastSyncedRetrievedAt);
             if (payload.unchanged === true && loadedCloudCapture && stamp === previous) {
+              lastCloudIntegrity = integrity;
               const age = (Date.now() - stamp)/1000;
               liveSnapshotAccepted = liveSnapshotAccepted && age >= 0 && age <= 120 && Number.isFinite(integrity?.age_seconds)
                 && integrity.age_seconds >= 0 && integrity.age_seconds <= 120;
-              showCaptureState(integrity, updateMarketClock().isOpen, liveSnapshotAccepted);
+              updateMarketClock();
               return false;
             }
             if (!validCloudCapture(payload)) throw new Error('Incomplete capture');
             if (stamp < previous) { liveSnapshotAccepted = false; updateMarketClock(); lastCloudRefresh = {kind:'older'}; return false; }
             const fresh = isFreshValidatedCloudSnapshot(payload);
+            lastCloudIntegrity = integrity;
             if (stamp === previous && loadedCloudCapture) {
               // A failed refresh requires a newer complete capture to re-arm a decision.
               liveSnapshotAccepted = liveSnapshotAccepted && fresh;
-              showCaptureState(integrity, updateMarketClock().isOpen, liveSnapshotAccepted);
+              updateMarketClock();
               return false;
             }
             applyMarketSnapshot(payload);
@@ -2992,14 +3011,12 @@
             populateExpiryDropdown();
             updateMarketClock();
             if (typeof Chart !== 'undefined') renderActiveOptionsTab();
-            showCaptureState(integrity, updateMarketClock().isOpen, fresh);
             return true;
           })
           .catch(function(error) {
             lastCloudRefresh = {kind:'unavailable',timedOut:error?.name==='TimeoutError'||error?.name==='AbortError'};
             liveSnapshotAccepted = false;
             updateMarketClock();
-            setLiveCaptureIntegrity('Connection unavailable · showing the dated snapshot', 'text-violet-300');
             return false;
           })
           .finally(function() { liveSnapshotRequest = null; });
@@ -3065,7 +3082,7 @@
       function refreshPublications() {
         if (!publicationRequest) {
           publicationRequest = Promise.all([refreshPublishedForecasts(),window.IndexPilot?.loadResearch(),refreshEod(),refreshDailyCloses(),
-            loadPublishedSnapshot()])
+            loadPublishedSnapshot(),window.IndexPilot?.loadPublishedSnapshot()])
             .finally(() => { publicationRequest = null; });
         }
         return publicationRequest;
