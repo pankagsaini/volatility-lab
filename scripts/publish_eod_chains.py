@@ -123,13 +123,18 @@ def remember_atm_close(history, symbol, entry, seen):
     history[symbol] = [by_day[d] for d in sorted(by_day)]
 
 
-def build(output, inputs, research, day):
+def build(output, inputs, research, day, checkpoint=None):
     now = datetime.now(IST)
     prior = json.loads(output.read_bytes()) if output.is_file() else {"schema": 1, "indices": {}}
     history = prior.setdefault("forecast_releases", {})
     closes = prior.setdefault("historical_atm_closes", {})
+    bundled_indices = prior["indices"].copy()
+    retained = [json.loads(checkpoint.read_bytes())] if checkpoint and checkpoint.is_file() else []
     try:
-        remote = fetch_json(output.name, 4_000_000)
+        retained.append(fetch_json(output.name, 4_000_000))
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        print("Prior closing publication unavailable:", type(exc).__name__)
+    for remote in retained:
         if remote["schema"] == 1:
             for sym, entries in remote.get("historical_atm_closes", {}).items():
                 saved = {r["day"]: r for r in closes.get(sym, [])}
@@ -143,8 +148,9 @@ def build(output, inputs, research, day):
             for sym, entry in remote["indices"].items():
                 if entry["day"] >= prior["indices"].get(sym, {}).get("day", ""):
                     prior["indices"][sym] = entry
-    except (OSError, ValueError, KeyError, RuntimeError):
-        pass
+    for symbol, entry in bundled_indices.items():
+        if entry["day"] < prior["indices"][symbol]["day"] and all(r["day"] != entry["day"] for r in closes.get(symbol, [])):
+            remember_atm_close(closes, symbol, entry, now)
     for symbol, entry in prior["indices"].items():
         remember_atm_close(closes, symbol, entry, now)
     for filename in ("live_state.json", "index-research.json"):
@@ -192,12 +198,16 @@ def build(output, inputs, research, day):
         raise ValueError("No verified closing archive for one or more indices")
     prior["published_at"] = datetime.now(IST).isoformat()
     atomic_json(output, prior)
+    if checkpoint:
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(checkpoint, prior)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path, default=ROOT/"docs/eod-chains.json")
     p.add_argument("--pricing", type=Path, default=ROOT/"docs/pricing-inputs.json")
+    p.add_argument("--checkpoint", type=Path, help="Last successful build’s dated closing chains and receipts")
     args = p.parse_args()
     build(args.output, json.loads(args.pricing.read_bytes()), json.loads((ROOT/"docs/index-research.json").read_bytes()),
-          completed_session(datetime.now(IST)))
+          completed_session(datetime.now(IST)), args.checkpoint)
