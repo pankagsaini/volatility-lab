@@ -51,7 +51,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   const dayLabel = day => new Intl.DateTimeFormat('en-IN', {day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}).format(new Date(day+'T12:00:00Z'));
   const money = value => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(value);
   const root = new URL('backtest-data/',document.baseURI);
-  let manifest, history, loading, lastRun, curve, version=0, legNumber=0;
+  let manifest, history={}, loading, lastRun, curve, version=0, legNumber=0;
   const cache = new Map();
 
   async function read(path) {
@@ -497,7 +497,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   }
   async function run(event) {
     event.preventDefault();invalidate();
-    const current=version, archive=manifest, status=el('cxReplayStatus');
+    const current=version, archive=manifest, prices=history, status=el('cxReplayStatus');
     try {
       const expiry=el('btExpirySelect').value;
       const c=config(); RecordedReplay.validate(c);
@@ -522,7 +522,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
         const day = new Date(t).toISOString().slice(0,10);
         if (TradingSessions.session(day)) knownDays.add(day);
       }
-      for (const [date, day] of Object.entries(history[c.symbol] || {})) {
+      for (const [date, day] of Object.entries(prices[c.symbol] || {})) {
         if (day.indexClose > 0) knownDays.add(date);
       }
       const missing = [...knownDays].filter(date => inRange(date) && (!expiry || date <= expiry) && !recorded.has(date))
@@ -564,10 +564,10 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       }));
       if(current!==version)return;
       const failure=workers.find(r=>r.status==='rejected'); if(failure)throw failure.reason;
-      lastRun={archive,priceMode:c.priceMode,slippage:c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip},
+      lastRun={archive,prices,priceMode:c.priceMode,slippage:c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip},
         rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
         skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
-      if (manifest !== archive) el('btLoadStatus').textContent='Archive updated. Run the strategy again for the latest results.';
+      if (manifest !== archive || history !== prices) el('btLoadStatus').textContent='Archive updated. Run the strategy again for the latest results.';
       show(lastRun,selected);
       showRuleComparison(lastRun,baseline && {
         rows:baselineOutcomes.flatMap(r=>r.rows),skips:baselineOutcomes.flatMap(r=>r.skips).concat(missing)
@@ -608,17 +608,31 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     loading=true;el('btRetry').hidden=true;
     if (!manifest) el('btLoadStatus').textContent='Loading the archive…';
     try {
-      const [,m,h]=await Promise.all([import(new URL('backtest-replay.js'+replayVersion,root).href),
-        read('replay/manifest.json').then(r=>r.json()),read('historical-prices.json').then(r=>r.json())]);
+      // Each replay verifies its own recording. The older-price explorer can load independently.
+      const dailyPrices=read('historical-prices.json').then(r=>r.json()).catch(()=>null);
+      const [,m]=await Promise.all([import(new URL('backtest-replay.js'+replayVersion,root).href),
+        read('replay/manifest.json').then(r=>r.json())]);
       if(m.schema!==1 || !Array.isArray(m.sessions))throw new Error('The archive could not be opened.');
       const initial=!manifest;
-      const changed=initial || JSON.stringify(m)!==JSON.stringify(manifest) || JSON.stringify(h)!==JSON.stringify(history);
-      if (changed) {
-        manifest=m;history=h;selectIndex(!initial);
+      if (initial || JSON.stringify(m)!==JSON.stringify(manifest)) {
+        manifest=m;selectIndex(!initial);
         if (initial) applyTemplate();
       }
       el('btContent').hidden=false;
-      el('btLoadStatus').textContent=lastRun && lastRun.archive !== manifest ? 'Archive updated. Run the strategy again for the latest results.' : '';
+      el('btLoadStatus').textContent='';
+      const h=await dailyPrices;
+      const havePrices=h && typeof h==='object' && !Array.isArray(h) && Object.keys(h).length>0;
+      if (havePrices && JSON.stringify(h)!==JSON.stringify(history)) {
+        history=h;selectIndex(true);
+      }
+      const notice=[];
+      if (!havePrices) {
+        notice.push(Object.keys(history).length ? 'Older daily prices could not refresh. Showing the last loaded daily readings.' : 'Older daily prices are unavailable.');
+        el('btRetry').hidden=false;
+      }
+      if (lastRun && (lastRun.archive !== manifest || lastRun.prices !== history))
+        notice.push('Archive updated. Run the strategy again for the latest results.');
+      el('btLoadStatus').textContent=notice.join(' ');
     } catch(error){el('btLoadStatus').textContent=manifest?'Archive refresh failed. Showing the last loaded recordings.':error.message;el('btRetry').hidden=false;}
     finally{loading=false;}
   }

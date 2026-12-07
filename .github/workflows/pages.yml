@@ -93,6 +93,8 @@ jobs:
           restore-keys: index-research-v1-
       - name: Refresh SENSEX, FINNIFTY and MIDCPNIFTY research
         run: python scripts/publish_index_research.py --checkpoint "$RUNNER_TEMP/index-checkpoint/index-research.json"
+      - name: Publish the latest complete secondary capture for first visits
+        run: python scripts/publish_secondary_snapshot.py --checkpoint "$RUNNER_TEMP/index-checkpoint/secondary-latest-snapshot.json"
       - name: Save the secondary-index publication
         uses: actions/cache/save@v4
         with:
@@ -132,7 +134,7 @@ jobs:
         run: |
           node ../scripts/dashboard-assets.cjs --seal
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
-          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
+          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
           python - <<'PY' >> release.sha256
           import json
           from pathlib import Path

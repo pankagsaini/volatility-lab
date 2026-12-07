@@ -18,7 +18,7 @@ vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
-  'formatIv','deskIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
+  'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
@@ -71,6 +71,18 @@ assert.deepEqual(display('NIFTY',{...riskItem,riskAsOf:prior,hv10:0,hv30:-1}), {
 assert.deepEqual(display('NIFTY',{...riskItem,sessionDate:prior}), {});
 web.REAL_HISTORICAL_1Y.NIFTY = [close('2026-12-24',12,13)];
 assert.equal(display('NIFTY',{sessionDate:'2026-12-28',snapshotId:'2026-12-28T09:15:00+05:30'}).asOf,'2026-12-24');
+// A newly listed expiry has no option capture yet. Its published daily HV remains independent.
+web.window._simulatedNowIST = day+'T09:15:00+05:30';
+web.REAL_HISTORICAL_1Y.NIFTY = [close(prior,14.5,16),close(day,99,98)];
+assert.deepEqual(display('NIFTY',{catalogueOnly:true}), {asOf:prior,h10:14.5,h30:16});
+web.window.VL_PUBLIC_STATE.forecasts.BANKNIFTY.closing_risk = {...bankClose,as_of:day};
+assert.deepEqual(display('BANKNIFTY',{catalogueOnly:true}), {});
+web.window.VL_PUBLIC_STATE.forecasts.BANKNIFTY.closing_risk = {...bankClose,units:'decimal'};
+assert.deepEqual(display('BANKNIFTY',{catalogueOnly:true}), {});
+web.window._simulatedNowIST = '2026-12-05T12:00:00+05:30';
+assert.equal(web.missingAtmIv({catalogueOnly:true}),'Awaiting broker capture');
+assert.equal(web.missingAtmIv({atm:50000,chain:[{k:50000,uPutIv:21.17,uCallIv:0}]}),'ATM call IV unavailable');
+assert.equal(web.missingAtmIv({atm:50000,chain:[{k:50000}]}),'No positive ATM call or put IV');
 // Pair one selected expiry with completed HV and anchor both means at that close.
 const previousRisk = {...close(prior,21.278,16.365),h20:18.173};
 web.REAL_HISTORICAL_1Y.NIFTY = [previousRisk, close(day,98,99)];
@@ -281,7 +293,8 @@ web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,7]);
 assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));
 assert(!auditRow('VRP Spread').includes('84.00'));
-web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[0],expiry:'2026-12-29',dte:43,iv:25,brokerAtmIv:null});
+web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[0],expiry:'2026-12-29',dte:43,iv:25,brokerAtmIv:null,
+  atm:25000,chain:[{k:25000,uCallIv:0,uPutIv:21.17}]});
 web.renderTab2Term();
 assert.equal(web.termChart.options.scales.x.type,'linear');
 assert.equal(web.termChart.data.datasets.length,2);
@@ -296,6 +309,7 @@ assert.equal(web.termChart.data.datasets[1].data[0].y,17);
 const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
 assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
 assert.match(comparisonBody.innerHTML,/17.00%/);
+assert.match(comparisonBody.innerHTML,/2026-12-29[\s\S]*?ATM call IV unavailable/);
 assert.match(comparisonBody.innerHTML,/22.00%.*15:40 IST, 12 Nov/);
 assert.match(trainingCaption.textContent,/Last broker snapshot/);
 assert.match(element('expiryComparisonTiming').textContent,/daily forecast/);
@@ -394,6 +408,7 @@ const zeroItem = {expiry:'2026-11-17',sessionDate:'2026-11-17',ivCapturedAt:web.
 web.marketCatalog = {NIFTY:[zeroItem], BANKNIFTY:[zeroItem]};
 web.renderTab6ZeroDteDesk();
 assert.equal(element('zKpiClockIv').textContent,'17.10%');
+assert.match(element('zerodteContractBadge').textContent,/15:40 IST capture · 0 min remaining/);
 let zero = web.zerodteStraddleChart.data;
 assert.deepEqual(Array.from(zero.labels),['12:00','14:00','15:40'],'Old-session points excluded');
 assert.deepEqual(Array.from(zero.datasets[0].data),[0,-20,-76]);
@@ -411,6 +426,20 @@ zeroItem.expiry='2026-11-17';
 zeroItem.dualIntraday = ['14:59','15:00','15:30','15:31'].map((t,i)=>({markAt:'2026-11-17T'+t+':00+05:30',spot:[100,200,400,800][i],anchorK:25000,anchorStrad:100,rollStrad:100,rollAtm:25000}));
 web.renderTab6ZeroDteDesk();
 assert.equal(element('zKpiVwap').textContent,'300.00','Only captured prints inside the desk window contribute');
+// Settlement-window spot and open interest remain observable without option-book marks or model gamma.
+zeroItem.dualIntraday = [];
+zeroItem.intraday = ['14:59','15:10','15:28','15:29'].map((t,i) => ({
+  expiry:zeroItem.expiry,atm:zeroItem.straddleStrike,ivSource:'Upstox option_greeks.iv',spot:[900,200,400,400][i],
+  t, markAt:'2026-11-17T'+t+':30+05:30',spotAt:'2026-11-17T'+(i===3?'15:28':t)+':00+05:30'
+}));
+zeroItem.chain = [{k:24900,cOi:110,pOi:20},{k:25000,cOi:95,pOi:50}];
+web.renderTab6ZeroDteDesk();
+assert.equal(element('zKpiVwap').textContent,'300.00');
+assert.match(element('zKpiVwapSub').textContent,/2 recorded prints/);
+assert.match(element('zGexSummaryStrip').innerHTML,/Highest recorded call OI.*24900 \(110k\)/);
+assert.match(element('zGexSummaryStrip').innerHTML,/Highest recorded put OI.*25000 \(50k\)/);
+assert.equal(element('zNetGexBadge').textContent,'Net GEX: —');
+assert.equal(element('zKpiStraddle').textContent,'—');
 web.activeZeroDteMode='pct';
 
 

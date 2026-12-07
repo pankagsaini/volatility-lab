@@ -303,3 +303,26 @@ def test_drive_outage_reuses_pinned_aggregates_without_advancing_dates(tmp_path,
     monkeypatch.setattr(publisher, 'publish', corrupt)
     with pytest.raises(ValueError, match='seed checksum'):
         publisher.publish_with_checkpoint(None, cache, root=tmp_path)
+
+
+def test_rejected_immutable_capture_is_downloaded_once_per_validation_mode(tmp_path, monkeypatch):
+    from scripts import publish_chart_history as charts
+
+    downloads = []
+    class Reader:
+        def download(self, item, path):
+            downloads.append(item)
+            path.write_bytes(b"fixture")
+
+    def invalid(path, historical):
+        raise ValueError("Missing option chains")
+
+    monkeypatch.setattr(charts, "read_report", invalid)
+    read = charts.archive_reader(Reader(), tmp_path)
+    cap = charts.Capture("2026-11-08_snapshot_151500_complete.json.gz", "first", 7, "a" * 32)
+    revision = charts.Capture(cap.name, "second", 8, "b" * 32)
+    for item, historical in [(cap, True), (cap, True), (cap, False), (revision, True)]:
+        with pytest.raises(ValueError, match="Missing option chains"):
+            read(item, historical)
+    assert downloads == [cap, cap, revision]
+    assert not list(tmp_path.iterdir())

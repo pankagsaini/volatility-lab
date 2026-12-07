@@ -4,13 +4,14 @@ window.IndexPilot = (() => {
   const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
   const feed = {stamp:null, kind:'idle', verified:false};
   const stamps = {}, restoreAttempts = {};
+  let liveSymbols = new Set(), missingSymbols = [];
   let latestSession;
   let lastArchiveStamp=null;
   function sessionFor(symbol, day) {
     if (!Object.hasOwn(keys,symbol) || !latestSession?.exchanges || latestSession.day !== day) return undefined;
     return latestSession.exchanges[symbol==='SENSEX'?'BFO':'NFO'] || null;
   }
-  const statusFor = sym => ({...feed, stamp:stamps[sym] || null, verified:feed.verified && stamps[sym] === feed.stamp});
+  const statusFor = sym => ({...feed, stamp:stamps[sym] || null, verified:feed.verified && liveSymbols.has(sym) && stamps[sym] === feed.stamp});
   let handlers;
   let request = null;
   let history;
@@ -54,7 +55,7 @@ window.IndexPilot = (() => {
     return researchRequest;
   }
   let lastPoll = -Infinity;
-  function accept(payload, retainedFor) {
+  function accept(payload, source, retainedFor) {
     if (payload.feed !== 'index-pilot' || payload.provider !== 'Upstox' || payload.schema !== 1 ||
         payload.mode !== 'snapshot' || !['complete','partial'].includes(payload.status) || !Array.isArray(payload.records)) return false;
     const stamp = Date.parse(payload.retrieved_at), session = payload.exchange_session;
@@ -63,7 +64,6 @@ window.IndexPilot = (() => {
     if (!indices || payload.catalogue.day !== payload.day) return false;
     const names = Object.keys(indices);
     if (!names.length || names.some(s=>!Object.hasOwn(keys,s)) || (payload.status === 'complete') !== (names.length === Object.keys(keys).length)) return false;
-    const scoped = Object.fromEntries(names.map(s=>[s,keys[s]]));
     const books = payload.records.filter(r=>r.label === 'quotes');
     if (books.length !== 1 || !books[0].data) return false;
     const quotes = new Map(Object.values(books[0].data).map(q=>[q.instrument_token,q]));
@@ -89,20 +89,38 @@ window.IndexPilot = (() => {
           rec.data.some(row => row.underlying_key !== keys[rec.label.split('|')[0]] || row.expiry !== rec.label.split('|')[1])) return false;
     }
     if (scope.size) return false;
-    if (retainedFor) {
-      if (names.length!==1 || names[0]!==retainedFor || stamps[retainedFor] || stamp>Date.parse(lastArchiveStamp || feed.stamp)) return false;
-    } else if (feed.stamp && stamp <= Date.parse(feed.stamp)) return false;
-    handlers.apply(payload, scoped, history);
-    for (const sym of names) stamps[sym] = payload.retrieved_at;
-    if (!retainedFor) { feed.stamp = payload.retrieved_at; latestSession = session; }
-    return true;
+    if (source === 'published' && payload.status !== 'complete') return false;
+    if (source === 'retained' && (names.length !== 1 || names[0] !== retainedFor || stamp > Date.parse(lastArchiveStamp))) return false;
+    if (source === 'live' && stamp < Date.parse(lastArchiveStamp)) return false;
+    // A slower response may fill a different index, but can never replace a newer chain.
+    const newer = names.filter(sym => !stamps[sym] || stamp > Date.parse(stamps[sym]));
+    if (newer.length) {
+      handlers.apply(payload, Object.fromEntries(newer.map(sym=>[sym,keys[sym]])), history);
+      for (const sym of newer) stamps[sym] = payload.retrieved_at;
+    }
+    if (source === 'live') {
+      feed.stamp = payload.retrieved_at;
+      liveSymbols = new Set(names);
+      missingSymbols = Object.keys(keys).filter(sym=>!liveSymbols.has(sym));
+    }
+    if ((newer.length || source === 'live') && (!latestSession || session.day >= latestSession.day)) latestSession = session;
+    return newer.length > 0 || source === 'live';
+  }
+  async function loadPublishedSnapshot() {
+    try {
+      const response = await fetch('secondary-latest-snapshot.json', {cache:'no-cache', signal:AbortSignal.timeout(15000)});
+      if (!response.ok) return;
+      const payload = await response.json();
+      await handlers.loadPricingInputs();
+      if (accept(payload, 'published')) handlers.afterRefresh();
+    } catch (_) { /* The direct broker refresh runs independently. */ }
   }
   async function restoreMissing(sym) {
-    if (stamps[sym] || Date.now()-(restoreAttempts[sym] ?? -Infinity)<300000) return;
+    if (Date.parse(stamps[sym]) >= Date.parse(lastArchiveStamp) || Date.now()-(restoreAttempts[sym] ?? -Infinity)<300000) return;
     restoreAttempts[sym] = Date.now();
     try {
       const response = await fetch(url+'?action=last&symbol='+sym,{cache:'no-store',signal:AbortSignal.timeout(15000)});
-      if (response.ok && accept(await response.json(),sym)) handlers.afterRefresh();
+      if (response.ok && accept(await response.json(),'retained',sym)) handlers.afterRefresh();
     } catch (_) { /* Dated research remains available. */ }
   }
   function refresh(force = false) {
@@ -116,14 +134,17 @@ window.IndexPilot = (() => {
         const p = await r.json();
         if (p.feed === 'index-pilot' && p.status === 'awaiting_capture' && !feed.stamp) { feed.kind = 'waiting'; return; }
         if (p.feed === 'index-pilot' && p.unchanged === true && p.retrieved_at && p.retrieved_at === (lastArchiveStamp || feed.stamp)) {
-          feed.kind = 'unchanged'; return;
+          feed.kind = 'unchanged';
+          await Promise.all(missingSymbols.map(restoreMissing));
+          return;
         }
         if (p.feed==='index-pilot' && p.provider==='Upstox' && p.schema===1 && p.status==='partial' &&
           p.mode==='snapshot' && p.catalogue?.day===p.day && Object.keys(p.catalogue.indices || {}).length===0 &&
           Object.keys(p.option_only?.indices || {}).some(sym=>Object.hasOwn(keys,sym)) &&
           Date.parse(p.retrieved_at)<=Date.now() && (!lastArchiveStamp || Date.parse(p.retrieved_at)>=Date.parse(lastArchiveStamp))) {
           lastArchiveStamp=p.retrieved_at; feed.kind='option_only'; feed.verified=false;
-          await Promise.all(Object.keys(keys).filter(sym=>!stamps[sym]).map(restoreMissing));
+          missingSymbols=Object.keys(keys);
+          await Promise.all(missingSymbols.map(restoreMissing));
           return;
         }
         if (!history) {
@@ -144,10 +165,10 @@ window.IndexPilot = (() => {
           } catch (_) { /* Broker observations remain available during a history outage. */ }
         }
         await handlers.loadPricingInputs();
-        if (!accept(p)) throw new Error('Incomplete pilot capture');
+        if (!accept(p, 'live')) throw new Error('Incomplete pilot capture');
         lastArchiveStamp=p.retrieved_at;
         feed.kind = 'updated'; feed.verified = true;
-        if (p.status === 'partial') for (const sym of Object.keys(keys)) if (!stamps[sym]) void restoreMissing(sym);
+        await Promise.all(missingSymbols.map(restoreMissing));
       } catch (_) {
         feed.kind = 'unavailable'; feed.verified = false;
       } finally {
@@ -157,5 +178,5 @@ window.IndexPilot = (() => {
     })();
     return request;
   }
-  return {keys, feed, statusFor, sessionFor, refresh, loadResearch, get research() { return research; }, setHandlers(value) { handlers = value; }};
+  return {keys, feed, statusFor, sessionFor, refresh, loadResearch, loadPublishedSnapshot, get research() { return research; }, setHandlers(value) { handlers = value; }};
 })();
