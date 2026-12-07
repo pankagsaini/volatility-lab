@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QHTnMgH0CIzDfo4kB2dUH3/8/uKlZRCmyyWRXh7b4zY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-TYe5bFJkmP8hbiD4mVFeReQvNP2obodBo+fJSvmO6Y0='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -2092,6 +2092,13 @@
         document.getElementById('chainSource').textContent = (r.eod ? 'Exchange closing prices · '+(r.pricingModel || 'valuation inputs unavailable') : 'Broker prices and IV · model Greeks where eligible, otherwise broker Greeks')+' · Gamma per underlying point · vega per volatility point · theta per calendar day.';
         document.getElementById('smileSource').textContent = r.eod ? r.expiry+' · '+r.sessionDate+' exchange close · model IV' : r.catalogueOnly ? r.expiry + ' · awaiting first option capture' : r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
           ' · Captured broker IV';
+        if (!r.catalogueOnly && !marks.some(Boolean)) {
+          const prefix = r.eod ? 'close' : 'u';
+          const hasIv = chain.some(n=>n[prefix+'CallIv'] > 0 || n[prefix+'PutIv'] > 0);
+          const reason = hasIv ? 'IV is available at other strikes in the chain table.' :
+            r.eod ? 'Closing prices or model inputs are missing for this expiry.' : 'The broker reported no positive IV for this expiry.';
+          document.getElementById('smileSource').textContent += ' · No ATM or target-delta points. '+reason;
+        }
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
       }
 
