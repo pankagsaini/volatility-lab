@@ -98,21 +98,55 @@ def remember_forecasts(history, forecasts, generated, seen, source):
             history[symbol] = [r for r in distinct.values() if r["training"] in days]
 
 
+def remember_atm_close(history, symbol, entry, seen):
+    """Keep the two traded legs at the nearest strike of the first unexpired listing."""
+    by_day = {r["day"]: r for r in history.get(symbol, [])}
+    previous = by_day.pop(entry["day"], None)
+    if previous:
+        history[symbol] = list(by_day.values())
+    if not entry.get("contracts") or entry.get("rate") is None:
+        return
+    expiry = min(entry["contracts"])
+    spec = entry["contracts"][expiry]
+    if expiry <= entry["day"] or not (spec.get("future") or entry.get("dividend") is not None):
+        return
+    strikes = sorted(spec["strikes"], key=lambda r: abs(r[0] - entry["spot"]))
+    if not strikes or (len(strikes) > 1 and abs(strikes[0][0]-entry["spot"]) == abs(strikes[1][0]-entry["spot"])):
+        return
+    pair = strikes[0]
+    if not all(price is not None and price > 0 for price in (pair[1], pair[3])):
+        return
+    close = {**entry, "contracts": {expiry: {**spec, "strikes": [pair]}}}
+    unchanged = previous and all(previous.get(k) == v for k, v in close.items())
+    close["available_at"] = previous["available_at"] if unchanged else seen.isoformat()
+    by_day[entry["day"]] = close
+    history[symbol] = [by_day[d] for d in sorted(by_day)]
+
+
 def build(output, inputs, research, day):
     now = datetime.now(IST)
     prior = json.loads(output.read_bytes()) if output.is_file() else {"schema": 1, "indices": {}}
     history = prior.setdefault("forecast_releases", {})
+    closes = prior.setdefault("historical_atm_closes", {})
     try:
         remote = fetch_json(output.name, 4_000_000)
         if remote["schema"] == 1:
+            for sym, entries in remote.get("historical_atm_closes", {}).items():
+                saved = {r["day"]: r for r in closes.get(sym, [])}
+                for row in entries:
+                    if row["day"] not in saved or datetime.fromisoformat(row["available_at"]) > datetime.fromisoformat(saved[row["day"]]["available_at"]):
+                        saved[row["day"]] = row
+                closes[sym] = [saved[d] for d in sorted(saved)]
             for sym, releases in remote.get("forecast_releases", {}).items():
                 existing = history.setdefault(sym, [])
                 existing.extend(r for r in releases if r not in existing)
             for sym, entry in remote["indices"].items():
-                if entry["day"] > prior["indices"].get(sym, {}).get("day", ""):
+                if entry["day"] >= prior["indices"].get(sym, {}).get("day", ""):
                     prior["indices"][sym] = entry
     except (OSError, ValueError, KeyError, RuntimeError):
         pass
+    for symbol, entry in prior["indices"].items():
+        remember_atm_close(closes, symbol, entry, now)
     for filename in ("live_state.json", "index-research.json"):
         try:
             state = fetch_json(filename, 12_000_000)
@@ -153,8 +187,10 @@ def build(output, inputs, research, day):
                          dividend=q if q is not None else same.get("dividend"),
                          dividend_source=div.get("source") if q is not None else same.get("dividend_source"))
                 prior["indices"][s] = e
+                remember_atm_close(closes, s, e, datetime.now(IST))
     if set(prior["indices"]) != set.union(*SYMBOLS.values()):
         raise ValueError("No verified closing archive for one or more indices")
+    prior["published_at"] = datetime.now(IST).isoformat()
     atomic_json(output, prior)
 
 

@@ -19,10 +19,11 @@ window.IndexPilot = (() => {
     if (researchRequest) return researchRequest;
     researchRequest = (async () => {
       const response = await fetch('index-research.json', {cache:'no-cache', signal:AbortSignal.timeout(10000)});
-      if (!response.ok) return;
+      if (!response.ok) return {kind:'unavailable'};
       const p = await response.json();
       const stamp = Date.parse(p.published_at);
-      if (p.schema !== 1 || !Number.isFinite(stamp) || stamp > Date.now() || stamp <= Date.parse(research?.published_at)) return;
+      if (p.schema !== 1 || !Number.isFinite(stamp) || stamp > Date.now()) return {kind:'unavailable'};
+      if (stamp <= Date.parse(research?.published_at)) return {kind:'unchanged'};
       const accepted = {};
       const isoDay = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
       for (const sym of Object.keys(keys)) {
@@ -38,7 +39,7 @@ window.IndexPilot = (() => {
             !Array.isArray(e.atm_iv_history) || !e.surface) continue;
         accepted[sym] = e;
       }
-      if (!Object.keys(accepted).length) return;
+      if (!Object.keys(accepted).length) return {kind:'unavailable'};
       const scoped = Object.fromEntries(Object.keys(accepted).map(sym=>[sym,keys[sym]]));
       const previous = research;
       research = {...p,indices:{...research?.indices,...accepted}};
@@ -48,7 +49,8 @@ window.IndexPilot = (() => {
         history.series[sym] = e.series;
         history.available_at[sym] = e.forecast.generated_at;
       }
-    })().catch(() => {}).finally(() => { researchRequest = null; });
+      return {kind:'updated',symbols:Object.keys(accepted)};
+    })().catch(() => ({kind:'unavailable'})).finally(() => { researchRequest = null; });
     return researchRequest;
   }
   let lastPoll = -Infinity;
@@ -130,7 +132,14 @@ window.IndexPilot = (() => {
             if (response.ok) {
               const data = await response.json();
               if (data.schema === 1 && data.source === 'Upstox daily index closes' &&
-                  Object.keys(keys).every(sym => Array.isArray(data.series?.[sym]) && Number.isFinite(Date.parse(data.available_at?.[sym])))) history = data;
+                  Object.keys(keys).every(sym => Array.isArray(data.series?.[sym]) && Number.isFinite(Date.parse(data.available_at?.[sym])))) {
+                history ||= {source:data.source,series:{},available_at:{}};
+                for (const sym of Object.keys(keys)) {
+                  if (Date.parse(history.available_at[sym]) >= Date.parse(data.available_at[sym])) continue;
+                  history.series[sym] = data.series[sym];
+                  history.available_at[sym] = data.available_at[sym];
+                }
+              }
             }
           } catch (_) { /* Broker observations remain available during a history outage. */ }
         }

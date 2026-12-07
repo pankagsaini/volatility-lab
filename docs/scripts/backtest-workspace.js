@@ -88,6 +88,15 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     const compare=el('btCompareRules');
     compare.disabled=!el('btAdvanced').querySelector('input[id^="cx_on_"]:checked');
     if (compare.disabled) compare.checked=false;
+    updateCoverage();
+    el('cxReplayStatus').textContent='';
+    if (manifest && selectedDays().some(s=>s.source==='Dhan traded minute close'))
+      el('cxReplayStatus').textContent='Older Dhan recordings follow the nearest strike. Other strikes, spreads and skew are unavailable. An open trade can lose its recorded price when the nearest strike changes.';
+    if (el('btExpirySelect').value && !selectedDays().length)
+      el('cxReplayStatus').textContent='No recorded prices for this expiry in the selected dates.';
+    el('runBacktestBtn').disabled=!el('btLegs').childElementCount;
+  }
+  function updateCoverage() {
     const selected=manifest ? selectedDays() : [];
     const item=selected.length===1 ? selected[0] : null;
     const expiry=el('btExpirySelect').value || item?.expiry;
@@ -100,16 +109,13 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       ' minutes captured · '+coverage.bookMinutes+' minutes with a two-sided book · '+coverage.candleOnlyMinutes+' candle-only minutes.'+
       ' Closing minute: capture '+(coverage.nativeClose?'present':'missing')+', book '+(coverage.bookAtClose?'present':'missing')+'.'+
       (coverage.missingNativeRanges?.length ? ' Missing capture times: '+coverage.missingNativeRanges.join(', ')+'.':'');
-    el('cxReplayStatus').textContent='';
-    if (manifest && selectedDays().some(s=>s.source==='Dhan traded minute close'))
-      el('cxReplayStatus').textContent='Older Dhan recordings follow the nearest strike. Other strikes, spreads and skew are unavailable. An open trade can lose its recorded price when the nearest strike changes.';
-    if (el('btExpirySelect').value && !selectedDays().length)
-      el('cxReplayStatus').textContent='No recorded prices for this expiry in the selected dates.';
-    el('runBacktestBtn').disabled=!el('btLegs').childElementCount;
   }
   function priceDay() {
     const item=history?.[el('btSymbolSelect').value]?.[el('btPriceDate').value];
-    if (!item) return;
+    if (!item) {
+      el('btPricePair').textContent='';el('btPriceResult').textContent='';
+      return;
+    }
     const requested=el('btExpirySelect').value;
     if (requested && requested!==item.expiry) {
       el('btPricePair').textContent='No closing readings for this expiry on the selected day.';
@@ -128,17 +134,22 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     if (item.expiry) facts.push('Dhan minute closes for expiry '+dayLabel(item.expiry));
     el('btPriceResult').textContent=facts.join(' · ');
   }
-  function selectIndex() {
+  function selectIndex(preserve = false) {
+    const keep = preserve === true;
+    const priceDate = el('btPriceDate').value;
     const days=recordings(), latest=days.at(-1);
     const symbol=el('btSymbolSelect').value;
     for (const id of ['cxFrom','cxTo']) {
-      el(id).min=days[0]?.date||''; el(id).max=latest?.date||''; el(id).value=latest?.date||'';
+      el(id).min=days[0]?.date||''; el(id).max=latest?.date||'';
+      if (!keep || !el(id).value) el(id).value=latest?.date||'';
     }
     const first=latest?.first.slice(11,16), last=latest?.last.slice(11,16);
     const fullSession=first && first<='09:22' && last>='15:15';
-    el('cxStart').value=fullSession?'09:22':first || '09:22';
-    el('cxExit').value=fullSession?'15:15':last || '15:15';
-    el('cxEnd').value='';
+    if (!keep) {
+      el('cxStart').value=fullSession?'09:22':first || '09:22';
+      el('cxExit').value=fullSession?'15:15':last || '15:15';
+      el('cxEnd').value='';
+    }
     el('btLatest').textContent=latest ? days.length+' trading days with prices from '+dayLabel(days[0].date)+' through '+dayLabel(latest.date)+
       (latest.candlePoints ? '. Latest day: '+latest.capturePoints+' live snapshots through '+latest.lastSnapshot.slice(11,16)+
         ' IST, then '+latest.candlePoints+' recovered minute closes through '+latest.last.slice(11,16)+' IST.'
@@ -147,7 +158,9 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     const older=history[symbol];
     el('btPriceHistory').hidden=!older;
     el('btPriceDate').replaceChildren(...Object.keys(older||{}).sort().reverse().map(d=>new Option(dayLabel(d),d)));
-    refreshExpiries(); priceDay(); invalidate();
+    if (keep && older?.[priceDate]) el('btPriceDate').value=priceDate;
+    refreshExpiries(); priceDay();
+    if (keep) updateCoverage(); else invalidate();
   }
   function newLeg([side,kind,value,ratio,strikeMode='offset',stopPct=null]=[1,'CE',0,1]) {
     const row=document.createElement('div');
@@ -484,7 +497,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   }
   async function run(event) {
     event.preventDefault();invalidate();
-    const current=version, status=el('cxReplayStatus');
+    const current=version, archive=manifest, status=el('cxReplayStatus');
     try {
       const expiry=el('btExpirySelect').value;
       const c=config(); RecordedReplay.validate(c);
@@ -529,7 +542,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
           try {
             let session=cache.get(item.sha256);
             if (!session) {
-              session=await readRecordedSession(item,manifest.archiveRevision,read);
+              session=await readRecordedSession(item,archive.archiveRevision,read);
               if (session.schema!==1 || session.symbol!==item.symbol || session.date!==item.date || session.expiry<session.date ||
                   session.points?.length!==item.points || session.points[0]?.at!==item.first || session.points.at(-1)?.at!==item.last)
                 throw new Error('The archived session does not match the index and recording listed.');
@@ -538,8 +551,8 @@ function initBacktestWorkspace(chartOpts, drawChart) {
             }
             const contract=expiry && expiry!==session.expiry ? session.otherExpiries?.[expiry] : session;
             if (!contract || (expiry && contract.expiry!==expiry)) throw new Error('Expiry does not match the recorded contract.');
-            outcomes[i]=RecordedReplay.replay([contract],manifest,c);
-            if (baseline) baselineOutcomes[i]=RecordedReplay.replay([contract],manifest,baseline);
+            outcomes[i]=RecordedReplay.replay([contract],archive,c);
+            if (baseline) baselineOutcomes[i]=RecordedReplay.replay([contract],archive,baseline);
           } catch (error) {
             const failed={rows:[],skips:[{date:item.date,strat:c.structure,incomplete:true,unavailable:true,
               reason:'Recording unavailable. '+error.message}]};
@@ -551,9 +564,10 @@ function initBacktestWorkspace(chartOpts, drawChart) {
       }));
       if(current!==version)return;
       const failure=workers.find(r=>r.status==='rejected'); if(failure)throw failure.reason;
-      lastRun={priceMode:c.priceMode,slippage:c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip},
+      lastRun={archive,priceMode:c.priceMode,slippage:c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip},
         rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
         skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
+      if (manifest !== archive) el('btLoadStatus').textContent='Archive updated. Run the strategy again for the latest results.';
       show(lastRun,selected);
       showRuleComparison(lastRun,baseline && {
         rows:baselineOutcomes.flatMap(r=>r.rows),skips:baselineOutcomes.flatMap(r=>r.skips).concat(missing)
@@ -590,14 +604,22 @@ function initBacktestWorkspace(chartOpts, drawChart) {
     }
     el('workspaceTitle').textContent=active?'Backtest archive':'Volatility research';
     el('workspaceDescription').textContent=active?'Build a trade and see how it did on past trading days.':'Indian index option volatility by expiry.';
-    if(!active || el('recordedPanel').hidden || manifest || loading)return;
-    loading=true;el('btRetry').hidden=true;el('btLoadStatus').textContent='Loading the archive…';
+    if(!active || el('recordedPanel').hidden || document.hidden || loading)return;
+    loading=true;el('btRetry').hidden=true;
+    if (!manifest) el('btLoadStatus').textContent='Loading the archive…';
     try {
       const [,m,h]=await Promise.all([import(new URL('backtest-replay.js'+replayVersion,root).href),
         read('replay/manifest.json').then(r=>r.json()),read('historical-prices.json').then(r=>r.json())]);
       if(m.schema!==1 || !Array.isArray(m.sessions))throw new Error('The archive could not be opened.');
-      manifest=m;history=h;selectIndex();applyTemplate();el('btContent').hidden=false;el('btLoadStatus').textContent='';
-    } catch(error){manifest=null;el('btLoadStatus').textContent=error.message;el('btRetry').hidden=false;}
+      const initial=!manifest;
+      const changed=initial || JSON.stringify(m)!==JSON.stringify(manifest) || JSON.stringify(h)!==JSON.stringify(history);
+      if (changed) {
+        manifest=m;history=h;selectIndex(!initial);
+        if (initial) applyTemplate();
+      }
+      el('btContent').hidden=false;
+      el('btLoadStatus').textContent=lastRun && lastRun.archive !== manifest ? 'Archive updated. Run the strategy again for the latest results.' : '';
+    } catch(error){el('btLoadStatus').textContent=manifest?'Archive refresh failed. Showing the last loaded recordings.':error.message;el('btRetry').hidden=false;}
     finally{loading=false;}
   }
   document.querySelector('.bt-trade-details')?.addEventListener('toggle',drawEquity);
@@ -641,6 +663,10 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   el('downloadBtCsvBtn').addEventListener('click',download);
   el('btRetry').addEventListener('click',workspace);
   window.addEventListener('recorded-backtest-open',workspace);
+  const refreshRecorded=()=>{ if (!document.hidden && location.hash==='#backtest/recorded') workspace(); };
+  document.addEventListener('visibilitychange',refreshRecorded);
+  window.addEventListener('online',refreshRecorded);
+  setInterval(refreshRecorded,300000);
   window.addEventListener('hashchange',workspace);
   workspace();
 }
