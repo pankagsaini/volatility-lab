@@ -44,6 +44,15 @@ jobs:
           python -m pip install uv==0.13.8
           uv export --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/exchange-calendar
+          key: exchange-calendar-read-${{ github.run_id }}
+          restore-keys: exchange-calendar-v1-
+      - name: Load the verified calendar for the session archive
+        run: |
+          python -m scripts.refresh_exchange_calendar --published-only --checkpoint "$RUNNER_TEMP/exchange-calendar/verified.json"
+          echo "VL_EXCHANGE_CALENDAR=$RUNNER_TEMP/exchange-calendar/verified.json" >> "$GITHUB_ENV"
       - name: Import both collectors and check for outstanding gaps
         id: import
         continue-on-error: true

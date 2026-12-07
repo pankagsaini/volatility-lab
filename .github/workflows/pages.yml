@@ -48,6 +48,16 @@ jobs:
           python -m pip install uv==0.13.8
           uv export --locked --no-dev --group publishing --no-emit-project --output-file "$RUNNER_TEMP/pricing-reader.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/pricing-reader.txt"
+      - name: Restore verified annual exchange calendars
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/exchange-calendar
+          key: exchange-calendar-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: exchange-calendar-v1-
+      - name: Check the official NSE and BSE trading calendars
+        run: |
+          python -m scripts.refresh_exchange_calendar --checkpoint "$RUNNER_TEMP/exchange-calendar/verified.json"
+          echo "VL_EXCHANGE_CALENDAR=$GITHUB_WORKSPACE/docs/exchange-calendar.json" >> "$GITHUB_ENV"
       - name: Refresh completed broker candles and expiry forecasts
         id: forecasts
         continue-on-error: true
@@ -57,6 +67,7 @@ jobs:
         run: |
           git restore --source=HEAD -- docs/index.html docs/live_state.json volatility_lab/data/nifty_one_year.csv volatility_lab/data/banknifty_one_year.csv volatility_lab/data/reference-manifest.json
           python scripts/retain_published_forecasts.py
+          python -c "import json; from pathlib import Path; from scripts.refresh_exchange_calendar import publish; p=Path('docs'); publish(p, json.loads((p/'exchange-calendar.json').read_bytes()))"
           echo '::warning::Forecast refresh failed. Retaining the latest verified training date.'
           echo 'The release keeps dated forecasts after the refresh failure. The retention step records their training date.' >> "$GITHUB_STEP_SUMMARY"
       - name: Retain the verified snapshot if the collector was unavailable
@@ -102,6 +113,11 @@ jobs:
           key: index-research-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify refreshed publication
         run: node tests/browser/test_frontend.cjs --published-history
+      - name: Save verified annual exchange calendars
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/exchange-calendar
+          key: exchange-calendar-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save validated aggregate history
         if: steps.history.outputs.updated == 'true'
         uses: actions/cache/save@v4
@@ -134,7 +150,7 @@ jobs:
         run: |
           node ../scripts/dashboard-assets.cjs --seal
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
-          sha256sum favicon-192.png sitemap.xml live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
+          sha256sum favicon-192.png sitemap.xml exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
           python - <<'PY' >> release.sha256
           import json
           from pathlib import Path

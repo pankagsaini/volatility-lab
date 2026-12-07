@@ -24,7 +24,7 @@ from scripts.publish_index_pilot_history import KEYS
 from scripts.publish_live_state import build_catalog, verify_forecast_availability, withhold_provisional_forecasts
 from scripts.refresh_forecasts import attach_surface_references, fetch
 from scripts.surface_publication import publication
-from volatility_lab.core.market_calendar import IST, LAST_SOURCED_HOLIDAY_YEAR, completed_session, is_trading_day
+from volatility_lab.core.market_calendar import CALENDAR_REVISION, IST, LAST_SOURCED_HOLIDAY_YEAR, completed_session, is_trading_day
 from volatility_lab.forecasting.expiry_forecast import TERM_VERSION
 from volatility_lab.core.market_data import candles_to_frame
 from volatility_lab.ingestion.snapshot_risk import closing_risk_history
@@ -214,12 +214,12 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 except (ValueError, KeyError, TypeError):
                     complete = False
                 if (not complete or digest != entry.get("training_digest") or sorted(contracts) != sorted(entry.get("contracts", {}))
-                        or entry.get("forecast_version") != [TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR]):
+                        or entry.get("forecast_version") != [TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR, CALENDAR_REVISION]):
                     catalog = {sym: [{"expiry": d} for d in contracts]}
                     forecast = build_catalog(catalog, data, now)["forecasts"][sym]
                     verify_forecast_availability(forecast["expiries"])
                     entry.update(forecast=dict(forecast, generated_at=datetime.now(IST).isoformat()), training_digest=digest,
-                                 forecast_version=[TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR])
+                                 forecast_version=[TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR, CALENDAR_REVISION])
                 entry["contracts"] = contracts
                 entry["listing_day"] = now.date().isoformat()
                 start = max("2025-01-01", str(through-timedelta(days=730)))
