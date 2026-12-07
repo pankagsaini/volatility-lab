@@ -46,9 +46,22 @@ def withhold_provisional_forecasts(points):
 
 def verify_forecast_availability(points):
     """Risk and history may advance when every listed expiry awaits a sourced calendar."""
-    if not points or (any(date.fromisoformat(row['expiry']).year <= LAST_SOURCED_HOLIDAY_YEAR for row in points)
-                      and not any(row.get('egarch') for row in points)):
+    if not points:
         raise ValueError('No eligible EGARCH forecasts produced.')
+    seen = set()
+    for row in points:
+        expiry = date.fromisoformat(row['expiry'])
+        if expiry in seen:
+            raise ValueError(f'Duplicate EGARCH forecast for {expiry}.')
+        seen.add(expiry)
+        value = row.get('egarch')
+        if expiry.year > LAST_SOURCED_HOLIDAY_YEAR or session_window(expiry) is None:
+            if value is not None:
+                raise ValueError(f'Unverified EGARCH session for {expiry}.')
+            continue
+        if (type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                or row.get('status', 'Ready') != 'Ready'):
+            raise ValueError(f'No eligible EGARCH forecast for {expiry}.')
 
 
 def build_catalog(catalog, data, as_of):

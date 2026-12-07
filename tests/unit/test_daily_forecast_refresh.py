@@ -82,6 +82,21 @@ def test_current_risk_can_publish_when_all_listed_expiries_await_calendar():
         publisher.verify_forecast_availability([{'expiry': '2026-12-29', 'egarch': None}, *series['expiries']])
 
 
+@pytest.mark.parametrize('bad', [None, 0, -1, float('nan'), float('inf'), True, '14'])
+def test_one_ready_expiry_cannot_hide_another_missing_forecast(bad):
+    ready = {'expiry': '2026-12-08', 'egarch': 12.6, 'status': 'Ready'}
+    with pytest.raises(ValueError, match='2026-12-15'):
+        publisher.verify_forecast_availability([ready, {'expiry': '2026-12-15', 'egarch': bad}])
+    publisher.verify_forecast_availability([ready, {'expiry': '2027-01-05'}])
+
+
+def test_reject_duplicate_unverified_and_failed_model_points():
+    ready = {'expiry': '2026-12-08', 'egarch': 12.6}
+    for extra in (ready, dict(ready, expiry='2027-01-05'), dict(ready, expiry='2026-12-15', status='Failed')):
+        with pytest.raises(ValueError):
+            publisher.verify_forecast_availability([ready, extra])
+
+
 def test_snapshot_risk_uses_prior_dated_closes_only():
     from volatility_lab.ingestion.snapshot_risk import prior_close_metrics
     import math

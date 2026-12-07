@@ -309,6 +309,15 @@ assert.equal(web.termChart.data.datasets[1].data[0].y,17);
 const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
 assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
 assert.match(comparisonBody.innerHTML,/17.00%/);
+assert.match(comparisonBody.innerHTML,/Forecast pending/);
+assert.match(element('termForecastSource').textContent,/1 of 2 expiries .*single point/);
+web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[1],expiry:'2027-01-05',sessionDate:'2026-11-12',dte:null});
+web.renderTab2Term();
+assert.match(element('termForecastSource').textContent,/1 of 3 expiries .*2027 calendar pending/);
+assert.match(comparisonBody.innerHTML,/54 days.*2027 calendar pending/);
+assert.equal(web.termChart.data.datasets[1].data[2].y,null);
+web.marketCatalog.NIFTY.pop();
+web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/2026-12-29[\s\S]*?ATM call IV unavailable/);
 assert.match(comparisonBody.innerHTML,/22.00%.*15:40 IST, 12 Nov/);
 assert.match(trainingCaption.textContent,/Last broker snapshot/);
@@ -457,6 +466,18 @@ for (const stamp of ['2026-11-11T15:30:00+05:30','invalid']) {
 }
 assert.equal(charts.comparison(comparisonState,'NIFTY',{...comparisonRow,brokerAtmIv:null,iv:22}).egarchGap,null,'Model IV cannot fill comparison');
 assert.equal(charts.comparison({},'NIFTY',comparisonRow).egarch,null);
+const point = comparisonState.forecasts.NIFTY.expiries[0];
+for (const [expiries,reason] of [
+  [[point,point],'Duplicate forecasts'],
+  [[{...point,egarch:-1}],'Model unavailable'],
+  [[{...point,status:'Failed'}],'Model unavailable'],
+  [[{...point,training_through:'2026-11-10'}],'Training date unverified'],
+  [[{...point,calendar_status:'Provisional future holidays'}],'2026 calendar pending']
+]) {
+  const state = {forecasts:{NIFTY:{expiries}}};
+  assert.equal(charts.comparison(state,'NIFTY',comparisonRow).reason,reason);
+  assert.equal(charts.forecast(state,'NIFTY',comparisonRow),null);
+}
 const afterClose = {...comparisonState, forecast_update:{generated_at:'2026-11-11T17:07:00+05:30'},
   forecastObservedAt:Date.parse('2026-11-11T17:08:00+05:30')};
 const atClose = {...comparisonRow, ivCapturedAt:'2026-11-11T15:40:44+05:30'};
@@ -549,6 +570,31 @@ const repairedIv = {NIFTY:13.6443540611, BANKNIFTY:16.9861869422};
 const tooltip = web.chartOpts('%',false).plugins.tooltip.callbacks.label;
 assert.equal(tooltip({dataset:{label:'Captured IV (%)'},parsed:{y:15.725}}),'IV: 15.72%');
 assert.equal(tooltip({dataset:{label:'DTE-matched EGARCH RV (%)'},parsed:{y:17}}),'EGARCH: 17.00%');
+// Audit the broker listings independently of the model output. A new listing may
+// precede the next model run, so warn without blocking unrelated live updates.
+if (process.argv.includes('--published-history') || process.argv.includes('--forecast-coverage')) {
+  const read = name => JSON.parse(fs.readFileSync(path.join(process.env.VL_RELEASE_DIR || path.join(__dirname,'../../docs'), name+'.json'),'utf8'));
+  const primary = read('live_state'), secondary = read('index-research');
+  const listings = {...read('latest-snapshot').catalogue?.indices,...read('secondary-latest-snapshot').catalogue?.indices};
+  for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
+    const series = primary.forecasts[symbol] || secondary.indices[symbol]?.forecast;
+    const dates = listings[symbol]?.option_expiries?.filter(d => d > (series?.training_through || '')) || [];
+    const state = {forecasts:{[symbol]:series}};
+    const pending = [], missing = [];
+    let ready = 0;
+    for (const expiry of dates) {
+      const c = charts.comparison(state,symbol,{expiry});
+      if (!sessions.sourced(expiry)) {
+        assert.equal(c.egarch,null);
+        pending.push(expiry);
+      } else if (c.egarch === null) missing.push(expiry+' '+c.reason);
+      else ready++;
+    }
+    console.log(symbol+' EGARCH '+ready+'/'+dates.length+' listed expiries, trained through '+series?.training_through);
+    if (pending.length) console.log('::warning::'+symbol+' calendar pending for '+pending.join(', '));
+    if (!dates.length || missing.length) console.log('::warning::'+symbol+' EGARCH coverage incomplete — '+(missing.join(', ') || 'no future listings'));
+  }
+}
 // Exercise the actual release as well as the synthetic fixtures above.
 if (process.argv.includes('--published-history')) {
   const state = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/live_state.json'),'utf8'));

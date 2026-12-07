@@ -207,7 +207,13 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 csv = frame.to_csv(index=False, lineterminator="\n")
                 (data / (sym.lower()+"_one_year.csv")).write_bytes(csv.encode())
                 digest = sha256(frame.tail(751).to_csv(index=False, lineterminator="\n").encode()).hexdigest()
-                if (digest != entry.get("training_digest") or sorted(contracts) != sorted(entry.get("contracts", {}))
+                cached = entry.get("forecast", {}).get("expiries", [])
+                try:
+                    verify_forecast_availability(cached)
+                    complete = {row["expiry"] for row in cached} == {d for d in contracts if d > str(through)}
+                except (ValueError, KeyError, TypeError):
+                    complete = False
+                if (not complete or digest != entry.get("training_digest") or sorted(contracts) != sorted(entry.get("contracts", {}))
                         or entry.get("forecast_version") != [TERM_VERSION, LAST_SOURCED_HOLIDAY_YEAR]):
                     catalog = {sym: [{"expiry": d} for d in contracts]}
                     forecast = build_catalog(catalog, data, now)["forecasts"][sym]
