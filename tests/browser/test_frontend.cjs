@@ -9,7 +9,7 @@ const element = id => {
   if (!elements.has(id)) elements.set(id, {value:'', textContent:'', innerHTML:'', classList:{toggle(){}}});
   return elements.get(id);
 };
-const web = vm.createContext({console, window:{innerWidth:390}, document:{getElementById:element},
+const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'2026-12-05T12:00:00+05:30'}, document:{getElementById:element},
   deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
   regimeChart:null, termChart:null});
@@ -18,7 +18,7 @@ vm.runInContext(optionsAsset,web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','chartOpts',
-  'formatIv','deskIv','displayedClosingRisk','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
+  'formatIv','deskIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
@@ -77,21 +77,22 @@ web.REAL_HISTORICAL_1Y.NIFTY = [previousRisk, close(day,98,99)];
 const days = [close('2026-11-30',19,12), previousRisk, close(day,98,99)];
 const selectedRisk = {...riskItem, expiry:'2026-12-08',brokerAtmIv:14.55};
 const riskCells = () => Array.from(element('regimeHorizonTableBody').innerHTML.matchAll(/text-right">([^<]+)<\/td><\/tr>/g), m=>m[1]);
-web.renderRealizedVolatility(selectedRisk, days);
+const renderRisk = (item, rows) => web.renderRealizedVolatility(rows,web.tableVolatilityReading(item,rows));
+renderRisk(selectedRisk, days);
 assert.deepEqual(riskCells(), ['-6.73 pp','-3.62 pp','-1.81 pp','0.37 pp','0.37 pp']);
 assert.equal(element('regimeRiskAsOf').textContent,'HV through 1 Dec');
 assert.equal(element('regimeRiskCapture').textContent,'8 Dec expiry · IV 14.55% at 13:53 IST, 2 Dec');
 for (const partial of [{brokerAtmIv:null}, {sessionDate:prior}, {ivCapturedAt:null}]) {
-  web.renderRealizedVolatility({...selectedRisk,...partial}, days);
+  renderRisk({...selectedRisk,...partial}, days);
   assert.deepEqual(riskCells(), Array(5).fill('—'));
 }
 web.REAL_HISTORICAL_1Y.NIFTY = [];
 web.window.VL_PUBLIC_STATE.forecasts.NIFTY = {closing_risk:{...bankClose,hv20:22}};
 web.window.VL_PUBLIC_STATE.forecast_update = {generated_at:day+'T14:00:00+05:30'};
-web.renderRealizedVolatility(selectedRisk, []);
+renderRisk(selectedRisk, []);
 assert.deepEqual(riskCells(), Array(5).fill('—'), 'a later publication cannot supply an earlier comparison');
 web.window.VL_PUBLIC_STATE.forecast_update.generated_at = day+'T12:00:00+05:30';
-web.renderRealizedVolatility(selectedRisk, []);
+renderRisk(selectedRisk, []);
 assert.equal(riskCells()[1], '-7.45 pp');
 delete web.window.VL_PUBLIC_STATE;
 const observation={iv:20,ivSource:'Upstox option_greeks.iv',snapshotId:'2026-11-12T09:30:00Z',expiry:'2026-11-17',atm:25000,markSource:'paired_book_mid',markAt:'2026-11-12T09:30:00Z',cQuoteAt:'2026-11-12T09:30:00Z',pQuoteAt:'2026-11-12T09:30:00Z'};
@@ -184,8 +185,46 @@ historyRows.splice(-2); ivHistory.splice(-2); web.renderTab1Regime();
 const dated = d => ({d, dailyIv:15});
 const boundary = ['2025-02-27','2025-02-28','2027-02-28'].map(dated);
 assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,null),r=>r.d),['2025-02-28','2027-02-28']);
-assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,dated('2027-03-01')),r=>r.d),['2027-02-28','2027-03-01']);
+assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,'2027-03-01'),r=>r.d),['2027-02-28']);
 assert.equal(web.recordedDistributionRows([dated('2024-12-31')],null).length,0);
+// During trading the selected contract drives both tables. Each capture uses the same prior closes.
+{
+  const originalClock=vm.runInContext('Date',web), originalDay=web.window._simulatedNowIST, originalCatalogue=web.marketCatalog;
+  const today='2026-11-13', stamp=today+'T11:05:00+05:30';
+  web.window._simulatedNowIST=stamp;
+  web.Date=class extends Date {static now(){return Date.parse(stamp)}};
+  const front={expiry:'2026-11-17',sessionDate:today,ivCapturedAt:stamp,brokerAtmIv:17.42};
+  const second={...front,expiry:'2026-11-24',brokerAtmIv:25};
+  web.marketCatalog={NIFTY:[front,second]};
+  function cells(name) {
+    return Array.from(auditRow(name).matchAll(/<td[^>]*>(.*?)<\/td>/g),m=>m[1]);
+  }
+  web.renderTab1Regime();
+  const live=cells('Selected ATM IV');
+  assert.match(live[1],/17\.42%.*11:05 IST, 13 Nov/);
+  assert.deepEqual(live.slice(2,6),['21.00%','21.00%','0%','2']);
+  assert.match(cells('VRP Spread')[1],/2\.42 pp/);
+  assert.equal(riskCells()[2],'2.42 pp');
+  assert.match(cells('HV30 (')[1],/15\.00%.*2026-11-12/);
+  assert(!web.regimeChart.data.datasets[0].data.includes(17.42));
+  web.activeExpiryIdx=1;web.renderTab1Regime();
+  assert.match(cells('Selected ATM IV')[1],/25\.00%/);
+  assert.deepEqual(cells('Selected ATM IV').slice(4,6),['100%','2']);
+  assert.match(cells('VRP Spread')[1],/10\.00 pp/);
+  assert.equal(riskCells()[2],'10.00 pp');
+  second.brokerAtmIv=24;web.renderTab1Regime();
+  assert.match(cells('VRP Spread')[1],/9\.00 pp/);
+  for(const invalid of [{eod:true,eodAtmIv:19},{brokerAtmIv:null},{ivCapturedAt:'2026-11-12T15:40:00+05:30',sessionDate:'2026-11-12'},
+      {ivCapturedAt:today+'T11:06:00+05:30'}]){
+    web.marketCatalog.NIFTY[1]={...second,...invalid};web.renderTab1Regime();
+    assert.match(cells('Selected ATM IV')[1],/—.*Awaiting broker IV/);
+    assert.match(cells('VRP Spread')[1],/—/);
+    assert.equal(riskCells()[2],'—');
+    assert.deepEqual(cells('Selected ATM IV').slice(2,6),['21.00%','21.00%','—','2']);
+  }
+  web.activeExpiryIdx=0;web.marketCatalog=originalCatalogue;web.Date=originalClock;
+  web.window._simulatedNowIST=originalDay;web.renderTab1Regime();
+}
 const ranks = element('regimeRankTableBody').innerHTML;
 for (const [range, expected] of [['1Y',[20,22]],['10D',[20,22]]]) {
   web.activeRange=range;web.renderTab1Regime();
