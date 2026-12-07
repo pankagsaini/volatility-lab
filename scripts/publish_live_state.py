@@ -60,7 +60,8 @@ def verify_forecast_availability(points):
                 raise ValueError(f'Unverified EGARCH session for {expiry}.')
             continue
         if (type(value) not in (int, float) or not math.isfinite(value) or value <= 0
-                or row.get('status', 'Ready') != 'Ready'):
+                # arch can use its slower Python implementation for the same valid fit.
+                or row.get('status', 'Ready') not in ('Ready', 'PerformanceWarning')):
             raise ValueError(f'No eligible EGARCH forecast for {expiry}.')
 
 

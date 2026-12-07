@@ -55,7 +55,7 @@ const OptionsCharts = (() => {
         record.training_through !== new Date(anchor + 19800000).toISOString().slice(0,10) ||
         (series.training_through && series.training_through !== record.training_through))
       return {reason:'Training date unverified'};
-    if (!positive(record.egarch) || (record.status && record.status !== 'Ready'))
+    if (!positive(record.egarch) || !['Ready', 'PerformanceWarning'].includes(record.status === undefined ? 'Ready' : record.status))
       return {reason:'Model unavailable'};
     return {record};
   }

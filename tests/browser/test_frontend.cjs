@@ -467,6 +467,8 @@ for (const stamp of ['2026-11-11T15:30:00+05:30','invalid']) {
 assert.equal(charts.comparison(comparisonState,'NIFTY',{...comparisonRow,brokerAtmIv:null,iv:22}).egarchGap,null,'Model IV cannot fill comparison');
 assert.equal(charts.comparison({},'NIFTY',comparisonRow).egarch,null);
 const point = comparisonState.forecasts.NIFTY.expiries[0];
+const slowFit = {forecasts:{NIFTY:{expiries:[{...point,status:'PerformanceWarning'}]}}};
+assert.equal(charts.comparison(slowFit,'NIFTY',comparisonRow).egarch,17);
 for (const [expiries,reason] of [
   [[point,point],'Duplicate forecasts'],
   [[{...point,egarch:-1}],'Model unavailable'],

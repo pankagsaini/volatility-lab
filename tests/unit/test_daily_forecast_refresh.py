@@ -92,6 +92,7 @@ def test_one_ready_expiry_cannot_hide_another_missing_forecast(bad):
 
 def test_reject_duplicate_unverified_and_failed_model_points():
     ready = {'expiry': '2026-12-08', 'egarch': 12.6}
+    publisher.verify_forecast_availability([dict(ready, status='PerformanceWarning')])
     for extra in (ready, dict(ready, expiry='2027-01-05'), dict(ready, expiry='2026-12-15', status='Failed')):
         with pytest.raises(ValueError):
             publisher.verify_forecast_availability([ready, extra])
