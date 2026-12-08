@@ -29,6 +29,34 @@ const cloud = vm.createContext({
 vm.runInContext(source, cloud);
 const get = parameter => cloud.doGet({parameter});
 {
+  const desk=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
+  const day='2026-12-08', start=Date.parse(day+'T11:29:00+05:30');
+  const props=cloud.PropertiesService.getScriptProperties();
+  function record(at,iv,options={}) {
+    const stamp=new Date(at).toISOString();
+    const rec={label:'NIFTY|'+day,chain_retrieved_at:stamp,data:[25100,25050].map(k=>({
+      strike_price:k,underlying_spot_price:25075,expiry:day,underlying_key:'NSE_INDEX|Nifty 50',
+      call_options:{option_greeks:{iv}},put_options:{option_greeks:{iv:20}}}))};
+    const report={mode:'snapshot',status:'complete',day,retrieved_at:stamp,catalogue:{indices:{NIFTY:{option_expiries:[day]}}},records:[rec],...options};
+    const updates=cloud.expiryMinuteUpdates_(props,report);
+    for (const [key,value] of Object.entries(updates)) values.set(key,value);
+    return {snap:desk.capture(rec,'NIFTY',day,stamp),updates};
+  }
+  const first=record(start+1000,16).snap;
+  record(start+120000,14);
+  record(start+121000,0); // Later capture removes IV, retaining the observed ATM strike.
+  record(start+120500,30);
+  assert.deepEqual(Object.keys(record(start+180000,12,{status:'partial'}).updates),[]);
+  assert.deepEqual(Object.keys(record(start+180000,12,{catalogue:{}}).updates),[]);
+  const last=record(start+240000,12).snap;
+  const history=through=>JSON.parse(JSON.stringify(cloud.expiryMinuteHistory_(Object.fromEntries(values),day,through).series));
+  assert.deepEqual(history(start+240000),{NIFTY:[[first.at,first.atm,first.iv],[start+121000,25050,null],[last.at,last.atm,last.iv]]});
+  assert.equal(history(start+100000).NIFTY.length,1);
+  assert.deepEqual(Object.keys(cloud.expiryMinuteHistory_(Object.fromEntries(values),'2026-12-09',start+86400000).series),[]);
+  assert.equal(Object.keys(history(start+240000)).length,1);
+  for (const key of [...values.keys()]) if (key.startsWith('EXPIRY_IV_')) values.delete(key);
+}
+{
   const today = new Date('2026-11-25T05:00:00Z');
   const scope = {futures:[{expiry:'2026-11-23'},{expiry:'2026-12-29'}],
     option_expiries:['2026-11-23','2026-12-01','2026-12-29']};

@@ -35,6 +35,23 @@ const ExpiryChain = (() => {
     return {at,spot,atm,iv:positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
   }
 
+  function sessionMinutes(day, through, ...sources) {
+    const slots = new Map();
+    const start = Date.parse(day+'T00:00:00+05:30');
+    for (const rows of sources) {
+      if (!Array.isArray(rows) || rows.length > 1440) continue;
+      for (const tuple of rows) {
+        if (!Array.isArray(tuple) || tuple.length !== 3) continue;
+        const [at,k,iv] = tuple;
+        if (!(Number.isSafeInteger(at) && at >= start && at < start+86400000 && at <= through &&
+            positive(k) && (iv === null || positive(iv)))) continue;
+        const slot = Math.floor(at/minute);
+        if (!slots.has(slot) || slots.get(slot)[0] <= at) slots.set(slot,tuple);
+      }
+    }
+    return [...slots.values()].sort((a,b) => a[0]-b[0]);
+  }
+
   // The last capture in each exchange minute wins, including a later missing IV.
   function minuteSeries(tuples, start, end, through, session) {
     const slots = new Map();
@@ -205,5 +222,5 @@ const ExpiryChain = (() => {
       }
     }};
   }
-  return {capture,minuteSeries,createDesk,keys};
+  return {capture,minuteSeries,sessionMinutes,createDesk,keys};
 })();
