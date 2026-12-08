@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+require('./test_expiry_straddle.cjs');
 const html = fs.readFileSync(path.join(__dirname, '../../docs/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {

@@ -631,6 +631,14 @@ async function main() {
   assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad), 'One-lot straddle requires a known lot size');
   books.catalogue = {indices:{NIFTY:{option_lot_sizes:{[expiry]:65}}}};
   assert.equal(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad,22);
+  const callDepth = legRows[0].call_options.market_data;
+  callDepth.quote_source = 'Upstox /v2/market-quote/quotes';
+  const normalizedCall = () => web.normalizeLiveSnapshot(books).catalog.NIFTY[0].chain.find(n => n.k === legRows[0].strike_price);
+  assert.equal(normalizedCall().cBookSource, callDepth.quote_source);
+  delete callDepth.quote_timestamp;
+  callDepth.feed_timestamp = books.retrieved_at;
+  assert.equal(normalizedCall().cBookSource, null, 'A generic feed timestamp cannot attest to a depth quote');
+  callDepth.quote_timestamp = books.retrieved_at;
   for (const row of legRows) row.put_options.market_data.quote_timestamp=new Date(Date.parse(books.retrieved_at)-31000).toISOString();
   assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad), 'Straddle requires a synchronized pair of quotes');
   const savedCatalog = web.marketCatalog, savedHistory = web.REAL_HISTORICAL_1Y;
