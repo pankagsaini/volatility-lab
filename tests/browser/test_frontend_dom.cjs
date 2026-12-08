@@ -487,7 +487,20 @@ const server = http.createServer((request,response) => {
       window.renderTab6ZeroDteDesk();
     });
     assert(await page.locator('#zerodtePreview').isHidden());
+    assert(await page.locator('#zRiskChart').isVisible());
+    assert(await page.locator('#optionsKpis').isHidden());
+    for (const id of ['zRiskBook','zRiskEntry','zRiskScenarios','zerodteStraddleCanvas','zerodteDecayModeGroup'])
+      assert(await page.locator('#' + id).isHidden(), id + ' starts collapsed');
+    await page.locator('#zExpiryAnalysis > summary').focus();
+    await page.keyboard.press('Enter');
     assert(await page.locator('#zerodteStraddleCanvas').isVisible());
+    await page.waitForFunction(() => Chart.getChart('zerodteStraddleCanvas')?.width > 0);
+    await page.locator('#zExpiryAnalysis > summary').click();
+    await page.locator('#zRiskQuoteDetails > summary').click();
+    assert(await page.locator('#zRiskBook').isVisible());
+    await page.locator('#zRiskQuoteDetails > summary').click();
+    await page.locator('#zRiskCalculator > summary').click();
+    assert(await page.locator('#zRiskSettlement').isHidden());
     const pinned = await page.locator('#zRiskStrike').inputValue();
     const injected = await page.evaluate(strike => {
       const r = window.marketCatalog.NIFTY[0], time = '2026-11-17T09:15:59+05:30';
@@ -498,7 +511,11 @@ const server = http.createServer((request,response) => {
       window.expiryRiskDesk.show(amended);
       return amended;
     }, pinned);
+    assert.equal(await page.locator('#zRiskBid').innerText(),'22.00');
+    assert.equal(await page.locator('#zRiskAsk').innerText(),'24.00');
+    assert.match(await page.locator('#zRiskAge').innerText(),/09:15:59 IST/);
     await page.locator('#zRiskEntry').fill('20');
+    assert(await page.locator('#zRiskSettlement').isVisible());
     assert.match(await page.locator('#zRiskExit').innerText(),/₹130.*sell at bids/);
     await page.locator('#zRiskSide').selectOption('short');
     assert.equal(await page.locator('#zRiskEntry').inputValue(),'');
@@ -516,12 +533,19 @@ const server = http.createServer((request,response) => {
     await page.evaluate(()=>window.expiryRiskDesk.tick());
     assert.match(await page.locator('#zRiskExit').innerText(),/stale/);
     assert.equal(await page.locator('#zRiskScenarios tr').count(),7);
+    await page.locator('#zRiskCalculator > summary').click();
+    assert.match(await page.locator('#zRiskPnlSummary').innerText(),/unavailable/);
+    assert.match(await page.locator('#zRiskStatus').innerText(),/stale/);
+    await page.setViewportSize({width:390,height:844});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390));
+    await page.setViewportSize({width:1440,height:1000});
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/2026-11-17 · 0DTE/);
     await page.evaluate(stamp=>{window.marketCatalog.NIFTY[0].ivCapturedAt=stamp;window.marketCatalog.NIFTY[0].sessionDate=stamp.slice(0,10);},originalCaptureTime);
     await page.clock.setFixedTime(baselineTime);
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.locator('[data-sym="NIFTY"]').click();
     await page.locator('[data-tab="term"]').click();
+    assert(await page.locator('#optionsKpis').isVisible());
     assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.length),2);
     assert(!(await page.locator('#panel-term').textContent()).includes('EWMA'));
     assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets[0].pointValueLabels),'iv');
