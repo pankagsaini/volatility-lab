@@ -549,8 +549,14 @@ async function main() {
         expiryRec.data.forEach(row=>{row.expiry=moved.day;});
         if (minute === 1) expiryRec.straddle_anchor_strike = 25000;
         delete moved.catalogue;
+        const earlier = [now-60000,25000,18.5];
+        if (minute === 1) moved.expiry_iv_history={day:moved.day,series:{NIFTY:[
+          earlier,[now+86400000,25000,99],[now-86400000,25000,99],[now,25000,-1]
+        ],BANKNIFTY:[[now,60000,88]]}};
         web.marketCatalog = web.normalizeLiveSnapshot(moved).catalog;
         const r = web.marketCatalog.NIFTY[0];
+        assert.deepEqual(clone(r.expiryIvMinutes[0]),earlier);
+        assert(!r.expiryIvMinutes.some(p=>p[2]===88 || p[2]===99 || p[2]===-1));
         assert.equal(r.atm,spot); assert.equal(r.straddleStrike,25000);
         const mark = r.intraday.at(-1);
         assert.equal(mark.atm,25000);

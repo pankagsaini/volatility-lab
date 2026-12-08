@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-DOjYuUgDLzuNc/VWdPblpH2ePYMV1iJKgE03Ao1DmvY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ShkTQkZQ2EsqGuUMibwRaYsyJLjxkBP74iTXkVstCmo='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=drive-4"></script>
   <script src="scripts/backtest-workspace.js?v=custom-5"></script>
   <script src="scripts/index-pilot.js?v=20261207-recovery"></script>
-  <script src="scripts/expiry-chain.js?v=2"></script>
+  <script src="scripts/expiry-chain.js?v=3"></script>
   <script src="scripts/options-charts.js?v=20261207-estimates"></script>
   <script src="scripts/eod-desk.js?v=20261207-refresh"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
@@ -2494,13 +2494,9 @@
           const previous = (marketCatalog[sym] || []).find(x => x.expiry === expiry &&
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
           item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf);
-          const minutes = new Map((previous?.expiryIvMinutes || []).map(p => [Math.floor(p[0]/60000),p]));
-          if (item.expiryChain) {
-            const {at,atm,iv} = item.expiryChain;
-            const minute = Math.floor(at/60000);
-            if (!minutes.has(minute) || minutes.get(minute)[0] <= at) minutes.set(minute,[at,atm,iv]);
-          }
-          item.expiryIvMinutes = [...minutes.values()];
+          const history = payload.expiry_iv_history, snap = item.expiryChain;
+          item.expiryIvMinutes = ExpiryChain.sessionMinutes(expiry,captured,previous?.expiryIvMinutes,
+            history?.day === expiry ? history.series?.[sym] : null, snap ? [[snap.at,snap.atm,snap.iv]] : null);
           item.straddleStrike = Number.isFinite(rec.straddle_anchor_strike) && rec.straddle_anchor_strike > 0
             ? rec.straddle_anchor_strike : previous?.straddleStrike || previous?.atm || item.atm;
           const anchor = chain.find(n => n.k === item.straddleStrike);

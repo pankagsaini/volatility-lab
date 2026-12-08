@@ -893,6 +893,62 @@ function capture_(mode) {
   return report;
 }
 
+// Hour-sized properties keep a full expiry session below the per-value storage limit.
+function expiryMinuteUpdates_(properties, report) {
+  const updates = {};
+  if (report.mode !== 'snapshot' || report.status !== 'complete') return updates;
+  const end = Date.parse(report.retrieved_at);
+  for (const [symbol,key] of Object.entries(CONFIG.indices)) {
+    if (!report.catalogue?.indices?.[symbol]?.option_expiries?.includes(report.day)) continue;
+    const records = report.records.filter(r => r.label === symbol+'|'+report.day);
+    if (records.length !== 1) continue;
+    const rec = records[0], at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
+    if (!(at <= end && end-at <= 120000) || day_(new Date(at)) !== report.day || !Array.isArray(rec.data)) continue;
+    const spot = rec.data[0]?.underlying_spot_price;
+    if (!Number.isFinite(spot) || spot <= 0) continue;
+    const strikes = new Set();
+    let atm;
+    for (const row of rec.data) {
+      const k = row.strike_price;
+      if (row.expiry !== report.day || row.underlying_key !== key || !Number.isFinite(k) || k <= 0 || strikes.has(k)) break;
+      strikes.add(k);
+      const distance = Math.abs(k-spot);
+      if (!atm || distance < Math.abs(atm.strike_price-spot) ||
+          (distance === Math.abs(atm.strike_price-spot) && k < atm.strike_price)) atm = row;
+    }
+    if (!atm || strikes.size !== rec.data.length) continue;
+    const call = atm.call_options?.option_greeks?.iv, put = atm.put_options?.option_greeks?.iv;
+    const iv = Number.isFinite(call) && call > 0 && Number.isFinite(put) && put > 0 ? (call+put)/2 : null;
+    const time = new Date(at), name = 'EXPIRY_IV_'+symbol+'_'+time.getUTCHours();
+    const hour = readJsonProperty_(properties,name,null);
+    const rows = hour?.day === report.day && Array.isArray(hour.rows) ? hour.rows : [];
+    const slot = time.getUTCMinutes();
+    if (!rows[slot] || at >= rows[slot][0]) rows[slot] = [at,atm.strike_price,iv];
+    updates[name] = JSON.stringify({day:report.day,rows});
+  }
+  return updates;
+}
+
+function expiryMinuteHistory_(values, day, through) {
+  const series = {};
+  for (const [name,value] of Object.entries(values)) {
+    const match = /^EXPIRY_IV_(NIFTY|BANKNIFTY)_([0-9]{1,2})$/.exec(name);
+    if (!match) continue;
+    let hour;
+    try { hour = JSON.parse(value); } catch (_) { continue; }
+    if (hour?.day !== day || !Array.isArray(hour.rows) || hour.rows.length > 60) continue;
+    for (const point of hour.rows) {
+      if (!Array.isArray(point) || point.length !== 3) continue;
+      const [at,k,iv] = point;
+      if (!(Number.isSafeInteger(at) && at > 0 && at <= through && Number.isFinite(k) && k > 0 &&
+          (iv === null || Number.isFinite(iv) && iv > 0))) continue;
+      (series[match[1]] ||= []).push([at,k,iv]);
+    }
+  }
+  for (const rows of Object.values(series)) rows.sort((a,b) => a[0]-b[0]);
+  return {day,series};
+}
+
 function verifiedBookLegCounts_(report) {
   const books = {};
   for (const rec of report.records) {
@@ -1113,6 +1169,11 @@ function scheduledCapture() {
         COLLECTOR_STATUS: 'snapshot complete ' + new Date().toISOString()
       };
       if (result.file_id) saved.LATEST_SNAPSHOT_FILE_ID = result.file_id;
+      try {
+        Object.assign(saved,expiryMinuteUpdates_(properties,result));
+      } catch (_) {
+        console.warn('Expiry IV history unavailable for this capture');
+      }
       properties.setProperties(saved);
     }
 
@@ -1308,6 +1369,7 @@ function doGet(e) {
       payload.exchange_calendar = { year: calendar.year, closed: calendar.closed, special: calendar.special || {} };
     }
     const values = properties.getProperties();
+    payload.expiry_iv_history = expiryMinuteHistory_(values,payload.day,Date.parse(payload.retrieved_at));
     payload.daily_history = publishedDailyHistory_(properties, day_(new Date()), values);
 
     payload.closing_risk = publishedClosingRisk_(values);
