@@ -202,6 +202,57 @@ function prunePilotMarks_(props, day) {
   }
 }
 
+// Store only spot-validated index chains, including healthy symbols in partial reports.
+// Each property holds at most one hour. The next expiry overwrites the same keys.
+function expiryMinuteUpdates_(props, report) {
+  const updates = {};
+  const through = Date.parse(report.retrieved_at);
+  for (const [sym, scope] of Object.entries(report.catalogue.indices)) {
+    if (!scope.option_expiries.includes(report.day)) continue;
+    const rec = report.records.find(r => r.label === sym+'|'+report.day);
+    const at = Date.parse(rec?.chain_retrieved_at || rec?.retrieved_at);
+    if (!(at <= through && through-at <= 120000) || pilotDay_(at) !== report.day) continue;
+    const spot = rec.data[0].underlying_spot_price;
+    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => !Number.isFinite(r.strike_price))) continue;
+    // pilotSnapshot_ already verified the expiry, underlying and unique positive strikes.
+    const atm = rec.data.reduce((a,b) => {
+      const diff = Math.abs(a.strike_price-spot) - Math.abs(b.strike_price-spot);
+      return diff < 0 || (diff === 0 && a.strike_price < b.strike_price) ? a : b;
+    });
+    const call = atm.call_options?.option_greeks?.iv, put = atm.put_options?.option_greeks?.iv;
+    const iv = Number.isFinite(call) && call > 0 && Number.isFinite(put) && put > 0 ? (call+put)/2 : null;
+    const time = new Date(at), key = 'EXPIRY_IV_'+sym+'_'+time.getUTCHours();
+    let hour;
+    try { hour = JSON.parse(props.getProperty(key)); } catch (_) { /* Start a fresh bucket. */ }
+    const rows = hour?.day === report.day && Array.isArray(hour.rows) ? hour.rows : [];
+    const minute = time.getUTCMinutes();
+    if (!rows[minute] || at >= rows[minute][0]) rows[minute] = [at,atm.strike_price,iv];
+    updates[key] = JSON.stringify({day:report.day,rows});
+  }
+  return updates;
+}
+
+function expiryMinuteHistory_(values, report) {
+  const series = {}, through = Date.parse(report.retrieved_at);
+  for (const [name,value] of Object.entries(values)) {
+    const match = /^EXPIRY_IV_(SENSEX|FINNIFTY|MIDCPNIFTY)_([0-9]{1,2})$/.exec(name);
+    if (!match || !report.catalogue.indices[match[1]]?.option_expiries.includes(report.day)) continue;
+    let hour;
+    try { hour = JSON.parse(value); } catch (_) { continue; }
+    if (hour?.day !== report.day || !Array.isArray(hour.rows) || hour.rows.length > 60) continue;
+    for (const point of hour.rows) {
+      if (!Array.isArray(point) || point.length !== 3) continue;
+      const [at,k,iv] = point;
+      if (!(Number.isSafeInteger(at) && at > 0 && at <= through && Number.isFinite(k) && k > 0 &&
+          (iv === null || Number.isFinite(iv) && iv > 0))) continue;
+      if (!series[match[1]]) series[match[1]] = [];
+      series[match[1]].push([at,k,iv]);
+    }
+  }
+  for (const rows of Object.values(series)) rows.sort((a,b) => a[0]-b[0]);
+  return {day:report.day,series};
+}
+
 function saveSessionCapture_(props, session, started) {
   let folder;
   try { folder = pilotFolder_(); } catch (_) { throw new Error('Capture folder unavailable or sharing mismatch'); }
@@ -242,6 +293,11 @@ function saveSessionCapture_(props, session, started) {
   const success = {at:report.retrieved_at, slot, status:report.status, spot_symbols:spotSymbols,
     option_only:optionOnly, missing_symbols:missing, marks};
   const updates = {LATEST_PILOT:pointer, LAST_PILOT_SUCCESS:JSON.stringify(success)};
+  try {
+    Object.assign(updates,expiryMinuteUpdates_(props,report));
+  } catch (_) {
+    console.warn('Expiry IV history unavailable for this capture');
+  }
   for (const sym of spotSymbols) updates['LATEST_' + sym] = pointer;
   for (const mark of marks) updates['RESEARCH_MARK_' + session.day + '_' + mark] = pointer;
   props.setProperties(updates);
@@ -572,6 +628,15 @@ function doGet(e) {
     result = {feed:'index-pilot', unchanged:true, retrieved_at:latest.stamp};
   } else if (latest) {
     result = JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString());
+  }
+  if ((!action || action === 'latest' || action === 'last') && result.catalogue?.indices) {
+    const expiring = Object.values(result.catalogue.indices).some(scope => scope.option_expiries.includes(result.day));
+    if (expiring) {
+      try { result.expiry_iv_history = expiryMinuteHistory_(props.getProperties(),result); }
+      catch (_) { console.warn('Unable to read expiry IV history'); }
+    } else {
+      result.expiry_iv_history = {day:result.day,series:{}};
+    }
   }
   return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
