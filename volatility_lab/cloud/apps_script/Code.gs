@@ -942,7 +942,8 @@ function expiryMinuteHistory_(values, day, through) {
       const [at,k,iv] = point;
       if (!(Number.isSafeInteger(at) && at > 0 && at <= through && Number.isFinite(k) && k > 0 &&
           (iv === null || Number.isFinite(iv) && iv > 0))) continue;
-      (series[match[1]] ||= []).push([at,k,iv]);
+      if (!series[match[1]]) series[match[1]] = [];
+      series[match[1]].push([at,k,iv]);
     }
   }
   for (const rows of Object.values(series)) rows.sort((a,b) => a[0]-b[0]);
