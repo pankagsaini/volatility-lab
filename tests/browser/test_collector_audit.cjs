@@ -26,6 +26,7 @@ const cloud = vm.createContext({
   Utilities: {formatDate: date => date.toISOString().slice(0, 10)},
   LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock: () => {}})},
 });
+assert.doesNotMatch(source, /(?:\|\||&&|\?\?)=/, 'The Apps Script deployment parser rejects logical assignment');
 vm.runInContext(source, cloud);
 const get = parameter => cloud.doGet({parameter});
 {
