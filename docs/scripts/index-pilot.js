@@ -93,7 +93,10 @@ window.IndexPilot = (() => {
     if (source === 'retained' && (names.length !== 1 || names[0] !== retainedFor || stamp > Date.parse(lastArchiveStamp))) return false;
     if (source === 'live' && stamp < Date.parse(lastArchiveStamp)) return false;
     // A slower response may fill a different index, but can never replace a newer chain.
-    const newer = names.filter(sym => !stamps[sym] || stamp > Date.parse(stamps[sym]));
+    // A published snapshot can arrive first with the same stamp but no session history.
+    const newer = names.filter(sym => !stamps[sym] || stamp > Date.parse(stamps[sym]) ||
+      (source !== 'published' && stamp === Date.parse(stamps[sym]) &&
+       payload.expiry_iv_history?.day === payload.day && payload.expiry_iv_history.series?.[sym]?.length));
     if (newer.length) {
       handlers.apply(payload, Object.fromEntries(newer.map(sym=>[sym,keys[sym]])), history);
       for (const sym of newer) stamps[sym] = payload.retrieved_at;

@@ -14,7 +14,7 @@ let nextTrigger = 0;
 const files = [];
 const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
 let stale = false, staleCash = false, lockedBooks = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
-let staleOptionTrades = false;
+let staleOptionTrades = false, monthlyTest = false;
 const queried = [];
 let timingExchanges = ['BFO','NFO'], timingReads = 0;
 const expiry = '2026-12-29';
@@ -33,8 +33,9 @@ function reply(url) {
   if (p.pathname.endsWith('/option/chain')) {
     if (key===failedSymbol) return [];
     queried.push([key,p.searchParams.get('expiry_date')]);
-    return [{expiry:p.searchParams.get('expiry_date'),underlying_key:key,strike_price:100,underlying_spot_price:100,
-      call_options:{instrument_key:'call-'+key,market_data:{},option_greeks:{iv:14}},put_options:{instrument_key:'put-'+key,market_data:{},option_greeks:{iv:16}}}];
+    const strike = monthlyTest && key===keys.MIDCPNIFTY ? 200 : 100;
+    return [{expiry:p.searchParams.get('expiry_date'),underlying_key:key,strike_price:strike,underlying_spot_price:strike,
+      call_options:{instrument_key:'call-'+key,market_data:{},option_greeks:{iv:monthlyTest && key===keys.FINNIFTY ? 18 : 14}},put_options:{instrument_key:'put-'+key,market_data:{},option_greeks:{iv:16}}}];
   }
   assert(p.pathname.endsWith('/market-quote/quotes'));
   return Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,
@@ -47,7 +48,7 @@ const folder = {isTrashed:()=>false,getOwner:()=>owner,getSharingAccess:()=>'PRI
   getEditors:()=>[],getViewers:()=>[],createFile(blob){files.push(blob.text);return {getId:()=>String(files.length),getSize:()=>blob.getBytes().length};}};
 const context = vm.createContext({
   console, Date:Clock, LockService:{getScriptLock:()=>({waitLock(){},tryLock:()=>true,releaseLock(){}})},
-  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),getProperties:()=>Object.fromEntries(props),setProperty:(k,v)=>props.set(k,v),
     setProperties:entries=>Object.entries(entries).forEach(([k,v])=>props.set(k,v)),deleteProperty:k=>props.delete(k),getKeys:()=>[...props.keys()]})},
   Session:{getEffectiveUser:()=>owner}, DriveApp:{Access:{PRIVATE:'PRIVATE'},
     getFolderById(id){assert.equal(id,'secondary');return folder;},getFileById:id=>({getBlob:()=>files[Number(id)-1]})},
@@ -68,7 +69,9 @@ const context = vm.createContext({
 });
 const project = path.join(__dirname,'../../volatility_lab/cloud/index_pilot');
 for (const file of fs.readdirSync(project).filter(name=>name.endsWith('.gs')).sort()) {
-  vm.runInContext(fs.readFileSync(path.join(project,file),'utf8'),context,{filename:file});
+  const source = fs.readFileSync(path.join(project,file),'utf8');
+  assert.doesNotMatch(source, /(?:\|\||&&|\?\?)=/, 'Apps Script rejects logical assignment');
+  vm.runInContext(source,context,{filename:file});
 }
 const status = ()=>context.doGet({parameter:{action:'status'}});
 const editor = {getEmail:()=> 'Named.Editor@Example.Invalid'};
@@ -158,6 +161,8 @@ assert.equal(straddle.anchorStrad,22);
 lockedBooks=true;
 now=Date.parse(expiryToday+'T15:29:03+05:30'); context.captureSessionMinute();
 const partial=context.doGet({});
+assert.deepEqual(partial.expiry_iv_history,{day:expiryToday,series:{SENSEX:[[now-60000,100,15],[now,100,15]]}});
+assert(!JSON.parse(files.at(-1)).expiry_iv_history,'The original capture stays separate from accumulated history');
 const locked = partial.records.find(r=>r.label===expiring);
 assert.equal(locked.straddle_history.at(-1)[3],null,'Locked quotes with positive depth cannot mark the straddle');
 assert.deepEqual(locked.dual_straddle_history.at(-1),straddle,'The last good point retains its original timestamp');
@@ -167,6 +172,7 @@ assert(queried.some(([key,expiry])=>key===keys.SENSEX && expiry===expiryToday));
 queried.length=0; failedSymbol=null; lockedBooks=false;
 now=Date.parse(expiryToday+'T15:30:03+05:30'); context.captureSessionMinute();
 assert.equal(context.doGet({}).status,'complete');
+assert.deepEqual(context.doGet({}).expiry_iv_history.series,{},'The expired series stops at its trading cutoff');
 assert(!queried.some(([,expiry])=>expiry===expiryToday));
 for (const t of ['15:35:02','15:40:02']) {now=Date.parse(expiryToday+'T'+t+'+05:30'); context.captureSessionMinute();}
 const clockMarks=context.doGet({parameter:{action:'marks'}}).marks;
@@ -217,6 +223,42 @@ context.recoverPilotSchedule(); context.recoverPilotSchedule();
 assert.equal(status().minute_schedule,'enabled');
 assert.equal([...triggers.values()].filter(t=>t==='recurring').length,1);
 console.log('Pilot passed: five market-session slots, all three indices, private archives, duplicate and stale-quote handling.');
+
+// Simulate simultaneous monthly expiries and open the desk after the UTC hour changes.
+{
+  const desk=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
+  staleCash=false; staleOptionTrades=false; lockedBooks=false; failedSymbol=null;
+  monthlyTest=true;
+  const opening=Date.parse(expiry+'T11:29:03+05:30');
+  const session={day:expiry,start:opening-3600000,end:opening+3600000};
+  const store=context.PropertiesService.getScriptProperties();
+  for (const offset of [0,1,3]) {
+    now=opening+offset*60000;
+    failedSymbol=offset===1 ? keys.FINNIFTY : null;
+    context.saveSessionCapture_(store,session,now);
+    if (offset===1) {
+      assert(!context.doGet({}).expiry_iv_history.series.FINNIFTY);
+      const recovered=context.doGet({parameter:{action:'last',symbol:'FINNIFTY'}});
+      assert.deepEqual(recovered.expiry_iv_history.series,{FINNIFTY:[[opening,100,17]]});
+    }
+  }
+  const fresh=context.doGet({});
+  assert.equal(fresh.expiry_iv_history.day,expiry);
+  for (const sym of Object.keys(keys)) {
+    const rec=fresh.records.find(r=>r.label===sym+'|'+expiry);
+    const snap=desk.capture(rec,sym,expiry,fresh.retrieved_at);
+    const minutes=desk.sessionMinutes(expiry,now,fresh.expiry_iv_history.series[sym],[[snap.at,snap.atm,snap.iv]]);
+    const start=opening-3000;
+    const chart=desk.minuteSeries(minutes,start,start+240000,now);
+    assert.deepEqual(Array.from(chart,p=>p.y),sym==='FINNIFTY'?[17,null,null,17]:[15,15,null,15],sym);
+    assert.equal(chart[0].k,sym==='MIDCPNIFTY'?200:100);
+    assert.deepEqual(Object.keys(context.doGet({parameter:{action:'last',symbol:sym}}).expiry_iv_history.series),[sym]);
+    rec.data[0].put_options.option_greeks.iv=0;
+  }
+  store.setProperties(context.expiryMinuteUpdates_(store,fresh));
+  for (const rows of Object.values(context.doGet({}).expiry_iv_history.series)) assert.equal(rows.at(-1)[2],null);
+  assert.deepEqual(Object.keys(context.expiryMinuteHistory_(store.getProperties(),{...fresh,day:'2026-12-30'}).series),[]);
+}
 
 // Exercise the deployed client with concurrent published, direct and per-index receipts.
 async function testPilotRecovery() {
@@ -279,8 +321,10 @@ async function testPilotRecovery() {
   await pilot.refresh(true);
   assert.equal(applied[names[0]],published.retrieved_at,'An older direct capture cannot roll the display back');
   assert(!pilot.statusFor(names[0]).verified);
-  direct=published;
+  direct={...published,expiry_iv_history:{day,series:{SENSEX:[[now-60000,100,15]]}}};
+  delete applied.SENSEX;
   await pilot.refresh(true);
+  assert.equal(applied.SENSEX,published.retrieved_at,'Equal-time live response restores the missing minute history');
   assert(pilot.statusFor(names[0]).verified,'An equal direct observation can confirm the published receipt');
 }
 testPilotRecovery().catch(error=>{console.error(error);process.exitCode=1;});
