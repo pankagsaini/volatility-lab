@@ -49,5 +49,44 @@
     "files": 368,
     "missing": [],
     "pendingDailyClose": []
+  },
+  "2026-12-07": {
+    "coverage": {
+      "FINNIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 391,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391
+      },
+      "MIDCPNIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 391,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391
+      },
+      "SENSEX": {
+        "bookAtClose": true,
+        "bookMinutes": 391,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391
+      }
+    },
+    "coverageVersion": 1,
+    "digest": "c815c8cf3cb759d9187f069d65d376f34c844573f6055d1efb370121723fde58",
+    "files": 391,
+    "missing": [],
+    "pendingDailyClose": []
   }
 }
