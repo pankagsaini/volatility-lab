@@ -142,6 +142,7 @@ jobs:
         run: |
           node tests/browser/test_frontend.cjs
           node tests/browser/test_rolling_replay.cjs
+          node tests/browser/test_remaining_volatility.cjs
 
       - name: Verify model selection and official input guards
         run: node tests/browser/test_pricing_policy.cjs
