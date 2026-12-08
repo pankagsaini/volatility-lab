@@ -489,7 +489,7 @@ const server = http.createServer((request,response) => {
       const r=window.marketCatalog.NIFTY[0];
       r.ivCapturedAt='2026-11-17T09:16:00+05:30';
       r.expiryChain={at:Date.parse(r.ivCapturedAt),spot:25057,atm:25050,iv:20,
-        rows:Array.from({length:21},(_,i)=>({k:24550+50*i,call:[19,98,1200,-4,.55,.001],put:[21,90,0,-5,-.45,.001]}))};
+        rows:Array.from({length:21},(_,i)=>({k:24550+50*i,call:[19,98,i === 7 ? null : 100000+i*10000,-4,.55,.001],put:[21,90,0,-5,-.45,.001]}))};
       window.renderTab6ZeroDteDesk();
     });
     assert(await page.locator('#zerodtePreview').isHidden());
@@ -501,11 +501,44 @@ const server = http.createServer((request,response) => {
     assert.match(await page.locator('#expiryChainRows .atm-row th').innerText(),/25,050 ATM/);
     assert.equal(await page.locator('#expiryTable thead th.call[scope=col]').count(),6);
     assert.equal(await page.locator('#expiryTable thead th.put[scope=col]').count(),6);
+    const panel = page.locator('#expiryChainPanel'), atmOI = page.locator('#expiryChainRows .atm-row .call').nth(2);
+    assert.equal(await atmOI.textContent(),'200k');
+    assert.equal(await atmOI.getAttribute('title'),'2,00,000');
+    const rows = page.locator('#expiryChainRows tr');
+    assert.equal(await rows.first().locator('.call').nth(2).textContent(),'100k');
+    await page.locator('#expiryWidth').selectOption('3');
+    assert.equal(await rows.count(),7);
+    const oiSort = panel.getByRole('button',{name:'Sort calls by open interest'});
+    await oiSort.click();
+    assert.match(await rows.first().locator('th').innerText(),/25,200/);
+    assert.equal(await oiSort.locator('..').getAttribute('aria-sort'),'descending');
+    assert.equal(await rows.last().locator('.call').nth(2).textContent(),'—');
+    await oiSort.click();
+    assert.match(await rows.first().locator('th').innerText(),/24,950/);
+    assert.equal(await rows.last().locator('.call').nth(2).textContent(),'—');
+    await panel.locator('summary').focus();
+    await page.keyboard.press('Enter');
+    assert(await page.locator('#expiryTable').isHidden());
+    assert(await page.locator('#expiryChainTime').isVisible());
+    await page.evaluate(()=>{
+      const r=window.marketCatalog.NIFTY[0];
+      r.expiryChain={...r.expiryChain,rows:r.expiryChain.rows.map(row =>
+        row.k===r.expiryChain.atm ? {...row,call:[19,98,1500,-4,.55,.001]} : row)};
+      window.renderTab6ZeroDteDesk();
+    });
+    assert(await page.locator('#expiryTable').isHidden());
+    await page.keyboard.press('Enter');
+    assert.equal(await rows.count(),7);
+    assert.match(await rows.first().locator('th').innerText(),/25,050 ATM/);
+    assert.equal(await atmOI.textContent(),'1.5k');
+    assert.equal(await atmOI.getAttribute('title'),'1,500');
     await page.clock.setFixedTime(new Date('2026-11-17T09:19:00+05:30'));
     await page.evaluate(()=>window.expiryIvDesk.tick());
     assert.match(await page.locator('#expiryChainTime').innerText(),/Last recorded capture/);
     await page.setViewportSize({width:390,height:844});
     await page.locator('#expiryPuts').check();
+    assert.equal(await page.locator('#expiryTable th[aria-sort="ascending"] button').textContent(),'Strike');
+    assert.equal(await rows.first().locator('.put').nth(2).textContent(),'0');
     assert(await page.locator('#expiryChainRows tr:first-child .call').first().isHidden());
     assert(await page.locator('#expiryChainRows tr:first-child .put').first().isVisible());
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390));

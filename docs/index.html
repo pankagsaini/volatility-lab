@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=drive-4"></script>
   <script src="scripts/backtest-workspace.js?v=custom-5"></script>
   <script src="scripts/index-pilot.js?v=20261207-recovery"></script>
-  <script src="scripts/expiry-chain.js?v=1"></script>
+  <script src="scripts/expiry-chain.js?v=2"></script>
   <script src="scripts/options-charts.js?v=20261207-estimates"></script>
   <script src="scripts/eod-desk.js?v=20261207-refresh"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
@@ -171,6 +171,15 @@
     #expiryTable thead th[colspan] { text-align:center; }
     #expiryTable tbody th { text-align:left; }
     #expiryTable .atm-row { color:#7dd3fc; background:#11263a; }
+    #expiryChainPanel > summary { cursor:pointer; color:#e2e8f0; }
+    #expiryChainTime { display:inline-block; margin-left:12px; }
+    #expiryChainControls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+    #expiryWidth { background:#111c2e; color:#e2e8f0; padding:2px 6px; border-radius:4px; }
+    #expiryTable thead button { color:inherit; cursor:pointer; }
+    #expiryTable th[aria-sort] button, #expiryTable thead button:hover { color:#7dd3fc; }
+    #expiryTable th[aria-sort="ascending"] button::after { content:" ↑"; }
+    #expiryTable th[aria-sort="descending"] button::after { content:" ↓"; }
+    #expiryChainPanel :focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
     #expiryChainPanel .side-choice { display:none; }
     @media (max-width:760px) {
       #expiryChainPanel .side-choice { display:inline-flex; gap:12px; }
@@ -536,15 +545,18 @@
             <div class="relative" style="height:250px"><canvas id="expiryIvCanvas" role="img" aria-label="One-minute expiry-day ATM implied volatility in percent"></canvas></div>
             <p id="expiryIvCoverage" class="text-xs mono text-slate-300"></p>
           </section>
-          <section id="expiryChainPanel" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
-            <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 class="text-sm font-bold text-white">Option chain · ATM ±10 strikes</h3><span id="expiryChainTime" class="text-xs mono text-slate-300"></span></div>
+          <details open id="expiryChainPanel" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
+            <summary><strong class="text-sm">Option chain</strong><span id="expiryChainTime" class="text-xs mono text-slate-300"></span></summary>
+            <div id="expiryChainControls" class="text-xs">
+              <label>Strikes <select id="expiryWidth"><option value="3">ATM ±3</option><option value="5">ATM ±5</option><option value="10" selected>ATM ±10</option></select></label>
             <fieldset class="side-choice text-xs"><legend class="sr-only">Option side</legend><label><input id="expiryCalls" name="expirySide" type="radio" checked> Calls</label><label><input id="expiryPuts" name="expirySide" type="radio"> Puts</label></fieldset>
+            </div>
             <div class="overflow-x-auto"><table id="expiryTable" aria-label="Expiry-day option chain">
-              <thead><tr><th rowspan="2" scope="col">Strike</th><th colspan="6" scope="colgroup" class="call">Calls</th><th colspan="6" scope="colgroup" class="put">Puts</th></tr>
-                <tr><th scope="col" class="call">IV (%)</th><th scope="col" class="call">LTP</th><th scope="col" class="call">OI</th><th scope="col" class="call">Theta</th><th scope="col" class="call">Delta</th><th scope="col" class="call">Gamma</th><th scope="col" class="put">IV (%)</th><th scope="col" class="put">LTP</th><th scope="col" class="put">OI</th><th scope="col" class="put">Theta</th><th scope="col" class="put">Delta</th><th scope="col" class="put">Gamma</th></tr></thead>
+              <thead><tr><th rowspan="2" scope="col" aria-sort="ascending"><button type="button" data-order="strike" aria-label="Sort by strike">Strike</button></th><th colspan="6" scope="colgroup" class="call">Calls</th><th colspan="6" scope="colgroup" class="put">Puts</th></tr>
+                <tr><th scope="col" class="call"><button type="button" data-order="call-0" aria-label="Sort calls by IV">IV (%)</button></th><th scope="col" class="call"><button type="button" data-order="call-1" aria-label="Sort calls by last price">LTP</button></th><th scope="col" class="call"><button type="button" data-order="call-2" aria-label="Sort calls by open interest">OI</button></th><th scope="col" class="call"><button type="button" data-order="call-3" aria-label="Sort calls by theta">Theta</button></th><th scope="col" class="call"><button type="button" data-order="call-4" aria-label="Sort calls by delta">Delta</button></th><th scope="col" class="call"><button type="button" data-order="call-5" aria-label="Sort calls by gamma">Gamma</button></th><th scope="col" class="put"><button type="button" data-order="put-0" aria-label="Sort puts by IV">IV (%)</button></th><th scope="col" class="put"><button type="button" data-order="put-1" aria-label="Sort puts by last price">LTP</button></th><th scope="col" class="put"><button type="button" data-order="put-2" aria-label="Sort puts by open interest">OI</button></th><th scope="col" class="put"><button type="button" data-order="put-3" aria-label="Sort puts by theta">Theta</button></th><th scope="col" class="put"><button type="button" data-order="put-4" aria-label="Sort puts by delta">Delta</button></th><th scope="col" class="put"><button type="button" data-order="put-5" aria-label="Sort puts by gamma">Gamma</button></th></tr></thead>
               <tbody id="expiryChainRows"></tbody>
             </table></div>
-          </section>
+          </details>
         </div>
       </div>
     </main>
