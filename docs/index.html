@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-10R9KQz3U+WkjaeD83pCKurKhRrVDHPucPOrngRiPuI='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XQhIxKIyvvgu1sJTF674yrd/DITRIRJRsww+A7FfpiE='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=drive-4"></script>
   <script src="scripts/backtest-workspace.js?v=custom-5"></script>
   <script src="scripts/index-pilot.js?v=20261207-recovery"></script>
-  <script src="scripts/expiry-straddle.js?v=1"></script>
+  <script src="scripts/expiry-straddle.js?v=2"></script>
   <script src="scripts/options-charts.js?v=20261207-estimates"></script>
   <script src="scripts/eod-desk.js?v=20261207-refresh"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
@@ -163,7 +163,14 @@
     #regimeHistoryDates { white-space: nowrap; font-size: 11px; }
     #noResearchExpiry, .no-research-expiry #optionsKpis, .no-research-expiry #panel-smile > * { display:none; }
     .no-research-expiry #noResearchExpiry { display:block; }
-    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview), #panel-zerodte.waiting #zerodteDecayModeGroup { display:none; }
+    #workspaceOptions:has(#panel-zerodte:not(.hidden)) #optionsKpis { display:none; }
+    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview) { display:none; }
+    .z-disclosure { border-top:1px solid #24344d; }
+    .z-disclosure > summary { padding:10px 0; cursor:pointer; color:#cbd5e1; font-size:13px; font-weight:600; }
+    .z-disclosure > summary:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
+    #zRiskStatus[data-fresh="false"] { color:#fdba74; }
+    #zRiskStatus[data-fresh="true"] { color:#6ee7b7; }
+    #zRiskCalculator[open] #zRiskPnlSummary, #zRiskChartNote:empty { display:none; }
     #regimeMainCanvas { touch-action: pan-y; }
     @media (max-width: 640px) {
       .desk-panel { padding: 12px; }
@@ -507,24 +514,9 @@
         <!-- Every series is recorded quote data; benchmarks are labelled.   -->
         <!-- =============================================================== -->
         <div id="panel-zerodte" class="hidden space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3 bg-[#080d16] p-3.5 rounded-xl border border-rose-500/40">
-            <div class="space-y-0.5">
-              <div class="text-xs font-extrabold uppercase tracking-wider text-rose-300">
-                Expiry day (0DTE)
-              </div>
-              <div id="zerodteSubtitle" class="text-[11px] mono text-slate-300">
-                Minute-accurate dual-clock pricing, recorded rolling versus open-anchor straddle melt, OI-weighted gamma and the final-session spot window.
-              </div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 text-xs mono">
-              <span id="zerodteContractBadge" class="px-2.5 py-1 rounded-md bg-rose-950/70 border border-rose-500/50 text-rose-200 font-bold">
-                Front contract: —
-              </span>
-              <div class="seg-group" id="zerodteDecayModeGroup">
-                <button type="button" data-zmode="pct" class="zmode-btn seg-btn active">% decay</button>
-                <button type="button" data-zmode="inr" class="zmode-btn seg-btn">₹ premium</button>
-              </div>
-            </div>
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="zerodteContractBadge" class="text-sm font-bold text-white">Expiry day</h2>
+            <p id="zerodteSubtitle" class="text-xs text-slate-300"></p>
           </div>
 
           <div id="zerodtePreview" hidden class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-0.5">
@@ -533,60 +525,73 @@
           </div>
 
           <section id="zRiskDesk" class="bg-[#080d16] border border-[#24344d] rounded-xl p-4 space-y-3">
-            <h3 class="text-sm font-bold text-white">Fixed-strike straddle</h3>
-            <div class="flex flex-wrap gap-3 items-center text-xs">
-              <label>Strike <select id="zRiskStrike" class="desk-select"></select></label>
-              <label>Position <select id="zRiskSide" class="desk-select"><option value="long">Long</option><option value="short">Short</option></select></label>
-              <label>Entry premium (call + put, pts) <input id="zRiskEntry" type="number" step="any" min="0" inputmode="decimal" class="desk-input w-24"></label>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-sm font-bold text-white">Fixed-strike straddle</h3>
+              <label class="text-xs">Strike <select id="zRiskStrike" class="desk-select mono"></select></label>
             </div>
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div class="space-y-2">
-                <h4 class="text-xs font-bold text-slate-200">Best bid and ask · <span id="zRiskStatus"></span></h4>
-                <div class="overflow-x-auto"><table class="w-full text-xs text-right"><thead><tr>
-                  <th scope="col">Leg</th><th scope="col">Bid (pts)</th><th scope="col">Ask (pts)</th><th scope="col">Bid qty</th><th scope="col">Ask qty</th><th scope="col">Quote time / age</th>
-                </tr></thead><tbody id="zRiskBook"></tbody></table></div>
-                <p id="zRiskDepth" class="text-xs mono text-slate-300"></p>
-                <p class="text-xs">One-lot exit P&amp;L · <strong id="zRiskExit"></strong></p>
-                <p class="text-xs">Expiry breakevens · <span id="zRiskBreaks"></span></p>
-                <p class="text-xs text-slate-400">Gross estimates before charges. The legs can fill separately.</p>
-              </div>
-              <div class="space-y-2">
-                <h4 class="text-xs font-bold text-slate-200">One-lot P&amp;L at settlement</h4>
-                <p id="zRiskReference" class="text-xs text-slate-400"></p>
-                <table class="w-full text-xs text-right"><thead><tr><th scope="col">Index move</th><th scope="col">Settlement level</th><th scope="col">Gross P&amp;L</th></tr></thead><tbody id="zRiskScenarios"></tbody></table>
-              </div>
-            </div>
+            <dl class="flex flex-wrap gap-4 text-xs text-slate-300">
+              <div><dt>Bid (pts)</dt><dd id="zRiskBid" class="text-lg mono font-bold text-white">—</dd></div>
+              <div><dt>Ask (pts)</dt><dd id="zRiskAsk" class="text-lg mono font-bold text-white">—</dd></div>
+              <div><dt>Spread (pts)</dt><dd id="zRiskSpread" class="text-lg mono">—</dd></div>
+            </dl>
+            <p class="text-xs"><strong id="zRiskStatus"></strong><span id="zRiskAge" class="text-slate-300"></span></p>
+            <details id="zRiskQuoteDetails" class="z-disclosure">
+              <summary>Call and put quotes</summary>
+              <div class="overflow-x-auto"><table class="w-full text-xs text-right"><thead><tr>
+                <th scope="col">Leg</th><th scope="col">Bid (pts)</th><th scope="col">Ask (pts)</th><th scope="col">Bid qty</th><th scope="col">Ask qty</th><th scope="col">Quote time / age</th>
+              </tr></thead><tbody id="zRiskBook"></tbody></table></div>
+              <p id="zRiskDepth" class="text-xs mono text-slate-300"></p>
+            </details>
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <h4 class="font-bold text-slate-200">Recorded straddle midpoint</h4>
-              <label><input type="checkbox" id="zRiskOverlay"> Show rolling ATM</label>
+              <h4 class="font-bold text-slate-200">Straddle midpoint</h4>
+              <label><input type="checkbox" id="zRiskOverlay"> Compare rolling ATM</label>
             </div>
             <div class="relative h-48"><canvas id="zRiskChart" role="img" aria-label="Fixed-strike straddle premium through the expiry session"></canvas></div>
             <p id="zRiskChartNote" class="text-xs text-slate-400"></p>
+            <details id="zRiskCalculator" class="z-disclosure">
+              <summary>One-lot P&amp;L calculator <span id="zRiskPnlSummary" class="mono"></span></summary>
+              <div class="space-y-2">
+                <div class="flex flex-wrap items-center gap-3 text-xs">
+                  <label>Position <select id="zRiskSide" class="desk-select"><option value="long">Long</option><option value="short">Short</option></select></label>
+                  <label>Entry premium (call + put, pts) <input id="zRiskEntry" type="number" step="any" min="0" inputmode="decimal" class="desk-input w-24"></label>
+                </div>
+                <p class="text-xs">Estimated exit P&amp;L · <strong id="zRiskExit"></strong></p>
+                <p class="text-xs">Expiry breakevens · <span id="zRiskBreaks"></span></p>
+                <div id="zRiskSettlement" hidden>
+                  <h4 class="text-xs font-bold text-slate-200">P&amp;L at settlement</h4>
+                  <p id="zRiskReference" class="text-xs text-slate-400"></p>
+                  <table class="w-full text-xs text-right"><thead><tr><th scope="col">Index move</th><th scope="col">Settlement level</th><th scope="col">Gross P&amp;L</th></tr></thead><tbody id="zRiskScenarios"></tbody></table>
+                </div>
+                <p class="text-xs text-slate-400">Estimates exclude charges. The legs can fill separately.</p>
+              </div>
+            </details>
           </section>
 
+          <details id="zExpiryAnalysis" class="z-disclosure space-y-3">
+            <summary>More expiry analysis</summary>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
             <div class="kpi-card border-t-2 border-t-rose-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">1. Broker ATM IV</div>
+              <div class="text-[11px] font-bold uppercase text-slate-300">Broker ATM IV</div>
               <div id="zKpiClockIv" class="text-lg mono font-extrabold text-rose-300 mt-0.5">—</div>
               <div id="zKpiClockSub" class="text-[11px] mono text-slate-300 mt-0.5">T_cal / T_vol · minutes left: —</div>
             </div>
             <div class="kpi-card border-t-2 border-t-amber-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">2. Recorded straddle</div>
+              <div class="text-[11px] font-bold uppercase text-slate-300">Recorded straddle</div>
               <div id="zKpiStraddle" class="text-lg mono font-extrabold text-amber-300 mt-0.5">—</div>
               <div id="zKpiStraddleSub" class="text-[11px] mono text-slate-300 mt-0.5">Rolling and anchor: —</div>
             </div>
             <div class="kpi-card border-t-2 border-t-sky-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">3. Bennett implied move</div>
+              <div class="text-[11px] font-bold uppercase text-slate-300">Straddle breakevens</div>
               <div id="zKpiBennettBand" class="text-lg mono font-extrabold text-sky-300 mt-0.5">—</div>
               <div id="zKpiBennettSub" class="text-[11px] mono text-slate-300 mt-0.5">±0.8σ√T versus cash straddle</div>
             </div>
             <div class="kpi-card border-t-2 border-t-emerald-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">4. Largest OI-gamma imbalance</div>
+              <div class="text-[11px] font-bold uppercase text-slate-300">Largest OI-gamma imbalance</div>
               <div id="zKpiPinMagnet" class="text-lg mono font-extrabold text-emerald-300 mt-0.5">—</div>
               <div id="zKpiPinSub" class="text-[11px] mono text-slate-300 mt-0.5">Cumulative balance: —</div>
             </div>
             <div class="kpi-card border-t-2 border-t-purple-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">5. Closing spot mean</div>
+              <div class="text-[11px] font-bold uppercase text-slate-300">Closing spot mean</div>
               <div id="zKpiVwap" class="text-lg mono font-extrabold text-purple-300 mt-0.5">—</div>
               <div id="zKpiVwapSub" class="text-[11px] mono text-slate-300 mt-0.5">Recorded spot prints</div>
             </div>
@@ -596,6 +601,10 @@
             <div class="lg:col-span-6 bg-[#080d16] border border-[#24344d] rounded-xl p-4 space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-xs font-bold uppercase tracking-wider text-white">Rolling vs open-anchor straddle</span>
+                <div class="seg-group" id="zerodteDecayModeGroup">
+                  <button type="button" data-zmode="pct" class="zmode-btn seg-btn active">% decay</button>
+                  <button type="button" data-zmode="inr" class="zmode-btn seg-btn">₹ premium</button>
+                </div>
                 <span id="zKurtosisBadge" class="text-[11px] mono text-amber-300 font-semibold">BF10Δ: —</span>
               </div>
               <p class="text-[11px] text-slate-300">
@@ -645,6 +654,7 @@
               <tbody id="zVwapTableBody" class="divide-y divide-[#1a2639]"></tbody>
             </table>
           </div>
+          </details>
         </div>
 
       </div>
@@ -2303,9 +2313,8 @@
 
         if (badge) badge.textContent = activeSymbol + ' ' + r.expiry + ' · ' +
           (clock ? (clock.is0Dte ? '0DTE · ' + fmtIstClockMin(clock.mins) + ' IST capture · ' + Math.round(clock.minsLeft) + ' min remaining' : clock.rawCalendarDays + ' DTE front') : 'clock unavailable');
-        if (subtitle) subtitle.textContent = clock && clock.is0Dte
-          ? 'Expiry-day clock active: T_cal = ' + clock.minsLeft.toFixed(0) + ' minutes, T_vol = ' + Math.round(clock.tVol * 245 * 375) + ' trading minutes. Pricing uses T_cal; T_vol is shown as a diagnostic.'
-          : 'The front listed contract is not expiring today. Expiry-day series stay blank until a recorded expiry-day capture exists; no value is interpolated.';
+        if (subtitle) subtitle.textContent = 'Spot ' + (spot > 0 ? spot.toLocaleString('en-IN') : '—') +
+          ' · ATM IV ' + formatIv(iv);
 
         // KPI 1
         const kClock = document.getElementById('zKpiClockIv');

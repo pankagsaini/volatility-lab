@@ -131,13 +131,20 @@ const ExpiryStraddle = (() => {
       }
       cells(el('Book'), [leg('c','Call',pair.callAt), leg('p','Put',pair.putAt),
         ['Straddle',points(pair.bid),points(pair.ask),pair.bidQty ?? '—',pair.askQty ?? '—','—']]);
+      say('Bid', points(pair.bid));
+      say('Ask', points(pair.ask));
+      say('Spread', points(pair.spread));
       say('Status', pair.reason);
+      el('Status').dataset.fresh = String(pair.fresh);
+      say('Age', quoted ? ' · Older leg ' + legClock(Math.min(pair.callAt, pair.putAt), now) : '');
       const lotText = lotKnown(lot) ? lot + ' units per lot' : 'Lot size unavailable';
       say('Depth', quoted ? 'Spread ' + points(pair.spread) + ' pts · Mid ' + points(pair.mid) +
         ' pts · ' + lotText + (lotKnown(lot) ? ' · Bid ' + Math.floor(pair.bidQty/lot) +
         ' lots / Ask ' + Math.floor(pair.askQty/lot) + ' lots' : '') : lotText);
       const entry = Number(entryInput.value), side = sideInput.value;
       const pnl = exitPnl(pair, side, entry, lot);
+      say('PnlSummary', positive(entry) ? ' · ' + (Number.isFinite(pnl) ? money(pnl) + ' gross' : 'Exit estimate unavailable') : '');
+      el('Settlement').hidden = !positive(entry);
       say('Exit', Number.isFinite(pnl) ? money(pnl) + ' at ' + points(side === 'long' ? pair.bid : pair.ask) +
         ' pts (' + (side === 'long' ? 'sell at bids' : 'buy at asks') + ')' :
         !positive(entry) ? 'Enter the combined entry premium' : !pair.fresh ? pair.reason :
