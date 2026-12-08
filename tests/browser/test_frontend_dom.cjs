@@ -478,65 +478,36 @@ const server = http.createServer((request,response) => {
     assert((await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · active/);
-    assert(!(await page.locator('#zerodteStraddleCanvas').isVisible()));
+    assert(await page.locator('#expiryIvCanvas').isHidden());
+    await page.route('https://raw.githubusercontent.com/**/2026-11-17-primary.json', route=>route.fulfill({
+      json:{schema:1,day:'2026-11-17',series:{NIFTY:[[Date.parse('2026-11-17T09:15:05+05:30'),25000,17]]}}
+    }));
     const originalCaptureTime = await page.evaluate(()=>window.marketCatalog.NIFTY[0].ivCapturedAt);
     await page.clock.setFixedTime(new Date('2026-11-17T09:16:00+05:30'));
     await page.evaluate(()=>{
       window.marketCatalog.NIFTY[0].sessionDate = '2026-11-17';
-      window.marketCatalog.NIFTY[0].ivCapturedAt = '2026-11-17T09:15:17+05:30';
+      const r=window.marketCatalog.NIFTY[0];
+      r.ivCapturedAt='2026-11-17T09:16:00+05:30';
+      r.expiryChain={at:Date.parse(r.ivCapturedAt),spot:25057,atm:25050,iv:20,
+        rows:Array.from({length:21},(_,i)=>({k:24550+50*i,call:[19,98,1200,-4,.55,.001],put:[21,90,0,-5,-.45,.001]}))};
       window.renderTab6ZeroDteDesk();
     });
     assert(await page.locator('#zerodtePreview').isHidden());
-    assert(await page.locator('#zRiskChart').isVisible());
+    assert(await page.locator('#expiryIvCanvas').isVisible());
     assert(await page.locator('#optionsKpis').isHidden());
-    for (const id of ['zRiskBook','zRiskEntry','zRiskScenarios','zerodteStraddleCanvas','zerodteDecayModeGroup'])
-      assert(await page.locator('#' + id).isHidden(), id + ' starts collapsed');
-    await page.locator('#zExpiryAnalysis > summary').focus();
-    await page.keyboard.press('Enter');
-    assert(await page.locator('#zerodteStraddleCanvas').isVisible());
-    await page.waitForFunction(() => Chart.getChart('zerodteStraddleCanvas')?.width > 0);
-    await page.locator('#zExpiryAnalysis > summary').click();
-    await page.locator('#zRiskQuoteDetails > summary').click();
-    assert(await page.locator('#zRiskBook').isVisible());
-    await page.locator('#zRiskQuoteDetails > summary').click();
-    await page.locator('#zRiskCalculator > summary').click();
-    assert(await page.locator('#zRiskSettlement').isHidden());
-    const pinned = await page.locator('#zRiskStrike').inputValue();
-    const injected = await page.evaluate(strike => {
-      const r = window.marketCatalog.NIFTY[0], time = '2026-11-17T09:15:59+05:30';
-      const amended = {...r, lotSize:65, snapshotId:time, spotQuoteAt:time, spot:Number(strike),
-        chain:r.chain.map(n => n.k === Number(strike) ? {...n, cBid:10, cAsk:11, pBid:12, pAsk:13,
-          cBidQty:130, pBidQty:65, cAskQty:65, pAskQty:260, cQuoteAt:time, pQuoteAt:time,
-          cBookSource:'Upstox /v2/market-quote/quotes', pBookSource:'Upstox /v2/market-quote/quotes'} : n)};
-      window.expiryRiskDesk.show(amended);
-      return amended;
-    }, pinned);
-    assert.equal(await page.locator('#zRiskBid').innerText(),'22.00');
-    assert.equal(await page.locator('#zRiskAsk').innerText(),'24.00');
-    assert.match(await page.locator('#zRiskAge').innerText(),/09:15:59 IST/);
-    await page.locator('#zRiskEntry').fill('20');
-    assert(await page.locator('#zRiskSettlement').isVisible());
-    assert.match(await page.locator('#zRiskExit').innerText(),/₹130.*sell at bids/);
-    await page.locator('#zRiskSide').selectOption('short');
-    assert.equal(await page.locator('#zRiskEntry').inputValue(),'');
-    await page.locator('#zRiskEntry').fill('20');
-    assert.match(await page.locator('#zRiskExit').innerText(),/₹-260.*buy at asks/);
-    await page.locator('#zRiskOverlay').check();
-    assert.equal(await page.evaluate(()=>Chart.getChart('zRiskChart').data.datasets.length),2);
-    await page.evaluate(r=>window.expiryRiskDesk.show({...r,atm:r.atm + 50,
-      chain:r.chain.filter(n => n.k !== Number(document.querySelector('#zRiskStrike').value))}),injected);
-    assert.equal(await page.locator('#zRiskStrike').inputValue(),pinned);
-    assert.equal(await page.locator('#zRiskEntry').inputValue(),'20');
-    assert.match(await page.locator('#zRiskExit').innerText(),/Strike absent/);
-    await page.evaluate(r=>window.expiryRiskDesk.show(r),injected);
+    await page.waitForFunction(()=>document.querySelector('#expiryIvCoverage').textContent.includes('2 recorded minutes'));
+    assert.deepEqual(await page.evaluate(()=>Chart.getChart('expiryIvCanvas').data.datasets[0].data.map(p=>p.y)),[17,20]);
+    assert.equal(await page.locator('#expiryChainRows tr').count(),21);
+    assert.match(await page.locator('#expiryChainRows .atm-row th').innerText(),/25,050 ATM/);
+    assert.equal(await page.locator('#expiryTable thead th.call[scope=col]').count(),6);
+    assert.equal(await page.locator('#expiryTable thead th.put[scope=col]').count(),6);
     await page.clock.setFixedTime(new Date('2026-11-17T09:19:00+05:30'));
-    await page.evaluate(()=>window.expiryRiskDesk.tick());
-    assert.match(await page.locator('#zRiskExit').innerText(),/stale/);
-    assert.equal(await page.locator('#zRiskScenarios tr').count(),7);
-    await page.locator('#zRiskCalculator > summary').click();
-    assert.match(await page.locator('#zRiskPnlSummary').innerText(),/unavailable/);
-    assert.match(await page.locator('#zRiskStatus').innerText(),/stale/);
+    await page.evaluate(()=>window.expiryIvDesk.tick());
+    assert.match(await page.locator('#expiryChainTime').innerText(),/Last recorded capture/);
     await page.setViewportSize({width:390,height:844});
+    await page.locator('#expiryPuts').check();
+    assert(await page.locator('#expiryChainRows tr:first-child .call').first().isHidden());
+    assert(await page.locator('#expiryChainRows tr:first-child .put').first().isVisible());
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390));
     await page.setViewportSize({width:1440,height:1000});
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/2026-11-17 · 0DTE/);
