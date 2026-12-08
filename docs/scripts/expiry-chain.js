@@ -55,10 +55,53 @@ const ExpiryChain = (() => {
     return points;
   }
   const formats = [2,2,0,2,4,6].map(n => new Intl.NumberFormat('en-IN',{maximumFractionDigits:n}));
+  const thousands = new Intl.NumberFormat('en-US',{maximumFractionDigits:1});
+  function openInterest(v) {
+    return v >= 1000 ? thousands.format(v / 1000) + 'k' : formats[2].format(v);
+  }
+
+  function visibleRows(snap, width, order, ascending) {
+    if (!snap) return [];
+    const center = snap.rows.findIndex(row => row.k === snap.atm);
+    const rows = snap.rows.slice(Math.max(0,center-width),center+width+1);
+    const [side,i] = order.split('-');
+    return rows.sort((a,b) => {
+      const av = side === 'strike' ? a.k : a[side][i];
+      const bv = side === 'strike' ? b.k : b[side][i];
+      if (!Number.isFinite(av) || !Number.isFinite(bv)) {
+        return Number.isFinite(bv) - Number.isFinite(av) || a.k-b.k;
+      }
+      return (ascending ? av-bv : bv-av) || a.k-b.k;
+    });
+  }
+
   function createDesk(doc, ChartClass, now = Date.now) {
     const el = id => doc.getElementById(id);
     const feeds = new Map();
     let current, chart, range, lastChain;
+    let order = 'strike', ascending = true;
+    const width = el('expiryWidth'), table = el('expiryTable');
+    function redrawRows() {
+      lastChain = undefined;
+      if (current) draw();
+    }
+    function sortBy(key, asc) {
+      order = key;
+      ascending = asc;
+      table.querySelector('th[aria-sort]')?.removeAttribute('aria-sort');
+      table.querySelector('[data-order="'+key+'"]').parentElement.setAttribute('aria-sort',asc ? 'ascending' : 'descending');
+      redrawRows();
+    }
+    table.tHead.addEventListener('click', event => {
+      const button = event.target.closest('button[data-order]');
+      if (button) sortBy(button.dataset.order, button.dataset.order === order ? !ascending : button.dataset.order === 'strike');
+    });
+    width.addEventListener('change', redrawRows);
+    for (const [id,side] of [['expiryCalls','call'],['expiryPuts','put']]) {
+      el(id).addEventListener('change',() => {
+        if (order !== 'strike' && !order.startsWith(side+'-')) sortBy('strike',true);
+      });
+    }
     function draw() {
       const {symbol,expiryChain:snap} = current;
       const state = feeds.get(range.key);
@@ -73,7 +116,7 @@ const ExpiryChain = (() => {
         (time-snap.at > 120000 || time>=range.end ? ' · Last recorded capture' : '') : 'Awaiting expiry-session chain.';
       if (lastChain !== snap) {
         const body = el('expiryChainRows'), fragment = doc.createDocumentFragment();
-        for (const row of snap?.rows || []) {
+        for (const row of visibleRows(snap, Number(width.value), order, ascending)) {
           const tr = doc.createElement('tr'), th = doc.createElement('th');
           th.scope = 'row';
           th.textContent = row.k.toLocaleString('en-IN') + (row.k === snap.atm ? ' ATM' : '');
@@ -82,7 +125,11 @@ const ExpiryChain = (() => {
           for (const side of ['call','put']) row[side].forEach((v,i) => {
             const td = doc.createElement('td');
             td.className = side;
-            td.textContent = Number.isFinite(v) ? formats[i].format(v) : '—';
+            td.textContent = '—';
+            if (Number.isFinite(v)) {
+              td.textContent = i === 2 ? openInterest(v) : formats[i].format(v);
+              if (i === 2) td.title = formats[2].format(v);
+            }
             tr.appendChild(td);
           });
           fragment.appendChild(tr);
