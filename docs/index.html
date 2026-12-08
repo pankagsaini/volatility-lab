@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XQhIxKIyvvgu1sJTF674yrd/DITRIRJRsww+A7FfpiE='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-DOjYuUgDLzuNc/VWdPblpH2ePYMV1iJKgE03Ao1DmvY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=drive-4"></script>
   <script src="scripts/backtest-workspace.js?v=custom-5"></script>
   <script src="scripts/index-pilot.js?v=20261207-recovery"></script>
-  <script src="scripts/expiry-straddle.js?v=2"></script>
+  <script src="scripts/expiry-chain.js?v=1"></script>
   <script src="scripts/options-charts.js?v=20261207-estimates"></script>
   <script src="scripts/eod-desk.js?v=20261207-refresh"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
@@ -165,12 +165,19 @@
     .no-research-expiry #noResearchExpiry { display:block; }
     #workspaceOptions:has(#panel-zerodte:not(.hidden)) #optionsKpis { display:none; }
     #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview) { display:none; }
-    .z-disclosure { border-top:1px solid #24344d; }
-    .z-disclosure > summary { padding:10px 0; cursor:pointer; color:#cbd5e1; font-size:13px; font-weight:600; }
-    .z-disclosure > summary:focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
-    #zRiskStatus[data-fresh="false"] { color:#fdba74; }
-    #zRiskStatus[data-fresh="true"] { color:#6ee7b7; }
-    #zRiskCalculator[open] #zRiskPnlSummary, #zRiskChartNote:empty { display:none; }
+    #expiryTable { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    #expiryTable th, #expiryTable td { text-align:right; padding:6px 8px; border-bottom:1px solid #24344d; }
+    #expiryTable thead th { color:#cbd5e1; }
+    #expiryTable thead th[colspan] { text-align:center; }
+    #expiryTable tbody th { text-align:left; }
+    #expiryTable .atm-row { color:#7dd3fc; background:#11263a; }
+    #expiryChainPanel .side-choice { display:none; }
+    @media (max-width:760px) {
+      #expiryChainPanel .side-choice { display:inline-flex; gap:12px; }
+      #expiryChainPanel:has(#expiryCalls:checked) .put, #expiryChainPanel:has(#expiryPuts:checked) .call { display:none; }
+      #expiryTable { min-width:450px; }
+      #expiryTable th, #expiryTable td { padding:5px; }
+    }
     #regimeMainCanvas { touch-action: pan-y; }
     @media (max-width: 640px) {
       .desk-panel { padding: 12px; }
@@ -524,141 +531,22 @@
             <p id="zerodtePriorCapture" class="text-xs mono text-slate-300"></p>
           </div>
 
-          <section id="zRiskDesk" class="bg-[#080d16] border border-[#24344d] rounded-xl p-4 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-sm font-bold text-white">Fixed-strike straddle</h3>
-              <label class="text-xs">Strike <select id="zRiskStrike" class="desk-select mono"></select></label>
-            </div>
-            <dl class="flex flex-wrap gap-4 text-xs text-slate-300">
-              <div><dt>Bid (pts)</dt><dd id="zRiskBid" class="text-lg mono font-bold text-white">—</dd></div>
-              <div><dt>Ask (pts)</dt><dd id="zRiskAsk" class="text-lg mono font-bold text-white">—</dd></div>
-              <div><dt>Spread (pts)</dt><dd id="zRiskSpread" class="text-lg mono">—</dd></div>
-            </dl>
-            <p class="text-xs"><strong id="zRiskStatus"></strong><span id="zRiskAge" class="text-slate-300"></span></p>
-            <details id="zRiskQuoteDetails" class="z-disclosure">
-              <summary>Call and put quotes</summary>
-              <div class="overflow-x-auto"><table class="w-full text-xs text-right"><thead><tr>
-                <th scope="col">Leg</th><th scope="col">Bid (pts)</th><th scope="col">Ask (pts)</th><th scope="col">Bid qty</th><th scope="col">Ask qty</th><th scope="col">Quote time / age</th>
-              </tr></thead><tbody id="zRiskBook"></tbody></table></div>
-              <p id="zRiskDepth" class="text-xs mono text-slate-300"></p>
-            </details>
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <h4 class="font-bold text-slate-200">Straddle midpoint</h4>
-              <label><input type="checkbox" id="zRiskOverlay"> Compare rolling ATM</label>
-            </div>
-            <div class="relative h-48"><canvas id="zRiskChart" role="img" aria-label="Fixed-strike straddle premium through the expiry session"></canvas></div>
-            <p id="zRiskChartNote" class="text-xs text-slate-400"></p>
-            <details id="zRiskCalculator" class="z-disclosure">
-              <summary>One-lot P&amp;L calculator <span id="zRiskPnlSummary" class="mono"></span></summary>
-              <div class="space-y-2">
-                <div class="flex flex-wrap items-center gap-3 text-xs">
-                  <label>Position <select id="zRiskSide" class="desk-select"><option value="long">Long</option><option value="short">Short</option></select></label>
-                  <label>Entry premium (call + put, pts) <input id="zRiskEntry" type="number" step="any" min="0" inputmode="decimal" class="desk-input w-24"></label>
-                </div>
-                <p class="text-xs">Estimated exit P&amp;L · <strong id="zRiskExit"></strong></p>
-                <p class="text-xs">Expiry breakevens · <span id="zRiskBreaks"></span></p>
-                <div id="zRiskSettlement" hidden>
-                  <h4 class="text-xs font-bold text-slate-200">P&amp;L at settlement</h4>
-                  <p id="zRiskReference" class="text-xs text-slate-400"></p>
-                  <table class="w-full text-xs text-right"><thead><tr><th scope="col">Index move</th><th scope="col">Settlement level</th><th scope="col">Gross P&amp;L</th></tr></thead><tbody id="zRiskScenarios"></tbody></table>
-                </div>
-                <p class="text-xs text-slate-400">Estimates exclude charges. The legs can fill separately.</p>
-              </div>
-            </details>
+          <section class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
+            <h3 class="text-sm font-bold text-white">Intraday ATM IV · 1 minute</h3>
+            <div class="relative" style="height:250px"><canvas id="expiryIvCanvas" role="img" aria-label="One-minute expiry-day ATM implied volatility in percent"></canvas></div>
+            <p id="expiryIvCoverage" class="text-xs mono text-slate-300"></p>
           </section>
-
-          <details id="zExpiryAnalysis" class="z-disclosure space-y-3">
-            <summary>More expiry analysis</summary>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-            <div class="kpi-card border-t-2 border-t-rose-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">Broker ATM IV</div>
-              <div id="zKpiClockIv" class="text-lg mono font-extrabold text-rose-300 mt-0.5">—</div>
-              <div id="zKpiClockSub" class="text-[11px] mono text-slate-300 mt-0.5">T_cal / T_vol · minutes left: —</div>
-            </div>
-            <div class="kpi-card border-t-2 border-t-amber-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">Recorded straddle</div>
-              <div id="zKpiStraddle" class="text-lg mono font-extrabold text-amber-300 mt-0.5">—</div>
-              <div id="zKpiStraddleSub" class="text-[11px] mono text-slate-300 mt-0.5">Rolling and anchor: —</div>
-            </div>
-            <div class="kpi-card border-t-2 border-t-sky-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">Straddle breakevens</div>
-              <div id="zKpiBennettBand" class="text-lg mono font-extrabold text-sky-300 mt-0.5">—</div>
-              <div id="zKpiBennettSub" class="text-[11px] mono text-slate-300 mt-0.5">±0.8σ√T versus cash straddle</div>
-            </div>
-            <div class="kpi-card border-t-2 border-t-emerald-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">Largest OI-gamma imbalance</div>
-              <div id="zKpiPinMagnet" class="text-lg mono font-extrabold text-emerald-300 mt-0.5">—</div>
-              <div id="zKpiPinSub" class="text-[11px] mono text-slate-300 mt-0.5">Cumulative balance: —</div>
-            </div>
-            <div class="kpi-card border-t-2 border-t-purple-400">
-              <div class="text-[11px] font-bold uppercase text-slate-300">Closing spot mean</div>
-              <div id="zKpiVwap" class="text-lg mono font-extrabold text-purple-300 mt-0.5">—</div>
-              <div id="zKpiVwapSub" class="text-[11px] mono text-slate-300 mt-0.5">Recorded spot prints</div>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-6 bg-[#080d16] border border-[#24344d] rounded-xl p-4 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-xs font-bold uppercase tracking-wider text-white">Rolling vs open-anchor straddle</span>
-                <div class="seg-group" id="zerodteDecayModeGroup">
-                  <button type="button" data-zmode="pct" class="zmode-btn seg-btn active">% decay</button>
-                  <button type="button" data-zmode="inr" class="zmode-btn seg-btn">₹ premium</button>
-                </div>
-                <span id="zKurtosisBadge" class="text-[11px] mono text-amber-300 font-semibold">BF10Δ: —</span>
-              </div>
-              <p class="text-[11px] text-slate-300">
-                Recorded paired-book mids; each series starts at its own first capture. √t assumes constant IV and ATM time value. <a href="https://www.oidata.in/blog/theta-decay-how-option-premium-melts-toward-expiry" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">OIData: 13 NIFTY Tuesday expiries</a>, interpolated between published times through 15:00 only; no assumed closing premium.
-              </p>
-              <div class="relative" style="height: 320px;">
-                <canvas id="zerodteStraddleCanvas"></canvas>
-              </div>
-              <div id="zBennettSummaryStrip" class="grid grid-cols-3 gap-2 pt-1 text-xs mono"></div>
-              <div id="zMeltSource" class="text-[10.5px] mono text-slate-400"></div>
-            </div>
-
-            <div class="lg:col-span-6 bg-[#080d16] border border-[#24344d] rounded-xl p-4 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-xs font-bold uppercase tracking-wider text-white">OI-weighted gamma by strike</span>
-                <span id="zNetGexBadge" class="text-[11px] mono text-emerald-300 font-semibold">Net GEX: —</span>
-              </div>
-              <p class="text-[11px] text-slate-300">
-                Call OI × call gamma minus put OI × put gamma, scaled to a 1% move. OI is underlying quantity. The sign convention does not identify dealer positions or predict pinning.
-              </p>
-              <div class="relative" style="height: 320px;">
-                <canvas id="zerodteGexCanvas"></canvas>
-              </div>
-              <div id="zGexSummaryStrip" class="grid grid-cols-3 gap-2 pt-1 text-xs mono"></div>
-              <div id="zGexSource" class="text-[10.5px] mono text-slate-400"></div>
-            </div>
-          </div>
-
-          <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
-            <div class="px-4 py-2.5 bg-[#111c2d] border-b border-[#24344d] flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-bold uppercase text-white">Closing spot proxy</span>
-              <span id="zVwapHeaderNote" class="text-[11px] mono text-purple-300">Running mean of recorded spot prints</span>
-            </div>
-            <table class="w-full text-left border-collapse text-xs mono">
-              <thead>
-                <tr class="border-b border-[#24344d] bg-[#090f1a] text-slate-300 font-bold">
-                  <th class="py-2 px-3">Time (IST)</th>
-                  <th class="py-2 px-3 text-right">Spot print</th>
-                  <th class="py-2 px-3 text-right text-purple-300">Running mean</th>
-                  <th class="py-2 px-3 text-right">Spot − mean</th>
-                  <th class="py-2 px-3 text-right">Anchor strike</th>
-                  <th class="py-2 px-3 text-right text-amber-300">Anchor straddle (₹)</th>
-                  <th class="py-2 px-3 text-right text-emerald-300">|Mean − K|</th>
-                  <th class="py-2 px-3 text-right text-rose-300">Remaining time value</th>
-                </tr>
-              </thead>
-              <tbody id="zVwapTableBody" class="divide-y divide-[#1a2639]"></tbody>
-            </table>
-          </div>
-          </details>
+          <section id="expiryChainPanel" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
+            <div class="flex flex-wrap items-baseline justify-between gap-2"><h3 class="text-sm font-bold text-white">Option chain · ATM ±10 strikes</h3><span id="expiryChainTime" class="text-xs mono text-slate-300"></span></div>
+            <fieldset class="side-choice text-xs"><legend class="sr-only">Option side</legend><label><input id="expiryCalls" name="expirySide" type="radio" checked> Calls</label><label><input id="expiryPuts" name="expirySide" type="radio"> Puts</label></fieldset>
+            <div class="overflow-x-auto"><table id="expiryTable" aria-label="Expiry-day option chain">
+              <thead><tr><th rowspan="2" scope="col">Strike</th><th colspan="6" scope="colgroup" class="call">Calls</th><th colspan="6" scope="colgroup" class="put">Puts</th></tr>
+                <tr><th scope="col" class="call">IV (%)</th><th scope="col" class="call">LTP</th><th scope="col" class="call">OI</th><th scope="col" class="call">Theta</th><th scope="col" class="call">Delta</th><th scope="col" class="call">Gamma</th><th scope="col" class="put">IV (%)</th><th scope="col" class="put">LTP</th><th scope="col" class="put">OI</th><th scope="col" class="put">Theta</th><th scope="col" class="put">Delta</th><th scope="col" class="put">Gamma</th></tr></thead>
+              <tbody id="expiryChainRows"></tbody>
+            </table></div>
+          </section>
         </div>
-
       </div>
-
     </main>
 
     <main id="workspaceBacktest" class="space-y-3.5" hidden aria-labelledby="workspaceTitle">
@@ -1099,9 +987,7 @@
       var regimeChart = null;
       var termChart = null;
       var smileChart = null;
-      var zerodteStraddleChart = null;
-      var zerodteGexChart = null;
-      var activeZeroDteMode = 'pct';
+
       var deskSessionDay = '';
       var userSelectedExpiryManually = false;
       // Volatility Lab Quantitative Engine Guardrail Pad 1
@@ -2222,56 +2108,6 @@
       // ===================================================================
       // TAB 6: EXPIRY DAY (0DTE) MICROSTRUCTURE DESK
       // ===================================================================
-      var OIDATA_MEDIAN_DECAY_POINTS = [
-        {mins: 555, pct: 0}, {mins: 600, pct: -15.5}, {mins: 720, pct: -26},
-        {mins: 840, pct: -44}, {mins: 900, pct: -52}
-      ];
-
-      function interpolateOiDataDecayPct(minsOfDay) {
-        const pts = OIDATA_MEDIAN_DECAY_POINTS;
-        if (!Number.isFinite(minsOfDay) || minsOfDay < pts[0].mins || minsOfDay > pts[pts.length - 1].mins) return null;
-        for (let i = 0; i < pts.length - 1; i++) {
-          const a = pts[i], b = pts[i + 1];
-          if (minsOfDay >= a.mins && minsOfDay <= b.mins) {
-            const w = (minsOfDay - a.mins) / (b.mins - a.mins);
-            return a.pct + w * (b.pct - a.pct);
-          }
-        }
-        return -52;
-      }
-
-      function computeStrikeGexProfile(item, sym) {
-        const lot = Number.isInteger(item.lotSize) && item.lotSize > 0 ? item.lotSize : null;
-        const S = Number(item.spot || item.syn || 0);
-        const rows = (item.chain || []).map(node => {
-          const callGamma = chartNumber(node.modelCallGamma), putGamma = chartNumber(node.modelPutGamma);
-          const cOiK = chartNumber(node.cOi), pOiK = chartNumber(node.pOi);
-          if (!(S > 0) || !Number.isFinite(S) || !(callGamma > 0) || !(putGamma > 0) || !(node.k > 0)
-              || cOiK === null || pOiK === null || cOiK < 0 || pOiK < 0) return null;
-          // Upstox OI is underlying quantity, stored in thousands (not lots).
-          // Call-positive/put-negative is a convention, not dealer inventory.
-          const gexCr = (cOiK * callGamma - pOiK * putGamma) * 1000 * S * S * .01 / 1e7;
-          return {k: node.k, cOiK, pOiK, gexCr, cumulative: 0};
-        }).filter(Boolean).sort((a, b) => a.k - b.k);
-        let cumulative = 0;
-        rows.forEach(row => { cumulative += row.gexCr; row.cumulative = cumulative; });
-        let pin = null;
-        rows.forEach(row => { if (!pin || Math.abs(row.gexCr) > Math.abs(pin.gexCr)) pin = row; });
-        // Cumulative strike-balance crossing; not a spot-scenario gamma flip.
-        let flip = null;
-        for (let i = 0; i < rows.length - 1; i++) {
-          const a = rows[i], b = rows[i + 1];
-          if ((a.cumulative <= 0 && b.cumulative >= 0) || (a.cumulative >= 0 && b.cumulative <= 0)) {
-            const span = Math.abs(a.cumulative) + Math.abs(b.cumulative);
-            const frac = span > 0 ? Math.abs(a.cumulative) / span : .5;
-            const level = Math.round(a.k + frac * (b.k - a.k));
-            if (flip === null || Math.abs(level - S) < Math.abs(flip - S)) flip = level;
-          }
-        }
-        return {rows, pin, flip, lot, totalCr: Number(cumulative.toFixed(2))};
-      }
-      window.computeStrikeGexProfile = computeStrikeGexProfile;
-
       function renderTab6ZeroDteDesk() {
         const list = marketCatalog[activeSymbol] || [];
         const r = list.find(row => row.expiry === deskSessionDay);
@@ -2280,12 +2116,17 @@
         const captureTime = r?.ivCapturedAt;
         const capture = istDayAndMinute(captureTime);
         const hours = r && TradingSessions.session(r.expiry);
+        const listedWindow = r && window.IndexPilot?.sessionFor?.(activeSymbol,r.expiry);
+        const start = !hours || listedWindow === null ? NaN : listedWindow?.start ?? Date.parse(r.expiry+'T00:00:00+05:30') + hours.startMins*60000;
+        const end = hours ? Math.min(TradingSessions.expiryMillis(r.expiry),listedWindow?.end ?? Infinity) : NaN;
+        const inSession = start <= Date.now() && Date.now() < end;
         const ready = !!hours && !r.eod && !r.catalogueOnly && r.sessionDate === deskSessionDay &&
-          capture?.day === deskSessionDay && capture.mins >= hours.startMins && capture.ms <= Date.now();
+          capture?.day === deskSessionDay && capture.ms >= start && capture.ms < end && capture.ms <= Date.now();
         document.getElementById('zerodtePreview').hidden = !r || ready;
-        document.getElementById('panel-zerodte').classList.toggle('waiting', !ready);
+        document.getElementById('panel-zerodte').classList.toggle('waiting', !ready && !inSession);
         if (!ready) {
-          window.expiryRiskDesk?.clear();
+          if (r && inSession) window.expiryIvDesk?.show({symbol:activeSymbol,expiry:r.expiry},start,end,hours);
+          else window.expiryIvDesk?.clear();
           if (badge) badge.textContent = r ? activeSymbol + ' ' + r.expiry + ' · active' : 'No listed expiry for ' + deskSessionDay;
           if (subtitle) subtitle.textContent = r ? 'Awaiting the first expiry-session broker capture.' : 'This desk activates at the market close preceding a listed expiry.';
           if (r) {
@@ -2300,245 +2141,11 @@
           }
           return;
         }
-        window.expiryRiskDesk?.show(r);
-        enrichItemWithBlack76(r, true);
-        const asOf = istDayAndMinute(r.pricingAsOf)?.day === deskSessionDay ? r.pricingAsOf : captureTime;
-        const clock = expiryClock(r.expiry, asOf);
-        const spot = Number(r.spot || 0);
-        const forward = Number(r.modelForward) > 0 ? Number(r.modelForward) : (Number(r.syn) > 0 ? Number(r.syn) : spot);
-        const iv = deskIv(r);
-        const session = TradingSessions.session(clock ? clock.day : new Date().toISOString().slice(0, 10));
-        const closeMins = clock ? clock.closeMins : (session ? session.endMins : null);
-        const startMins = session ? session.startMins : 555;
-
-        if (badge) badge.textContent = activeSymbol + ' ' + r.expiry + ' · ' +
-          (clock ? (clock.is0Dte ? '0DTE · ' + fmtIstClockMin(clock.mins) + ' IST capture · ' + Math.round(clock.minsLeft) + ' min remaining' : clock.rawCalendarDays + ' DTE front') : 'clock unavailable');
-        if (subtitle) subtitle.textContent = 'Spot ' + (spot > 0 ? spot.toLocaleString('en-IN') : '—') +
-          ' · ATM IV ' + formatIv(iv);
-
-        // KPI 1
-        const kClock = document.getElementById('zKpiClockIv');
-        const kClockSub = document.getElementById('zKpiClockSub');
-        if (kClock) kClock.textContent = Number.isFinite(iv) ? iv.toFixed(2) + '%' : '—';
-        if (kClockSub) {
-          const model = formatIv(r.modelAtmIv);
-          const tvol = Number(r.b76TradingIv) > 0 ? r.b76TradingIv.toFixed(2) + '%' : '—';
-          kClockSub.textContent = 'Model IV ' + model + ' · T_vol IV ' + tvol + ' · ' +
-            (clock ? (clock.is0Dte ? Math.round(clock.minsLeft) + ' min left' : clock.rawCalendarDays + ' calendar days') : 'clock unavailable');
-        }
-
-        // Recorded dual straddle series. The collector writes rolling and anchor
-        // paired-book mids; nothing is reconstructed from spot distance.
-        const sessionPoint = p => {
-          const stamp = p && liveTimestamp(p.markAt || p.snapshotId);
-          return clock && clock.is0Dte && Number.isFinite(stamp) && stamp <= liveTimestamp(asOf)
-            && new Date(stamp + 19800000).toISOString().slice(0, 10) === clock.day;
-        };
-        const dual = (r.dualIntraday || []).filter(sessionPoint)
-          .map(p => ({...p, t: new Date(liveTimestamp(p.markAt) + 19800000).toISOString().slice(11, 16)}))
-          .sort((a, b) => liveTimestamp(a.markAt) - liveTimestamp(b.markAt));
-        const rollPoints = dual.filter(p => p.rollStrad > 0);
-        const anchorPoints = dual.filter(p => p.anchorStrad > 0);
-        const intradaySeries = OptionsCharts.straddleSeries(r).filter(sessionPoint);
-        const fallbackAnchor = intradaySeries
-          .filter(p => p.strad > 0)
-          .map(p => ({t: p.t, anchorStrad: p.strad, anchorK: r.straddleStrike || r.atm,
-            markAt: p.markAt || p.snapshotId, spot: p.spot, spotAt:p.spotAt}));
-        const anchors = anchorPoints.length ? anchorPoints : fallbackAnchor;
-        anchors.forEach(p => {
-          if (!(Number(p.anchorK) > 0)) p.anchorK = r.straddleStrike || r.atm;
-          if (!p.t && p.markAt) p.t = new Date(Date.parse(p.markAt) + 19800000).toISOString().slice(11, 16);
-        });
-        const anchorK = anchors.length ? Number(anchors[0].anchorK || r.straddleStrike || r.atm) : Number(r.straddleStrike || r.atm);
-        const firstRoll = rollPoints[0], lastRoll = rollPoints[rollPoints.length - 1];
-        const firstAnchor = anchors[0], lastAnchor = anchors[anchors.length - 1];
-        const pctChange = (first, last) => first > 0 && last > 0 ? (last / first - 1) * 100 : null;
-        const rollMelt = firstRoll ? pctChange(firstRoll.rollStrad, lastRoll.rollStrad) : null;
-        const anchorMelt = firstAnchor ? pctChange(firstAnchor.anchorStrad, lastAnchor.anchorStrad) : null;
-
-        const kStrad = document.getElementById('zKpiStraddle');
-        const kStradSub = document.getElementById('zKpiStraddleSub');
-        const latestStrad = lastRoll && lastRoll.rollStrad > 0 ? lastRoll.rollStrad : (lastAnchor ? lastAnchor.anchorStrad : NaN);
-        if (kStrad) kStrad.textContent = Number.isFinite(latestStrad) && latestStrad > 0
-          ? '₹' + latestStrad.toFixed(2) + (rollMelt === null ? '' : ' (' + (rollMelt >= 0 ? '+' : '') + rollMelt.toFixed(1) + '%)') : '—';
-        if (kStradSub) {
-          if (rollPoints.length) kStradSub.textContent = 'Rolling ATM ' + lastRoll.rollAtm + ' · anchor ' + anchorK +
-            (anchorMelt === null ? '' : ' · anchor ' + (anchorMelt >= 0 ? '+' : '') + anchorMelt.toFixed(1) + '%');
-          else if (anchors.length) kStradSub.textContent = 'Anchor ' + anchorK + ' only · rolling ATM series not recorded yet';
-          else kStradSub.textContent = 'No recorded paired-book straddle for this session';
-        }
-
-        // Chart: recorded rolling/anchor series plus two clearly labelled benchmarks.
-        const labels = [], rollSeries = [], anchorSeries = [], sqrtSeries = [], oiSeries = [];
-        const byTime = new Map();
-        for (const p of anchors) if (!byTime.has(p.t) || !byTime.get(p.t).anchorStrad) byTime.set(p.t, Object.assign({}, byTime.get(p.t), p));
-        for (const p of rollPoints) byTime.set(p.t, Object.assign({}, byTime.get(p.t), p));
-        const union = Array.from(byTime.values()).sort((a, b) => {
-          const t = x => Number(String(x.t).slice(0, 2)) * 60 + Number(String(x.t).slice(3, 5));
-          return t(a) - t(b);
-        });
-        const rollBase = firstRoll ? firstRoll.rollStrad : NaN;
-        const anchorBase = firstAnchor ? firstAnchor.anchorStrad : NaN;
-        const base = rollPoints.length ? rollBase : anchorBase;
-        // Benchmarks are rebased to the first recorded premium so they never
-        // imply a premium the collection does not contain.
-        const clockMin = p => Number(String(p.t).slice(0, 2)) * 60 + Number(String(p.t).slice(3, 5));
-        const firstRecordMins = firstRoll ? clockMin(firstRoll) : (firstAnchor ? clockMin(firstAnchor) : startMins);
-        const decaySpan = closeMins === null ? null : Math.max(1, closeMins - Math.min(firstRecordMins, closeMins - 1));
-        const oiStartPct = interpolateOiDataDecayPct(firstRecordMins);
-        const oiEligible = clock && clock.is0Dte && activeSymbol === 'NIFTY'
-          && new Date(clock.day + 'T12:00:00Z').getUTCDay() === 2 && startMins === 555 && !session.label;
-        union.forEach(p => {
-          const mins = clockMin(p);
-          labels.push(p.t);
-          const roll = p.rollStrad > 0 ? p.rollStrad : null;
-          const anchor = p.anchorStrad > 0 ? p.anchorStrad : null;
-          if (activeZeroDteMode === 'pct' && base > 0) {
-            rollSeries.push(roll === null ? null : Number(((roll / rollBase - 1) * 100).toFixed(2)));
-            anchorSeries.push(anchor === null ? null : Number(((anchor / anchorBase - 1) * 100).toFixed(2)));
-          } else {
-            rollSeries.push(roll);
-            anchorSeries.push(anchor);
-          }
-          if (clock && clock.is0Dte && decaySpan !== null && base > 0 && mins >= firstRecordMins && mins <= closeMins) {
-            const rem = Math.max(0, (closeMins - mins) / decaySpan);
-            const oiAt = interpolateOiDataDecayPct(mins);
-            const oiRatio = oiEligible && oiStartPct !== null && oiAt !== null
-              ? (100 + oiAt) / (100 + oiStartPct) : null;
-            sqrtSeries.push(Number((base * Math.sqrt(rem)).toFixed(2)));
-            oiSeries.push(oiRatio === null ? null : Number((base * oiRatio).toFixed(2)));
-            if (activeZeroDteMode === 'pct') {
-              sqrtSeries[sqrtSeries.length - 1] = Number(((Math.sqrt(rem) - 1) * 100).toFixed(2));
-              oiSeries[oiSeries.length - 1] = oiRatio === null ? null : Number(((oiRatio - 1) * 100).toFixed(2));
-            }
-          } else {
-            sqrtSeries.push(null);
-            oiSeries.push(null);
-          }
-        });
-        const straddleData = {labels, datasets: [
-          {label: 'Rolling spot-ATM (recorded)', data: rollSeries, borderColor: '#38bdf8', borderWidth: 2.8, pointRadius: 3, spanGaps: false, tension: .2},
-          {label: 'Open anchor ' + (Number.isFinite(anchorK) ? anchorK : '—') + ' (recorded)', data: anchorSeries, borderColor: '#f59e0b', borderDash: [4, 3], borderWidth: 2.2, pointRadius: 2.5, spanGaps: false, tension: .2},
-          {label: 'Theoretical √t (benchmark, first record)', data: sqrtSeries, borderColor: '#94a3b8', borderDash: [6, 4], borderWidth: 1.8, pointRadius: 0, tension: .2},
-          {label: 'OIData NSE Tuesday median (published, first record)', data: oiSeries, borderColor: '#f43f5e', borderWidth: 2.2, pointRadius: 2, tension: .25}
-        ]};
-        zerodteStraddleChart = updateOrCreateChart(zerodteStraddleChart, document.getElementById('zerodteStraddleCanvas'),
-          'line', straddleData, chartOpts(activeZeroDteMode === 'pct' ? '%' : '₹', false));
-
-        const meltSource = document.getElementById('zMeltSource');
-        if (meltSource) meltSource.textContent = rollPoints.length
-          ? 'Source: ' + rollPoints.length + ' rolling and ' + (anchorPoints.length || fallbackAnchor.length) + ' anchor paired-book mids recorded this session. Benchmarks are rebased to the first recorded premium and are not data.'
-          : (anchors.length
-            ? 'Anchor series: ' + anchors.length + ' recorded paired-book mids. Rolling ATM requires the dual-straddle collector upgrade; it is left blank rather than estimated.'
-            : 'No recorded paired-book straddle for this session. Benchmarks are scaled only when a recorded opening premium exists.');
-
-        // KPI 3 and summary strip
-        const benPts = Number.isFinite(iv) && clock ? .8 * spot * (iv / 100) * Math.sqrt(Math.max(1e-7, clock.tCal)) : NaN;
-        const bandStrike = lastRoll ? Number(lastRoll.rollAtm) : anchorK;
-        const cashLow = Number.isFinite(latestStrad) && bandStrike > 0 ? Math.round(bandStrike - latestStrad) : null;
-        const cashHigh = cashLow === null ? null : Math.round(bandStrike + latestStrad);
-        const kBen = document.getElementById('zKpiBennettBand');
-        const kBenSub = document.getElementById('zKpiBennettSub');
-        if (kBen) kBen.textContent = cashLow === null ? '—' : cashLow.toLocaleString('en-IN') + ' – ' + cashHigh.toLocaleString('en-IN');
-        if (kBenSub) kBenSub.textContent = cashLow === null || !Number.isFinite(benPts) ? 'Needs a recorded straddle and verified IV'
-          : 'Strike ' + bandStrike + ' ±₹' + latestStrad.toFixed(1) + ' vs 0.8σ√T ±' + Math.round(benPts) + ' pts';
-        const strip = document.getElementById('zBennettSummaryStrip');
-        if (strip) {
-          const gap = cashLow === null || !Number.isFinite(benPts) ? null : latestStrad - benPts;
-          strip.innerHTML = [
-            ['Breakeven band', cashLow === null ? '—' : cashLow + ' – ' + cashHigh],
-            ['Bennett ±0.8σ√T', Number.isFinite(benPts) ? '±' + benPts.toFixed(1) + ' pts' : '—'],
-            ['Straddle − theory', gap === null ? '—' : (gap >= 0 ? '+' : '') + gap.toFixed(1) + ' pts']
-          ].map(([label, value]) => '<div class="bg-[#0d1522] p-2 rounded border border-[#24344d]"><div class="text-[10px] text-slate-400">' +
-            label + '</div><div class="text-sky-300 font-bold">' + escapeHtml(value) + '</div></div>').join('');
-        }
-
-        // KPI 4 and Phase 4 GEX
-        const gex = computeStrikeGexProfile(r, activeSymbol);
-        const kPin = document.getElementById('zKpiPinMagnet');
-        const kPinSub = document.getElementById('zKpiPinSub');
-        const netBadge = document.getElementById('zNetGexBadge');
-        if (kPin) kPin.textContent = gex.pin ? gex.pin.k.toLocaleString('en-IN') + ' (' + (gex.pin.gexCr >= 0 ? '+' : '') + gex.pin.gexCr.toFixed(2) + ' Cr)' : '—';
-        if (kPinSub) kPinSub.textContent = 'Cumulative balance: ' + (gex.flip ? gex.flip.toLocaleString('en-IN') : '—');
-        if (netBadge) {
-          netBadge.textContent = gex.rows.length ? 'Net GEX ' + (gex.totalCr >= 0 ? '+' : '') + gex.totalCr + ' Cr' : 'Net GEX: —';
-          netBadge.className = 'text-[11px] mono font-semibold ' + (gex.totalCr >= 0 ? 'text-emerald-300' : 'text-rose-300');
-        }
-        const gexData = {labels: gex.rows.map(row => String(row.k)), datasets: [{
-          label: 'Call-minus-put OI gamma (₹ Cr / 1% move)', data: gex.rows.map(row => row.gexCr),
-          backgroundColor: gex.rows.map(row => gex.pin && row.k === gex.pin.k ? '#f59e0b' : row.gexCr >= 0 ? 'rgba(16, 185, 129, .85)' : 'rgba(244, 63, 94, .85)'),
-          borderRadius: 4
-        }]};
-        zerodteGexChart = updateOrCreateChart(zerodteGexChart, document.getElementById('zerodteGexCanvas'), 'bar', gexData,
-          chartOpts(' Cr', true));
-        const gexStrip = document.getElementById('zGexSummaryStrip');
-        if (gexStrip) {
-          const largestOi = field => {
-            const top = (r.chain || []).reduce((best, node) =>
-              node.k > 0 && Number.isFinite(node[field]) && node[field] > (best?.[field] ?? 0) ? node : best, null);
-            return top ? top.k + ' (' + top[field].toFixed(0) + 'k)' : '—';
-          };
-          gexStrip.innerHTML = [
-            ['Highest recorded call OI', largestOi('cOi')],
-            ['Highest recorded put OI', largestOi('pOi')],
-            ['Cumulative balance', gex.flip ? gex.flip.toLocaleString('en-IN') : '—']
-          ].map(([label, value]) => '<div class="bg-[#0d1522] p-2 rounded border border-[#24344d]"><div class="text-[10px] text-slate-400">' +
-            label + '</div><div class="text-emerald-300 font-bold">' + escapeHtml(value) + '</div></div>').join('');
-        }
-        const gexSource = document.getElementById('zGexSource');
-        if (gexSource) gexSource.textContent = gex.rows.length
-          ? 'Source: ' + gex.rows.length + ' recorded strikes with per-leg model gamma. Cumulative balance is a crossing across strikes, not a dealer gamma-flip price.'
-          : 'Gamma unavailable: needs a fresh two-sided book plus verified rate and dividend inputs.';
-
-        // Descriptive spot proxy. Official index settlement is published by the clearing corporation.
-        const vwapBody = document.getElementById('zVwapTableBody');
-        const kMean = document.getElementById('zKpiVwap');
-        const kMeanSub = document.getElementById('zKpiVwapSub');
-        const headerNote = document.getElementById('zVwapHeaderNote');
-        const proxyEnd = closeMins === null ? null : session?.label ? closeMins : Math.min(930, closeMins);
-        const winStart = proxyEnd === null ? null : Math.max(startMins, proxyEnd - 30);
-        const anchorByMark = new Map(anchors.map(p => [liveTimestamp(p.markAt),p]));
-        const spotPrints = new Map();
-        for (const p of [...anchors,...intradaySeries]) {
-          const mark = liveTimestamp(p.markAt || p.snapshotId);
-          const at = istDayAndMinute(p.spotAt || mark);
-          if (!at || !(p.spot > 0) || at.day !== deskSessionDay || at.ms > mark || mark-at.ms > 120000 ||
-              winStart === null || at.mins < winStart || at.mins > proxyEnd) continue;
-          const paired = anchorByMark.get(mark);
-          spotPrints.set(at.ms,{spot:p.spot, t:fmtIstClockMin(at.mins), anchorStrad:paired?.anchorStrad});
-        }
-        const prints = [...spotPrints].sort(([a],[b]) => a-b).map(([,p]) => p);
-        if (headerNote && winStart !== null) headerNote.textContent = 'Window ' + fmtIstClockMin(winStart) + '–' + fmtIstClockMin(proxyEnd) + ' IST · arithmetic mean of recorded index prints. Use the published '+(activeSymbol === 'SENSEX' ? 'BSE' : 'NSE')+' settlement for expiry P&L.';
-        if (prints.length) {
-          let sum = 0, html = '';
-          prints.forEach((p, i) => {
-            const pointSpot = Number(p.spot);
-            sum += pointSpot;
-            const mean = sum / (i + 1);
-            const strad = p.anchorStrad > 0 ? p.anchorStrad : null;
-            const intrinsic = anchorK > 0 ? Math.abs(mean - anchorK) : null;
-            const remaining = strad === null || intrinsic === null ? null : Math.max(0, strad - intrinsic);
-            html += '<tr class="hover:bg-[#111c2d]">' +
-              '<td class="py-2 px-3 text-white font-bold">' + escapeHtml(p.t) + ' IST</td>' +
-              '<td class="py-2 px-3 text-right text-slate-200">' + pointSpot.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</td>' +
-              '<td class="py-2 px-3 text-right text-purple-300 font-bold">' + mean.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '</td>' +
-              '<td class="py-2 px-3 text-right ' + (pointSpot >= mean ? 'text-emerald-300' : 'text-rose-300') + '">' + (pointSpot >= mean ? '+' : '') + (pointSpot - mean).toFixed(2) + '</td>' +
-              '<td class="py-2 px-3 text-right text-slate-300">' + (anchorK > 0 ? anchorK.toLocaleString('en-IN') : '—') + '</td>' +
-              '<td class="py-2 px-3 text-right text-amber-300">' + (strad === null ? '—' : '₹' + strad.toFixed(2)) + '</td>' +
-              '<td class="py-2 px-3 text-right text-emerald-300">' + (intrinsic === null ? '—' : '₹' + intrinsic.toFixed(2)) + '</td>' +
-              '<td class="py-2 px-3 text-right text-rose-300">' + (remaining === null ? '—' : '₹' + remaining.toFixed(2)) + '</td>' +
-              '</tr>';
-          });
-          vwapBody.innerHTML = html;
-          const lastMean = sum / prints.length;
-          if (kMean) kMean.textContent = lastMean.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-          if (kMeanSub) kMeanSub.textContent = prints.length + ' recorded prints · spot ' + (spot - lastMean >= 0 ? '+' : '') + (spot - lastMean).toFixed(1) + ' pts vs mean';
-        } else {
-          if (vwapBody) vwapBody.innerHTML = '<tr><td colspan="8" class="py-5 text-center text-slate-400">' +
-            (winStart === null ? 'Session close unavailable.' : 'No recorded spot prints inside ' + fmtIstClockMin(winStart) + '–' + fmtIstClockMin(proxyEnd) + ' IST yet.') + '</td></tr>';
-          if (kMean) kMean.textContent = '—';
-          if (kMeanSub && winStart !== null) kMeanSub.textContent = 'Awaiting ' + fmtIstClockMin(winStart) + '–' + fmtIstClockMin(proxyEnd) + ' IST prints';
-        }
+        if (badge) badge.textContent = activeSymbol + ' ' + r.expiry + ' · 0DTE · ' +
+          fmtIstClockMin(capture.mins) + ' IST capture';
+        if (subtitle) subtitle.textContent = r.expiryChain ? 'Spot ' + r.expiryChain.spot.toLocaleString('en-IN') +
+          ' · ATM ' + r.expiryChain.atm.toLocaleString('en-IN') : '';
+        window.expiryIvDesk?.show({...r,symbol:activeSymbol},start,end,hours);
       }
       window.renderTab6ZeroDteDesk = renderTab6ZeroDteDesk;
 
@@ -2591,16 +2198,6 @@
           if (tab !== 'zerodte') lastResearchTab = tab;
           selectResearchTab(tab);
           renderActiveOptionsTab();
-        });
-      });
-
-      document.querySelectorAll('.zmode-btn').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-          activeZeroDteMode = this.getAttribute('data-zmode') || 'pct';
-          document.querySelectorAll('.zmode-btn').forEach(function(b) {
-            b.classList.toggle('active', b.getAttribute('data-zmode') === activeZeroDteMode);
-          });
-          renderTab6ZeroDteDesk();
         });
       });
 
@@ -2884,6 +2481,14 @@
           if (expiry !== sessionDay) return;
           const previous = (marketCatalog[sym] || []).find(x => x.expiry === expiry &&
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
+          item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf);
+          const minutes = new Map((previous?.expiryIvMinutes || []).map(p => [Math.floor(p[0]/60000),p]));
+          if (item.expiryChain) {
+            const {at,atm,iv} = item.expiryChain;
+            const minute = Math.floor(at/60000);
+            if (!minutes.has(minute) || minutes.get(minute)[0] <= at) minutes.set(minute,[at,atm,iv]);
+          }
+          item.expiryIvMinutes = [...minutes.values()];
           item.straddleStrike = Number.isFinite(rec.straddle_anchor_strike) && rec.straddle_anchor_strike > 0
             ? rec.straddle_anchor_strike : previous?.straddleStrike || previous?.atm || item.atm;
           const anchor = chain.find(n => n.k === item.straddleStrike);
@@ -3246,14 +2851,7 @@
       function initVolatilityLabDesk() {
         if (window._vlDeskInitialized) return;
         window._vlDeskInitialized = true;
-        window.expiryRiskDesk = ExpiryStraddle.createDesk({
-          document, Chart:window.Chart, now:() => Date.now(), time:liveTimestamp, valid:liveBookValid,
-          storage:() => window.sessionStorage, open:(time,symbol) => getMarketSessionState(time,symbol).open,
-          end:TradingSessions.expiryMillis, start:day => {
-            const session = TradingSessions.session(day);
-            return session ? Date.parse(day + 'T00:00:00+05:30') + session.startMins * 60000 : NaN;
-          }
-        });
+        window.expiryIvDesk = ExpiryChain.createDesk(document,window.Chart,() => Date.now());
         window.VL_PUBLIC_STATE = JSON.parse(document.getElementById('deskPublicState').textContent);
         window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
         try { restoreMarketSnapshot(JSON.parse(localStorage.getItem('vl.market.snapshot.v1'))); } catch (_) {}
@@ -3344,7 +2942,7 @@
         setInterval(function() {
           checkDeskRollover();
           updateMarketClock();
-          if (visibleOptions() && activeResTab === 'zerodte') window.expiryRiskDesk.tick();
+          if (visibleOptions() && activeResTab === 'zerodte') window.expiryIvDesk.tick();
         }, 15000);
         setInterval(pollMarketDesk, 30000);
         if (typeof Chart !== 'undefined') renderActiveOptionsTab();

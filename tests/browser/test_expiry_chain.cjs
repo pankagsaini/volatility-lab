@@ -1,0 +1,41 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+const {capture,minuteSeries}=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
+const day='2026-12-08', open=Date.parse(day+'T09:15:00+05:30'), iso=ms=>new Date(ms).toISOString();
+const leg=(iv,delta)=>({option_greeks:{iv,delta,gamma:0,theta:-3.2},market_data:{ltp:11,oi:700},
+  chain_market_data:{ltp:10.5,oi:0}});
+const rec={label:'NIFTY|'+day,chain_retrieved_at:iso(open+2000),retrieved_at:iso(open+5000),
+  data:Array.from({length:31},(_,i)=>({strike_price:24500+50*i,underlying_spot_price:25275,
+    underlying_key:'NSE_INDEX|Nifty 50',expiry:day,call_options:leg(15,.5),put_options:leg(17,-.5)})).reverse()};
+const get=r=>capture(r,'NIFTY',day,iso(open+8000));
+const snap=get(rec);
+assert.equal(snap.at,open+2000);
+assert.equal(snap.atm,25250,'At the midpoint the lower listed strike wins');
+assert.equal(snap.iv,16);
+assert.deepEqual(Array.from(snap.rows,r=>r.k),Array.from({length:21},(_,i)=>24750+50*i));
+assert.deepEqual([...snap.rows[10].put],[17,10.5,0,-3.2,-.5,0]);
+const rolled=structuredClone(rec);
+rolled.data.forEach(r=>r.underlying_spot_price=25305);
+const atm=rolled.data.find(r=>r.strike_price===25300);
+atm.call_options.option_greeks.iv=21;
+assert.equal(get(rolled).atm,25300);
+assert.equal(get(rolled).iv,19,'Uses the new ATM, never the opening strike');
+atm.put_options.option_greeks.iv=0;
+delete atm.put_options.option_greeks.theta;
+assert.equal(get(rolled).iv,null);
+assert.deepEqual([...get(rolled).rows[10].put],[null,10.5,0,null,-.5,0]);
+const edge=structuredClone(rec);
+edge.data.forEach(r=>r.underlying_spot_price=24500);
+assert.equal(get(edge).rows.length,11);
+assert.equal(get({...rec,data:[rec.data[0],rec.data[0]]}),null);
+assert.equal(get({...rec,chain_retrieved_at:iso(open-130000)}),null);
+assert.equal(get({...rec,chain_retrieved_at:iso(open+9000)}),null);
+assert.equal(get({...rec,data:[{...rec.data[0],expiry:'2026-12-15'}]}),null);
+const data=minuteSeries([[open+2000,25250,16],[open+1000,25200,11],[open+125000,25300,18],
+  [open+126000,25300,null],[open+181000,25350,19],[open+244000,25350,99],[open-1,25000,12]],
+  open,open+300000,open+242000);
+assert.deepEqual(Array.from(data,p=>p.y),[16,null,null,19,null]);
+assert.equal(data[0].k,25250);
+console.log('Expiry IV verified: minute gaps, moving ATM, identity, broker fields and 21-strike window.');

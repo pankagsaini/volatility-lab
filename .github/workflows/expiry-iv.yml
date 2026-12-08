@@ -1,0 +1,74 @@
+name: Update expiry-session ATM IV
+on:
+  workflow_dispatch:
+  schedule:
+    # Archive catch-up during Indian trading hours, including special sessions.
+    - cron: '8,23,38,53 3-14 * * *'
+
+concurrency:
+  group: expiry-session-atm-iv
+  cancel-in-progress: false
+permissions:
+  contents: write
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked archive reader
+        run: |
+          python -m pip install uv==0.13.8
+          uv export --locked --no-dev --group publishing --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+      - name: Identify the Indian trading date
+        run: echo "IV_DAY=$(TZ=Asia/Kolkata date +%F)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/iv-receipts
+          key: expiry-iv-v1-${{ env.IV_DAY }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: expiry-iv-v1-${{ env.IV_DAY }}-
+      - name: Read archived chains for this session
+        id: collect
+        continue-on-error: true
+        env:
+          CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
+          CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
+          SECONDARY_CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.SECONDARY_CAPTURE_DRIVE_FOLDER_ID }}
+          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+        run: python -m scripts.publish_expiry_iv --cache "$RUNNER_TEMP/iv-receipts" --output "$RUNNER_TEMP/iv-public"
+      - name: Publish minute observations
+        run: |
+          if [[ ! -d "$RUNNER_TEMP/iv-public" ]]; then exit 0; fi
+          ref=refs/heads/expiry-iv-data
+          remote=$(git ls-remote --heads origin "$ref")
+          if [[ -n "$remote" ]]; then
+            git fetch --depth=1 origin "$ref"
+            git switch -c expiry-iv-data FETCH_HEAD
+          else
+            git switch --orphan expiry-iv-data
+          fi
+          cp "$RUNNER_TEMP/iv-public/"*.json .
+          git add -- "$IV_DAY-"*.json
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Refresh $IV_DAY expiry IV"
+            git push origin HEAD:"$ref"
+          fi
+      - uses: actions/cache/save@v4
+        if: steps.collect.outcome == 'success'
+        with:
+          path: ${{ runner.temp }}/iv-receipts
+          key: expiry-iv-v1-${{ env.IV_DAY }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check both archive readers
+        if: steps.collect.outcome == 'failure'
+        run: exit 1

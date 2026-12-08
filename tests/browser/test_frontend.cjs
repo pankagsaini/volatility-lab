@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-require('./test_expiry_straddle.cjs');
+require('./test_expiry_chain.cjs');
 const html = fs.readFileSync(path.join(__dirname, '../../docs/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {
@@ -23,7 +23,7 @@ for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','ob
   'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
-  'syncDeskExpiry','interpolateOiDataDecayPct','computeStrikeGexProfile','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'syncDeskExpiry','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
@@ -44,10 +44,6 @@ for (const day of ['2026-12-12','2026-12-25','2026-02-31','2027-01-04']) {
 }
 web.eod=vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,bsm:bsmGreeks,blackIv:black76IvDec,bsmIv:bsmIvDec})',web);
 web.updateOrCreateChart = (prior, ctx, type, data, options) => ({data, options, update(){}});
-const oiStart = html.indexOf('      var OIDATA_MEDIAN_DECAY_POINTS');
-assert(oiStart >= 0, 'OIDATA_MEDIAN_DECAY_POINTS');
-vm.runInContext(html.slice(oiStart, html.indexOf('];', oiStart) + 2), web);
-
 for(const missing of [null,undefined,'', '  ',false,NaN,Infinity]) assert.equal(web.chartNumber(missing),null);
 assert.equal(web.chartNumber(0),0);
 assert.equal(web.escapeHtml('A & B <close>'), 'A &amp; B &lt;close&gt;');
@@ -388,32 +384,6 @@ assert.equal(web.regimeChart.data.datasets[0].data.at(-1),14);
 assert.match(auditRow('Selected ATM IV'),/14.00%/);
 assert.match(auditRow('VRP Spread'),/—/);
 rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
-// Phase 4: strike GEX uses recorded OI and model gamma only.
-const gammaItem={spot:25000,lotSize:65,chain:[
-  {k:24900,cOi:10,pOi:30,modelCallGamma:.0004,modelPutGamma:.0004},
-  {k:25000,cOi:50,pOi:20,modelCallGamma:.0005,modelPutGamma:.0005},
-  {k:25100,cOi:25,pOi:5,modelCallGamma:.0003,modelPutGamma:.0003}]};
-const gex=web.computeStrikeGexProfile(gammaItem,'NIFTY');
-assert.equal(gex.rows.length,3);
-assert.equal(gex.rows.find(row=>row.k===24900).gexCr,-5,'Broker OI quantity must not be multiplied by lot size twice');
-assert.equal(gex.lot,65);
-assert.equal(web.computeStrikeGexProfile({...gammaItem,lotSize:null},"NIFTY").lot,null);
-assert.equal(gex.pin.k,25000);
-assert.equal(gex.flip,24953);
-assert.equal(web.computeStrikeGexProfile({spot:25000,chain:[{k:25000}]},'NIFTY').rows.length,0);
-assert.equal(web.interpolateOiDataDecayPct(555),0);
-assert.equal(web.interpolateOiDataDecayPct(600),-15.5);
-assert.equal(web.interpolateOiDataDecayPct(780),-35);
-assert.equal(web.interpolateOiDataDecayPct(930),null,'No invented close for published median');
-assert.equal(web.interpolateOiDataDecayPct(NaN),null);
-const differentGamma = web.computeStrikeGexProfile({spot:25000,chain:[
-  {k:25000,cOi:10,pOi:10,modelCallGamma:.0004,modelPutGamma:.0002}]},'NIFTY');
-assert.equal(differentGamma.totalCr,1.25,'Each leg uses its own gamma');
-for (const missing of [null,undefined,'',-1]) {
-  assert.equal(web.computeStrikeGexProfile({spot:25000,chain:[{...gammaItem.chain[0],cOi:missing}]},'NIFTY').rows.length,0);
-}
-assert.equal(web.computeStrikeGexProfile({...gammaItem,spot:0},'NIFTY').rows.length,0);
-
 // The 8 December contract is active after Monday's close and before Tuesday's first quote.
 const decFront = {expiry:'2026-12-08',sessionDate:'2026-12-07',ivCapturedAt:'2026-12-07T15:45:20+05:30',brokerAtmIv:13.7};
 web.activeSymbol='NIFTY';
@@ -432,57 +402,11 @@ decFront.ivCapturedAt='2026-12-08T08:30:00+05:30';
 web.renderTab6ZeroDteDesk();
 assert.equal(element('zerodtePreview').hidden,false);
 assert.equal(element('zerodtePriorCapture').textContent,'');
-web.deskSessionDay='2026-11-17';
-// Run the real expiry desk on different anchor/rolling baselines and late capture.
-web.enrichItemWithBlack76 = () => {};
-web.lastSyncedRetrievedAt = '2026-11-17T15:40:00+05:30';
-web.zerodteStraddleChart = null; web.zerodteGexChart = null;
-web.activeZeroDteMode = 'pct';
-web.Date = class extends Date {static now(){return Date.parse('2026-11-17T15:41:00+05:30')}};
-const zeroItem = {expiry:'2026-11-17',sessionDate:'2026-11-17',ivCapturedAt:web.lastSyncedRetrievedAt,
-  brokerAtmIv:17.1,iv:30,pricingAsOf:web.lastSyncedRetrievedAt,spot:25024,
-  atm:25000,straddleStrike:24900,chain:[],dualIntraday:[
-    {markAt:'2026-11-16T12:00:00+05:30',rollStrad:999,anchorStrad:999,anchorK:24900,rollAtm:25000},
-    {markAt:'2026-11-17T12:00:00+05:30',rollStrad:100,anchorStrad:200,anchorK:24900,rollAtm:25000},
-    {markAt:'2026-11-17T14:00:00+05:30',rollStrad:80,anchorStrad:220,anchorK:24900,rollAtm:25000},
-    {markAt:'2026-11-17T15:40:00+05:30',rollStrad:24,anchorStrad:124,anchorK:24900,rollAtm:25000}]};
-web.marketCatalog = {NIFTY:[zeroItem], BANKNIFTY:[zeroItem]};
+web.activeSymbol='BANKNIFTY';
+web.marketCatalog.BANKNIFTY=[];
 web.renderTab6ZeroDteDesk();
-assert.equal(element('zKpiClockIv').textContent,'17.10%');
-assert.match(element('zerodteContractBadge').textContent,/15:40 IST capture · 0 min remaining/);
-let zero = web.zerodteStraddleChart.data;
-assert.deepEqual(Array.from(zero.labels),['12:00','14:00','15:40'],'Old-session points excluded');
-assert.deepEqual(Array.from(zero.datasets[0].data),[0,-20,-76]);
-assert.deepEqual(Array.from(zero.datasets[1].data),[0,10,-38],'Anchor changes from its own first mark');
-assert.deepEqual(Array.from(zero.datasets[3].data),[0,-24.32,null],'Late-start benchmark uses a ratio of remaining premium');
-assert.equal(zero.datasets[2].data[2],-100,'Ideal ATM time value tends to zero at expiry');
-assert.equal(element('zKpiBennettBand').textContent,'24,976 – 25,024','Breakeven uses the traded strike');
-web.activeZeroDteMode = 'inr'; web.renderTab6ZeroDteDesk();
-assert.equal(web.zerodteStraddleChart.data.datasets[3].data[1],75.68);
-web.activeSymbol='BANKNIFTY'; web.renderTab6ZeroDteDesk();
-assert(web.zerodteStraddleChart.data.datasets[3].data.every(p=>p===null),'NIFTY study cannot become BANKNIFTY evidence');
-web.activeSymbol='NIFTY'; zeroItem.expiry='2026-11-23'; web.renderTab6ZeroDteDesk();
 assert.match(element('zerodteContractBadge').textContent,/No listed expiry/);
-zeroItem.expiry='2026-11-17';
-zeroItem.dualIntraday = ['14:59','15:00','15:30','15:31'].map((t,i)=>({markAt:'2026-11-17T'+t+':00+05:30',spot:[100,200,400,800][i],anchorK:25000,anchorStrad:100,rollStrad:100,rollAtm:25000}));
-web.renderTab6ZeroDteDesk();
-assert.equal(element('zKpiVwap').textContent,'300.00','Only captured prints inside the desk window contribute');
-// Settlement-window spot and open interest remain observable without option-book marks or model gamma.
-zeroItem.dualIntraday = [];
-zeroItem.intraday = ['14:59','15:10','15:28','15:29'].map((t,i) => ({
-  expiry:zeroItem.expiry,atm:zeroItem.straddleStrike,ivSource:'Upstox option_greeks.iv',spot:[900,200,400,400][i],
-  t, markAt:'2026-11-17T'+t+':30+05:30',spotAt:'2026-11-17T'+(i===3?'15:28':t)+':00+05:30'
-}));
-zeroItem.chain = [{k:24900,cOi:110,pOi:20},{k:25000,cOi:95,pOi:50}];
-web.renderTab6ZeroDteDesk();
-assert.equal(element('zKpiVwap').textContent,'300.00');
-assert.match(element('zKpiVwapSub').textContent,/2 recorded prints/);
-assert.match(element('zGexSummaryStrip').innerHTML,/Highest recorded call OI.*24900 \(110k\)/);
-assert.match(element('zGexSummaryStrip').innerHTML,/Highest recorded put OI.*25000 \(50k\)/);
-assert.equal(element('zNetGexBadge').textContent,'Net GEX: —');
-assert.equal(element('zKpiStraddle').textContent,'—');
-web.activeZeroDteMode='pct';
-
+web.activeSymbol='NIFTY';
 
 // The shipped history may contain IV only with provenance; pre-capture years stay empty.
 const charts = vm.runInContext('OptionsCharts',web);
