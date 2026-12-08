@@ -488,6 +488,34 @@ const server = http.createServer((request,response) => {
     });
     assert(await page.locator('#zerodtePreview').isHidden());
     assert(await page.locator('#zerodteStraddleCanvas').isVisible());
+    const pinned = await page.locator('#zRiskStrike').inputValue();
+    const injected = await page.evaluate(strike => {
+      const r = window.marketCatalog.NIFTY[0], time = '2026-11-17T09:15:59+05:30';
+      const amended = {...r, lotSize:65, snapshotId:time, spotQuoteAt:time, spot:Number(strike),
+        chain:r.chain.map(n => n.k === Number(strike) ? {...n, cBid:10, cAsk:11, pBid:12, pAsk:13,
+          cBidQty:130, pBidQty:65, cAskQty:65, pAskQty:260, cQuoteAt:time, pQuoteAt:time,
+          cBookSource:'Upstox /v2/market-quote/quotes', pBookSource:'Upstox /v2/market-quote/quotes'} : n)};
+      window.expiryRiskDesk.show(amended);
+      return amended;
+    }, pinned);
+    await page.locator('#zRiskEntry').fill('20');
+    assert.match(await page.locator('#zRiskExit').innerText(),/₹130.*sell at bids/);
+    await page.locator('#zRiskSide').selectOption('short');
+    assert.equal(await page.locator('#zRiskEntry').inputValue(),'');
+    await page.locator('#zRiskEntry').fill('20');
+    assert.match(await page.locator('#zRiskExit').innerText(),/₹-260.*buy at asks/);
+    await page.locator('#zRiskOverlay').check();
+    assert.equal(await page.evaluate(()=>Chart.getChart('zRiskChart').data.datasets.length),2);
+    await page.evaluate(r=>window.expiryRiskDesk.show({...r,atm:r.atm + 50,
+      chain:r.chain.filter(n => n.k !== Number(document.querySelector('#zRiskStrike').value))}),injected);
+    assert.equal(await page.locator('#zRiskStrike').inputValue(),pinned);
+    assert.equal(await page.locator('#zRiskEntry').inputValue(),'20');
+    assert.match(await page.locator('#zRiskExit').innerText(),/Strike absent/);
+    await page.evaluate(r=>window.expiryRiskDesk.show(r),injected);
+    await page.clock.setFixedTime(new Date('2026-11-17T09:19:00+05:30'));
+    await page.evaluate(()=>window.expiryRiskDesk.tick());
+    assert.match(await page.locator('#zRiskExit').innerText(),/stale/);
+    assert.equal(await page.locator('#zRiskScenarios tr').count(),7);
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/2026-11-17 · 0DTE/);
     await page.evaluate(stamp=>{window.marketCatalog.NIFTY[0].ivCapturedAt=stamp;window.marketCatalog.NIFTY[0].sessionDate=stamp.slice(0,10);},originalCaptureTime);
     await page.clock.setFixedTime(baselineTime);
