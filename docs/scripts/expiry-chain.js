@@ -136,7 +136,8 @@ const ExpiryChain = (() => {
       range={key,start,end,session};
       if (!feeds.has(key)) feeds.set(key,{symbol:row.symbol,archive:[],live:new Map(),checked:-Infinity});
       const state=feeds.get(key);
-      for (const tuple of row.expiryIvMinutes || (row.expiryChain ? [[snap.at,snap.atm,snap.iv]] : [])) {
+      const observed=row.expiryIvMinutes || [];
+      for (const tuple of row.expiryChain ? [...observed,[snap.at,snap.atm,snap.iv]] : observed) {
         const m=Math.floor(tuple[0]/minute);
         if (!state.live.has(m) || state.live.get(m)[0]<=tuple[0]) state.live.set(m,tuple);
       }
@@ -159,4 +160,3 @@ const ExpiryChain = (() => {
   }
   return {capture,minuteSeries,createDesk,keys};
 })();
-if (typeof module !== 'undefined' && module.exports) module.exports=ExpiryChain;

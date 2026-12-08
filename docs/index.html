@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-jeRJSA+aVJBlr/1+8AC79YzZvY06IZg3vwGq3F2eqAU='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-DOjYuUgDLzuNc/VWdPblpH2ePYMV1iJKgE03Ao1DmvY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -2145,7 +2145,7 @@
           fmtIstClockMin(capture.mins) + ' IST capture';
         if (subtitle) subtitle.textContent = r.expiryChain ? 'Spot ' + r.expiryChain.spot.toLocaleString('en-IN') +
           ' · ATM ' + r.expiryChain.atm.toLocaleString('en-IN') : '';
-        window.expiryIvDesk?.show(r,start,end,hours);
+        window.expiryIvDesk?.show({...r,symbol:activeSymbol},start,end,hours);
       }
       window.renderTab6ZeroDteDesk = renderTab6ZeroDteDesk;
 
