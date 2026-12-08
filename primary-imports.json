@@ -102,5 +102,50 @@
     "files": 391,
     "missing": [],
     "pendingDailyClose": []
+  },
+  "2026-12-08": {
+    "coverage": {
+      "BANKNIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 388,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:42",
+          "11:54",
+          "12:02"
+        ],
+        "missingNativeRanges": [
+          "10:42",
+          "11:54",
+          "12:02"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 388
+      },
+      "NIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 388,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:42",
+          "11:54",
+          "12:02"
+        ],
+        "missingNativeRanges": [
+          "10:42",
+          "11:54",
+          "12:02"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 388
+      }
+    },
+    "coverageVersion": 1,
+    "digest": "5addbc73cb0dc1b8f5771233860103d9130765f121d4797079be321908c3855f",
+    "files": 390,
+    "missing": [],
+    "pendingDailyClose": []
   }
 }
