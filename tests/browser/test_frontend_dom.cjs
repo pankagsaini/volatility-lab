@@ -122,7 +122,20 @@ const server = http.createServer((request,response) => {
       ['2026-12-29', 448.70, 316.05, 13.88]
     ]);
     const figures = guide.locator('figure img');
-    assert.equal(await figures.count(), 2);
+    assert.deepEqual(await figures.evaluateAll(images => images.map(img => new URL(img.src).pathname.split('/').pop())), [
+      'nifty-call-payoff.png', 'sensex-volatility.png', 'sensex-iv-distribution.png',
+      'nifty-term.png', 'nifty-smile.png', 'nifty-fixed-strike.png',
+      'nifty-expiry-observations.png', 'nifty-expiry-profile.png', 'banknifty-trade-costs.png'
+    ]);
+    assert.match(await guide.locator('#first-contract tbody tr').last().innerText(), /25,930\.51[\s\S]*\+84\.11/);
+    const legResults = await guide.locator('#banknifty-legs tbody td:last-child').allTextContents();
+    assert.deepEqual(legResults, ['+332.45', '−334.20', '−134.65', '+137.50']);
+    const exercises = guide.locator('#reading details');
+    assert.equal(await exercises.count(), 3);
+    for (const exercise of await exercises.all()) {
+      await exercise.locator('summary').click();
+      assert(await exercise.locator('p').isVisible());
+    }
     for (const img of await figures.all()) {
       await img.scrollIntoViewIfNeeded();
       await img.evaluate(el=>el.decode());

@@ -27,11 +27,12 @@
     <main class="guide">
       <header class="guide-intro">
         <h1>Reading the volatility desk</h1>
-        <p>SENSEX implied volatility fell below both historical lines on 3 December 2026. What would you check before calling options cheap? Start with that chart, then use NIFTY and BANKNIFTY examples to test the expiry, strike and cost assumptions behind a trade.</p>
+        <p>Start with one NIFTY call. How far did the index have to rise for its buyer to recover the premium? Follow the same contract from its closing price to settlement, then use the charts to compare expiries, interpret volatility and check a trade after costs.</p>
       </header>
       <div class="guide-layout">
         <nav class="guide-contents" aria-label="In this guide">
           <h2>In this guide</h2>
+          <a href="#first-contract" target="_blank" rel="noopener" title="Opens in a new tab or window">Follow one NIFTY call</a>
           <a href="#volatility" target="_blank" rel="noopener" title="Opens in a new tab or window">Read the volatility chart</a>
           <a href="#history" target="_blank" rel="noopener" title="Opens in a new tab or window">Check the comparison sample</a>
           <a href="#term" target="_blank" rel="noopener" title="Opens in a new tab or window">Choose an expiry</a>
@@ -41,12 +42,36 @@
           <a href="#reading" target="_blank" rel="noopener" title="Opens in a new tab or window">Read further</a>
         </nav>
         <article>
+          <section id="first-contract">
+            <h2>How far does NIFTY have to rise for a call buyer to earn a profit?</h2>
+            <p>At the close on 3 December 2026, NIFTY stood at 25,648.50. That index level is the <strong>spot</strong>. Find the <strong>25,650 call expiring on 8 December</strong> in the closing chain. Its strike is the level above which it pays at expiry. This strike was close to spot, so traders called it <strong>at the money (ATM)</strong>. Once you buy an option, its strike and expiry stay fixed.</p>
+            <p>The call’s closing <strong>premium</strong> was 196.40 points per unit. This lot contained 65 units. A buyer paying that mark would spend ₹12,766 before costs. At expiry, an index call pays the amount settlement exceeds the strike, with a minimum payout of zero. A put works in the other direction and pays the amount its strike exceeds settlement.</p>
+            <figure class="case-figure">
+              <figcaption>NIFTY · 8 December 2026 expiry · Call bought at the 3 December closing mark</figcaption>
+              <img src="guide/nifty-call-payoff.png" width="1152" height="621" loading="lazy" alt="The buyer loses 196.40 points at or below 25,650, breaks even at 25,846.40 and earns 84.11 points at the recorded settlement.">
+              <p class="figure-note">Read along the horizontal axis to choose a settlement level. Above the zero line, the payout covers the premium.</p>
+            </figure>
+            <table>
+              <caption>What the 25,650 call buyer keeps at expiry · points per unit, before costs</caption>
+              <thead><tr><th scope="col">NIFTY settlement</th><th scope="col">Call payout</th><th scope="col">After premium</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">25,650 or lower</th><td>0.00</td><td>−196.40</td></tr>
+                <tr><th scope="row">25,750</th><td>100.00</td><td>−96.40</td></tr>
+                <tr><th scope="row">25,846.40</th><td>196.40</td><td>0.00</td></tr>
+                <tr><th scope="row">25,930.51 (recorded)</th><td>280.51</td><td>+84.11</td></tr>
+              </tbody>
+            </table>
+            <p>At 25,750 the buyer would have correctly called the direction and still lost 96.40 points. The <strong>break-even at expiry was 25,846.40</strong>, the strike plus the premium. The exchange file records 25,930.51 in its settlement field. At that level the worked example earns 84.11 × 65 = <strong>₹5,467.15 before costs</strong>. Only the last row uses the recorded settlement.</p>
+            <p class="trader-question"><strong>What if I sell the call tomorrow?</strong>Before expiry, use the premium you can receive for that same contract. Time remaining and changes in implied volatility can move its price while the index stays at the same level. The closing mark in this example supplies a reference price. An actual purchase requires an available offer.</p>
+            <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-chains.json" target="_blank" rel="noopener" title="Opens in a new tab or window">3 December closing premiums</a> · <a href="https://archives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_20261208_F_0000.csv.zip" target="_blank" rel="noopener" title="Opens in a new tab or window">NSE 8 December derivatives file (ZIP)</a></p>
+          </section>
           <section id="volatility">
             <h2>Why did the spread change sign?</h2>
             <p>Open <strong>Research → Volatility → IV, HV10 &amp; HV30</strong>. All three lines express the size of moves at an annual rate. A reading of 16% gives no direction for tomorrow’s return. Historical volatility (HV) measures how widely the index’s daily returns varied across the previous 10 or 30 completed sessions. At-the-money implied volatility (ATM IV) translates the call and put premiums near the index level into a volatility rate for their expiry.</p>
+            <p>For scale, divide 16% annualized HV by √245, the Lab’s trading-year convention. That gives about <strong>1.02% for one session</strong>. On an index at 80,000, one such standard deviation is about 818 points. Individual moves can be larger and can go in either direction.</p>
             <figure class="case-figure">
               <figcaption>SENSEX · Five sessions of implied and realized volatility</figcaption>
-              <img src="guide/sensex-volatility.png" width="1036" height="490" alt="From 2 to 3 December ATM IV drops from 19.05% to 16.28%. HV10 stays above 20% and HV30 stays close to 16.6%.">
+              <img src="guide/sensex-volatility.png?v=2" width="1152" height="621" alt="From 2 to 3 December ATM IV drops from 19.05% to 16.28%. HV10 stays above 20% and HV30 stays close to 16.6%.">
               <p class="figure-note">Dhan closing-minute ATM IV and realized volatility from Upstox index closes. Each point represents a completed session. The front contract rolls across expiries.</p>
             </figure>
             <table id="sensex-history">
@@ -82,12 +107,22 @@
             </table>
             <p>The frozen Dhan closing-IV series has no SENSEX entry for either day. These closes establish how realized risk changed. To decide whether the option market had priced in the fall on Friday, you would need Friday’s dated option observation. A dotted line across a gap supplies no such price. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/index-pilot-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Daily closes</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-iv-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">IV coverage</a></p>
             <h3>Read the denominator beside a percentile</h3>
-            <p>Return to the 16.28% IV reading. In this Dhan-only sample, 154 of the 244 earlier recorded SENSEX closes were lower, with no ties. That puts it around the <strong>63rd percentile</strong>, even though it sat below both trailing HV measures. The first comparison ranks option prices against their own history. The second compares today’s option with recent index moves.</p>
+            <p>Return to the 16.28% IV reading. In this Dhan-only sample, 154 of the 244 earlier recorded SENSEX closes were lower, with no ties. That puts it around the <strong>63rd percentile</strong>, even though it sat below both trailing HV measures. The percentile ranks closing <strong>implied volatility</strong> against earlier closing IV readings for this index. The IV–HV spread compares today’s implied volatility with the size of recent index moves. Neither calculation uses the rupee price of a call.</p>
+            <figure class="case-figure">
+              <figcaption>SENSEX · Closing ATM IV before 3 December 2026</figcaption>
+              <img src="guide/sensex-iv-distribution.png" width="1152" height="621" loading="lazy" alt="Histogram of all 244 earlier SENSEX observations. 154 were below 16.28%, placing the final reading around the 63rd percentile.">
+              <p class="figure-note">Each bar counts recorded sessions in a two-percentage-point interval. The orange line marks 3 December. The comparison sample runs from 4 December 2025 through 2 December 2026.</p>
+            </figure>
             <p class="trader-question"><strong>How many closes qualified?</strong>Check the index, expiry and prior count in the live table. The desk can use newer Upstox captures. An exchange-close estimate or intraday point on a chart can be ineligible for its broker-close distribution.</p>
           </section>
           <section id="term">
             <h2>Which expiry is pricing the uncertainty?</h2>
             <p>In <strong>Term structure → Expiry comparison</strong>, keep the index and observation time fixed and move down the expiries. These are NIFTY’s exchange closing marks on 3 December 2026, with the index at 25,648.50 and the same ATM strike of 25,650. Premiums are index points per unit.</p>
+            <figure class="case-figure">
+              <figcaption>NIFTY · 3 December 2026 close · Four expiry dates</figcaption>
+              <img src="guide/nifty-term.png" width="1152" height="621" loading="lazy" alt="Implied volatility peaks at the 15 December expiry. The EGARCH forecast falls across the four expiries. A hypothetical 10 December event lies between the first two dates.">
+              <p class="figure-note">At each expiry, compare the option market’s annualized IV with the model forecast for the same horizon. The orange line marks a hypothetical announcement.</p>
+            </figure>
             <table id="nifty-term">
               <caption>NIFTY · 3 December 2026 exchange close · 15:40 IST</caption>
               <thead><tr><th scope="col">Expiry</th><th scope="col">Call</th><th scope="col">Put</th><th scope="col">ATM IV</th><th scope="col">EGARCH</th></tr></thead>
@@ -108,7 +143,7 @@
             <p class="source-note">Prices, spot and timestamp <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-chains.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived NSE chains and forecast releases</a>. Valuations <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/scripts/eod-desk.js" target="_blank" rel="noopener" title="Opens in a new tab or window">Lab closing-price model</a>.</p>
           </section>
           <section id="smile">
-            <h2>Which wing changed price?</h2>
+            <h2>Which side of the smile changed most?</h2>
             <p>Switch to <strong>Smile</strong> and hold the expiry fixed. The horizontal axis takes you from downside puts, through ATM, to upside calls. A 25-delta option has a premium that initially changes by about a quarter of a point for a one-point move in the underlying, in magnitude, with other inputs held fixed.</p>
             <table>
               <caption>NIFTY · Upstox captures on 3 December · 8 December 2026 expiry</caption>
@@ -118,7 +153,20 @@
                 <tr><th scope="row">15:15:44</th><td>25,600</td><td>14.36%</td><td>−2.71 pp</td><td>−0.28 pp</td></tr>
               </tbody>
             </table>
+            <figure class="case-figure">
+              <figcaption>NIFTY · 3 December 2026 · Two snapshots of the 8 December expiry</figcaption>
+              <img src="guide/nifty-smile.png" width="1152" height="621" loading="lazy" alt="At 10:00 the put wing, ATM and call wing were 14.74%, 14.92% and 15.13%. At 15:15 they were 12.72%, 14.36% and 15.44%.">
+              <p class="figure-note">Read across each line for the shape at one time. Read vertically for the change at the same delta. The Lab interpolates each wing from neighbouring captured deltas. The ATM point is the mean call and put IV at the nearest strike.</p>
+            </figure>
             <p>At 15:15 the ATM call IV was 16.70% and the ATM put IV was 12.02%. Their mean gives 14.36%. Look further out on the smile for <strong>RR25</strong>, the 25-delta put IV minus the 25-delta call IV. Its move from −0.39 to −2.71 points means the call wing gained IV relative to the put wing. <strong>BF25</strong> measures average wing IV minus ATM. It ended only 0.28 points below ATM while the two wings were 2.71 points apart.</p>
+            <p>The afternoon put wing fell roughly 2.02 volatility points while the call wing rose about 0.30, using unrounded readings. A 25-delta wing follows a sensitivity, so its strike can shift. To find out whether the owner of a particular call made money, look up that call’s premium at entry and exit.</p>
+            <h3>Follow the strike you bought</h3>
+            <p>At 10:00, the 25,650 call was ATM and last traded at 198.35. At 15:15 its mark was 194.80. That is <strong>−3.55 points</strong> on the same option. The new ATM strike was 25,600, whose call marked at 223.80. Subtracting 198.35 from that price gives +25.45 points and silently changes the contract.</p>
+            <figure class="case-figure">
+              <figcaption>NIFTY · 3 December 2026 · Call marks at 10:00 and 15:15 IST</figcaption>
+              <img src="guide/nifty-fixed-strike.png" width="1152" height="621" loading="lazy" alt="The 25,650 call lost 3.55 premium points. Comparing the entry to the different 25,600 call produces an apparent gain of 25.45.">
+              <p class="figure-note">Both exit marks come from the same snapshot. Only the first bar follows the call held since 10:00.</p>
+            </figure>
             <p class="trader-question"><strong>Did my strike change when the ATM moved?</strong>The expiry stayed the same, but spot moved and the ATM strike changed by 50 points. A trade entered at 25,650 still owns that strike. Following the moving ATM line would give it a different exit contract. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/replay/NIFTY-2026-12-03.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Timestamped NIFTY chain</a></p>
             <details>
               <summary>Use the Greeks to separate four sources of P&amp;L</summary>
@@ -128,6 +176,11 @@
           <section id="expiry">
             <h2>How much of the session is left?</h2>
             <p>Open <strong>Expiry day (0DTE)</strong> on the session when the selected contract expires. Each point on the one-minute ATM IV chart is an annualized option reading for the contract expiring that day. The estimate underneath measures remaining index variability from the displayed minute to the close, as a percentage of spot.</p>
+            <figure class="case-figure">
+              <figcaption>Observed · 8 December 2026 · NIFTY ATM IV · Annualized %</figcaption>
+              <img src="guide/nifty-expiry-observations.png" width="1152" height="621" loading="lazy" alt="Four NIFTY readings at strike 26,050. The 12:02 IST slot has no paired reading and is left blank.">
+              <p class="figure-note">Upstox captures, grouped by their minute in IST. A dot requires both sides at the ATM strike. The table gives the capture times to the second.</p>
+            </figure>
             <table>
               <caption>NIFTY · 8 December 2026 expiry · One-minute capture history</caption>
               <thead><tr><th scope="col">Time IST</th><th scope="col">ATM strike</th><th scope="col">ATM IV</th></tr></thead>
@@ -142,8 +195,8 @@
             <p>The strike stayed at 26,050 across all four observations. Between 12:01 and 12:03 the recorded IV fell by 0.18 percentage points. The archive has no paired reading at 12:02. The two neighbouring readings cannot tell us whether there was a spike in between. <a href="https://raw.githubusercontent.com/pankagsaini/volatility-lab/e335a442eb8ebf755f80246081185c1d50715b51/2026-12-08-primary.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived expiry minutes</a></p>
             <h3>How much movement does the model allow for?</h3>
             <figure class="case-figure">
-              <figcaption>NIFTY · Remaining volatility on a regular expiry session</figcaption>
-              <img src="guide/nifty-expiry-profile.png" width="1036" height="490" loading="lazy" alt="The reconstructed NIFTY profile falls from 0.5704% at 09:45 to 0.4486% at noon and 0.1592% at 15:15, reaching zero at 15:30.">
+              <figcaption>Model estimate · 1 December 2026 · NIFTY remaining volatility · % of spot</figcaption>
+              <img src="guide/nifty-expiry-profile.png?v=2" width="1152" height="621" loading="lazy" alt="The reconstructed NIFTY profile falls from 0.5704% at 09:45 to 0.4486% at noon (about 116 index points) and 0.1592% at 15:15, reaching zero at 15:30.">
               <p class="figure-note">Historical model reconstruction using the Lab’s 52 expiry sessions through 23 November 2026. Times are IST. The curve sums the historical minute variances still ahead and takes the square root.</p>
             </figure>
             <p>At <strong>12:00 on the 1 December 2026 expiry</strong>, the profile gives 0.4486% remaining volatility. The cash index was 25,881.45 at 12:00:43, putting the scale at roughly <strong>116 points</strong>. By 15:15 the profile gives 0.1592%. Its decline reflects fewer minutes left in the calculation. The index can still move more than the estimate or swing back to its noon level. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/expiry-volatility-models.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Released profile</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/replay/NIFTY-2026-12-01.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Recorded index level</a></p>
@@ -157,6 +210,17 @@
           <section id="backtests">
             <h2>Did the premium survive costs?</h2>
             <p>On 23 October 2026 an archived BANKNIFTY replay entered with ATM IV at 17.19% and HV30 at 13.19%, a spread of +4.00 points. It sold the 54,700 call and put and bought a 55,400 call and a 54,000 put as protection. All four legs had the same 27 October expiry. Follow one lot of 30 units from the 09:30:42 entry to the 15:15:41 exit.</p>
+            <p>This position is a short iron butterfly. Selling the middle call and put brings in premium. Buying the outer options limits the position’s expiry loss. A sold leg gains when its buyback price falls. A bought leg gains when its sale price rises.</p>
+            <table id="banknifty-legs">
+              <caption>Each leg’s contribution · BANKNIFTY · Premium points per unit</caption>
+              <thead><tr><th scope="col">Entry leg</th><th scope="col">09:30 mark</th><th scope="col">15:15 mark</th><th scope="col">Gain / loss</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Sell 54,700 call</th><td>503.65</td><td>171.20</td><td>+332.45</td></tr>
+                <tr><th scope="row">Sell 54,700 put</th><td>325.05</td><td>659.25</td><td>−334.20</td></tr>
+                <tr><th scope="row">Buy 55,400 call</th><td>184.80</td><td>50.15</td><td>−134.65</td></tr>
+                <tr><th scope="row">Buy 54,000 put</th><td>128.65</td><td>266.15</td><td>+137.50</td></tr>
+              </tbody>
+            </table>
             <table>
               <caption>BANKNIFTY · Four-leg replay · 23 October 2026 · IST</caption>
               <thead><tr><th scope="col">Cash flow</th><th scope="col">Calculation</th><th scope="col">Result</th></tr></thead>
@@ -168,15 +232,26 @@
                 <tr><th scope="row">Net for one lot</th><td>₹33.00 − ₹270.21</td><td><strong>−₹237.21</strong></td></tr>
               </tbody>
             </table>
+            <figure class="case-figure">
+              <figcaption>BANKNIFTY · 23 October 2026 · One replayed lot after costs</figcaption>
+              <img src="guide/banknifty-trade-costs.png" width="1152" height="621" loading="lazy" alt="The four legs made 33 rupees gross. Modeled charges cost 270.21 rupees, leaving a net loss of 237.21 rupees.">
+              <p class="figure-note">Charges came to about 9.01 premium points per unit. The spread earned 1.10 points per unit before those costs.</p>
+            </figure>
             <p>The opening difference between IV and HV described the market at entry. The trade earned just 1.10 premium points per unit at its recorded marks. Even before any extra allowance for slippage, charges turned the result negative. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/ledger.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived S3 ledger</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/replay/BANKNIFTY-2026-10-23.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Four fixed-strike price series</a></p>
             <p class="trader-question"><strong>What costs are already in the result?</strong>In Backtest, <strong>Rolling options</strong> reports premium points per unit after the chosen slippage and before brokerage and taxes. <strong>Recorded chains</strong> reports net P&amp;L with estimated charges and selected slippage. Match the units and inspect incomplete exits, worst loss and drawdown. Four recorded marks cannot establish that all four orders would fill together.</p>
           </section>
           <section id="reading">
             <h2>Read further by question</h2>
             <ul class="books">
-              <li><strong>What does a volatility number measure?</strong><p>Sheldon Natenberg, <cite>Option Volatility &amp; Pricing</cite>, 1994 edition, pp. 69–70. Read the discussion of volatility types alongside the SENSEX chart. For a changing delta at a fixed strike, turn to “The Gamma”, pp. 103–104. Page numbers refer to the 1994 edition. <a href="https://www.mheducation.com/highered/mhp/product/option-volatility-pricing-advanced-trading-strategies-techniques-2nd-edition.html" target="_blank" rel="noopener" title="Opens in a new tab or window">Publisher’s newer edition</a></p></li>
-              <li><strong>How should I choose a realized-volatility benchmark?</strong><p>Euan Sinclair, <cite>Volatility Trading</cite>, 2nd edition, pp. 13–16 on measurement, then pp. 62–65 on the variance premium. Revisit the 3 December spread and decide which parts of your comparison were knowable at the close. <a href="https://onlinelibrary.wiley.com/doi/book/10.1002/9781118662724" target="_blank" rel="noopener" title="Opens in a new tab or window">Wiley edition</a></p></li>
-              <li><strong>Is the difference across time or across strikes?</strong><p>Colin Bennett, <cite>Trading Volatility</cite>, chapter 7. Start with §7.3 on term structure, p. 198, then §7.4 on skew and smile, pp. 201–203. Use the two NIFTY tables to see what changes when you hold strike or expiry fixed. <a href="https://www.trading-volatility.com/Trading-Volatility.pdf" target="_blank" rel="noopener" title="Opens in a new tab or window">Author’s book</a></p></li>
+              <li><strong>What does a volatility number measure?</strong><p>Sheldon Natenberg, <cite>Option Volatility &amp; Pricing</cite>, 1994 edition, pp. 69–70. Read the discussion of volatility types alongside the SENSEX chart. For a changing delta at a fixed strike, turn to “The Gamma”, pp. 103–104. Page numbers refer to the 1994 edition. <a href="https://www.mheducation.com/highered/mhp/product/option-volatility-pricing-advanced-trading-strategies-techniques-2nd-edition.html" target="_blank" rel="noopener" title="Opens in a new tab or window">Publisher’s newer edition</a></p>
+                <details><summary>Natenberg exercise · What if NIFTY settles at 25,800?</summary><p>The 25,650 call pays 150 points. After the 196.40 premium, the buyer loses 46.40 points per unit. The index had to settle another 46.40 points higher to reach break-even before costs.</p></details>
+              </li>
+              <li><strong>How should I choose a realized-volatility benchmark?</strong><p>Euan Sinclair, <cite>Volatility Trading</cite>, 2nd edition, pp. 13–16 on measurement, then pp. 62–65 on the variance premium. Revisit the 3 December spread and decide which parts of your comparison were knowable at the close. <a href="https://onlinelibrary.wiley.com/doi/book/10.1002/9781118662724" target="_blank" rel="noopener" title="Opens in a new tab or window">Wiley edition</a></p>
+                <details><summary>Sinclair exercise · How can IV rank at the 63rd percentile and still be below HV30?</summary><p>154 of 244 previous SENSEX IV readings were below 16.28%. HV30 asks a different question. It measures the variability of the last thirty daily index returns, which came to 16.62% annualized. Both comparisons were knowable at the close. Future realized volatility was still unknown.</p></details>
+              </li>
+              <li><strong>Is the difference across time or across strikes?</strong><p>Colin Bennett, <cite>Trading Volatility</cite>, chapter 7. Start with §7.3 on term structure, p. 198, then §7.4 on skew and smile, pp. 201–203. Use the two NIFTY tables to see what changes when you hold strike or expiry fixed. <a href="https://www.trading-volatility.com/Trading-Volatility.pdf" target="_blank" rel="noopener" title="Opens in a new tab or window">Author’s book</a></p>
+                <details><summary>Bennett exercise · Where would a 10 December announcement enter the curve?</summary><p>It falls after the 8 December expiry and before the 15 December expiry. The 15, 22 and 29 December options all span the date. To isolate the first interval containing it, compare the total implied variances to 8 and 15 December. Other news and trading sessions also contribute to that interval.</p></details>
+              </li>
             </ul>
           </section>
         </article>
