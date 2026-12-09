@@ -39,7 +39,8 @@
           <a href="#forecasts">How does EGARCH forecast volatility?</a>
           <a href="#term">Compare two expiries</a>
           <a href="#forward-variance">What is forward variance?</a>
-          <a href="#smile">Read a smile and its Greeks</a>
+          <a href="#smile">Read the volatility smile</a>
+          <a href="#greeks">Read the Greeks on one option</a>
           <a href="#expiry">Read the expiry-day desk</a>
           <a href="#backtests">Check a replay after costs</a>
           <a href="#reading">Further reading and exercises</a>
@@ -231,70 +232,106 @@
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="smile">
-            <h2>Which side of the smile changed most?</h2>
-            <p>Term structure compared several expiries at the money. In <strong>Smile</strong>, keep one expiry and compare strikes. The middle is near the index. The “wings” are further away. A trader buying a lower-strike put cares about the price of downside protection. Someone buying a higher-strike call cares about a large rise. Delta describes how sensitive a premium is to a small move in the underlying. A 25-delta option has a premium that initially changes by about a quarter of a point for a one-point move in the underlying, in magnitude, with other inputs held fixed.</p>
-            <table>
-              <caption>NIFTY · Upstox captures on 3 December · 8 December 2026 expiry</caption>
-              <thead><tr><th scope="col">Time IST</th><th scope="col">ATM strike</th><th scope="col">ATM IV</th><th scope="col">RR25</th><th scope="col">BF25</th></tr></thead>
+            <h2>Smile · Which side of the market is pricing the bigger move?</h2>
+            <p><strong>Start at the middle dot.</strong> Select NIFTY, choose the expiry and read the capture time under the Smile chart. The middle dot is the at-the-money (ATM) call and put IV averaged together. Moving left takes you to puts below the index. Moving right takes you to calls above it. The vertical axis shows annualized implied volatility. Higher on the chart means that option carries more implied volatility.</p>
+            <p>On 3 December 2026 at 15:15:44 IST, NIFTY was at 25,613.65. For the 8 December expiry, the nearest strike was 25,600. Its call IV was 16.70% and its put IV was 12.02%. Their average, <strong>14.36%</strong>, is where to start reading the afternoon line.</p>
+            <figure class="case-figure">
+              <figcaption>NIFTY · 3 December 2026 · Five chart points for the 8 December expiry</figcaption>
+              <img src="guide/nifty-smile.png?v=2" width="1152" height="621" loading="lazy" alt="Morning and afternoon IV at the five delta positions. The afternoon 25-delta put is 12.70%, ATM is 14.36% and the 25-delta call is 15.46%.">
+              <p class="figure-note">Read along one line to compare wings at one time. Compare the two lines vertically to see how the same delta position changed. The strike occupying that position can change.</p>
+            </figure>
+            <h3>Compare equally sensitive wings</h3>
+            <p>“25Δ put” means a put with delta near −0.25. Its premium initially loses about a quarter of a point for a one-point index rise, with other inputs fixed. A 25Δ call gains about a quarter. Comparing these wings gives you two similarly sensitive options on opposite sides of the index. The 10Δ points take you further out on each side.</p>
+            <table id="smile-strikes">
+              <caption>NIFTY · 8 December expiry · Strikes behind the 15:15 chart on 3 December</caption>
+              <thead><tr><th scope="col">Chart point</th><th scope="col">Strike</th><th scope="col">IV</th></tr></thead>
               <tbody>
-                <tr><th scope="row">10:00:45</th><td>25,650</td><td>14.92%</td><td>−0.39 pp</td><td>+0.02 pp</td></tr>
-                <tr><th scope="row">15:15:44</th><td>25,600</td><td>14.36%</td><td>−2.71 pp</td><td>−0.28 pp</td></tr>
+                <tr><th scope="row">10Δ put</th><td>25,150</td><td>13.67%</td></tr>
+                <tr><th scope="row">25Δ put</th><td>25,400</td><td>12.70%</td></tr>
+                <tr><th scope="row">ATM pair</th><td>25,600</td><td>14.36%</td></tr>
+                <tr><th scope="row">25Δ call</th><td>25,950</td><td>15.46%</td></tr>
+                <tr><th scope="row">10Δ call</th><td>26,250</td><td>15.37%</td></tr>
               </tbody>
             </table>
-            <figure class="case-figure">
-              <figcaption>NIFTY · 3 December 2026 · Two snapshots of the 8 December expiry</figcaption>
-              <img src="guide/nifty-smile.png" width="1152" height="621" loading="lazy" alt="At 10:00 the put wing, ATM and call wing were 14.74%, 14.92% and 15.13%. At 15:15 they were 12.72%, 14.36% and 15.44%.">
-              <p class="figure-note">Read across each line for the shape at one time. Read vertically for the change at the same delta. The Lab interpolates each wing from neighbouring captured deltas. The ATM point is the mean call and put IV at the nearest strike.</p>
-            </figure>
-            <p>The afternoon ATM call and put IVs were 16.70% and 12.02%. Their average was 14.36%. At the wings, the put IV was 12.72% and the call IV was 15.44%. The call wing therefore priced more volatility than the put wing. <strong>RR25</strong> (risk reversal) summarizes that tilt as put IV minus call IV, −2.71 points before rounding the inputs. <strong>BF25</strong> (butterfly) measures curvature. Average the two wing IVs and subtract ATM IV to get about −0.28 points.</p>
-            <p>The afternoon put wing fell roughly 2.02 volatility points while the call wing rose about 0.30, using unrounded readings. A 25-delta wing follows a sensitivity, so its strike can shift. To find out whether the owner of a particular call made money, look up that call’s premium at entry and exit.</p>
-            <h3>Follow the strike you bought</h3>
-            <p>At 10:00, the 25,650 call was ATM and last traded at 198.35. At 15:15 its mark was 194.80. That is <strong>−3.55 points</strong> on the same option. The new ATM strike was 25,600, whose call marked at 223.80. Subtracting 198.35 from that price gives +25.45 points and silently changes the contract.</p>
-            <figure class="case-figure">
-              <figcaption>NIFTY · 3 December 2026 · Call marks at 10:00 and 15:15 IST</figcaption>
-              <img src="guide/nifty-fixed-strike.png" width="1152" height="621" loading="lazy" alt="The 25,650 call lost 3.55 premium points. Comparing the entry to the different 25,600 call produces an apparent gain of 25.45.">
-              <p class="figure-note">Both exit marks come from the same snapshot. Only the first bar follows the call held since 10:00.</p>
-            </figure>
-            <p class="trader-question"><strong>Did my strike change when the ATM moved?</strong>The expiry stayed the same, but spot moved and the ATM strike changed by 50 points. A trade entered at 25,650 still owns that strike. Following the moving ATM line would give it a different exit contract. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/replay/NIFTY-2026-12-03.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Timestamped NIFTY chain</a></p>
+            <p>At 10:00 the two 25Δ wings were close together, at 14.79% for the put and 15.13% for the call. By 15:15 the put wing had fallen to 12.70% and the call wing had risen to 15.46%. The widening gap came mostly from the <strong>fall in put IV</strong>. This describes relative option pricing. Either direction of the next index move was still possible.</p>
             <details>
-              <summary>Use the Greeks to separate four sources of P&amp;L</summary>
-              <p>In the afternoon capture, the ATM call’s delta was +0.5421. A one-point rise in the underlying adds roughly 0.54 premium points locally. <strong>Gamma</strong> tells you how quickly that delta changes as the underlying moves. <strong>Vega</strong> measures exposure to a change in IV. <strong>Theta</strong> describes the effect of time passing at fixed spot and IV. For example, if a call has a vega of 12 points per volatility point, an IV change from 14% to 15% adds approximately 12 points to its premium with other inputs fixed. A theta of −4 points per day would take about 4 points off over one day on the same assumptions. Actual premiums reflect all these changes together.</p>
+              <summary>Why does the skew card differ slightly from the two chart dots?</summary>
+              <p>The chart selects the closest eligible out-of-the-money contract within 0.025 delta of each target. A missing eligible contract leaves a gap. Here the put delta was −0.2544 and the call delta was +0.2620. Subtracting their displayed IVs gives −2.76 percentage points.</p>
+              <p>The desk’s <strong>RR25</strong> statistic interpolates put and call IV to exactly 25 delta before subtracting call IV from put IV. That gave −2.71 points. <strong>BF25</strong> (butterfly) averages those two interpolated wing IVs and subtracts ATM IV. It was −0.28 points, so the average of the wings sat slightly below the centre even though the individual wings were far apart.</p>
             </details>
+            <p class="trader-question"><strong>If the call wing rose, did a call I owned gain premium?</strong>Find the strike and expiry on your contract. The 25,650 call marked 198.35 at 10:00 and 194.80 at 15:15, a loss of 3.55 points at the recorded marks. The afternoon ATM call at 223.80 was a different strike, 25,600.</p>
+            <figure class="case-figure">
+              <figcaption>NIFTY · Two ways to read the 15:15 exit mark</figcaption>
+              <img src="guide/nifty-fixed-strike.png" width="1152" height="621" loading="lazy" alt="Following the same 25,650 call gives a change of −3.55 premium points. Substituting the new ATM call gives an apparent +25.45.">
+              <p class="figure-note">The first bar follows the contract held since 10:00. Both exit marks come from the same snapshot.</p>
+            </figure>
+            <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/archive/backtest/replay/NIFTY-2026-12-03.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Timestamped NIFTY chains</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/docs/scripts/options-charts.js" target="_blank" rel="noopener" title="Opens in a new tab or window">How the Lab selects smile points</a> · <a href="https://zerodha.com/varsity/chapter/greek-interactions/" target="_blank" rel="noopener" title="Opens in a new tab or window">Varsity on the volatility smile</a></p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
+          <section id="greeks">
+            <h2>Greeks · What could move the price of my option?</h2>
+            <p><strong>Start with one row and one side.</strong> Open <strong>Smile → Option chain &amp; Greeks</strong>. Find the strike in the middle and read left for the call or right for the put. Read the premium and delta first. Then ask what would change if the index moved, IV changed or time passed.</p>
+            <p>On 11 November 2026 at 15:30:43 IST, NIFTY stood at 25,255.05. The nearest strike was 25,250. The archived Upstox call expiring on <strong>1 December</strong> last traded at <strong>358.90 points per unit</strong>. The put at the same strike marked 385.50. The broker reported the following sensitivities at that capture.</p>
+            <table id="greeks-example">
+              <caption>25,250 strike · One unit · Captured Upstox Greeks, 11 November</caption>
+              <thead><tr><th scope="col">Chain field</th><th scope="col">Call</th><th scope="col">Put</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">IV</th><td>14.09%</td><td>17.40%</td></tr>
+                <tr><th scope="row">Delta</th><td>+0.5311</td><td>−0.4720</td></tr>
+                <tr><th scope="row">Gamma</th><td>0.0005</td><td>0.0004</td></tr>
+                <tr><th scope="row">Vega</th><td>23.5557</td><td>23.5694</td></tr>
+                <tr><th scope="row">Theta / day</th><td>−8.2985</td><td>−10.2521</td></tr>
+              </tbody>
+            </table>
+            <h3>What if only the index rose 20 points?</h3>
+            <p><strong>Delta</strong> gives the first estimate. For the call, 0.5311 × 20 adds 10.62 premium points. The put’s negative delta gives a first estimate of a 9.44-point loss. <strong>Gamma</strong> tells you how delta itself changes. The call’s delta would increase by about 0.0005 × 20 = 0.0100. Allowing for that gradual increase adds another ½ × 0.0005 × 20² = 0.10 premium points. The call’s estimated mark becomes <strong>369.62</strong> with IV and time held fixed.</p>
+            <figure class="case-figure">
+              <figcaption>NIFTY 25,250 call · Three separate changes from its 358.90 mark</figcaption>
+              <img src="guide/nifty-call-greeks.png" width="1152" height="621" loading="lazy" alt="Isolated estimates for the November capture. A 20-point index rise adds 10.72 premium points, a one-point IV rise adds 23.56, and a calendar day passing costs 8.30.">
+              <p class="figure-note">Hypothetical changes applied to a real option. Bar heights are premium points per unit, before costs.</p>
+            </figure>
+            <p><strong>Vega</strong> answers a different question. If the call’s IV rose from 14.09% to 15.09% at the same index level and time, the estimated premium increase was 23.56 points. <strong>Theta</strong> asks what a day passing would do at fixed spot and IV. At this snapshot it cost the call buyer about 8.30 points per calendar day. Each bar changes one input. Actual premiums can reflect several changes at once, and the sensitivities change with them.</p>
+            <p class="trader-question"><strong>Could the call lose value even if NIFTY rose?</strong>Yes. A 20-point rise added about 10.72 points in the spot scenario. A simultaneous one-point IV fall would subtract about 23.56 at the starting vega. Together they suggest a loss of roughly 12.84 points before time decay. Both changes are hypothetical and use the Greeks from that single capture.</p>
+            <p class="source-note">The Smile chain uses captured delta and can use model gamma, vega and theta when eligible, with broker values as a fallback. This example uses the broker fields throughout. <a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/volatility_lab/data/nifty_option_quotes_2026-12-01.json" target="_blank" rel="noopener" title="Opens in a new tab or window">11 November Upstox option chain</a></p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="expiry">
-            <h2>How much of the session is left?</h2>
-            <p><strong>0DTE</strong> means the option expires today. At noon, the trader has two questions. How much volatility do the expiring options imply right now? The one-minute ATM IV chart gives an <strong>annualized</strong> reading. How much might the index still move before the close? The model below gives a <strong>percentage of spot for the remaining hours</strong>. Read the units before comparing the numbers.</p>
-            <figure class="case-figure">
-              <figcaption>Observed · 8 December 2026 · NIFTY ATM IV · Annualized %</figcaption>
-              <img src="guide/nifty-expiry-observations.png" width="1152" height="621" loading="lazy" alt="Four NIFTY readings at strike 26,050. The 12:02 IST slot has no paired reading and is left blank.">
-              <p class="figure-note">Upstox captures, grouped by their minute in IST. A dot requires both sides at the ATM strike. The table gives the capture times to the second.</p>
-            </figure>
-            <table>
-              <caption>NIFTY · 8 December 2026 expiry · One-minute capture history</caption>
-              <thead><tr><th scope="col">Time IST</th><th scope="col">ATM strike</th><th scope="col">ATM IV</th></tr></thead>
+            <h2>0DTE · What can I learn from the last few hours of an option?</h2>
+            <p><strong>Start with the expiry and the two timestamps.</strong> 0DTE means zero days to expiry. In <strong>Expiry day (0DTE)</strong>, read the date on the contract badge, “Last IV” beneath the chart and “Chain” beside the option table. The chart contains earlier minutes. The chain shows its own latest capture. Selecting or hovering over an earlier dot does not rewind the chain to that time.</p>
+            <h3>Find the chain row that produced one dot</h3>
+            <p>At <strong>11:43:43 IST on 8 December 2026</strong>, NIFTY stood at 26,109.35 and the contract expired that afternoon. In the chain, locate <strong>26,100 ATM</strong>. Read the call IV and then the put IV on the same row. Their mean, (26.43% + 20.20%) ÷ 2 = <strong>23.315% annualized</strong>, explains that minute’s chart reading.</p>
+            <table id="expiry-chain-case">
+              <caption>NIFTY expiring 8 December · 26,100 ATM · 11:43:43 IST</caption>
+              <thead><tr><th scope="col">Chain field</th><th scope="col">Call</th><th scope="col">Put</th></tr></thead>
               <tbody>
-                <tr><th scope="row">12:00:54</th><td>26,050</td><td>24.57%</td></tr>
-                <tr><th scope="row">12:01:43</th><td>26,050</td><td>24.58%</td></tr>
-                <tr><th scope="row">12:02</th><td>—</td><td>Missing</td></tr>
-                <tr><th scope="row">12:03:21</th><td>26,050</td><td>24.40%</td></tr>
-                <tr><th scope="row">12:04:18</th><td>26,050</td><td>24.58%</td></tr>
+                <tr><th scope="row">IV</th><td>26.43%</td><td>20.20%</td></tr>
+                <tr><th scope="row">Last price (points)</th><td>59.60</td><td>41.80</td></tr>
+                <tr><th scope="row">Open interest</th><td>21,803.9k</td><td>30,818.3k</td></tr>
+                <tr><th scope="row">Theta / day</th><td>−181.50</td><td>−138.72</td></tr>
+                <tr><th scope="row">Delta</th><td>+0.5092</td><td>−0.4885</td></tr>
+                <tr><th scope="row">Gamma</th><td>0.0028</td><td>0.0036</td></tr>
               </tbody>
             </table>
-            <p>The strike stayed at 26,050 across all four observations. Between 12:01 and 12:03 the recorded IV fell by 0.18 percentage points. The archive has no paired reading at 12:02. The two neighbouring readings cannot tell us whether there was a spike in between. <a href="https://raw.githubusercontent.com/pankagsaini/volatility-lab/e335a442eb8ebf755f80246081185c1d50715b51/2026-12-08-primary.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived expiry minutes</a></p>
-            <h3>How much movement does the model allow for?</h3>
+            <p>To scan nearby options, narrow <strong>Strikes</strong> to ATM ±3, choose Calls or Puts and sort by a column. Sorting by gamma shows where delta was most sensitive within those strikes. Here, a 10-point index rise would change the ATM call’s delta by roughly +0.028. Its hedge can change quickly as expiry approaches.</p>
+            <p>Why can the call’s daily theta look larger than its entire premium? At 11:43 only a few hours remained. Theta is the local rate of time decay expressed per calendar day. It changes as expiry approaches. Subtracting 181.50 points from a 59.60-point call to forecast its closing price would extend that rate beyond the life of the contract.</p>
+            <p>OI counts open units (each “k” means 1,000). The larger put OI here includes both a buyer and a seller for each open contract. It cannot tell you which side initiated a trade. LTP is the last trade. To assess an executable price you need a current bid or offer and enough size.</p>
+            <h3>Is a jump in the minute chart a change in the same option?</h3>
             <figure class="case-figure">
-              <figcaption>Model estimate · 1 December 2026 · NIFTY remaining volatility · % of spot</figcaption>
-              <img src="guide/nifty-expiry-profile.png?v=2" width="1152" height="621" loading="lazy" alt="The reconstructed NIFTY profile falls from 0.5704% at 09:45 to 0.4486% at noon (about 116 index points) and 0.1592% at 15:15, reaching zero at 15:30.">
-              <p class="figure-note">Historical model reconstruction using the Lab’s 52 expiry sessions through 23 November 2026. Times are IST. The curve sums the historical minute variances still ahead and takes the square root.</p>
+              <figcaption>Observed · NIFTY expiry on 8 December 2026 · Annualized ATM IV</figcaption>
+              <img src="guide/nifty-expiry-observations.png?v=2" width="1152" height="621" loading="lazy" alt="12:02 has no paired observation. The 26,050 ATM pair at 12:08 is replaced by the 26,000 pair at 12:09.">
+              <p class="figure-note">Each dot is an archived minute. Colour and shape identify the ATM strike. On the desk, the point tooltip gives the strike.</p>
             </figure>
-            <p>At <strong>12:00 on the 1 December 2026 expiry</strong>, the profile gives 0.4486% remaining volatility. The cash index was 25,881.45 at 12:00:43, putting the scale at roughly <strong>116 points</strong>. By 15:15 the profile gives 0.1592%. Its decline reflects fewer minutes left in the calculation. The index can still move more than the estimate or swing back to its noon level. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/expiry-volatility-models.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Released profile</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/replay/NIFTY-2026-12-01.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Recorded index level</a></p>
-            <p class="trader-question"><strong>Which contract supplied the observation?</strong>Check the expiry, the ATM strike on each minute and the last traded premium in the chain. The noon replay used here records the <em>8 December</em> options alongside the cash index. Only its spot reading belongs in this calculation. An analysis of the expiring contract’s IV would require its own 1 December option quote.</p>
-            <details>
-              <summary>What to check on the other four indices</summary>
-              <p>SENSEX also uses a historical expiry profile. BANKNIFTY, FINNIFTY and MIDCPNIFTY use an expiry-adjusted EGARCH estimate that also consumes the day’s completed index candles. On supported regular sessions the first estimate is available from 09:45. Read the model, timestamp and training date beneath the number.</p>
-              <p>In the nearby-strikes table, LTP is the last trade. Open interest (OI) counts outstanding units, with 100k meaning 100,000. To assess a possible fill you still need a timely bid, ask and available size.</p>
-            </details>
+            <p>At 12:01 the 26,050 ATM pair showed 24.58%. Its next paired observation was 24.40% at 12:03. The gap at <strong>12:02</strong> means the archive cannot tell us what IV did in between. At 12:08 the ATM strike was still 26,050 (24.69%). At 12:09 it was <strong>26,000</strong> (25.30%). Those consecutive points describe two different call–put pairs. To study a position held across the change, follow its original strike in dated chain captures.</p>
+            <h3>How much movement did the model allow for before the close?</h3>
+            <figure class="case-figure">
+              <figcaption>Model reconstruction · NIFTY on 8 December 2026 · Remaining volatility as % of spot</figcaption>
+              <img src="guide/nifty-expiry-profile.png?v=3" width="1152" height="621" loading="lazy" alt="The historical expiry profile at 11:43 gives about 0.46% of spot, roughly 121 index points, and declines toward zero at 15:30.">
+              <p class="figure-note">The calculation adds historical minute variances for the time still ahead and takes the square root. Times are IST.</p>
+            </figure>
+            <p>Return to 11:43. Using the NIFTY expiry profile trained on 52 earlier expiry sessions through 23 November, the remaining volatility was about <strong>0.463% of spot</strong>. At 26,109.35, that scales to <strong>about 121 index points</strong> through 15:30. The chart’s 23.315% annualized option IV and this 0.463% remaining-session model estimate use different clocks. The latter describes the scale of variation still ahead. A larger move or a round trip back to 26,109 was possible.</p>
+            <p class="trader-question"><strong>Could I compare those 121 points with the cost of the ATM pair?</strong>The call and put last prices sum to 101.40 points. A buyer at those prices would need settlement more than 101.40 points from 26,100 to profit before costs. The model measures variability along the remaining path, while the expiry payoff depends on the settlement endpoint. Subtracting the two gives no expected profit.</p>
+            <details><summary>When does the remaining-volatility card start updating?</summary><p>On a supported regular expiry session the first estimate is available from 09:45. NIFTY and SENSEX use a historical expiry profile. BANKNIFTY, FINNIFTY and MIDCPNIFTY use an expiry-adjusted EGARCH estimate that also needs the session’s completed index candles. Read the timestamp and model training date beside the estimate.</p></details>
+            <p class="source-note"><a href="guide/nifty-expiry-chain-2026-12-08.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Three-strike extract from the 11:43 capture</a> · <a href="https://raw.githubusercontent.com/pankagsaini/volatility-lab/e335a442eb8ebf755f80246081185c1d50715b51/2026-12-08-primary.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived expiry minutes</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/docs/expiry-volatility-models.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Dated expiry model</a></p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="backtests">

@@ -1,0 +1,102 @@
+{
+  "description": "Three strikes from the public Upstox expiry-chain capture. Market fields are from the chain response.",
+  "source_snapshot_sha256": "d28e902029619af7a2343754fa728592186f8d734ee0b07355f4aa91e7a30d9b",
+  "day": "2026-12-08",
+  "retrieved_at": "2026-12-08T06:13:43.733Z",
+  "record": {
+    "label": "NIFTY|2026-12-08",
+    "chain_retrieved_at": "2026-12-08T06:13:43.252Z",
+    "data": [
+      {
+        "strike_price": 26050,
+        "underlying_key": "NSE_INDEX|Nifty 50",
+        "underlying_spot_price": 26109.35,
+        "expiry": "2026-12-08",
+        "call_options": {
+          "chain_market_data": {
+            "ltp": 92.1,
+            "oi": 7241780
+          },
+          "option_greeks": {
+            "iv": 29.85,
+            "delta": 0.6295,
+            "theta": -194.1227,
+            "gamma": 0.0023
+          }
+        },
+        "put_options": {
+          "chain_market_data": {
+            "ltp": 25,
+            "oi": 24214775
+          },
+          "option_greeks": {
+            "iv": 21.3,
+            "delta": -0.3224,
+            "theta": -131.5732,
+            "gamma": 0.0031
+          }
+        }
+      },
+      {
+        "strike_price": 26100,
+        "underlying_key": "NSE_INDEX|Nifty 50",
+        "underlying_spot_price": 26109.35,
+        "expiry": "2026-12-08",
+        "call_options": {
+          "chain_market_data": {
+            "ltp": 59.6,
+            "oi": 21803860
+          },
+          "option_greeks": {
+            "iv": 26.43,
+            "delta": 0.5092,
+            "theta": -181.495,
+            "gamma": 0.0028
+          }
+        },
+        "put_options": {
+          "chain_market_data": {
+            "ltp": 41.8,
+            "oi": 30818320
+          },
+          "option_greeks": {
+            "iv": 20.2,
+            "delta": -0.4885,
+            "theta": -138.7207,
+            "gamma": 0.0036
+          }
+        }
+      },
+      {
+        "strike_price": 26150,
+        "underlying_key": "NSE_INDEX|Nifty 50",
+        "underlying_spot_price": 26109.35,
+        "expiry": "2026-12-08",
+        "call_options": {
+          "chain_market_data": {
+            "ltp": 34.9,
+            "oi": 21448505
+          },
+          "option_greeks": {
+            "iv": 25.21,
+            "delta": 0.3663,
+            "theta": -163.3441,
+            "gamma": 0.0028
+          }
+        },
+        "put_options": {
+          "chain_market_data": {
+            "ltp": 67.2,
+            "oi": 10629905
+          },
+          "option_greeks": {
+            "iv": 18.65,
+            "delta": -0.6785,
+            "theta": -115.0462,
+            "gamma": 0.0035
+          }
+        }
+      }
+    ]
+  }
+}

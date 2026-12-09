@@ -124,9 +124,30 @@ const server = http.createServer((request,response) => {
     const figures = guide.locator('figure img');
     assert.deepEqual(await figures.evaluateAll(images => images.map(img => new URL(img.src).pathname.split('/').pop())), [
       'two-price-paths.png', 'nifty-call-payoff.png', 'sensex-volatility.png', 'sensex-iv-distribution.png',
-      'nifty-term.png', 'nifty-smile.png', 'nifty-fixed-strike.png',
+      'nifty-term.png', 'nifty-smile.png', 'nifty-fixed-strike.png', 'nifty-call-greeks.png',
       'nifty-expiry-observations.png', 'nifty-expiry-profile.png', 'banknifty-trade-costs.png'
     ]);
+    const replay = JSON.parse(fs.readFileSync(path.join(root, 'archive/backtest/replay/NIFTY-2026-12-03.json')));
+    const afternoon = replay.points.find(p => p.at.startsWith('2026-12-03T15:15:44'));
+    const plotted = await page.evaluate(point => OptionsCharts.smile({
+      spot: point.spot, atm: point.atm,
+      chain: point.chain.map(r => ({k:r[0], uCallIv:r[2], uCallDelta:r[3], uPutIv:r[7], uPutDelta:r[8]}))
+    }), afternoon);
+    const smileRows = await guide.locator('#smile-strikes tbody tr').evaluateAll(rows =>
+      rows.map(r => [Number(r.cells[1].textContent.replaceAll(',', '')), parseFloat(r.cells[2].textContent)]));
+    assert.deepEqual(smileRows, plotted.map(mark => [mark.strike, Number(mark.iv.toFixed(2))]));
+    const november = JSON.parse(fs.readFileSync(path.join(root, 'volatility_lab/data/nifty_option_quotes_2026-12-01.json')));
+    const contract = november.broker_option_chain.find(row => row.strike_price === 25250);
+    const sensitivities = await guide.locator('#greeks-example tbody tr').evaluateAll(rows =>
+      rows.map(r => Array.from(r.cells).slice(1).map(c => parseFloat(c.textContent.replace('−', '-')))));
+    assert.deepEqual(sensitivities, ['iv', 'delta', 'gamma', 'vega', 'theta'].map(field =>
+      [contract.call_options.option_greeks[field], contract.put_options.option_greeks[field]]));
+    const extract = JSON.parse(fs.readFileSync(path.join(root, 'docs/guide/nifty-expiry-chain-2026-12-08.json')));
+    const capturedChain = await page.evaluate(e => ExpiryChain.capture(e.record, 'NIFTY', e.day, e.retrieved_at), extract);
+    const center = capturedChain.rows.find(r => r.k === capturedChain.atm);
+    assert.deepEqual([capturedChain.atm, center.call[1], center.put[1]], [26100, 59.60, 41.80]);
+    assert((await guide.locator('#expiry').textContent()).includes(capturedChain.iv.toFixed(3) + '%'));
+    assert.equal(await guide.locator('#expiry-chain-case tr').filter({hasText:'Last price'}).locator('td').first().textContent(), center.call[1].toFixed(2));
     assert.match(await guide.locator('#first-contract tbody tr').last().innerText(), /25,930\.51[\s\S]*\+84\.11/);
     const closes = await guide.locator('#forecast-outcome tbody td:nth-child(2)').allTextContents();
     const levels = closes.map(value => Number(value.replaceAll(',', '')));
