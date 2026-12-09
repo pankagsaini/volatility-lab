@@ -26,8 +26,15 @@ class JointExpiryTests(unittest.TestCase):
         # Both candidates have zero volume. An unmatched singleton stays exactly as received.
         self.week = reply([t, t, t + 60, t + 86400], [9, 11, 17, 18])
         self.week["data"]["ce"]["volume"] = [0, 0, 0, 0]
+        self.week["data"]["ce"]["spot"] = [81001, 81000, 81001, 81002]
+        self.week["data"]["ce"]["strike"] = [81000] * 4
+        _, spot_ep, spot_req = self.scope[0]
+        spot = dict(timestamp=[t, t + 60], **{f: [81000, 81001] for f in dhan.SPOT_FIELDS})
+        dhan.save_json(self.folder / "spot.json", dict(endpoint=spot_ep, request=spot_req, response=spot))
         self.month = reply([t, t + 60], [11, 42])
         self.month["data"]["ce"]["volume"] = [0, 0]
+        self.month["data"]["ce"]["spot"] = [81000, 81001]
+        self.month["data"]["ce"]["strike"] = [81000, 81000]
         self.entry = dict(request=self.daily, response=self.week, retrieved_utc="2026-12-09T00:00:00Z")
         self.raw = self.days / f"{self.day}_{self.day}.raw.rejected"
         dhan.save_json(self.raw, self.entry)
@@ -67,4 +74,39 @@ class JointExpiryTests(unittest.TestCase):
         for req in (dict(self.daily, expiryCode=2), dict(self.daily, securityId=13),
                     dict(self.daily, fromDate=str(date(2025, 9, 22)))):
             with self.assertRaisesRegex(ValueError, "selector"):
-                repair.reconcile_day(dict(self.entry, request=req), req, {}, self.endpoint)
+                repair.reconcile_day(dict(self.entry, request=req), req, {}, self.endpoint, {})
+
+    def test_stale_monthly_duplicate_yields_to_independent_spot(self):
+        fields = self.month["data"]["ce"]
+        for field in dhan.OPTION_FIELDS:
+            fields[field][0] = self.week["data"]["ce"][field][0]
+        self.save_month()
+        repair.stage_joint_expiry(self.folder, self.scope)
+        receipt = json.loads((self.days / (self.day + ".json")).read_bytes())
+        self.assertEqual(receipt["resolution_evidence"][str(self.t)], {"rule": "spot_and_strike", "monthly_source_row": 0})
+        self.assertEqual(receipt["response"]["data"]["ce"]["iv"][0], 11)
+
+    def test_equally_supported_zero_volume_iv_is_missing(self):
+        raw = self.week["data"]["ce"]
+        for field in dhan.OPTION_FIELDS:
+            if field != "iv":
+                raw[field][0] = raw[field][1]
+        dhan.save_json(self.raw, self.entry)
+        repair.stage_joint_expiry(self.folder, self.scope)
+        receipt = json.loads((self.days / (self.day + ".json")).read_bytes())
+        self.assertIsNone(receipt["response"]["data"]["ce"]["iv"][0])
+        self.assertEqual(receipt["original_response"]["data"]["ce"]["iv"][:2], [9, 11])
+
+    def test_same_spot_ties_use_reported_trade_or_previous_same_strike_close(self):
+        raw = self.week["data"]["ce"]
+        raw["spot"][:2] = [81000, 81000]
+        raw["volume"][0] = 100
+        take = {("first",): 0, ("second",): 1}
+        groups = {self.t: [0, 1], self.t - 60: [2]}
+        spots = {self.t: 81000, self.t - 60: raw["spot"][2]}
+        self.assertEqual(repair.resolve_conflict(raw, self.t, take, groups, spots, 0), (0, "spot_strike_and_trade"))
+        raw["volume"][0] = 0
+        raw["close"][2] = 11
+        self.assertEqual(repair.resolve_conflict(raw, self.t, take, groups, spots, 0), (1, "same_contract_previous_close"))
+        with self.assertRaisesRegex(ValueError, "No unique SENSEX"):
+            repair.resolve_conflict(raw, self.t, take, {}, spots, 0)
