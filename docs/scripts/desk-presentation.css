@@ -114,7 +114,8 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
-  .workspace-nav a { display: grid; place-items: center; }
+  .workspace-nav { grid-template-columns: 1fr 1fr auto; }
+  .workspace-nav a { display: grid; place-items: center; padding-inline: 7px; }
   #symbolSegmented { grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); }
   #symbolSegmented .seg-btn, #researchTabs .seg-btn { padding-inline: 5px; }
   #researchTabs { gap: 4px 10px; overflow: visible; }
@@ -134,3 +135,5 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   .context-controls { max-width: 100%; }
   #researchTabs { flex-wrap: wrap; gap: 4px 16px; }
 }
+
+.guide-link { color: var(--cyan); text-decoration: underline; text-underline-offset: .2em; }
