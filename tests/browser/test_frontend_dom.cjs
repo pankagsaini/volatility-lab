@@ -78,6 +78,24 @@ const server = http.createServer((request,response) => {
     assert((await page.locator('#kpiSpot').textContent()).includes('25,116'));
     assert.equal(await page.locator('#shareDesk').count(),0);
     assert.equal(await page.locator('#workspaceTitle').textContent(),'Volatility research');
+    // The guide and its chapter links work even when scripts or broker feeds are unavailable.
+    const guide = await browser.newPage({javaScriptEnabled:false, viewport:{width:320,height:740}});
+    await guide.goto(page.url());
+    const guideTab = guide.locator('#wsBacktestBtn + a');
+    assert.equal(await guideTab.textContent(), 'Documentation');
+    await guideTab.click();
+    assert.equal(await guide.title(), 'Documentation | Volatility Lab');
+    assert.equal(await guide.locator('.workspace-nav [aria-current="page"]').textContent(), 'Documentation');
+    for (const href of await page.locator('a[href^="documentation.html#"]').evaluateAll(links => links.map(a=>a.hash))) {
+      assert.equal(await guide.locator(href + ' h2').count(), 1, href + ' chapter is missing');
+    }
+    await guide.getByRole('link', {name:'Read the volatility chart'}).click();
+    await guide.locator('#volatility summary').click();
+    assert(await guide.getByText('HV10 needs 11 closing levels', {exact:false}).isVisible());
+    assert.equal(await guide.evaluate(()=>document.documentElement.scrollWidth), 320);
+    await guide.getByRole('link', {name:'Backtest',exact:true}).click();
+    assert.equal(new URL(guide.url()).hash, '#backtest');
+    await guide.close();
     const captured=await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].brokerAtmIv);
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
     await page.locator('#syncDesk').click();
