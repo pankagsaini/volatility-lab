@@ -79,23 +79,38 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#shareDesk').count(),0);
     assert.equal(await page.locator('#workspaceTitle').textContent(),'Volatility research');
     // The guide and its chapter links work even when scripts or broker feeds are unavailable.
-    const guide = await browser.newPage({javaScriptEnabled:false, viewport:{width:320,height:740}});
-    await guide.goto(page.url());
-    const guideTab = guide.locator('#wsBacktestBtn + a');
+    async function openLinkedPage(source, link) {
+      const original = source.url();
+      const destination = new URL(await link.getAttribute('href'), original).href;
+      const [opened] = await Promise.all([source.context().waitForEvent('page'), link.click()]);
+      await opened.waitForURL(destination);
+      assert.equal(source.url(), original);
+      assert.equal(await opened.evaluate(()=>window.opener), null);
+      return opened;
+    }
+    const guideContext = await browser.newContext({javaScriptEnabled:false, viewport:{width:320,height:740}});
+    const research = await guideContext.newPage();
+    await research.goto(page.url());
+    const guideTab = research.locator('#wsBacktestBtn + a');
     assert.equal(await guideTab.textContent(), 'Documentation');
-    await guideTab.click();
+    const guide = await openLinkedPage(research, guideTab);
     assert.equal(await guide.title(), 'Documentation | Volatility Lab');
     assert.equal(await guide.locator('.workspace-nav [aria-current="page"]').textContent(), 'Documentation');
     for (const href of await page.locator('a[href^="documentation.html#"]').evaluateAll(links => links.map(a=>a.hash))) {
       assert.equal(await guide.locator(href + ' h2').count(), 1, href + ' chapter is missing');
     }
-    await guide.getByRole('link', {name:'Read the volatility chart'}).click();
-    await guide.locator('#volatility summary').click();
-    assert(await guide.getByText('HV10 needs 11 closing levels', {exact:false}).isVisible());
-    assert.equal(await guide.evaluate(()=>document.documentElement.scrollWidth), 320);
-    await guide.getByRole('link', {name:'Backtest',exact:true}).click();
-    assert.equal(new URL(guide.url()).hash, '#backtest');
-    await guide.close();
+    for (const links of [research.locator('a[href^="documentation.html"]'), guide.locator('a[href]')]) {
+      assert(await links.evaluateAll(items=>items.every(a=>a.target==='_blank' && a.relList.contains('noopener'))));
+    }
+    const chapter = await openLinkedPage(guide, guide.getByRole('link', {name:'Read the volatility chart'}));
+    await chapter.locator('#volatility summary').click();
+    assert(await chapter.getByText('HV10 needs 11 closing levels', {exact:false}).isVisible());
+    assert.equal(await chapter.evaluate(()=>document.documentElement.scrollWidth), 320);
+    const book = guide.getByRole('link', {name:'Wiley edition'});
+    await guideContext.route(await book.getAttribute('href'), route=>route.fulfill({contentType:'text/html',body:'<title>Book</title>'}));
+    await openLinkedPage(guide, book);
+    await openLinkedPage(guide, guide.getByRole('link', {name:'Backtest',exact:true}));
+    await guideContext.close();
     const captured=await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].brokerAtmIv);
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
     await page.locator('#syncDesk').click();
@@ -172,6 +187,8 @@ const server = http.createServer((request,response) => {
       return route.fulfill({json,headers:{'Access-Control-Allow-Origin':'*'}});
     });
     await page.locator('#wsBacktestBtn').click();
+    const backtestGuide = await openLinkedPage(page, page.locator('#workspaceBacktest a[href="documentation.html#backtests"]'));
+    await backtestGuide.close();
     await page.locator('#rollingRun:enabled').waitFor();
     assert.equal(await page.locator('#rollingFolder,#rollingFiles').count(),0);
     addWindow=true;
