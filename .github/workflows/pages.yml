@@ -150,7 +150,7 @@ jobs:
         run: |
           node ../scripts/dashboard-assets.cjs --seal
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
-          sha256sum favicon-192.png sitemap.xml documentation.html expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
+          sha256sum favicon-192.png sitemap.xml documentation.html guide/*.png expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
           python - <<'PY' >> release.sha256
           import json
           from pathlib import Path

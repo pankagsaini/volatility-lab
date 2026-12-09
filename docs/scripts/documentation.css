@@ -27,15 +27,20 @@ body {
 .guide section p, .guide dd { color: #c4d0df; }
 .guide h3 { font-size: 1.05rem; margin-top: 22px; }
 .guide strong, .guide dt { color: #eef3fa; font-weight: 650; }
-.metric-key > div { display: grid; grid-template-columns: 5.5rem minmax(0,1fr); gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
-.metric-key dt { font-family: "JetBrains Mono", monospace; }
-.metric-key div:nth-child(1) dt { color: #bbaaff; }
-.metric-key div:nth-child(2) dt { color: #7cdabb; }
-.metric-key div:nth-child(3) dt { color: #7dd3fc; }
-.worked { margin: 20px 0; padding: 16px 20px; border-inline-start: 3px solid var(--cyan); background: var(--panel); }
-.worked h3 { margin: 0; }
+article figure { margin: 20px 0 16px; padding: clamp(9px, 2vw, 18px); border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+.case-figure img { width: 100%; height: auto; margin-top: 10px; }
+.case-figure figcaption, .guide caption { color: #e7eef8; font-weight: 650; text-align: left; line-height: 1.45; }
+.guide .figure-note, .guide .source-note { color: #a8b9cd; font-size: .82rem; }
+.guide table { width: 100%; margin: 20px 0 16px; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .92rem; }
+.guide caption { padding-bottom: 8px; }
+.guide td, .guide th { padding: 8px; border-bottom: 1px solid var(--border); text-align: right; }
+.guide thead { background: var(--panel); color: #bed4eb; }
+.guide th:first-child { text-align: left; }
+.guide tbody th { font-weight: 500; }
+.guide .trader-question { margin: 16px 0; padding: 12px 16px; border-inline-start: 3px solid var(--cyan); background: var(--panel); }
+.trader-question strong { display: block; margin-bottom: 4px; }
 .guide summary { cursor: pointer; color: var(--cyan); padding: 8px 0; }
-.definitions > div, .books > li { margin: 16px 0; }
+.books > li { margin: 16px 0; }
 .books li p { margin-top: 3px; }
 @media (min-width: 801px) and (min-height: 620px) {
   .guide-contents { position: sticky; top: 18px; }
@@ -46,5 +51,5 @@ body {
 }
 @media (max-width: 640px) {
   .workspace-nav { display: grid; }
-  .metric-key > div { grid-template-columns: 1fr; gap: 3px; }
+  .guide td, .guide th { padding: 7px 3px; font-size: .76rem; }
 }
