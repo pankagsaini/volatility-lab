@@ -91,13 +91,42 @@ const server = http.createServer((request,response) => {
     const guideContext = await browser.newContext({javaScriptEnabled:false, viewport:{width:320,height:740}});
     const research = await guideContext.newPage();
     await research.goto(page.url());
+    assert.equal(await research.locator('#workspaceOptions a[href^="documentation.html"]').count(), 0, 'Research panels should have no guide links');
     const guideTab = research.locator('#wsBacktestBtn + a');
     assert.equal(await guideTab.textContent(), 'Documentation');
     const guide = await openLinkedPage(research, guideTab);
     assert.equal(await guide.title(), 'Documentation | Volatility Lab');
     assert.equal(await guide.locator('.workspace-nav [aria-current="page"]').textContent(), 'Documentation');
-    for (const href of await page.locator('a[href^="documentation.html#"]').evaluateAll(links => links.map(a=>a.hash))) {
-      assert.equal(await guide.locator(href + ' h2').count(), 1, href + ' chapter is missing');
+    for (const hash of await guide.locator('a[href^="#"]').evaluateAll(links => links.map(a=>a.hash))) {
+      assert.equal(await guide.locator(hash).count(), 1, hash + ' chapter is missing');
+    }
+    async function caseRows(id) {
+      return guide.locator('#' + id + ' tbody tr').evaluateAll(rows => rows.map(row => [
+        row.querySelector('time').dateTime,
+        ...Array.from(row.cells).slice(1, 4).map(cell=>Number(cell.textContent.trim().replace(/[,％%]/g, '')))
+      ]));
+    }
+    // Static teaching cases. Source revision 2280c4f pins closing IV and index closes,
+    // plus the NSE closing chain priced by eod-desk.js. Daily publications may advance.
+    assert.deepEqual(await caseRows('sensex-history'), [
+      ['2026-11-27', 16.31, 17.72, 16.49],
+      ['2026-11-30', 18.79, 19.51, 16.42],
+      ['2026-12-01', 18.63, 20.12, 16.70],
+      ['2026-12-02', 19.05, 21.04, 16.58],
+      ['2026-12-03', 16.28, 20.81, 16.62]
+    ]);
+    assert.deepEqual(await caseRows('nifty-term'), [
+      ['2026-12-08', 196.40, 145.90, 14.30],
+      ['2026-12-15', 311.25, 232.80, 14.66],
+      ['2026-12-22', 390.05, 281.75, 14.38],
+      ['2026-12-29', 448.70, 316.05, 13.88]
+    ]);
+    const figures = guide.locator('figure img');
+    assert.equal(await figures.count(), 2);
+    for (const img of await figures.all()) {
+      await img.scrollIntoViewIfNeeded();
+      await img.evaluate(el=>el.decode());
+      assert(await img.evaluate(el=>el.naturalWidth > 0 && el.alt.length > 0));
     }
     for (const links of [research.locator('a[href^="documentation.html"]'), guide.locator('a[href]')]) {
       assert(await links.evaluateAll(items=>items.every(a=>a.target==='_blank' && a.relList.contains('noopener'))));
