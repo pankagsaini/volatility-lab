@@ -123,11 +123,17 @@ const server = http.createServer((request,response) => {
     ]);
     const figures = guide.locator('figure img');
     assert.deepEqual(await figures.evaluateAll(images => images.map(img => new URL(img.src).pathname.split('/').pop())), [
-      'nifty-call-payoff.png', 'sensex-volatility.png', 'sensex-iv-distribution.png',
+      'two-price-paths.png', 'nifty-call-payoff.png', 'sensex-volatility.png', 'sensex-iv-distribution.png',
       'nifty-term.png', 'nifty-smile.png', 'nifty-fixed-strike.png',
       'nifty-expiry-observations.png', 'nifty-expiry-profile.png', 'banknifty-trade-costs.png'
     ]);
     assert.match(await guide.locator('#first-contract tbody tr').last().innerText(), /25,930\.51[\s\S]*\+84\.11/);
+    const closes = await guide.locator('#forecast-outcome tbody td:nth-child(2)').allTextContents();
+    const levels = closes.map(value => Number(value.replaceAll(',', '')));
+    const squaredReturns = levels.slice(1).map((close, i) => Math.log(close / levels[i]) ** 2);
+    const realized = 100 * Math.sqrt(245 * squaredReturns.reduce((a, b) => a + b, 0) / squaredReturns.length);
+    assert.equal(realized.toFixed(2), '6.96');
+    assert.match(await guide.locator('#forecasts').innerText(), /6\.96% annualized realized volatility/);
     const legResults = await guide.locator('#banknifty-legs tbody td:last-child').allTextContents();
     assert.deepEqual(legResults, ['+332.45', '−334.20', '−134.65', '+137.50']);
     const exercises = guide.locator('#reading details');
@@ -141,13 +147,27 @@ const server = http.createServer((request,response) => {
       await img.evaluate(el=>el.decode());
       assert(await img.evaluate(el=>el.naturalWidth > 0 && el.alt.length > 0));
     }
-    for (const links of [research.locator('a[href^="documentation.html"]'), guide.locator('a[href]')]) {
+    for (const links of [research.locator('a[href^="documentation.html"]'), guide.locator('a[href]:not([href^="#"])')]) {
       assert(await links.evaluateAll(items=>items.every(a=>a.target==='_blank' && a.relList.contains('noopener'))));
     }
-    const chapter = await openLinkedPage(guide, guide.getByRole('link', {name:'Read the volatility chart'}));
-    await chapter.locator('#volatility summary').click();
-    assert(await chapter.getByText('HV10 needs 11 closing levels', {exact:false}).isVisible());
-    assert.equal(await chapter.evaluate(()=>document.documentElement.scrollWidth), 320);
+    const pageCount = guideContext.pages().length;
+    for (const link of await guide.locator('#contents a').all()) {
+      const hash = await link.getAttribute('href');
+      await link.click();
+      assert.equal(new URL(guide.url()).hash, hash);
+      const heading = guide.locator(hash + ' h2');
+      assert(await heading.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return box.bottom > 0 && box.top < window.innerHeight;
+      }));
+      await guide.locator(hash + ' .contents-return').click();
+      assert.equal(new URL(guide.url()).hash, '#contents');
+    }
+    assert.equal(guideContext.pages().length, pageCount, 'Moving between chapters stays in one tab');
+    await guide.getByRole('link', {name:'Read the volatility chart'}).click();
+    await guide.getByText('How the Lab calculates HV and the spread', {exact:true}).click();
+    assert(await guide.getByText('HV10 needs 11 closing levels', {exact:false}).isVisible());
+    assert.equal(await guide.evaluate(()=>document.documentElement.scrollWidth), 320);
     const book = guide.getByRole('link', {name:'Wiley edition'});
     await guideContext.route(await book.getAttribute('href'), route=>route.fulfill({contentType:'text/html',body:'<title>Book</title>'}));
     await openLinkedPage(guide, book);
