@@ -20,6 +20,26 @@ from volatility_lab.storage.collector_support import atomic_json
 from scripts.public_artifact import fetch_json
 
 
+def checked_source_time(row):
+    if (not isinstance(row, dict) or not isinstance(row.get('checked_at'), str)
+            or not isinstance(row.get('sha256'), str) or not re.fullmatch(r'[a-f0-9]{64}', row['sha256'])):
+        raise ValueError('Incomplete original source evidence for pricing inputs')
+    checked = timestamp(row['checked_at'])
+    if checked is None:
+        raise ValueError('Invalid source check time')
+    return checked
+
+
+def rate_check_time(rate):
+    checked = checked_source_time(rate)
+    y = number(rate.get('yield_percent'))
+    model = rate.get('model_rate')
+    if (rate.get('source') != 'https://www.rbi.org.in/' or y is None or not 0 < y < 30
+            or type(model) not in (int, float) or not math.isclose(model, math.log1p(y / 100 * 91 / 365) * 365 / 91)):
+        raise ValueError('Invalid RBI 91-day T-bill rate receipt')
+    return checked
+
+
 def source_dates(bundle, now):
     """Verify the original checks, even when the browser's allowed age has elapsed."""
     symbols = ('NIFTY', 'BANKNIFTY')
@@ -30,21 +50,16 @@ def source_dates(bundle, now):
     if checked is None or checked > now:
         raise ValueError('Invalid publication check time')
     rate = bundle.get('rate')
-    for row in (rate, *bundle['dividends'].values()):
-        if (not isinstance(row, dict) or not isinstance(row.get('checked_at'), str)
-                or timestamp(row['checked_at']) != checked or not isinstance(row.get('sha256'), str)
-                or not re.fullmatch(r'[a-f0-9]{64}', row['sha256'])):
-            raise ValueError('Incomplete original source evidence for pricing inputs')
-    y = number(rate.get('yield_percent'))
-    if y is None or not 0 < y < 30:
-        raise ValueError('Invalid original T-bill auction yield')
-    expected_rate = math.log1p(y / 100 * 91 / 365) * 365 / 91
+    if rate_check_time(rate) != checked:
+        raise ValueError('Rate check time differs from the publication')
     dates = []
     for symbol in symbols:
         div = bundle['dividends'][symbol]
+        if checked_source_time(div) != checked:
+            raise ValueError('Dividend check time differs from the publication')
         r, q = recorded_inputs({'rate_source': rate, 'dividend_source': div}, symbol, checked)
         percent = number(div.get('yield_percent'))
-        if (r is None or not math.isclose(r, expected_rate) or q is None
+        if (r is None or q is None
                 or percent is None or not math.isclose(q, percent / 100)):
             raise ValueError('Published model inputs disagree with the dated RBI or NSE source')
         dates.append(date.fromisoformat(div['as_of']))

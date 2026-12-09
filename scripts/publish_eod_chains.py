@@ -3,7 +3,7 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import csv
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO, StringIO
 import json
@@ -16,7 +16,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.public_artifact import fetch_json
-from scripts.refresh_pricing_inputs import source_dates
+from scripts.refresh_pricing_inputs import rate_check_time, source_dates
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
 from volatility_lab.pricing.factsheet_sources import factsheet_url
 from volatility_lab.pricing.pricing_policy import number
@@ -123,6 +123,24 @@ def remember_atm_close(history, symbol, entry, seen):
     history[symbol] = [by_day[d] for d in sorted(by_day)]
 
 
+def closing_rate(archives, current, cutoff, now):
+    """Retain checks for upcoming closes and select the latest known at this close."""
+    observations = {}
+    candidates = [row for archive in archives for row in archive.get("rate_observations", [])]
+    for row in [*candidates, current]:
+        try:
+            checked = rate_check_time(row)
+        except ValueError as exc:
+            print("Ignoring invalid closing-rate receipt:", exc)
+            continue
+        if cutoff - timedelta(days=7) <= checked <= now:
+            observations[checked] = row
+    ordered = sorted(observations)
+    eligible = [checked for checked in ordered if checked <= cutoff]
+    selected = observations[eligible[-1]] if eligible else {}
+    return [observations[checked] for checked in ordered], selected
+
+
 def build(output, inputs, research, day, checkpoint=None):
     now = datetime.now(IST)
     prior = json.loads(output.read_bytes()) if output.is_file() else {"schema": 1, "indices": {}}
@@ -162,8 +180,9 @@ def build(output, inputs, research, day, checkpoint=None):
                                datetime.now(IST), "https://volatilitylab.in/"+filename)
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             print(filename, "forecast receipts retained:", type(exc).__name__)
-    checked, _ = source_dates(inputs, now)
-    rate = inputs["rate"] if 0 <= (day - checked.astimezone(IST).date()).days <= 7 else {}
+    source_dates(inputs, now)
+    prior["rate_observations"], rate = closing_rate(
+        [prior, *retained], inputs["rate"], session_window(day)[1], now)
     with ThreadPoolExecutor(max_workers=2) as pool:
         fetched = {ex: pool.submit(exchange_file, ex, day) for ex in SYMBOLS}
         for exchange, names in SYMBOLS.items():
@@ -186,14 +205,16 @@ def build(output, inputs, research, day, checkpoint=None):
                 if previous.get("day", "") > str(day):
                     continue
                 same = previous if previous.get("day") == str(day) else {}
-                # An overnight refresh can verify the new day's rate before a new
-                # trading session closes. Keep the rate already verified for this close.
                 e.update(exchange=exchange, source=url, sha256=digest,
-                         rate=rate.get("model_rate", same.get("rate")), rate_source=rate.get("source", same.get("rate_source")),
                          dividend=q if q is not None else same.get("dividend"),
                          dividend_source=div.get("source") if q is not None else same.get("dividend_source"))
                 prior["indices"][s] = e
-                remember_atm_close(closes, s, e, datetime.now(IST))
+    # Apply the same as-of rate even if an exchange file was retained during an outage.
+    for symbol, entry in prior["indices"].items():
+        if entry["day"] == str(day):
+            entry.update(rate=rate.get("model_rate"), rate_source=rate.get("source"),
+                         rate_checked_at=rate.get("checked_at"), rate_sha256=rate.get("sha256"))
+            remember_atm_close(closes, symbol, entry, now)
     if set(prior["indices"]) != set.union(*SYMBOLS.values()):
         raise ValueError("No verified closing archive for one or more indices")
     prior["published_at"] = datetime.now(IST).isoformat()

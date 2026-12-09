@@ -20331,5 +20331,15 @@
       "spot": 83367.37
     }
   },
+  "rate_observations": [
+    {
+      "basis": "RBI 91-day T-bill latest auction cutoff; simple ACT/365 converted to continuous ACT/365",
+      "checked_at": "2026-12-08T07:43:03.096399+00:00",
+      "model_rate": 0.06062058500733576,
+      "sha256": "fcc4ea8d2c8cc0fdffad4f18e7bdda9f0f6e95f498ea63c5fc6a4ceafcf1b871",
+      "source": "https://www.rbi.org.in/",
+      "yield_percent": 6.1081
+    }
+  ],
   "schema": 1
 }
