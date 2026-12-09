@@ -287,3 +287,29 @@ class SensexProbeTests(unittest.TestCase):
                 self.assertNotIn("state", self.report.get(self.name, {}))
                 self.collect.assert_not_called()
                 self.mirror.publish_window.assert_not_called()
+
+    def test_rejected_range_uses_positive_spot_sessions_and_reuses_all_split_receipts(self):
+        partial = self.folder / (self.name[:-4] + ".in-progress")
+        partial.mkdir()
+        _, ep, req = next(secondary.selectors(*self.window))
+        day = self.stop - timedelta(days=3)
+        epoch = int(datetime(day.year, day.month, day.day, 10, tzinfo=secondary.dhan.IST).timestamp())
+        spot = {"timestamp": [epoch], **{f: [100] for f in secondary.dhan.SPOT_FIELDS}}
+        secondary.dhan.save_json(partial / "spot.json", dict(endpoint=ep, request=req, response=spot))
+
+        def fetch(http, ep, req):
+            if req["fromDate"] == str(self.start):
+                raise secondary.dhan.DhanHTTPError(ep, 400, "DH-905")
+            self.assertEqual((req["fromDate"], req["toDate"]), (str(day), str(day + timedelta(days=1))))
+            return self.candles(req)
+        self.api.side_effect = fetch
+        self.assertFalse(secondary.probe_sensex(None, self.start, self.stop, partial))
+        self.assertEqual(self.api.call_count, 8)
+        self.api.reset_mock()
+        self.assertFalse(secondary.probe_sensex(None, self.start, self.stop, partial))
+        self.api.assert_not_called()
+        path = partial / "MONTH_1_ATM_CALL.json"
+        saved = json.loads(path.read_bytes())
+        saved["source_responses"] = []
+        with self.assertRaisesRegex(ValueError, "miss spot sessions"):
+            secondary.cached_probe(saved, saved["endpoint"], saved["request"], {str(day)})

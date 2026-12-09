@@ -2,12 +2,14 @@
 from datetime import date, datetime, timedelta, timezone
 import json
 import os
+import zipfile
 from pathlib import Path
 from shutil import rmtree
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 import dhan_options_downloader as dhan
+import dhan_sensex_repair as sensex_repair
 
 START, END = date(2021, 12, 5), date(2026, 12, 5)  # End is exclusive.
 HISTORY = "secondary-five-year_2021-12-05_2026-12-04"
@@ -64,13 +66,85 @@ def window_verified(mirror, report, symbol, start, stop):
     return before_relaunch(symbol, stop) and receipt == EMPTY_SENSEX_RECEIPT
 
 
+def checkpoint(path, item):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dhan.save_json(path, item)
+    if dhan.DRIVE_MIRROR is not None:
+        dhan.DRIVE_MIRROR.checkpoint_receipt(path)
+        dhan.DRIVE_MIRROR.flush_checkpoints()
+
+
+def probe_sessions(partial, start, stop, selector):
+    """Read the independently archived SENSEX spot window, checking its selector and digest."""
+    _, endpoint, request = selector
+    path = partial / "spot.json"
+    if path.is_file():
+        raw = path.read_bytes()
+    else:
+        chunk = dhan.index_chunk(partial.parent.parent, "SENSEX", start, stop)
+        if not chunk.is_file():
+            mirror = dhan.DRIVE_MIRROR
+            if mirror is None:
+                raise ValueError("Missing archived SENSEX spot window")
+            parent = mirror.history_id
+            for name in ("index-candles-1m", "SENSEX", chunk.name):
+                parent = mirror._list_children(parent)[name]["id"]
+            chunk.parent.mkdir(parents=True, exist_ok=True)
+            mirror._download_file(parent, chunk)
+        with zipfile.ZipFile(chunk) as archive:
+            raw = archive.read("spot.json")
+            if dhan.digest(raw) != json.loads(archive.read("manifest.json"))["raw_sha256"]:
+                raise ValueError("SENSEX spot receipt digest differs")
+    spot = json.loads(raw)
+    if spot["endpoint"] != endpoint or not dhan.same_request(spot["request"], request):
+        raise ValueError("SENSEX spot selector differs")
+    days = set(dhan.measure(spot["response"], endpoint, request)["dates"])
+    if not days:
+        raise ValueError("No spot sessions to validate split SENSEX probes")
+    return days
+
+
+def cached_probe(item, endpoint, request, days):
+    if item["endpoint"] != endpoint or not dhan.same_request(item["request"], request):
+        raise ValueError("Stored probe selector differs")
+    if dhan.measure(item["response"], endpoint, request)["rows"]:
+        return True
+    if "source_responses" in item:
+        covered = set()
+        for entry in item["source_responses"]:
+            sub = entry["request"]
+            left, right = sub["fromDate"], sub["toDate"]
+            if (not request["fromDate"] <= left < right <= request["toDate"] or
+                    not dhan.same_request(sub, dict(request, fromDate=left, toDate=right))):
+                raise ValueError("Stored split probe scope differs")
+            if dhan.measure(entry["response"], endpoint, sub)["rows"]:
+                raise ValueError("Empty summary disagrees with its split probe")
+            covered.update(d for d in days if left <= d < right)
+        if covered != days:
+            raise ValueError("Stored split probes miss spot sessions")
+    return False
+
+
 def probe_sensex(session, start, stop, partial):
-    """Four whole-window ATM requests. A single validated candle warrants the full grid."""
+    """Validate four ATM selectors. Retry range failures only on archived spot sessions."""
     sid, exchange, _ = INDICES["SENSEX"]
     grid = dhan.index_series(sid, exchange, ("MONTH", "WEEK"), start, stop, pilot=True)
-    next(grid)  # The underlying has independent coverage.
+    spot = next(grid)
+    days = None
     for key, endpoint, request in grid:
-        path = partial / (key + ".days") / "_full_partial.json"
+        member = partial / (key + ".json")
+        folder = partial / (key + ".days")
+        path = folder / "_full_partial.json"
+        if member.is_file():
+            try:
+                item = json.loads(member.read_bytes())
+                if "source_responses" in item and days is None:
+                    days = probe_sessions(partial, start, stop, spot)
+                if cached_probe(item, endpoint, request, days):
+                    return True
+                continue
+            except dhan.DATA_ERRORS:
+                dhan.quarantine(member)
         if path.is_file():
             try:
                 entry = json.loads(path.read_bytes())
@@ -81,23 +155,35 @@ def probe_sensex(session, start, stop, partial):
                 continue
             except dhan.DATA_ERRORS:
                 dhan.quarantine(path)
+        response = None
         try:
             response = dhan.call_api(session, endpoint, request)
             rows = dhan.measure(response, endpoint, request)["rows"]
-        except dhan.DhanHTTPError as exc:
-            if not dhan.selector_error(exc):
+        except (dhan.DhanHTTPError, *dhan.DATA_ERRORS) as exc:
+            if isinstance(exc, dhan.DhanHTTPError) and not dhan.selector_error(exc):
                 raise
-            raise dhan.IncompleteOptionWindow({key: str(exc)}) from exc
-        except dhan.DATA_ERRORS as exc:
-            raise dhan.IncompleteOptionWindow({key: str(exc)}) from exc
-        # The next probe can hit the deadline or fail. Keep this reply for resume
-        # and for normal collection if a later probe finds candles.
-        path.parent.mkdir(parents=True, exist_ok=True)
-        dhan.save_json(path, dict(request=request, response=response,
-                                  retrieved_utc=datetime.now(timezone.utc).isoformat()))
-        if dhan.DRIVE_MIRROR is not None:
-            dhan.DRIVE_MIRROR.checkpoint_receipt(path)
-            dhan.DRIVE_MIRROR.flush_checkpoints()
+            checkpoint(folder / "probe-range.rejected", dict(request=request, response=response, error=str(exc),
+                                                        retrieved_utc=datetime.now(timezone.utc).isoformat()))
+            print("Splitting rejected SENSEX probe", start, key, str(exc), flush=True)
+            try:
+                if days is None:
+                    days = probe_sessions(partial, start, stop, spot)
+                folder.mkdir(parents=True, exist_ok=True)
+                fetched = dhan.get_option_window(session, request, days, folder, repair=True)
+                item = dict(schema=dhan.VERSION, provider="Dhan", endpoint=endpoint, request=request,
+                            retrieved_utc=datetime.now(timezone.utc).isoformat(), **fetched)
+                rows = cached_probe(item, endpoint, request, days)
+            except dhan.DhanHTTPError as failure:
+                if not dhan.selector_error(failure):
+                    raise
+                raise dhan.IncompleteOptionWindow({key: str(failure)}) from failure
+            except dhan.UnresolvedOptionRequests as failure:
+                raise dhan.IncompleteOptionWindow({key: failure.requests_failed}) from failure
+            except dhan.DATA_ERRORS as failure:
+                raise dhan.IncompleteOptionWindow({key: str(failure)}) from failure
+            checkpoint(member, item)
+        else:
+            checkpoint(path, dict(request=request, response=response, retrieved_utc=datetime.now(timezone.utc).isoformat()))
         if rows:
             return True
     return False
@@ -175,12 +261,15 @@ def archive(root, mirror, report, save, session):
                     save()
                     print("Four validated empty SENSEX ATM probes", stem, flush=True)
                     continue
+            if not remote and (symbol, start, stop) == sensex_repair.WINDOW:
+                sensex_repair.stage_joint_expiry(folder / (stem + ".in-progress"), selectors(symbol, start, stop))
             stats = legacy_coverage(folder / name, symbol, start, stop) if remote else None
             if stats is None:
                 stats = dhan.collect_bundle(folder, symbol, start, stop, False, session,
                                             selectors=selectors(symbol, start, stop), allow_empty_spot=True)
         except dhan.IncompleteOptionWindow as exc:
-            report[name] = {"attempts": receipt.get("attempts", 0) + 1, "unresolved": sorted(exc.gaps)}
+            report[name] = {"attempts": receipt.get("attempts", 0) + 1, "unresolved": sorted(exc.gaps),
+                            "failure_details": exc.gaps}
             mirror.push_in_progress_all()
             # A runner can visit many unavailable windows. Retain them in Drive,
             # then release just this window's temporary local files.
