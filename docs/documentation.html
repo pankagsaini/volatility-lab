@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="A reader’s guide to implied and realized volatility, expiry comparisons, option chains and backtests in Volatility Lab.">
+  <meta name="description" content="Learn volatility trading with Indian index options. Use dated Lab examples to read IV, compare expiries, build spreads, hedge delta and review risk after costs.">
   <link rel="canonical" href="https://volatilitylab.in/documentation.html">
   <title>Documentation | Volatility Lab</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261206">
   <link rel="stylesheet" href="scripts/desk-presentation.css?v=guide-1">
-  <link rel="stylesheet" href="scripts/documentation.css?v=foundations-1">
+  <link rel="stylesheet" href="scripts/documentation.css?v=course-1">
 </head>
 <body>
   <div class="lab-shell">
@@ -26,28 +26,49 @@
     </header>
     <main class="guide">
       <header class="guide-intro">
-        <h1>Understanding volatility with the Lab</h1>
-            <p>Two indices finish exactly where they started. Can one have been riskier to hold? Start with their daily moves. Then follow a NIFTY option from price to implied volatility, see how the Lab makes a forecast and check what actually happened.</p>
+        <h1>A practical course in volatility trading</h1>
+        <p>Start with a NIFTY option price and finish with a trade you can audit. Along the way, learn to measure a move, compare expiries, choose the risks a position takes and find out whether its premium covered the costs. Follow the five parts in order, or choose a topic below. The examples use dated Lab observations so you can check each calculation even when markets are closed.</p>
       </header>
       <div class="guide-layout">
         <nav id="contents" class="guide-contents" aria-label="In this guide">
           <h2>In this guide</h2>
-          <a href="#basics">What is volatility?</a>
-          <a href="#first-contract">How does an option pay?</a>
-          <a href="#volatility">Read the volatility chart</a>
-          <a href="#history">Is today’s IV unusually high?</a>
-          <a href="#forecasts">How does EGARCH forecast volatility?</a>
-          <a href="#term">Compare two expiries</a>
-          <a href="#forward-variance">What is forward variance?</a>
-          <a href="#smile">Read the volatility smile</a>
-          <a href="#greeks">Read the Greeks on one option</a>
-          <a href="#expiry">Read the expiry-day desk</a>
-          <a href="#backtests">Check a replay after costs</a>
-          <a href="#reading">Further reading and exercises</a>
+          <div class="course-unit">
+            <h3>Price an index option</h3>
+            <a href="#basics">What is volatility? From daily moves to annual risk</a>
+            <a href="#first-contract">What does a call buyer pay and earn?</a>
+            <a href="#volatility">Implied and realized volatility</a>
+            <a href="#parity">Put–call parity and the forward</a>
+          </div>
+          <div class="course-unit">
+            <h3>Form a volatility view</h3>
+            <a href="#history">Percentiles, regimes and tail observations</a>
+            <a href="#forecasts">Forecasting and forecast error</a>
+            <a href="#variance-premium">Implied versus future realized variance</a>
+          </div>
+          <div class="course-unit">
+            <h3>Compare contracts</h3>
+            <a href="#term">Term structure and event dates</a>
+            <a href="#forward-variance">Forward variance between expiries</a>
+            <a href="#smile">Skew, smile and butterfly</a>
+            <a href="#greeks">Delta, gamma, vega and theta</a>
+          </div>
+          <div class="course-unit">
+            <h3>Build and manage a position</h3>
+            <a href="#structures">Straddle, strangle and vertical spread</a>
+            <a href="#hedging">Delta hedging and the price path</a>
+            <a href="#expiry">Expiry-day volatility and the chain</a>
+          </div>
+          <div class="course-unit">
+            <h3>Evaluate a trade</h3>
+            <a href="#backtests">Execution, slippage and fees</a>
+            <a href="#risk-review">Position size, drawdown and trade review</a>
+            <a href="#reading">Book-to-Lab topic index and exercises</a>
+          </div>
         </nav>
         <article>
           <section id="basics">
             <h2>What is volatility?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Volatility → IV, HV10 &amp; HV30</p>
             <p>Suppose an index starts at 100, closes at 101 tomorrow and returns to 100 the next day. A second index goes from 100 to 104 and back to 100. Both earned zero over the two days. Which one would have been harder to hold through the second close?</p>
             <figure class="case-figure">
               <figcaption>Two paths to the same final price</figcaption>
@@ -71,10 +92,12 @@
               <summary>Why is India VIX different from the ATM IV on my screen?</summary>
               <p>India VIX combines quotes across NIFTY option strikes and expiries to describe the next 30 calendar days on an annualized scale. The Lab’s ATM IV focuses on options near one strike for the index and expiry you selected. A near-term NIFTY event can affect those two readings differently. On a BANKNIFTY screen, India VIX still refers to NIFTY. <a href="https://www.nseindia.com/static/products-services/indices-indiavix-index" target="_blank" rel="noopener" title="Opens in a new tab or window">NSE’s India VIX methodology</a></p>
             </details>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 4, pp. 51–70, on volatility and scaling. Sinclair ch. 2, pp. 13–33, on measuring returns.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="first-contract">
             <h2>How far does NIFTY have to rise for a call buyer to earn a profit?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Smile → Option chain &amp; Greeks</p>
             <p>At the close on 3 December 2026, NIFTY stood at 25,648.50. That index level is the <strong>spot</strong>. Find the <strong>25,650 call expiring on 8 December</strong> in the closing chain. Its strike is the level above which it pays at expiry. This strike was close to spot, so traders called it <strong>at the money (ATM)</strong>. Once you buy an option, its strike and expiry stay fixed.</p>
             <p>The call’s closing <strong>premium</strong> was 196.40 points per unit. This lot contained 65 units. A buyer paying that mark would spend ₹12,766 before costs. At expiry, an index call pays the amount settlement exceeds the strike, with a minimum payout of zero. A put works in the other direction and pays the amount its strike exceeds settlement.</p>
             <figure class="case-figure">
@@ -95,10 +118,12 @@
             <p>At 25,750 the buyer would have correctly called the direction and still lost 96.40 points. The <strong>break-even at expiry was 25,846.40</strong>, the strike plus the premium. The exchange file records 25,930.51 in its settlement field. At that level the worked example earns 84.11 × 65 = <strong>₹5,467.15 before costs</strong>. Only the last row uses the recorded settlement.</p>
             <p class="trader-question"><strong>What if I sell the call tomorrow?</strong>Before expiry, use the premium you can receive for that same contract. Time remaining and changes in implied volatility can move its price while the index stays at the same level. The closing mark in this example supplies a reference price. An actual purchase requires an available offer.</p>
             <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-chains.json" target="_blank" rel="noopener" title="Opens in a new tab or window">3 December closing premiums</a> · <a href="https://archives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_20261208_F_0000.csv.zip" target="_blank" rel="noopener" title="Opens in a new tab or window">NSE 8 December derivatives file (ZIP)</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 1–2, pp. 1–23, on contract terms, settlement and payoff. Bennett §1.1–1.2 on buying options and choosing a strike.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="volatility">
             <h2>How do I read IV, HV10 and HV30 on one chart?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Volatility → IV, HV10 &amp; HV30</p>
             <p>Open <strong>Research → Volatility → IV, HV10 &amp; HV30</strong>. Read one date from bottom to top. HV10 and HV30 describe the index’s recent returns. HV10 responds sooner when a large daily move enters or leaves its shorter window. The ATM IV point looks ahead to the selected option expiry.</p>
             <p>To see where IV comes from, imagine pricing the same call twice with spot, strike, expiry and interest rates held fixed. A larger assumed volatility generally raises its value because a larger upside payoff is possible. <strong>Implied volatility</strong> runs that calculation backwards. Starting from the observed premium, find the volatility that reproduces it.</p>
             <figure class="case-figure">
@@ -129,10 +154,28 @@
               <p>The chart’s <strong>VRP Spread</strong> subtracts historical volatility from implied volatility in percentage points. A trader assessing the variance risk premium also needs an estimate of future realized variance over the life of the option. Tomorrow’s realized moves are still unknown.</p>
             </details>
             <p class="source-note">Archived inputs <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-iv-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Dhan closing IV</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/index-pilot-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Upstox close history</a>. Changes use unrounded observations. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/scripts/secondary-chart-expiries.csv" target="_blank" rel="noopener" title="Opens in a new tab or window">Expiry calendar</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 4 on implied and historical volatility. Bennett app. A.2, pp. 232–244, on historical volatility.</p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
+          <section id="parity">
+            <h2>What do a call and put tell me about the forward price?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Spot / matched forward</p>
+            <p>Buy a call and sell a put at the same strike and expiry. At settlement their combined payout is the index level minus the strike. Above the strike the call supplies the gain. Below it the put supplies the loss. That straight-line payoff is why the pair can be used to infer a forward price.</p>
+            <table id="parity-case">
+              <caption>NIFTY · 3 December 2026 exchange close · 29 December expiry · Index points</caption>
+              <thead><tr><th scope="col">Strike</th><th scope="col">Call close</th><th scope="col">Put close</th><th scope="col">Same-expiry future</th></tr></thead>
+              <tbody><tr><th scope="row">25,650</th><td>448.70</td><td>316.05</td><td>25,789.30</td></tr></tbody>
+            </table>
+            <p>The call cost 132.65 points more than the put. Carry that difference from the close to expiry at the session’s 6.0621% continuously compounded rate and add the strike. The implied forward was <strong>25,783.22</strong>. The Lab’s basis convention is synthetic forward minus dated future. On these closing marks that gives <strong>−6.08 points</strong>.</p>
+            <details><summary>Reproduce the arithmetic</summary><p>For European options, synthetic forward = strike + exp(rate × years) × (call − put). The remaining term from the 15:40 timestamp to expiry at 15:30 was just under 26 calendar days on ACT/365. The rate is a decimal in the calculation. Spot on this date was 25,648.50. Subtracting spot instead of the matching future would answer a different question.</p></details>
+            <p class="trader-question"><strong>Could I collect those six points?</strong>The closing file supplies marks from the session. An executable comparison needs a call offer, a put bid and a futures bid for buying the synthetic and selling the future, all available together at sufficient size. On the live desk, a missing matched quote can leave basis blank.</p>
+            <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/d30756373ba3662979b2cf12f974f1cd69c7167f/docs/eod-chains.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Dated option and futures closes</a> · <a href="https://www.optionseducation.org/advancedconcepts/put-call-parity" target="_blank" rel="noopener" title="Opens in a new tab or window">Options Industry Council on parity</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 11 and app. E on synthetic positions and parity. Bennett §2.1 on calls, puts and the forward.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="history">
             <h2>Is today’s IV unusually high for this index?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Volatility → Volatility vs. prior closes</p>
             <p>On 7 April 2025, during the tariff sell-off, SENSEX closed at 73,137.90, down 2.95% from Friday. The move entered both HV windows at the close. The shorter window reacted more sharply. <a href="https://upstox.com/news/market-news/stocks/market-wrap-april-7-black-monday-as-sensex-crashes-2-227-pts-nifty-50-share-price-gift-nifty-latest-updates-07-04-2025-liveblog-12986505.html" target="_blank" rel="noopener" title="Opens in a new tab or window">Contemporary market report</a></p>
             <table>
               <caption>SENSEX · Before and after the sell-off</caption>
@@ -142,7 +185,7 @@
                 <tr><th scope="row">7 Apr 2025</th><td>73,137.90</td><td>20.27%</td><td>15.63%</td></tr>
               </tbody>
             </table>
-            <p>The frozen Dhan closing-IV series has no SENSEX entry for either day. These closes establish how realized risk changed. To decide whether the option market had priced in the fall on Friday, you would need Friday’s dated option observation. A dotted line across a gap supplies no such price. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/index-pilot-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Daily closes</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-iv-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">IV coverage</a></p>
+            <p>Friday’s 15.64% HV10 translated to about 1.00% for one session (15.64% ÷ √245). Monday’s 2.95% fall was nearly three times that scale. A sample of ten returns gives little evidence about the frequency of such losses. The frozen Dhan closing-IV series has no SENSEX entry for either day. These closes establish how realized risk changed. To decide whether the option market had priced in the fall on Friday, you would need Friday’s dated option observation. A dotted line across a gap supplies no such price. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/index-pilot-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Daily closes</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-iv-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">IV coverage</a></p>
             <h3>Read the denominator beside a percentile</h3>
             <p>Return to the 16.28% IV reading. In this Dhan-only sample, 154 of the 244 earlier recorded SENSEX closes were lower, with no ties. That puts it around the <strong>63rd percentile</strong>, even though it sat below both trailing HV measures. The percentile ranks closing <strong>implied volatility</strong> against earlier closing IV readings for this index. The IV–HV spread compares today’s implied volatility with the size of recent index moves. Neither calculation uses the rupee price of a call.</p>
             <figure class="case-figure">
@@ -155,10 +198,12 @@
               <p>A percentile counts earlier observations below the current one, with half credit for ties. A rank places it between the earlier low (0) and high (100). A Z-score measures its distance from the earlier mean in standard deviations. One extreme high can stretch the range used for rank even when most readings cluster together. Start with the dates and number of observations before interpreting any of the three.</p>
             </details>
             <p class="trader-question"><strong>How many closes qualified?</strong>Check the index, expiry and prior count in the live table. The desk can use newer Upstox captures. An exchange-close estimate or intraday point on a chart can be ineligible for its broker-close distribution.</p>
+            <p class="book-reference"><strong>Book topics.</strong> Sinclair ch. 3, pp. 35–46, on clustering and return distributions. Natenberg ch. 18 on tails and model assumptions.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="forecasts">
             <h2>How does the Lab forecast volatility?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Term structure → DTE-matched EGARCH</p>
             <p>Imagine NIFTY has just had a sharp fall after a quiet month. HV30 still gives each of those thirty sessions equal weight. For tomorrow, you might give the latest surprise more weight. But how much more, and how long should its influence last?</p>
             <p>The <strong>DTE-matched EGARCH</strong> column in Term structure answers that question using completed daily index returns. DTE means days to expiry. The model learns how much a surprise tends to change volatility, how quickly its effect fades and whether a fall has historically had a different effect from an equal-sized rise. It estimates one variance for each trading session through the listed expiry. <strong>Variance is volatility squared.</strong> The Lab averages those session variances, annualizes the result and takes its square root to show a percentage.</p>
             <details>
@@ -183,10 +228,30 @@
             <p>Square each daily return so gains and losses both count, average the four squares, multiply by 245 and take the square root. Using unrounded returns gives <strong>6.96% annualized realized volatility</strong>. The forecast was <strong>9.73 percentage points high</strong>. The outcome uses daily closes and became measurable only after the last close.</p>
             <p class="trader-question"><strong>Would I trust EGARCH more than HV30 after this example?</strong>One expiry supplies one error. The Lab’s walk-forward audit repeats the comparison from successive historical training dates, then scores EGARCH, HV30 and EWMA against the same subsequent 5 or 20 sessions. Its mean absolute error is the average size of the misses in volatility points. A smaller error over many comparable forecasts is stronger evidence.</p>
             <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/e118132459c67fccc4220d1a41a6e65d895af398/docs/eod-chains.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Dated forecast release</a> · <a href="https://volatilitylab.in/daily-candle-history.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Published index closes</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/e118132459c67fccc4220d1a41a6e65d895af398/volatility_lab/forecasting/egarch.py" target="_blank" rel="noopener" title="Opens in a new tab or window">EGARCH fit</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/e118132459c67fccc4220d1a41a6e65d895af398/volatility_lab/forecasting/expiry_forecast.py" target="_blank" rel="noopener" title="Opens in a new tab or window">Expiry calculation</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/e118132459c67fccc4220d1a41a6e65d895af398/scripts/audit_index_reliability.py" target="_blank" rel="noopener" title="Opens in a new tab or window">Walk-forward scoring</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Sinclair ch. 4, pp. 49–65, on forecasting and testing a volatility view. Natenberg ch. 14 on evaluating volatility. The simulations and scoring below are the Lab’s.</p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
+          <section id="variance-premium">
+            <h2>If implied volatility exceeds realized volatility, who earned it?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Volatility → VRP Spread (IV − HV)</p>
+            <p>At the 3 December NIFTY close, the 8 December ATM option pair implied 14.30% annualized volatility. A trader considering a sale had a price for risk and an unknown outcome. The dashboard’s <strong>IV − HV</strong> compares the price-implied reading with moves already observed. The <strong>variance risk premium</strong> concerns the difference between variance priced for the future and the variance expected to occur over that same horizon. The second quantity has to be estimated at entry.</p>
+            <table id="variance-case" class="concept-table">
+              <caption>What could the trader know? · NIFTY 8 December 2026 expiry</caption>
+              <thead><tr><th scope="col">When</th><th scope="col">Evidence</th><th scope="col">Question answered</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">3 Dec close</th><td>ATM IV 14.30%</td><td>What volatility did this pair of closing premiums imply?</td></tr>
+                <tr><th scope="row">After 8 Dec close</th><td>Subsequent close-to-close volatility 8.00% annualized</td><td>How much variation appeared in the three later daily returns?</td></tr>
+              </tbody>
+            </table>
+            <p>Start at the 3 December close, 25,648.50. The following closes were 25,698.90, 25,921.20 and 25,935.35. Sum the squared daily log returns to get <strong>0.0000783</strong> in total realized variance. For comparison, the ATM quote implied about <strong>0.000280</strong> in total variance (0.143² × 4.99/365). Both totals cover the remaining interval. The ATM pair is a proxy for market-implied variance, and the daily closes omit intraday round trips.</p>
+            <p>How did that difference show up in a trade? A seller of the unhedged 25,650 straddle at the 3 December marks would have collected 342.30 points. The exchange’s final option settlement level was 25,930.51, making the payout 280.51. The seller would have kept 61.79 points before costs. The variance calculation above uses the index close of 25,935.35. The payoff uses the contract settlement. Change the strikes or hedge during the week and the P&amp;L changes. <a href="#structures">Compare three positions at the same settlement</a>.</p>
+            <p class="trader-question"><strong>Why did the earlier EGARCH lesson give 6.96% realized?</strong>That forecast began at the <em>2 December training close</em> and used four returns. This option comparison begins at the <em>3 December quote</em> and uses three. Write down the start close before comparing two numbers. <a href="#forecasts">Check the dated forecast and all five closes</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Sinclair ch. 4, pp. 62–65, on the variance premium. Bennett §2.2 and §3.1 on trading variance and the premium for selling volatility.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="term">
             <h2>Which expiry is pricing the uncertainty?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Term structure → expiry comparison</p>
             <p>In <strong>Term structure → Expiry comparison</strong>, keep the index and observation time fixed and move down the expiries. These are NIFTY’s exchange closing marks on 3 December 2026, with the index at 25,648.50 and the same ATM strike of 25,650. Premiums are index points per unit.</p>
             <figure class="case-figure">
               <figcaption>NIFTY · 3 December 2026 close · Four expiry dates</figcaption>
@@ -212,10 +277,12 @@
               <p>An ATM straddle buys the call and the put at the same strike and expiry. The 8 December pair cost 196.40 + 145.90 = <strong>342.30 points</strong> at the closing marks. For that buyer to break even at expiry before costs, NIFTY would have to settle 342.30 points away from the 25,650 strike in either direction. The ±429-point figure describes a model’s scale of movement. The 342.30 points are the premiums the buyer has to recover.</p>
             </details>
             <p class="source-note">Prices, spot and timestamp <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/eod-chains.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived NSE chains and forecast releases</a>. Valuations <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/docs/scripts/eod-desk.js" target="_blank" rel="noopener" title="Opens in a new tab or window">Lab closing-price model</a>.</p>
+            <p class="book-reference"><strong>Book topics.</strong> Bennett §7.3 on term structure and §6.4 on jumps. Sinclair ch. 5 on how implied volatility varies with maturity.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="forward-variance">
             <h2>What volatility is priced between two expiries?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Term structure → Contract details &amp; forward volatility</p>
             <p>On 3 December, the 8 December NIFTY options implied 14.30% a year. The 15 December options implied 14.66%. Both prices cover the first few days. If your question is about the extra week, counting those common days twice would give the wrong answer.</p>
             <p><strong>Total implied variance</strong> puts each annualized quote on its own time horizon. Square IV as a decimal and multiply by time remaining in years. Subtract the near total from the far total. The difference is the variance assigned to the extra week. Divide by that week’s length in years to get the <strong>annualized forward variance</strong>. Its square root is the <strong>forward volatility</strong> displayed under Contract details.</p>
             <table>
@@ -229,10 +296,13 @@
             </table>
             <p>For those seven calendar days, √(0.000426 ÷ (7/365)) gives about <strong>14.91% annualized</strong>. The longer expiry covers a first stretch priced at 14.30% and an extra week priced higher. Simply subtracting the displayed IVs gives 0.36 percentage points, which tells you the slope of the two quotes but leaves the extra week’s risk unanswered.</p>
             <p class="trader-question"><strong>Does 14.91% tell me what the ATM screen will show on 8 December?</strong>It describes what the two option prices on 3 December imply for the intervening week. By 8 December, news and new trades can reprice that week. If a later expiry has less total variance than an earlier one, the Lab withholds the forward volatility. Check the timestamps, strikes and quotes before interpreting the inversion.</p>
+            <details><summary>How much movement could one announcement account for?</summary><p>Suppose an announcement falls on 10 December. As an exercise, assume ordinary sessions would contribute volatility of 14% annualized across the extra week and the announcement adds independent variance. The residual one-event move is √[(0.1491² − 0.14²) × 7/365], about <strong>0.71% of the index</strong>. Increasing the assumed ordinary level to 14.91% uses up the entire residual. The two option quotes establish the week’s implied variance. Assigning part of it to one announcement needs an additional assumption.</p></details>
+            <p class="book-reference"><strong>Book topics.</strong> Bennett §4.1, pp. 100–108, on forward-starting variance, and §6.4 on event timing.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="smile">
             <h2>Smile · Which side of the market is pricing the bigger move?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Smile → volatility smile</p>
             <p><strong>Start at the middle dot.</strong> Select NIFTY, choose the expiry and read the capture time under the Smile chart. The middle dot is the at-the-money (ATM) call and put IV averaged together. Moving left takes you to puts below the index. Moving right takes you to calls above it. The vertical axis shows annualized implied volatility. Higher on the chart means that option carries more implied volatility.</p>
             <p>On 3 December 2026 at 15:15:44 IST, NIFTY was at 25,613.65. For the 8 December expiry, the nearest strike was 25,600. Its call IV was 16.70% and its put IV was 12.02%. Their average, <strong>14.36%</strong>, is where to start reading the afternoon line.</p>
             <figure class="case-figure">
@@ -266,10 +336,12 @@
               <p class="figure-note">The first bar follows the contract held since 10:00. Both exit marks come from the same snapshot.</p>
             </figure>
             <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/archive/backtest/replay/NIFTY-2026-12-03.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Timestamped NIFTY chains</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/docs/scripts/options-charts.js" target="_blank" rel="noopener" title="Opens in a new tab or window">How the Lab selects smile points</a> · <a href="https://zerodha.com/varsity/chapter/greek-interactions/" target="_blank" rel="noopener" title="Opens in a new tab or window">Varsity on the volatility smile</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Bennett §7.1 and §7.4 on smile and skew. Sinclair ch. 5 on comparing implied volatilities across the surface.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="greeks">
             <h2>Greeks · What could move the price of my option?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Smile → Option chain &amp; Greeks</p>
             <p><strong>Start with one row and one side.</strong> Open <strong>Smile → Option chain &amp; Greeks</strong>. Find the strike in the middle and read left for the call or right for the put. Read the premium and delta first. Then ask what would change if the index moved, IV changed or time passed.</p>
             <p>On 11 November 2026 at 15:30:43 IST, NIFTY stood at 25,255.05. The nearest strike was 25,250. The archived Upstox call expiring on <strong>1 December</strong> last traded at <strong>358.90 points per unit</strong>. The put at the same strike marked 385.50. The broker reported the following sensitivities at that capture.</p>
             <table id="greeks-example">
@@ -293,10 +365,57 @@
             <p><strong>Vega</strong> answers a different question. If the call’s IV rose from 14.09% to 15.09% at the same index level and time, the estimated premium increase was 23.56 points. <strong>Theta</strong> asks what a day passing would do at fixed spot and IV. At this snapshot it cost the call buyer about 8.30 points per calendar day. Each bar changes one input. Actual premiums can reflect several changes at once, and the sensitivities change with them.</p>
             <p class="trader-question"><strong>Could the call lose value even if NIFTY rose?</strong>Yes. A 20-point rise added about 10.72 points in the spot scenario. A simultaneous one-point IV fall would subtract about 23.56 at the starting vega. Together they suggest a loss of roughly 12.84 points before time decay. Both changes are hypothetical and use the Greeks from that single capture.</p>
             <p class="source-note">The Smile chain uses captured delta and can use model gamma, vega and theta when eligible, with broker values as a fallback. This example uses the broker fields throughout. <a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/volatility_lab/data/nifty_option_quotes_2026-12-01.json" target="_blank" rel="noopener" title="Opens in a new tab or window">11 November Upstox option chain</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 6, pp. 99–116, on sensitivities. Bennett app. A.8 on the Greeks.</p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
+          <section id="structures">
+            <h2>Which position fits the move I expect?</h2>
+            <p class="lesson-tool"><a href="./#backtest/recorded" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Backtest</a> → Recorded chains → Build your trade</p>
+            <p>“NIFTY will move” still leaves a choice. Do you need movement in either direction, or specifically a rise? On 3 December, all three positions below could be valued from the same closing chain for the 8 December expiry. Premiums and expiry results are points per unit before fees. Assume the legs could be opened at their closing marks for this exercise.</p>
+            <table id="structures-case" class="concept-table">
+              <caption>NIFTY · Same expiry and entry time · Three different exposures</caption>
+              <thead><tr><th scope="col">Position</th><th scope="col">Legs and entry debit</th><th scope="col">Break-even at expiry</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Long straddle</th><td>Buy 25,650 call (196.40) and put (145.90). Pay 342.30.</td><td>25,307.70 or 25,992.30</td></tr>
+                <tr><th scope="row">Long strangle</th><td>Buy 25,600 put (124.45) and 25,700 call (169.60). Pay 294.05.</td><td>25,305.95 or 25,994.05</td></tr>
+                <tr><th scope="row">Bull call spread</th><td>Buy 25,650 call (196.40), sell 25,700 call (169.60). Pay 26.80.</td><td>25,676.80</td></tr>
+              </tbody>
+            </table>
+            <p>The strangle saved 48.25 points of premium, but each strike was 50 points further out. Its upper break-even shifted by just <strong>1.75 points</strong>. The bull call spread cost much less because the sold call gave away all gains above 25,700. Its maximum profit was 50 − 26.80 = <strong>23.20 points</strong>. For all three debit positions, the premium paid was the maximum expiry loss before costs.</p>
+            <figure class="case-figure">
+              <figcaption>Same NIFTY settlement, different expiry payoffs</figcaption>
+              <img src="guide/nifty-structure-payoffs.png" width="1116" height="846" loading="lazy" alt="The long straddle and strangle need a large move in either direction. The bull call spread plateaus at a gain of 23.20 above 25,700.">
+              <p class="figure-note">Read each panel against its own vertical scale. The dotted line marks the 8 December settlement of 25,930.51. Each result includes its entry premium.</p>
+            </figure>
+            <p class="trader-question"><strong>NIFTY finished above both call strikes. Which positions made money?</strong>The straddle paid out 280.51 against a cost of 342.30, losing 61.79 points. The strangle paid out 230.51 against 294.05, losing 63.54. The bull call spread earned its full 23.20. A trader can call the direction correctly and still pay too much for that move. Selling the straddle or strangle reverses the payoff and exposes the seller to large losses beyond break-even.</p>
+            <p>In Backtest, choose <strong>Recorded chains → Build your trade</strong>. Apply the long straddle or bull call template, then inspect the leg sides, ratios and strike offsets. For this long strangle, use a bought put one step below ATM and a bought call one step above. A timed replay exits at the recorded premium. The payoff diagram assumes you held to settlement.</p>
+            <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/d30756373ba3662979b2cf12f974f1cd69c7167f/docs/eod-chains.json" target="_blank" rel="noopener" title="Opens in a new tab or window">3 December closing premiums</a> · <a href="https://archives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_20261208_F_0000.csv.zip" target="_blank" rel="noopener" title="Opens in a new tab or window">8 December NSE settlement (ZIP)</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 8 on straddles and strangles, and ch. 10 on vertical spreads. Bennett §1.6 on option structures.</p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
+          <section id="hedging">
+            <h2>What does a delta hedge actually remove?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Smile → Option chain &amp; Greeks</p>
+            <p>Return to the 25,250 NIFTY call captured on 11 November. Its delta was +0.5311 and gamma was 0.0005. Imagine buying one option unit and selling 0.5311 index-equivalent units as a hedge. A small rise adds value to the call and costs roughly the same amount on the hedge. Time decay, changes in IV and large moves still matter.</p>
+            <table id="hedge-case" class="concept-table">
+              <caption>Illustrative round trip from the recorded 25,255.05 spot · Points per option unit</caption>
+              <thead><tr><th scope="col">Index move</th><th scope="col">Call change</th><th scope="col">Hedge change</th><th scope="col">Combined</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Up 20</th><td>+10.722</td><td>−10.622</td><td>+0.100</td></tr>
+                <tr><th scope="row">Down 20, after rehedging</th><td>−10.722</td><td>+10.822</td><td>+0.100</td></tr>
+              </tbody>
+            </table>
+            <p>After the rise, estimated delta increases to 0.5411. Sell another 0.0100 hedge units at the higher level. Buy them back after the reversal. The 20-point round trip earns about <strong>0.20 points</strong> across the two hedged legs. Leaving the original hedge alone through the reversal would produce roughly zero in this example. This is the mechanism traders call <strong>gamma scalping</strong>.</p>
+            <p>To reproduce the first row, multiply the starting delta by 20 and add half the gamma times 20 squared. That gives 0.5311 × 20 + ½ × 0.0005 × 20² = 10.722 points on the call. The short hedge loses 0.5311 × 20 = 10.622. For the second row, start with the new delta and use −20 for the move.</p>
+            <p>The arithmetic assumes constant gamma and IV, an immediate reversal, an exact fractional hedge, no financing and no trading costs. The real call’s theta was about −8.30 points per calendar day at that snapshot. Time elapsed between hedges and the spread paid to trade can consume a small rebalancing gain. Listed futures also trade in whole lots and can move differently from spot.</p>
+            <p class="trader-question"><strong>Where can I see this risk on the desk?</strong>Read delta and gamma for one fixed call in <strong>Smile → Option chain &amp; Greeks</strong>. Multiply gamma by a proposed index move to estimate the change in hedge size. This table is a sensitivity exercise. The Lab’s replay reports P&amp;L on your selected option legs. The hedge here is a separate hand calculation.</p>
+            <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/d30756373ba3662979b2cf12f974f1cd69c7167f/volatility_lab/data/nifty_option_quotes_2026-12-01.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Original Upstox call delta, gamma and theta</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Bennett §2.1, pp. 36–48, on delta hedging and gamma scalping. Sinclair ch. 6–7 on trading costs and the path between hedges.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="expiry">
             <h2>0DTE · What can I learn from the last few hours of an option?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Expiry day (0DTE) → ATM IV and option chain</p>
             <p><strong>Start with the expiry and the two timestamps.</strong> 0DTE means zero days to expiry. In <strong>Expiry day (0DTE)</strong>, read the date on the contract badge, “Last IV” beneath the chart and “Chain” beside the option table. The chart contains earlier minutes. The chain shows its own latest capture. Selecting or hovering over an earlier dot does not rewind the chain to that time.</p>
             <h3>Find the chain row that produced one dot</h3>
             <p>At <strong>11:43:43 IST on 8 December 2026</strong>, NIFTY stood at 26,109.35 and the contract expired that afternoon. In the chain, locate <strong>26,100 ATM</strong>. Read the call IV and then the put IV on the same row. Their mean, (26.43% + 20.20%) ÷ 2 = <strong>23.315% annualized</strong>, explains that minute’s chart reading.</p>
@@ -332,10 +451,12 @@
             <p class="trader-question"><strong>Could I compare those 121 points with the cost of the ATM pair?</strong>The call and put last prices sum to 101.40 points. A buyer at those prices would need settlement more than 101.40 points from 26,100 to profit before costs. The model measures variability along the remaining path, while the expiry payoff depends on the settlement endpoint. Subtracting the two gives no expected profit.</p>
             <details><summary>When does the remaining-volatility card start updating?</summary><p>On a supported regular expiry session the first estimate is available from 09:45. NIFTY and SENSEX use a historical expiry profile. BANKNIFTY, FINNIFTY and MIDCPNIFTY use an expiry-adjusted EGARCH estimate that also needs the session’s completed index candles. Read the timestamp and model training date beside the estimate.</p></details>
             <p class="source-note"><a href="guide/nifty-expiry-chain-2026-12-08.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Three-strike extract from the 11:43 capture</a> · <a href="https://raw.githubusercontent.com/pankagsaini/volatility-lab/e335a442eb8ebf755f80246081185c1d50715b51/2026-12-08-primary.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived expiry minutes</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/c085d6a030497796f1f98a3182b2b5a42ba473af/docs/expiry-volatility-models.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Dated expiry model</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 6 on near-expiry sensitivities. Sinclair ch. 7 on paths and discrete hedging. The minute chart and remaining-volatility models are Lab tools.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="backtests">
             <h2>Did the premium survive costs?</h2>
+            <p class="lesson-tool"><a href="./#backtest/recorded" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Backtest</a> → Recorded chains → replay results</p>
             <p>On 23 October 2026 an archived BANKNIFTY replay entered with ATM IV at 17.19% and HV30 at 13.19%, a spread of +4.00 points. It sold the 54,700 call and put and bought a 55,400 call and a 54,000 put as protection. All four legs had the same 27 October expiry. Follow one lot of 30 units from the 09:30:42 entry to the 15:15:41 exit.</p>
             <p>This position is a short iron butterfly. Selling the middle call and put brings in premium. Buying the outer options limits the position’s expiry loss. A sold leg gains when its buyback price falls. A bought leg gains when its sale price rises.</p>
             <table id="banknifty-legs">
@@ -366,11 +487,43 @@
             </figure>
             <p>The opening difference between IV and HV described the market at entry. The trade earned just 1.10 premium points per unit at its recorded marks. Even before any extra allowance for slippage, charges turned the result negative. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/ledger.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived S3 ledger</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/replay/BANKNIFTY-2026-10-23.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Four fixed-strike price series</a></p>
             <p class="trader-question"><strong>What costs are already in the result?</strong>In Backtest, <strong>Rolling options</strong> reports premium points per unit after the chosen slippage and before brokerage and taxes. <strong>Recorded chains</strong> reports net P&amp;L with estimated charges and selected slippage. Match the units and inspect incomplete exits, worst loss and drawdown. Each leg has a recorded price. To execute all four, a trader would need available bids for sales and offers for purchases at the required sizes. Slippage is the difference between the assumed fill and the price actually obtained.</p>
+            <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 9 on liquidity and pricing errors. Sinclair ch. 6 on hedging costs and ch. 14 on reviewing a trade.</p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
+          <section id="risk-review">
+            <h2>How much was at risk, and what did the replay actually establish?</h2>
+            <p class="lesson-tool"><a href="./#backtest/recorded" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Backtest</a> → Recorded chains → completed trades and drawdown</p>
+            <p>On 23 October the BANKNIFTY replay sold the 54,700 call and put, bought protection 700 points away on both sides and received 515.25 points. At settlement the protected spread can pay out at most 700 points against the seller. Its maximum expiry loss at those entry marks was <strong>(700 − 515.25) × 30 = ₹5,542.50</strong> per lot before costs. The actual replay exited that afternoon. It realized a much smaller loss.</p>
+            <p><strong>Size from a loss you can absorb.</strong> For illustration, someone with ₹5,000 available for loss on this idea could fit zero whole lots under that expiry-loss calculation. Someone with more room would still need to allow for charges, execution, available broker margin and the risk of an unfilled protective leg. The margin a broker quotes and the loss on the payoff diagram answer different questions.</p>
+            <table id="risk-case">
+              <caption>BANKNIFTY · Two consecutive qualifying S3 replays · One lot · Rupees</caption>
+              <thead><tr><th scope="col">Trade close</th><th scope="col">Gross</th><th scope="col">Costs</th><th scope="col">Net</th><th scope="col">Cumulative net</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">22 Oct</th><td>325.50</td><td>274.16</td><td>+51.34</td><td>+51.34</td></tr>
+                <tr><th scope="row">23 Oct</th><td>33.00</td><td>270.21</td><td>−237.21</td><td>−185.87</td></tr>
+              </tbody>
+            </table>
+            <p>Both trades had positive gross P&amp;L. After costs, one won and one lost. Starting this two-trade example at zero, the high-water mark was ₹51.34 and the next close was −₹185.87. The peak-to-trough <strong>drawdown was ₹237.21</strong>. The desk’s “Max drawdown at trade close” uses completed exits. Open positions can experience larger losses between those observations.</p>
+            <h3>Test a trading idea without moving the goalposts</h3>
+            <p>Before running a replay, write down the index, expiry rule, fixed legs, entry and exit times, and why the premium seems attractive. Pick a later period to leave untouched. In <strong>Recorded chains</strong>, run the original rule with your fill assumptions, inspect incomplete exits and repeat with more slippage. Then run the same settings on the untouched dates. Record net P&amp;L, average net trade, worst trade, drawdown and the number of complete trades. Changing a threshold after seeing that period makes it part of your development sample.</p>
+            <p class="trader-question"><strong>Can two observations tell me whether S3 has an edge?</strong>They show exactly how charges and loss size changed these results. Assessing a repeatable edge takes a larger dated sample, including losing regimes and gaps. Keep what was knowable at entry separate from what you learned after exit.</p>
+            <p class="source-note"><a href="https://github.com/pankagsaini/volatility-lab/blob/d30756373ba3662979b2cf12f974f1cd69c7167f/archive/backtest/ledger.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Recorded BANKNIFTY ledger</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/d30756373ba3662979b2cf12f974f1cd69c7167f/archive/backtest/backtest-replay.js" target="_blank" rel="noopener" title="Opens in a new tab or window">Trade-close performance calculation</a></p>
+            <p class="book-reference"><strong>Book topics.</strong> Sinclair ch. 8–9 on position size and evaluating results, and ch. 14 on trade review. Natenberg ch. 17 on position analysis.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="reading">
-            <h2>Further reading and exercises</h2>
-            <p>For a first pass, Zerodha Varsity moves from an example of dispersion to calculating volatility from closing prices, then asks how volatility affects an option premium. For more depth, use the book exercises below alongside the Lab charts. <a href="https://zerodha.com/varsity/chapter/understanding-volatility-part-1/" target="_blank" rel="noopener" title="Opens in a new tab or window">Volatility Basics</a> · <a href="https://zerodha.com/varsity/chapter/volatility-calculation-historical/" target="_blank" rel="noopener" title="Opens in a new tab or window">Historical Volatility</a> · <a href="https://zerodha.com/varsity/chapter/vega/" target="_blank" rel="noopener" title="Opens in a new tab or window">Vega</a></p>
+            <h2>Book-to-Lab topic index</h2>
+            <p>Use this index if you remember a subject from one of the books, or want to see where a lesson comes from. The chapter and printed page references use the editions listed here. The market observations, charts, model settings and worked trades come from the Lab.</p>
+            <dl id="book-map" class="book-map">
+              <dt>Sheldon Natenberg · <cite>Option Volatility &amp; Pricing</cite> · revised edition, 1994</dt>
+              <dd>Ch. 1–4 → <a href="#first-contract">settlement and break-even</a> and <a href="#volatility">implied versus historical volatility</a>. Ch. 6, 8 and 10 → <a href="#greeks">Greeks on one option</a> and <a href="#structures">straddles, strangles and verticals</a>. Ch. 11 and app. E → <a href="#parity">synthetic forwards</a>. Ch. 17–18 → <a href="#risk-review">position risk</a> and <a href="#smile">the shape of the smile</a>.</dd>
+              <dt>Euan Sinclair · <cite>Volatility Trading</cite> · second edition, 2013</dt>
+              <dd>Ch. 2–4 → <a href="#basics">measuring volatility</a>, <a href="#history">large returns</a> and <a href="#forecasts">evaluating a forecast</a>. Ch. 4 and 11 → <a href="#variance-premium">implied and subsequently realized variance</a>. Ch. 5–7 → <a href="#term">the term structure</a> and <a href="#hedging">a hedge across two moves</a>. Ch. 8–9 and 14 → <a href="#backtests">a trade after costs</a> and <a href="#risk-review">position size and drawdown</a>.</dd>
+              <dt>Colin Bennett · <cite>Trading Volatility</cite> · 2014</dt>
+              <dd>§1.6 and §2.1 → <a href="#structures">choosing a structure</a>, <a href="#parity">put–call parity</a> and <a href="#hedging">gamma scalping</a>. §2.2 and §3.1 → <a href="#variance-premium">variance and its premium</a>. §4.1 and §6.4 → <a href="#forward-variance">forward variance and event risk</a>. §7.3–7.4 → <a href="#term">expiries</a> and <a href="#smile">skew across strikes</a>. App. A.8 → <a href="#greeks">sensitivities in the option chain</a>.</dd>
+            </dl>
+            <h3>Check your understanding</h3>
+            <p>Try each question with the cited Lab observation before opening its answer. For another introduction to measuring volatility from closing prices, see <a href="https://zerodha.com/varsity/chapter/volatility-calculation-historical/" target="_blank" rel="noopener" title="Opens in a new tab or window">Zerodha Varsity’s worked calculation</a>.</p>
             <ul class="books">
               <li><strong>What does a volatility number measure?</strong><p>Sheldon Natenberg, <cite>Option Volatility &amp; Pricing</cite>, 1994 edition, pp. 69–70. Read the discussion of volatility types alongside the SENSEX chart. For a changing delta at a fixed strike, turn to “The Gamma”, pp. 103–104. Page numbers refer to the 1994 edition. <a href="https://www.mheducation.com/highered/mhp/product/option-volatility-pricing-advanced-trading-strategies-techniques-2nd-edition.html" target="_blank" rel="noopener" title="Opens in a new tab or window">Publisher’s newer edition</a></p>
                 <details><summary>Natenberg exercise · What if NIFTY settles at 25,800?</summary><p>The 25,650 call pays 150 points. After the 196.40 premium, the buyer loses 46.40 points per unit. The index had to settle another 46.40 points higher to reach break-even before costs.</p></details>

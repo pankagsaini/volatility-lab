@@ -125,7 +125,7 @@ const server = http.createServer((request,response) => {
     assert.deepEqual(await figures.evaluateAll(images => images.map(img => new URL(img.src).pathname.split('/').pop())), [
       'two-price-paths.png', 'nifty-call-payoff.png', 'sensex-volatility.png', 'sensex-iv-distribution.png',
       'nifty-term.png', 'nifty-smile.png', 'nifty-fixed-strike.png', 'nifty-call-greeks.png',
-      'nifty-expiry-observations.png', 'nifty-expiry-profile.png', 'banknifty-trade-costs.png'
+      'nifty-structure-payoffs.png', 'nifty-expiry-observations.png', 'nifty-expiry-profile.png', 'banknifty-trade-costs.png'
     ]);
     const replay = JSON.parse(fs.readFileSync(path.join(root, 'archive/backtest/replay/NIFTY-2026-12-03.json')));
     const afternoon = replay.points.find(p => p.at.startsWith('2026-12-03T15:15:44'));
@@ -157,6 +157,29 @@ const server = http.createServer((request,response) => {
     assert.match(await guide.locator('#forecasts').innerText(), /6\.96% annualized realized volatility/);
     const legResults = await guide.locator('#banknifty-legs tbody td:last-child').allTextContents();
     assert.deepEqual(legResults, ['+332.45', '−334.20', '−134.65', '+137.50']);
+    const chapterIds = await guide.locator('article section').evaluateAll(items => items.map(el => el.id));
+    const indexedIds = await guide.locator('#contents .course-unit a').evaluateAll(items => items.map(a => a.hash.slice(1)));
+    assert.deepEqual(indexedIds, chapterIds, 'The course index follows the actual lesson order');
+    assert.equal(await guide.locator('#book-map dt').count(), 3);
+    assert.equal(await guide.locator('article section .book-reference').count(), chapterIds.length - 1);
+    assert.equal(await guide.locator('article section .lesson-tool a').count(), chapterIds.length - 1);
+    const entryMarks = await guide.locator('#parity-case tbody tr').evaluate(row =>
+      Array.from(row.cells, cell => Number(cell.textContent.replaceAll(',', ''))));
+    const [strike, call, put, future] = entryMarks;
+    const termYears = (26 - 10 / 1440) / 365;
+    const synthetic = strike + (call - put) * Math.exp(0.060620585 * termYears);
+    assert.equal(synthetic.toFixed(2), '25783.22');
+    assert.equal((synthetic - future).toFixed(2), '-6.08');
+    assert.match(await guide.locator('#parity').innerText(), /25,783\.22[\s\S]*−6\.08 points/);
+    const laterVariance = squaredReturns.slice(1).reduce((sum, r) => sum + r, 0);
+    assert.equal((100 * Math.sqrt(245 * laterVariance / 3)).toFixed(2), '8.00');
+    assert.match(await guide.locator('#variance-case').innerText(), /8\.00%/);
+    const expiryLevel = 25930.51;
+    const payoffText = await guide.locator('#structures .trader-question').innerText();
+    const straddle = expiryLevel - 25650 - 196.40 - 145.90;
+    const strangle = expiryLevel - 25700 - 124.45 - 169.60;
+    const spread = 50 - (196.40 - 169.60);
+    for (const result of [straddle, strangle, spread]) assert(payoffText.includes(Math.abs(result).toFixed(2)));
     const exercises = guide.locator('#reading details');
     assert.equal(await exercises.count(), 3);
     for (const exercise of await exercises.all()) {
@@ -185,7 +208,7 @@ const server = http.createServer((request,response) => {
       assert.equal(new URL(guide.url()).hash, '#contents');
     }
     assert.equal(guideContext.pages().length, pageCount, 'Moving between chapters stays in one tab');
-    await guide.getByRole('link', {name:'Read the volatility chart'}).click();
+    await guide.locator('#contents a[href="#volatility"]').click();
     await guide.getByText('How the Lab calculates HV and the spread', {exact:true}).click();
     assert(await guide.getByText('HV10 needs 11 closing levels', {exact:false}).isVisible());
     assert.equal(await guide.evaluate(()=>document.documentElement.scrollWidth), 320);
