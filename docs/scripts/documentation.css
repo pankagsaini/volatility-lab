@@ -19,6 +19,8 @@ body {
 .guide-contents h2 { font-size: .95rem; margin-bottom: 8px; }
 .guide-contents a { display: block; padding: 6px 0; color: #b3c2d4; font-size: .88rem; }
 .guide-contents a:hover, article a { color: var(--cyan); text-decoration: underline; text-underline-offset: .2em; }
+.guide-contents .course-unit + .course-unit { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+.guide-contents .course-unit h3 { color: #eef3fa; font-size: .86rem; margin: 0 0 3px; }
 .guide article { max-width: 74ch; min-width: 0; }
 .guide section { padding: 28px 0; border-top: 1px solid var(--border); scroll-margin-top: 18px; }
 .guide section:first-child { padding-top: 0; border: 0; }
@@ -31,6 +33,11 @@ article figure { margin: 20px 0 16px; padding: clamp(9px, 2vw, 18px); border: 1p
 .case-figure img { width: 100%; height: auto; margin-top: 10px; }
 .case-figure figcaption, .guide caption { color: #e7eef8; font-weight: 650; text-align: left; line-height: 1.45; }
 .guide .figure-note, .guide .source-note { color: #a8b9cd; font-size: .82rem; }
+.guide section .lesson-tool, .guide section .book-reference { font-size: .84rem; color: #b3c2d4; }
+.guide section .lesson-tool { margin-top: 6px; }
+.guide section .book-reference { border-top: 1px solid var(--border); padding-top: 12px; }
+.book-map dt { margin-top: 14px; }
+.book-map dd { margin: 4px 0 0; }
 .guide table { width: 100%; margin: 20px 0 16px; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .92rem; }
 .guide caption { padding-bottom: 8px; }
 .guide td, .guide th { padding: 8px; border-bottom: 1px solid var(--border); text-align: right; }
@@ -50,6 +57,11 @@ article figure { margin: 20px 0 16px; padding: clamp(9px, 2vw, 18px); border: 1p
 @media (max-width: 800px) {
   .guide-layout { grid-template-columns: minmax(0, 1fr); }
   .guide-intro { padding-top: 28px; }
+}
+@media (min-width: 540px) and (max-width: 800px) {
+  .guide-contents { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 22px; }
+  .guide-contents h2 { grid-column: 1 / -1; }
+  .guide-contents .course-unit + .course-unit { margin-top: 0; padding-top: 0; border: 0; }
 }
 @media (max-width: 640px) {
   .workspace-nav { display: grid; }
