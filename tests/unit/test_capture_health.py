@@ -1,0 +1,190 @@
+import json
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from scripts import check_capture_health as health
+from scripts.capture_health_issue import reconcile
+
+
+def at(day, hour):
+    return datetime.fromisoformat(f"{day}T{hour}:00+05:30")
+
+
+def regular(day):
+    window = [(at(day, "09:15"), at(day, "15:45"))] if day.weekday() < 5 else []
+    return {"NFO": window, "BFO": window}
+
+
+def report(symbols, stamp):
+    return {"status": "complete", "mode": "snapshot", "provider": "Upstox",
+            "day": str(stamp.date()), "retrieved_at": stamp.isoformat(),
+            "records": [{"label": f"{s}|2027-01-26", "chain_retrieved_at": stamp.isoformat(),
+                         "data": [{"strike_price": 100}]} for s in symbols]}
+
+
+def documents(now, published):
+    day = str(published.date())
+    result = {"primary status": {"mode": "intraday", "interval": "1", "archive_storage": "ok",
+                                 "triggers": ["scheduledCapture", "scheduledWatchdog"],
+                                 "last_snapshot_at_ms": str(int(now.timestamp() * 1000))},
+              "secondary status": {"minute_schedule": "enabled", "watchdog_installed": True,
+                                   "archive_folder_ready": True, "primary_archive_configured": True,
+                                   "archive_storage": "ok", "last_archive_writer": {"at": now.isoformat(), "writer": "primary"}},
+              "live_state.json": {"forecasts": {}}, "index-research.json": {"indices": {}},
+              "eod-chains.json": {"indices": {}}}
+    for group, symbols in health.GROUPS.items():
+        result[group + " latest"] = report(symbols, now)
+        result["latest-snapshot.json" if group == "primary" else "secondary-latest-snapshot.json"] = report(symbols, published)
+        for symbol in symbols:
+            forecast = {"training_through": day}
+            if group == "primary":
+                result["live_state.json"]["forecasts"][symbol] = forecast
+            else:
+                result["index-research.json"]["indices"][symbol] = {"forecast": forecast}
+            result["eod-chains.json"]["indices"][symbol] = {"day": day, "contracts": {"expiry": {}}}
+    return result
+
+
+class TestTargets(unittest.TestCase):
+    def test_open_warmup_and_publication_grace(self):
+        for hour, live, publish in (("08:00", "2026-12-04T15:37", "2026-12-04"),
+                                    ("09:19", "2026-12-04T15:37", "2026-12-04"),
+                                    ("09:23", "2026-12-07T09:15", "2026-12-04"),
+                                    ("16:45", "2026-12-07T15:37", "2026-12-04"),
+                                    ("19:30", "2026-12-07T15:37", "2026-12-07")):
+            with self.subTest(hour=hour):
+                actual, pub = health.targets(at("2026-12-07", hour), regular)
+                self.assertEqual(actual["NFO"].isoformat(timespec="minutes")[:16], live)
+                self.assertEqual(str(pub["NFO"].date()), publish)
+
+    def test_independent_holidays_and_evening_session(self):
+        def calendar(day):
+            if day == date(2026, 12, 6):
+                return {"NFO": [], "BFO": [(at(day, "18:00"), at(day, "19:00"))]}
+            return regular(day)
+        live, due = health.targets(at("2026-12-06", "18:30"), calendar)
+        self.assertEqual(live["BFO"], at("2026-12-06", "18:22"))
+        self.assertEqual(live["NFO"], at("2026-12-04", "15:37"))
+        self.assertEqual(due["BFO"], due["NFO"])
+        _, due = health.targets(at("2026-12-06", "22:30"), calendar)
+        self.assertEqual(due["BFO"], at("2026-12-06", "19:00"))
+        self.assertEqual(due["NFO"], at("2026-12-04", "15:45"))
+
+    def test_break_and_late_publication(self):
+        def calendar(day):
+            if day == date(2026, 12, 7):
+                windows = [(at(day, "10:00"), at(day, "11:00")), (at(day, "18:00"), at(day, "21:00"))]
+                return {"NFO": windows, "BFO": windows}
+            return regular(day)
+        live, _ = health.targets(at("2026-12-07", "12:00"), calendar)
+        self.assertEqual(live["NFO"], at("2026-12-07", "10:52"))
+        self.assertEqual(health.publication_due(at("2026-12-07", "21:00")), at("2026-12-08", "10:30"))
+
+    def test_invalid_calendar_does_not_suppress_alerts(self):
+        for body in ({"status": "error"}, {"status": "success", "data": [{"exchange": "NFO", "start_time": 9, "end_time": 15}]}):
+            with self.subTest(body=body), patch.object(health, "fetch", return_value=body), self.assertRaises(ValueError):
+                health.sessions(date(2026, 12, 8))
+        with patch.object(health, "fetch", return_value={"status": "success", "data": []}):
+            self.assertEqual(health.sessions(date(2026, 12, 8)), {"BFO": [], "NFO": []})
+        with self.assertRaises(ValueError):
+            health.targets(at("2026-12-08", "12:00"), lambda day: {"BFO": [], "NFO": []})
+
+
+class TestData(unittest.TestCase):
+    def setUp(self):
+        self.now = at("2026-12-08", "12:00")
+        self.live, self.due = health.targets(self.now, regular)
+        self.docs = documents(self.now, self.due["NFO"])
+
+    def assess(self):
+        return health.assess(self.docs, self.now, self.live, self.due)
+
+    def test_healthy_market(self):
+        self.assertEqual(self.assess(), [])
+
+    def test_fresh_envelope_cannot_hide_old_single_chain(self):
+        rec = self.docs["primary latest"]["records"][0]
+        rec["chain_retrieved_at"] = at("2026-12-08", "11:45").isoformat()
+        rec["retrieved_at"] = self.now.isoformat()
+        self.assertEqual(len(self.assess()), 1)
+        self.assertIn("NIFTY has no usable chain", self.assess()[0])
+
+    def test_trigger_writer_and_storage_separately(self):
+        self.docs["primary status"]["triggers"] = ["scheduledCapture"]
+        self.docs["primary status"]["last_snapshot_at_ms"] = "0"
+        self.docs["secondary status"].update(archive_storage="unknown")
+        self.docs["secondary status"]["last_archive_writer"]["writer"] = "secondary_fallback"
+        alerts = self.assess()
+        self.assertEqual(len(alerts), 4)
+        self.assertTrue(any("primary Drive writer" in line for line in alerts))
+
+    def test_independent_published_freshness(self):
+        self.docs["latest-snapshot.json"]["records"].pop()
+        self.docs["live_state.json"]["forecasts"]["NIFTY"]["training_through"] = "2026-12-04"
+        self.docs["index-research.json"]["indices"]["SENSEX"]["forecast"]["training_through"] = "2055-01-01"
+        self.docs["eod-chains.json"]["indices"]["FINNIFTY"] = {"day": "bad"}
+        self.assertEqual(len(self.assess()), 5)
+        self.assertTrue(any("latest-snapshot.json BANKNIFTY" in line for line in self.assess()))
+
+    def test_split_exchange_last_and_verified_option_only_records(self):
+        self.live["BFO"] = self.due["BFO"] - 8 * health.MINUTE
+        latest = self.docs["secondary latest"]
+        latest.update(feed="index-pilot", status="partial")
+        sensex, finnifty, midcap = latest["records"]
+        latest["records"] = [finnifty]
+        latest["option_only"] = {"records": [midcap]}
+        self.docs["last SENSEX"] = report(["SENSEX"], self.due["BFO"])
+        self.assertEqual(self.assess(), [])
+        del self.docs["last SENSEX"]
+        self.assertTrue(any("SENSEX has no usable chain" in line for line in self.assess()))
+
+    def test_failed_calendar_and_unreadable_assets_remain_visible(self):
+        urls = {"primary status": "p", "eod-chains.json": "e"}
+        with patch.object(health, "endpoints", return_value=urls), patch.object(health, "targets", side_effect=ValueError), \
+                patch.object(health, "fetch", side_effect=OSError):
+            alerts = health.run()
+        self.assertEqual(len(alerts), 3)
+        self.assertTrue(any("session timings unavailable" in line for line in alerts))
+
+
+class TestIssues(unittest.TestCase):
+    def test_dedup_update_recover_and_isolated_notification_test(self):
+        issues, writes = [], []
+
+        def fake(method, url, body=None, paginate=False):
+            if method == "GET":
+                self.assertTrue(paginate)
+                return [[i for i in issues if i["state"] == "open"]]
+            writes.append(method)
+            if method == "POST":
+                issue = {"number": len(issues) + 1, "state": "open"}
+                issues.append(issue)
+            else:
+                issue = issues[int(url.split("/")[-1]) - 1]
+            issue.update(body)
+            if "assignees" in body:
+                issue["assignees"] = [{"login": login} for login in body["assignees"]]
+            return issue
+
+        repo = "owner/lab"
+        reconcile(repo, [], api=fake)
+        reconcile(repo, ["stale"], api=fake)
+        reconcile(repo, ["stale"], api=fake)
+        self.assertEqual(writes, ["POST"])
+        reconcile(repo, ["stale", "storage"], api=fake)
+        self.assertEqual(writes, ["POST", "PATCH"])
+        reconcile(repo, ["notification test"], test=True, api=fake)
+        self.assertEqual([i["state"] for i in issues], ["open", "closed"])
+        reconcile(repo, [], api=fake)
+        self.assertEqual(issues[0]["state"], "closed")
+
+    def test_owner_assignment_required(self):
+        api = MagicMock(side_effect=[[[]], {"number": 1, "assignees": []}])
+        with self.assertRaisesRegex(RuntimeError, "assign"):
+            reconcile("owner/repo", ["stale"], api=api)
+
+
+if __name__ == "__main__":
+    unittest.main()
