@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {isDeepStrictEqual} = require('node:util');
+const assets = require('./replay_assets.cjs');
 const root = path.resolve(__dirname, '..');
 const symbols = new Set(['NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY']);
 const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
@@ -21,7 +22,11 @@ function checkIdentity(item) {
 
 function loadSession(directory, item) {
   checkIdentity(item);
-  const bytes = fs.readFileSync(path.join(directory, 'replay', item.file));
+  let bytes = fs.readFileSync(path.join(directory, 'replay', item.file));
+  if (item.releaseAsset === true) {
+    assert.equal(bytes.toString().replace(/\r\n$/, '\n'), assets.pointer(item), 'Invalid release pointer for ' + item.file);
+    bytes = assets.getAsset(item);
+  }
   const digest = crypto.createHash('sha256').update(bytes).digest('hex');
   assert.equal(digest, item.sha256, 'Replay checksum mismatch for ' + item.file);
   const session = JSON.parse(bytes);
@@ -235,7 +240,7 @@ function stage(archive, overlay, destination, revision, recordReceipts = false) 
           replayBytes += bytes.length;
         } else {
           assert(manifest.archiveRevision, 'A checked-out data revision is required for older replay files');
-          published.storage = 'archive';
+          published.storage = item.releaseAsset === true ? 'release' : 'archive';
         }
         entries.set(item.file, published);
       }
@@ -276,5 +281,8 @@ function stageProject(recordReceipts = false) {
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n');
   if (mib > 256) console.warn('::warning::Replay data exceeds the 256 MiB review threshold.');
 }
-if (require.main === module) stageProject(process.argv.includes('--record-receipts'));
+if (require.main === module) {
+  if (process.argv.includes('--publish-assets')) assets.externalize(path.join(root,'.session-archive'),loadSession);
+  else stageProject(process.argv.includes('--record-receipts'));
+}
 module.exports = {stage, stageProject};

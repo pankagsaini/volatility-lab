@@ -30,6 +30,18 @@ assert.doesNotMatch(source, /(?:\|\||&&|\?\?)=/, 'The Apps Script deployment par
 vm.runInContext(source, cloud);
 const get = parameter => cloud.doGet({parameter});
 {
+  const request = {action:'recorded_replay',symbol:'SENSEX',day:'2026-12-09',sha256:'f'.repeat(64)};
+  const zipped = gzipSync('example');
+  cloud.UrlFetchApp = {fetch:url=>{
+    assert.equal(url,'https://github.com/pankagsaini/volatility-lab/releases/download/replay-2026-12/SENSEX-2026-12-09-'+request.sha256+'.json.gz');
+    return {getResponseCode:()=>200,getBlob:()=>({getBytes:()=>zipped})};
+  }};
+  cloud.Utilities.base64Encode = bytes=>Buffer.from(bytes).toString('base64');
+  assert.equal(gunzipSync(Buffer.from(get(request).text,'base64')).toString(),'example');
+  assert.equal(JSON.parse(get({...request,symbol:'../private'}).text).error,'Invalid recorded session');
+  assert.equal(JSON.parse(get({...request,sha256:'bad'}).text).error,'Invalid recorded session');
+}
+{
   const desk=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
   const day='2026-12-08', start=Date.parse(day+'T11:29:00+05:30');
   const props=cloud.PropertiesService.getScriptProperties();

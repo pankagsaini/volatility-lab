@@ -1,5 +1,7 @@
 """Check that the live Backtest manifest and replay bytes match the imported sessions."""
 import argparse
+import base64
+import gzip
 import hashlib
 import json
 import re
@@ -35,11 +37,20 @@ def verify(proof, revision=None):
             if not re.fullmatch("[a-f0-9]{40}", sha):
                 raise ValueError("Invalid archive revision")
             url = RAW + sha + "/replay/" + name
-        with requests.get(url, stream=True, timeout=(8, 90)) as response:
+        query = {}
+        released = published.get("storage") == "release"
+        if released:
+            config = Path(__file__).resolve().parents[1] / "volatility_lab/cloud/apps_script/sync_config.json"
+            url = json.loads(config.read_bytes())["web_app_url"]
+            query = {"action":"recorded_replay","symbol":row["symbol"],"day":row["date"],"sha256":row["sha256"]}
+        with requests.get(url, params=query, stream=True, timeout=(8, 90)) as response:
             response.raise_for_status()
             digest = hashlib.sha256()
-            for block in response.iter_content(262144):
-                digest.update(block)
+            if released:
+                digest.update(gzip.decompress(base64.b64decode(response.content, validate=True)))
+            else:
+                for block in response.iter_content(262144):
+                    digest.update(block)
         if digest.hexdigest() != row["sha256"]:
             raise ValueError(f"Checksum mismatch for {name}")
         return f"{row['symbol']}  {row['date']}  {row['points']} timestamps  SHA-256 verified"

@@ -6,6 +6,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
 const {stage} = require('../../scripts/stage_backtest.cjs');
+const assets = require('../../scripts/replay_assets.cjs');
+const {gzipSync} = require('node:zlib');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vl-stage-test-'));
 const destination = path.join(temp, 'site');
 const archive = path.join(temp, 'baseline');
@@ -73,7 +75,7 @@ async function test() {
   assert.deepEqual(history.NIFTY[original.date],{marks:{'09:25':[15500,101,99]},indexClose:15501,atmIv:12});
   assert.equal(history.NIFTY[latest.date].indexClose,15499);
   assert.equal(fs.readFileSync(path.join(destination,'backtest-replay.js'),'utf8'),'baseline');
-  const app=vm.createContext({crypto:crypto.webcrypto,TextDecoder});
+  const app=vm.createContext({crypto:crypto.webcrypto,TextDecoder,URLSearchParams,Blob,Response,atob,DecompressionStream});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/backtest-workspace.js'),'utf8'),app);
   const cold=m.sessions[1];
   assert(!fs.existsSync(path.join(destination,'replay',cold.file)));
@@ -89,6 +91,17 @@ async function test() {
   }
   await assert.rejects(app.readRecordedSession(cold,'master',()=>assert.fail()),/Invalid archived session location/);
   await assert.rejects(app.readRecordedSession(cold,revision,()=>new Response('different prices')),/archive changed/);
+  const released = {...cold,storage:'release'};
+  const releasedBytes = fs.readFileSync(path.join(overlay,'replay',cold.file));
+  const compressed = gzipSync(releasedBytes).toString('base64');
+  const fromRelease = await app.readRecordedSession(released,revision,(url,follow)=>{
+    assert.equal(follow,true);
+    assert.equal(new URL(url).searchParams.get('sha256'),cold.sha256);
+    return new Response(compressed);
+  },'https://collector.example/exec');
+  assert.equal(fromRelease.date,cold.date);
+  await assert.rejects(app.readRecordedSession({...released,sha256:'0'.repeat(64)},revision,
+    ()=>new Response(compressed),'https://collector.example/exec'),/archive changed/);
   const again=stage(archive,overlay,destination,revision);
   assert.deepEqual(again,stats);
   assert.deepEqual(manifest(),m);
@@ -121,6 +134,29 @@ async function test() {
   const patterns=['/replay/manifest.json','/replay/verified-index.json'].join('\n')+'\n';
   const prune=()=>git(['sparse-checkout','set','--no-cone','--stdin'],{input:patterns});
   prune();
+  {
+    const stored = new Map();
+    const mockSave = (row,bytes) => stored.set(row.sha256,bytes);
+    const originalGet = assets.getAsset;
+    assets.getAsset = row => stored.get(row.sha256);
+    try {
+      const paths = path.join(temp,'release-store');
+      publish(paths,[older,latest]);
+      const gitHere = args => execFileSync('git',['-C',paths,...args]);
+      gitHere(['init','--quiet']);
+      gitHere(['add','.']);
+      gitHere(['-c','user.email=fixture@example.invalid','-c','user.name=Fixture','commit','-qm','Existing replays']);
+      assets.externalize(paths,(directory,row)=>({bytes:fs.readFileSync(path.join(directory,'replay',row.file))}),mockSave);
+      const first = read(path.join(paths,'replay','manifest.json')).sessions.find(row=>row.releaseAsset);
+      assert.equal(fs.readFileSync(path.join(paths,'replay',first.file),'utf8'),assets.pointer(first));
+      assert.equal(stored.size,1);
+      gitHere(['add','.']);
+      gitHere(['-c','user.email=fixture@example.invalid','-c','user.name=Fixture','commit','-qm','Store one digest pointer']);
+      stage(archive,paths,destination,undefined,true);
+      assert.equal(manifest().sessions.find(row=>row.file===first.file).storage,'release');
+      assert.equal(crypto.createHash('sha256').update(stored.get(first.sha256)).digest('hex'),first.sha256);
+    } finally { assets.getAsset = originalGet; }
+  }
   stage(archive,sparse,destination,undefined,true);
   git(['add','replay/verified-index.json']);
   git(['commit','-qm','Verify initial replay data']);

@@ -1,6 +1,8 @@
 """One-session replay importing, using local broker-shaped observation fixtures."""
 
 from datetime import datetime
+from io import BytesIO
+from unittest.mock import MagicMock
 import gzip
 import json
 
@@ -17,6 +19,27 @@ AT = datetime.fromisoformat("2026-12-04T16:30:00+05:30")
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(importer.encode(value))
+
+
+def test_repair_hydrates_exact_previous_release(tmp_path, monkeypatch):
+    name = "SENSEX-" + DAY + ".json"
+    payload = {"date":DAY,"symbol":"SENSEX","points":[{"at":"09:16"}]}
+    raw = importer.encode(payload)
+    digest = importer.digest(raw)
+    row = {"date":DAY,"symbol":"SENSEX","points":1,"first":"09:16","last":"09:16",
+           "file":name,"sha256":digest,"releaseAsset":True}
+    (tmp_path / name).write_text("volatility-lab-replay-release-v1 " + digest + "\n")
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.raw = BytesIO(gzip.compress(raw))
+    def fetch(url, **kwargs):
+        assert url.endswith(f"/replay-2026-12/SENSEX-{DAY}-{digest}.json.gz")
+        return response
+    monkeypatch.setattr("requests.get",fetch)
+    assert importer.previous_payload(tmp_path,row,name) == payload
+    response.raw = BytesIO(gzip.compress(b"different"))
+    with pytest.raises(ValueError,match="checksum"):
+        importer.previous_payload(tmp_path,row,name)
 
 
 def snapshot(folder, clock, *, valid=True, price=10.0, day=DAY, expiries=(EXPIRY, OTHER), symbols=importer.SECONDARY):
