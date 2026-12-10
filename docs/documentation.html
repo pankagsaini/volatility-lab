@@ -51,6 +51,7 @@
             <a href="#forward-variance">Forward variance between expiries</a>
             <a href="#smile">Skew, smile and butterfly</a>
             <a href="#greeks">Delta, gamma, vega and theta</a>
+            <a href="#option-price-move">Why did this option move?</a>
           </div>
           <div class="course-unit">
             <h3>Build and manage a position</h3>
@@ -61,6 +62,7 @@
           <div class="course-unit">
             <h3>Evaluate a trade</h3>
             <a href="#backtests">Execution, slippage and fees</a>
+            <a href="#paired-exits">Did exiting early or adjusting help?</a>
             <a href="#risk-review">Position size, drawdown and trade review</a>
             <a href="#reading">Book-to-Lab topic index and exercises</a>
           </div>
@@ -368,6 +370,23 @@
             <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 6, pp. 99–116, on sensitivities. Bennett app. A.8 on the Greeks.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
+          <section id="option-price-move">
+            <h2>Why did this option move?</h2>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Smile → Why did this option move?</p>
+            <p>Follow the same strike and expiry at two times. On 8 December 2026, the NIFTY 26,050 call expiring on 29 December fell from <strong>423.125 to 401.675</strong> between 13:15 and 13:20 IST. Those were the midpoints between bid and ask. The price change to explain is <strong>−21.45 premium points</strong>.</p>
+            <table><caption>What changed during those five minutes?</caption><thead><tr><th>Input</th><th>What the Lab observed</th><th>Estimated points</th></tr></thead><tbody>
+              <tr><th scope="row">Delta</th><td>The matching December future fell from 26,216.20 to 26,178.35. Lower futures prices generally reduce a call’s value.</td><td>−22.11</td></tr>
+              <tr><th scope="row">Gamma</th><td>The call’s sensitivity to the future changed as the future moved.</td><td>+0.34</td></tr>
+              <tr><th scope="row">Vega</th><td>Broker IV edged down from 13.11% to 13.10%.</td><td>−0.24</td></tr>
+              <tr><th scope="row">Theta</th><td>Five minutes of time value elapsed.</td><td>−0.03</td></tr>
+              <tr><th scope="row">Unexplained difference</th><td>Difference between the observed change and the four model estimates.</td><td>+0.59</td></tr>
+            </tbody></table>
+            <p>Start with the observed change, then look for the largest contribution. Here the move in the future explains most of the fall. Repricing the option at both endpoints gives −22.04 points. Quotes, broker IV and a model need not agree exactly. Over the first minute alone the observed change was −1.63 points and the unexplained difference was −4.93. The five-minute explanation fits these observations much better.</p>
+            <p class="trader-question"><strong>Why might my selected strike have no explanation yet?</strong>The panel needs two recent same-session captures, the same listed future, dated interest-rate evidence, and fresh one-lot books for your chosen option. A weekly expiry often has no listed future with the same date. Try a listed monthly expiry and read the timestamps beside the result.</p>
+            <p class="source-note"><a href="guide/nifty-option-move-2026-12-08.json" target="_blank" rel="noopener">Recorded NIFTY comparisons and model inputs</a></p>
+            <p class="book-reference"><strong>Book topic.</strong> Natenberg, chapter 6, on option sensitivities. The worked figures above come from the Lab’s Upstox captures.</p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
           <section id="structures">
             <h2>Which position fits the move I expect?</h2>
             <p class="lesson-tool"><a href="./#backtest/recorded" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Backtest</a> → Recorded chains → Build your trade</p>
@@ -488,6 +507,30 @@
             <p>The opening difference between IV and HV described the market at entry. The trade earned just 1.10 premium points per unit at its recorded marks. Even before any extra allowance for slippage, charges turned the result negative. <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/ledger.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Archived S3 ledger</a> · <a href="https://github.com/pankagsaini/volatility-lab/blob/2280c4f8d6877bb3dac7a4bc6b65a1189ad1c06e/archive/backtest/replay/BANKNIFTY-2026-10-23.json" target="_blank" rel="noopener" title="Opens in a new tab or window">Four fixed-strike price series</a></p>
             <p class="trader-question"><strong>What costs are already in the result?</strong>In Backtest, <strong>Rolling options</strong> reports premium points per unit after the chosen slippage and before brokerage and taxes. <strong>Recorded chains</strong> reports net P&amp;L with estimated charges and selected slippage. Match the units and inspect incomplete exits, worst loss and drawdown. Each leg has a recorded price. To execute all four, a trader would need available bids for sales and offers for purchases at the required sizes. Slippage is the difference between the assumed fill and the price actually obtained.</p>
             <p class="book-reference"><strong>Book topics.</strong> Natenberg ch. 9 on liquidity and pricing errors. Sinclair ch. 6 on hedging costs and ch. 14 on reviewing a trade.</p>
+            <a class="contents-return" href="#contents">Back to contents</a>
+          </section>
+          <section id="paired-exits">
+            <h2>Did exiting early or adjusting help?</h2>
+            <p class="lesson-tool"><a href="./#backtest" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Backtest</a> → Rolling options or Recorded chains</p>
+            <p>Suppose a short straddle brings in 100 premium points. One rule buys it back after a completed minute prices the pair at 50 or less. The comparison holds to 15:15. Both use the same stop if the pair reaches 200, and both act at the next minute’s price after a trigger. The 50-point threshold is measured before trading costs.</p>
+            <table><caption>Average net premium points per paired session, December 2023 through November 2026</caption><thead><tr><th>Index and cycle</th><th>Paired sessions</th><th>Scheduled exit</th><th>Half-credit exit</th></tr></thead><tbody>
+              <tr><th scope="row">NIFTY weekly</th><td>513</td><td>3.20</td><td>2.73</td></tr>
+              <tr><th scope="row">NIFTY monthly</th><td>312</td><td>5.02</td><td>4.45</td></tr>
+              <tr><th scope="row">BANKNIFTY monthly</th><td>428</td><td>18.83</td><td>19.07</td></tr>
+              <tr><th scope="row">SENSEX weekly</th><td>462</td><td>16.51</td><td>15.25</td></tr>
+              <tr><th scope="row">SENSEX monthly</th><td>104</td><td>20.37</td><td>19.80</td></tr>
+              <tr><th scope="row">FINNIFTY monthly</th><td>53</td><td>20.82</td><td>16.77</td></tr>
+              <tr><th scope="row">MIDCPNIFTY monthly</th><td>92</td><td>15.98</td><td>14.78</td></tr>
+            </tbody></table>
+            <p>The NIFTY weekly target took effect on 53 sessions and cut average holding time by nine minutes across all 513. The win rate rose from 63.5% to 64.5%. Average net P&amp;L fell by 0.47 points. The paired weekly-bootstrap 95% interval ran from −1.54 to +0.68 points. All seven intervals included zero. Rows require complete traded-minute paths, dated lots and fees, and one tick of adverse slippage per fill. Illiquid sessions are more likely to drop out.</p>
+            <p><strong>What about changing the strikes?</strong> A separate replay began with the same one-lot short straddle and compared holding, closing, moving one leg, and moving both legs to the new ATM strike. It allowed one change when the magnitude of the combined short delta exceeded 0.20. Only four triggered index-sessions had synchronized, sufficiently sized bid/ask quotes for all four alternatives. Three were SENSEX and one was NIFTY. That sample cannot establish an adjustment rule.</p>
+            <table><caption>Average net premium points on sessions where all four alternatives could be priced, one adverse tick per fill</caption><thead><tr><th>Index</th><th>Sessions</th><th>Hold</th><th>Close</th><th>Move one leg</th><th>Re-center both</th></tr></thead><tbody>
+              <tr><th scope="row">NIFTY</th><td>1</td><td>+37.57</td><td>−21.56</td><td>+5.25</td><td>−26.78</td></tr>
+              <tr><th scope="row">SENSEX</th><td>3</td><td>+30.87</td><td>−21.65</td><td>−3.06</td><td>−2.83</td></tr>
+            </tbody></table>
+            <p class="trader-question"><strong>What should I look at before the average?</strong>Read how many sessions completed every alternative. A missing exit quote can selectively remove a difficult trade. Then compare the extra fees, time in the position and worst losses on the same sessions.</p>
+            <p class="source-note"><a href="guide/paired-exits-results.json" target="_blank" rel="noopener">Exit results, coverage and slippage tests</a> · <a href="guide/recorded-adjustment-results.json" target="_blank" rel="noopener">Adjustment results and missing quote counts</a></p>
+            <p class="book-reference"><strong>Book topic.</strong> Sinclair, <em>Volatility Trading</em>, on the costs of managing an option position. The rules and results here are Lab experiments.</p>
             <a class="contents-return" href="#contents">Back to contents</a>
           </section>
           <section id="risk-review">

@@ -67,6 +67,22 @@ Lock the ATM pair and wings at 09:45 IST. At 10:00, subtract the log change in t
 
 The target is the sum of 30 squared one-minute log spot returns through 10:30. All 31 spot levels are required. Compare a linear forecast using current ATM IV squared with two extensions, one adding the price divergence and one adding only its positive sign. Fit each index separately through November and score the following December–November year, ending in 2024, 2025 or 2026. Each fit needs 252 observations spanning at least 700 days to the cutoff. Resample held-out calendar weeks 2,000 times to estimate uncertainty in paired mean absolute error reductions. Positive values indicate improvement. Sparse coverage, changing expiry cycles and the lack of a dated Dhan expiry limit interpretation.
 
+## Reproduce the paired exit and adjustment studies
+
+The Course reports the paired results and links to aggregate JSON for each index. All times below are IST. The research runs offline once the packs, listing evidence and recordings are present.
+
+```sh
+python -m scripts.research.paired_exits ROLLING_PACKS dated-lots.csv RESULTS
+python -m scripts.research.recorded_study_inputs RESULTS/manifest.json RESULTS/replay LOCAL_REPLAY_CACHE
+python -m scripts.research.recorded_adjustments RESULTS
+```
+
+Use the rolling pack directory containing `catalog.json`. The exit study reads one listing row per symbol, cycle and trading date from the CSV. Columns are `symbol,cycle,day,expiry,lot,listing_day,range_check`. Prior dated exchange listings supply the expected expiry and lot. Dhan's rolling candles do not identify the expiry independently. The adjustment study takes its contract and lot from each dated recording. For exact reproduction, use the replay manifest in the study download. The input helper verifies each recording against the SHA-256 in that manifest.
+
+**Rolling exits.** Select ATM at 10:00, enter both fixed strikes at the 10:01 traded closes, and close at 15:15. Both alternatives trigger a stop when the combined premium doubles. One also takes profit when the combined premium halves. A trigger uses the next minute's traded closes. A missing intervening minute makes that arm incomplete. The report compares only sessions where both arms resolve and dated costs are available. The evaluation covers December 2023 through November 2026, with separate index/cycle, year and slippage breakdowns. The 95% interval resamples whole calendar weeks within each index and cycle. Minute closes are price proxies and can miss intraminute moves.
+
+**Recorded adjustments.** Begin with the same one-lot ATM straddle in the earliest recorded unexpired contract. Monitor its combined short delta from 10:02. At its first absolute reading above 0.20, compare holding, closing, rolling the less challenged leg inward to reduce absolute delta, and re-centering both legs at the observed ATM. Any change uses the next minute's capture, with at most one adjustment. For the bid/ask comparison each fill requires sufficient displayed quantity, fresh quotes after the decision and at most five seconds between the leg books. The `common_cohort` contains only triggered sessions with all four outcomes. Captured last-price comparisons are reported separately. Results include dated charges and one, two or five adverse ticks per fill.
+
 ## Publishing captured sessions
 
 Use a scratch directory for each batch. Both commands below take the same private source and prior-close file. For the secondary collector, use `--indices SENSEX FINNIFTY MIDCPNIFTY --research index-research.json` in place of `--candles daily-candle-history.json`.

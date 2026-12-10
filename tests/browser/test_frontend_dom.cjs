@@ -721,7 +721,10 @@ const server = http.createServer((request,response) => {
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
-    assert.equal(await page.locator('#panel-smile details').getAttribute('open'),null);
+    assert.equal(await page.locator('#panel-smile details[open]').count(),0);
+    await page.locator('#optionMovePanel summary').click();
+    await page.locator('#moveStatus').filter({hasText:/Waiting|needs two|Midpoint/}).waitFor();
+    await page.locator('#optionMovePanel summary').click();
     await page.locator('[data-tab="term"]').click();
     const displayedRisk = await page.locator('#kpiHvGarch').textContent();
     const firstTerm = await page.locator('#termMainTableBody tr').first().locator('td').allTextContents();
@@ -759,7 +762,7 @@ const server = http.createServer((request,response) => {
     await page.locator('#panel-term summary').filter({hasText:'Contract details'}).click();
     assert(await page.locator('#termMainTableBody').isVisible());
     await page.locator('[data-tab="smile"]').click();
-    await page.locator('#panel-smile summary').click();
+    await page.locator('#panel-smile summary').filter({hasText:'Option chain'}).click();
     assert(await page.locator('#smileMainTableBody').isVisible());
     assert.deepEqual(errors,[]);
     // First visit with only a saved intraday snapshot and published daily closes.

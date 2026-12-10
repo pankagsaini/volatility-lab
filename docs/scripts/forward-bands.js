@@ -148,5 +148,5 @@ const ForwardBands = (() => {
     }).join('');
     doc.getElementById('forwardBandTable').hidden = !check.bands.length;
   }
-  return {inspect, summary, render};
+  return {inspect, summary, render, bookIssue, rateAtCapture, liveTimestamp};
 })();

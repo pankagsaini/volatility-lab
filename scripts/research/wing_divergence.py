@@ -70,14 +70,16 @@ def candle_study(bars, step):
     return observe({m: v[0] for m, v in by_minute.items()}, atm, wings, marks, atm_iv)
 
 
-def dhan_rows(directory):
+def dhan_rows(directory, *, study=candle_study, requested_cycle=None):
     catalogue = json.loads((directory / "catalog.json").read_bytes())
     if catalogue["schema"] != 1:
         raise ValueError("Unknown rolling catalogue")
     sessions = {}
     for key, item in sorted(catalogue["windows"].items()):
         symbol = item["symbol"]
-        cycle = "WEEK" if symbol in ("NIFTY", "SENSEX") else "MONTH"
+        cycle = requested_cycle or ("WEEK" if symbol in ("NIFTY", "SENSEX") else "MONTH")
+        if requested_cycle and cycle not in item["cycles"]:
+            continue
         ref = item["cycles"][cycle]
         name = ref["name"]
         if (not re.fullmatch(rf"{symbol}_(\d{{4}}-\d{{2}}-\d{{2}})_(\d{{4}}-\d{{2}}-\d{{2}})\.zip", key)
@@ -97,7 +99,7 @@ def dhan_rows(directory):
                     day = member[:10]
                     if not key.split("_")[1] <= day < key.split("_")[2][:10]:
                         raise ValueError(f"Day outside window: {member}")
-                    row = candle_study(json.loads(gzip.decompress(archive.read(member))), STEPS[symbol])
+                    row = study(json.loads(gzip.decompress(archive.read(member))), STEPS[symbol])
                     session = symbol, day
                     if session in sessions:
                         # Conflicting revisions cannot contribute a convenient result.
