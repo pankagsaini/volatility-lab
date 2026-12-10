@@ -349,6 +349,13 @@ const server = http.createServer((request,response) => {
       assert(await page.locator('#btRetryMarks').isHidden());
     }
     assert.equal(await page.locator('#btLedgerBody tr').count(),1);
+    await page.locator('.bt-trade-details > summary').click();
+    const riskPanel=page.locator('#btLedgerBody details').filter({hasText:'Entry exposure, stress and stops'});
+    await riskPanel.locator('summary').click();
+    await riskPanel.locator('p').first().waitFor({state:'attached'});
+    assert.match(await riskPanel.textContent(),/Short calls ₹.+short puts ₹.+signed delta notional/i);
+    assert.match(await riskPanel.textContent(),/Full repricing unavailable/);
+    await page.locator('.bt-trade-details > summary').click();
     await page.unroute('**/backtest-data/historical-prices.json');
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.waitForFunction(()=>document.getElementById('btLoadStatus').textContent.includes('Archive updated')
@@ -616,6 +623,7 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-sym="NIFTY"]').click();
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'term');
     assert((await page.locator('#termMainTableBody').textContent()).includes('2026-11-17'));
+    assert((await page.locator('#forwardBandSummary').textContent()).includes('NIFTY'));
     assert((await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · active/);
@@ -708,7 +716,8 @@ const server = http.createServer((request,response) => {
       'The updated forecast appears on the term chart');
     assert((await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
       'The comparison and chart show the same latest daily forecast');
-    assert.equal(await page.locator('#panel-term details').getAttribute('open'),null);
+    assert.equal(await page.locator('#panel-term details').count(),2);
+    assert.equal(await page.locator('#panel-term details[open]').count(),0);
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
@@ -745,7 +754,9 @@ const server = http.createServer((request,response) => {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'0DTE desk must not overflow on mobile');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-0dte.png'),fullPage:true});
     await page.locator('[data-tab="term"]').click();
-    await page.locator('#panel-term summary').click();
+    await page.locator('#panel-term summary').filter({hasText:'Strike intervals'}).click();
+    assert(await page.locator('#forwardBandCoverage').isVisible());
+    await page.locator('#panel-term summary').filter({hasText:'Contract details'}).click();
     assert(await page.locator('#termMainTableBody').isVisible());
     await page.locator('[data-tab="smile"]').click();
     await page.locator('#panel-smile summary').click();

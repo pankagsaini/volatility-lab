@@ -34,6 +34,7 @@ const web = vm.createContext({ Date: Clock, console, window: {}, B76_RISK_FREE_R
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/snapshot-metrics.js'),'utf8'),web);
+const forwardBands = vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/forward-bands.js'),'utf8')+'\nForwardBands',web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8'),web);
 for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
   'black76IvDec', 'black76Iv', 'bsmIvDec', 'bsmGreeks', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
@@ -639,6 +640,23 @@ async function main() {
   books.catalogue = {indices:{NIFTY:{option_lot_sizes:{[expiry]:65}}}};
   assert.equal(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad,22);
   const callDepth = legRows[0].call_options.market_data;
+  const forwardCapture = clone(books);
+  const forwardRec = forwardCapture.records.find(r=>r.label.startsWith('NIFTY|'));
+  const forwardExpiry = '2026-11-17';
+  forwardCapture.catalogue = {day:forwardCapture.day,indices:{NIFTY:{option_lot_sizes:{[forwardExpiry]:65}}}};
+  forwardRec.label = 'NIFTY|'+forwardExpiry;
+  for (const node of forwardRec.data) {
+    node.expiry = forwardExpiry;
+    for (const side of ['call_options','put_options']) node[side].market_data.quote_source = 'Upstox /v2/market-quote/quotes';
+  }
+  const oldReceipt = web.pricingInputs.rate;
+  web.pricingInputs.rate = {...oldReceipt,sha256:'a'.repeat(64),checked_at:forwardCapture.retrieved_at,
+    yield_percent:100*Math.expm1(oldReceipt.model_rate*91/365)*365/91};
+  const parityRow = () => web.normalizeLiveSnapshot(forwardCapture).catalog.NIFTY[0];
+  assert.equal(forwardBands.inspect(parityRow()).bands.length,forwardRec.data.length);
+  forwardCapture.catalogue.day = '2026-11-13';
+  assert.match(forwardBands.summary(forwardBands.inspect(parityRow())),/No verified contract lot/);
+  web.pricingInputs.rate = oldReceipt;
   callDepth.quote_source = 'Upstox /v2/market-quote/quotes';
   const normalizedCall = () => web.normalizeLiveSnapshot(books).catalog.NIFTY[0].chain.find(n => n.k === legRows[0].strike_price);
   assert.equal(normalizedCall().cBookSource, callDepth.quote_source);

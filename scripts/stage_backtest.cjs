@@ -14,6 +14,49 @@ const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function pricingReceipts(previous = []) {
+  const site = path.join(root, 'docs');
+  const research = read(path.join(site, 'index-research.json'));
+  const closing = read(path.join(site, 'eod-chains.json'));
+  const bundles = [...previous, {
+    rate: read(path.join(root, 'volatility_lab/data/risk_free_rate.json')),
+    dividends: read(path.join(root, 'volatility_lab/data/dividend_yields.json'))
+  }, read(path.join(site, 'pricing-inputs.json')), {
+    dividends: Object.fromEntries(Object.entries(research.indices).map(([sym, row]) => [sym, row.dividend]))
+  }, ...(closing.rate_observations || []).map(rate => ({rate}))];
+  const checks = new Map();
+  function retain(row, symbol) {
+    if (!row || !Number.isFinite(Date.parse(row.checked_at)) || !/^[a-f0-9]{64}$/.test(row.sha256)) return;
+    const fields = ['checked_at', 'source', 'sha256', 'yield_percent', ...(symbol ? ['model_yield', 'as_of'] : ['model_rate'])];
+    const receipt = Object.fromEntries(fields.map(field => [field, row[field]]));
+    if (!checks.has(row.checked_at)) checks.set(row.checked_at, {dividends:{}});
+    const bundle = checks.get(row.checked_at), target = symbol ? bundle.dividends : bundle, key = symbol || 'rate';
+    assert(!target[key] || isDeepStrictEqual(target[key], receipt), 'Conflicting pricing receipts at ' + row.checked_at);
+    target[key] = receipt;
+  }
+  for (const bundle of bundles) {
+    retain(bundle.rate);
+    for (const sym of symbols) retain(bundle.dividends?.[sym], sym);
+  }
+  return [...checks].sort(([a], [b]) => Date.parse(a)-Date.parse(b) || a.localeCompare(b)).map(([, bundle]) => bundle);
+}
+
+function refreshPricing(destination, checkpoint) {
+  const file = path.join(destination, 'replay', 'manifest.json'), manifest = read(file);
+  const prior = checkpoint && fs.existsSync(checkpoint) ? read(checkpoint) : [];
+  const receipts = pricingReceipts([...(manifest.pricingReceipts || []), ...prior]);
+  function write(file, data) {
+    fs.mkdirSync(path.dirname(file), {recursive:true});
+    const temporary = file + '.' + crypto.randomUUID() + '.tmp';
+    try {
+      fs.writeFileSync(temporary, JSON.stringify(data));
+      fs.renameSync(temporary, file);
+    } finally { fs.rmSync(temporary, {force:true}); }
+  }
+  write(file, {...manifest, pricingReceipts:receipts});
+  if (checkpoint) write(checkpoint, receipts);
+}
+
 function checkIdentity(item) {
   assert(symbols.has(item.symbol) && day(item.date) && item.file === item.symbol + '-' + item.date + '.json',
     'Unexpected replay filename ' + item.file);
@@ -246,6 +289,7 @@ function stage(archive, overlay, destination, revision, recordReceipts = false) 
       }
     }
     manifest.sessions = [...entries.values()].sort((a, b) => a.date.localeCompare(b.date) || a.symbol.localeCompare(b.symbol));
+    manifest.pricingReceipts = pricingReceipts(manifest.pricingReceipts);
     fs.writeFileSync(path.join(output, 'replay', 'manifest.json'), JSON.stringify(manifest));
     const prices = 'historical-prices.json';
     if (hasOverlay && fs.existsSync(path.join(overlay, prices))) {
@@ -293,6 +337,8 @@ if (require.main === module) {
       return candidate;
     };
     assets.externalize(path.join(root,'.session-archive'),{validate,preserve:preserveSession,baseline});
+  } else if (process.argv[2] === '--refresh-pricing') {
+    refreshPricing(path.join(root, 'docs/backtest-data'), process.argv[3]);
   } else stageProject(process.argv.includes('--record-receipts'));
 }
-module.exports = {stage, stageProject, loadSession, preserveSession};
+module.exports = {stage, stageProject, loadSession, preserveSession, refreshPricing};

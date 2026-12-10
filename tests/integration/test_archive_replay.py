@@ -48,6 +48,8 @@ def test_retain_saved_snapshot_preserves_broker_data_and_rejects_ineligible_repl
     captured['records'].append(bank)
     captured['catalogue']['indices']['BANKNIFTY'] = captured['catalogue']['indices']['NIFTY'].copy()
     captured['forward_ledger'] = {'private': True}
+    hours = {'day': captured['day'], 'startMins': 555, 'endMins': 940}
+    captured['nfo_window'] = {**hours, 'internal': 'private metadata'}
     monkeypatch.setattr(refresh_forecasts, 'fetch_json', lambda *_: captured)
     output = tmp_path / 'latest-snapshot.json'
     refresh_forecasts.retain_snapshot(output)
@@ -55,6 +57,7 @@ def test_retain_saved_snapshot_preserves_broker_data_and_rejects_ineligible_repl
     restored = json.loads(before)
     assert restored['retrieved_at'] == captured['retrieved_at']
     assert restored['records'] == captured['records']
+    assert restored['nfo_window'] == hours
     assert 'forward_ledger' not in restored
 
     bank['chain_retrieved_at'] = '2026-11-13T10:27:59+05:30'

@@ -42,6 +42,11 @@ assert.equal(out.row.exitAt,'09:21:00');
 assert.equal(out.row.exitReason,'Stop loss');
 assert.equal(out.row.net,-494.4,'Observed overshoot, not a fictional fill at the stop threshold');
 assert.equal(out.row.gross,-400);
+assert.equal(out.row.stops[0].threshold,-100);
+assert.equal(out.row.stops[0].observed,-494.4);
+assert.equal(out.row.stops[0].triggerBasis,'Historical mark');
+assert.equal(out.row.stops[0].nextBook,null);
+assert.equal(out.row.stops[0].nextClose,null,'A later LTP capture cannot stand in for a completed traded bar');
 assert.equal(out.row.hvAsOf,'2026-11-17');
 out = trade([point('09:20',100),point('09:21',120),point('09:22',110)],{trail:100});
 assert.equal(out.row.exitReason,'Trailing stop');
@@ -108,10 +113,66 @@ assert.throws(()=>engine.sessionTrade({...session([]),hvAsOf:'2026-11-18'},'S2',
 const manifest={geometry:{NIFTY:{S2:geometry}}};
 // The entry chain, including the option side, determines the contracts held through exit.
 const optionRow=(strike,call,put,callDelta,putDelta)=>[strike,call,15,callDelta,10,1,put,15,putDelta,10,1];
+// Execute the same dated pricing inputs, clock and model the desk uses.
+const html=fs.readFileSync(path.join(__dirname,'../../docs/index.html'),'utf8');
+context.B76_INV_SQRT_2PI=1/Math.sqrt(2*Math.PI);
+for (const name of ['normPdf','normCdf','black76Greeks','black76Price']) {
+  const start=html.indexOf('      function '+name+'(');
+  vm.runInNewContext(html.slice(start,html.indexOf('\n      }',start)+8),context);
+}
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),context);
+const stamp='2026-11-13T06:34:25Z';
+const receiptAtEntry={rate:{source:'https://www.rbi.org.in/',sha256:'a'.repeat(64),yield_percent:5.8681,model_rate:Math.log1p(.058681*91/365)*365/91,checked_at:stamp},
+  dividends:{NIFTY:{source:'https://www.niftyindices.com/Factsheet/ind_nifty50.pdf',sha256:'b'.repeat(64),
+    yield_percent:1.42,model_yield:.0142,checked_at:stamp,as_of:'2026-10-30'}}};
+const stressSession={...session([point('09:20',100),point('09:21',100)]),expiry:'2026-11-23'};
+const stressGeometry=[[-1,'CE',0,2],[1,'PE',0,1]];
+const settings={...config,equity:1e4,lots:2,exit:'09:21',end:'09:20'};
+const riskFor=(record=stressSession,receipts=[receiptAtEntry])=>engine.sessionTrade(record,'S2',stressGeometry,settings,receipts).row.risk;
+const risk=riskFor();
+assert.equal(risk.shortCall,4000);
+assert.equal(risk.shortPut,0);
+assert.equal(risk.signedDelta,-3000);
+assert.equal(risk.equity,1e4);
+assert.equal(risk.scenarios.length,15);
+assert.equal(risk.scenarios.find(s=>s.spotPct===0 && s.ivPp===0).pnl,0);
+assert(risk.scenarios.find(s=>s.spotPct===10 && s.ivPp===20).pnl < -300,'Full revaluation captures losses beyond the linear delta on this short-gamma basket');
+assert(risk.scenarios.find(s=>s.spotPct===-10 && s.ivPp===20).pnl > 0);
+const noGreek={...stressSession,points:[{...stressSession.points[0],chain:[[100,100,null,null,1000,1,100,10,-.5,1000,1]]},stressSession.points[1]]};
+assert.equal(riskFor(noGreek).signedDelta,null);
+assert.equal(riskFor(noGreek).shortCall,4000);
+assert.equal(riskFor(noGreek).scenarios.length,0);
+const ahead={...receiptAtEntry,rate:{...receiptAtEntry.rate,checked_at:'2026-11-18T09:20:01+05:30'}};
+assert.equal(riskFor(stressSession,[ahead]).scenarios.length,0,'Reject a future receipt, even on the same day');
+assert.equal(riskFor(stressSession,[]).scenarios.length,0);
+const badRate={...receiptAtEntry,rate:{...receiptAtEntry.rate,model_rate:.058681}};
+assert.equal(riskFor(stressSession,[badRate]).scenarios.length,0,'Reject a rate that disagrees with the raw RBI yield');
+const badDividend={...receiptAtEntry,dividends:{NIFTY:{...receiptAtEntry.dividends.NIFTY,yield_percent:1.32}}};
+assert.equal(riskFor(stressSession,[badDividend]).scenarios.length,0,'Reject a dividend receipt with a different yield');
+assert.throws(()=>engine.validate({...config,equity:0}),/equity/);
 // Independent premium stops settle each original contract exactly once. Realized
 // legs contribute to the strategy total even after their quotes disappear.
 const stopPoint=(time,call,put)=>point(time,0,{chain:[optionRow(100,call,put,.5,-.5)]});
 const shortCall=[-1,'CE',0,1,'offset',25], shortPut=[-1,'PE',0,1,'offset'];
+const triggerPoint=priced('09:21',130), tooSmall=priced('09:22',150), later=priced('09:23',160);
+tooSmall.quoteEvidence[100][0]=[Date.parse(tooSmall.at),Date.parse(tooSmall.at),140,151,99,19];
+const bookStop=engine.sessionTrade(session([priced('09:20',100),triggerPoint,tooSmall,later]),'CUSTOM',[shortCall],{...config,lots:2,priceMode:'verified'}).row.stops[0];
+assert.equal(bookStop.threshold,125);
+assert.equal(bookStop.observed,130);
+assert.equal(bookStop.nextBook.at,later.at);
+assert.equal(bookStop.nextBook.prices[0],161);
+assert.equal(bookStop.nextBook.change,-620,'Cover the short at the displayed ask for all 20 units');
+assert.equal(bookStop.nextClose,null);
+const candleOnly={...session([priced('09:20',100),triggerPoint,later].map(p=>({...p,source:'Dhan.zip'}))),source:'Dhan traded minute close'};
+const candleStop=engine.sessionTrade(candleOnly,'CUSTOM',[shortCall],config).row.stops[0];
+assert.equal(candleStop.nextClose.at,later.at);
+assert.equal(candleStop.nextBook,null,'A minute candle cannot establish an exit book, even if a quote field is attached');
+const nextClose=point('09:24',180,{source:'Upstox 1-minute candle close'});
+const closeReceipt={...receipt,instruments:[{kind:'CE',strike:100,sha256:'a'.repeat(64),bars:[['09:23',180,1]]}]};
+const gapStop=engine.sessionTrade({...session([priced('09:20',100),triggerPoint,nextClose]),backfill:closeReceipt},'CUSTOM',[shortCall],config).row.stops[0];
+assert.equal(gapStop.nextClose.at,nextClose.at);
+assert.equal(gapStop.nextClose.change,-500);
+assert.equal(gapStop.nextBook,null);
 const stopped=(legs,points,exits={})=>engine.replay([session(points)],manifest,
   {...config,structure:'CUSTOM',legs,end:'09:20',exit:'09:22',...exits});
 const staggered=[stopPoint('09:20',100,100),stopPoint('09:21',130,null),stopPoint('09:22',null,66)];
@@ -136,6 +197,11 @@ const stopBoth=stopped([shortCall,[...shortPut,25]],[staggered[0],stopPoint('09:
 assert.equal(stopBoth.rows[0].exitAt,'09:21:00');
 assert.equal(stopBoth.rows[0].gross,-650,'A gap beyond the threshold fills at the observed price');
 assert.equal(stopBoth.rows[0].exitReason,'All legs stopped');
+const combined=stopped([shortCall,[...shortPut,25]],[staggered[0],stopPoint('09:21',125,140),priced('09:22',150)],{stop:500}).rows[0];
+assert.equal(combined.stops.length,3,'Keep both leg stops and the simultaneous strategy stop');
+const basketStop=combined.stops.find(s=>s.rule==='Stop loss');
+assert.equal(basketStop.contracts.length,2);
+assert.equal(basketStop.nextBook.change,-370,'Both stopped legs appear in the strategy comparison');
 const slipTrigger=stopped([shortCall],[stopPoint('09:20',100,100),stopPoint('09:21',124.95,100)],{slip:1});
 assert.equal(slipTrigger.rows[0].exitAt,'09:21:00','The short stop uses the slipped entry fill as its basis');
 assert(stopped([shortCall],[priced('09:20',100),priced('09:21',135,120001)],

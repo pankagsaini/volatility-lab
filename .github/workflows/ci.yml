@@ -141,6 +141,7 @@ jobs:
       - name: Verify research charts and archived replay
         run: |
           node tests/browser/test_frontend.cjs
+          node tests/browser/test_expiry_settlement.cjs
           node tests/browser/test_rolling_replay.cjs
           node tests/browser/test_remaining_volatility.cjs
 

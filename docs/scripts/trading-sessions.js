@@ -63,6 +63,26 @@ const TradingSessions = (() => {
       Math.min(hours.endMins, day >= '2026-12-07' ? 930 : regularClose(day));
     return Date.parse(day + 'T00:00:00+05:30') + close * 60000;
   }
+  function expirySession(day, symbol, exchangeWindow) {
+    const calendar = session(day), midnight = Date.parse(day+'T00:00:00+05:30');
+    if (!Number.isFinite(midnight) || exchangeWindow === null) return null;
+    let hours = calendar;
+    if (exchangeWindow) {
+      const startMins = (exchangeWindow.start-midnight)/60000, endMins = (exchangeWindow.end-midnight)/60000;
+      if (!Number.isInteger(startMins) || !Number.isInteger(endMins) ||
+          startMins < 0 || endMins <= startMins || endMins >= 1440) return null;
+      hours = {...calendar,startMins,endMins};
+    } else if (symbol === 'SENSEX' && (!annualSourced(day) || calendar?.label)) {
+      // A dated NSE exception alone cannot verify BFO's session.
+      return null;
+    }
+    if (!hours) return null;
+    const regular = !hours.label && hours.startMins === 555 && hours.endMins === regularClose(day);
+    const segmentEnd = midnight + hours.endMins*60000;
+    return {start:midnight + hours.startMins*60000, segmentEnd, hours,
+      end:regular && day >= '2026-12-07' ? midnight + 930*60000 : segmentEnd,
+      regime:day < '2026-08-03' ? 'Pre-CAS' : day < '2026-12-07' ? 'Original CAS' : 'Revised CAS'};
+  }
   function apply(calendar) {
     if (!calendar || !/^\d{4}$/.test(calendar.year) || !Array.isArray(calendar.closed)) return;
     const prefix = String(calendar.year) + '-';
@@ -112,5 +132,5 @@ const TradingSessions = (() => {
     }
     return result;
   }
-  return {apply, applyDated, captureHours, session, previous, history, expiryMillis, sourced, annualSourced};
+  return {apply, applyDated, captureHours, session, previous, history, expiryMillis, expirySession, sourced, annualSourced};
 })();
