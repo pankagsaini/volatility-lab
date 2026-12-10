@@ -33,6 +33,13 @@ jobs:
         with:
           ref: backtest-session-data
           path: .session-archive
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /primary-imports.json
+            /secondary-imports.json
+            /historical-prices.json
+            /replay/manifest.json
+            /replay/verified-index.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -83,16 +90,21 @@ jobs:
             fi
             git -c user.name=github-actions\[bot\] -c user.email=41898282+github-actions\[bot\]@users.noreply.github.com commit -m "Import verified options replay sessions"
           fi
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Validate the combined archive before publishing the candidate
+        id: validate
         run: |
-          node scripts/stage_backtest.cjs
+          node scripts/stage_backtest.cjs --record-receipts
+          git -C .session-archive add -- replay/verified-index.json
+          if ! git -C .session-archive diff --cached --quiet; then
+            git -C .session-archive -c user.name=github-actions\[bot\] -c user.email=41898282+github-actions\[bot\]@users.noreply.github.com commit -m "Record verified replay metadata"
+          fi
           git -C .session-archive push origin HEAD:refs/heads/backtest-session-data
+          echo "revision=$(git -C .session-archive rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Publish changed sessions or retry a delayed deployment
         env:
           GH_TOKEN: ${{ github.token }}
           CHANGED: ${{ steps.save.outputs.changed }}
-          REVISION: ${{ steps.save.outputs.revision }}
+          REVISION: ${{ steps.validate.outputs.revision }}
         run: |
           if [[ "$CHANGED" == true ]] || ! python scripts/verify_session_archive.py "$RUNNER_TEMP/proof.json" --revision "$REVISION"; then
             gh workflow run pages.yml --ref master
@@ -101,5 +113,5 @@ jobs:
       - name: Report groups that need a retry
         if: steps.import.outcome == 'failure'
         run: |
-          echo "::error::A collector or session is incomplete. Verified data was retained. The next scheduled run retries gaps."
+          echo "::error::A collector or session is incomplete. Verified data and gap receipts were retained. Scheduled runs revisit the past week. Older dates can be retried with the day input."
           exit 1

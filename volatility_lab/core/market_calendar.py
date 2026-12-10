@@ -9,14 +9,16 @@ import json
 import os
 from pathlib import Path
 
-from volatility_lab.core.annual_calendar import BASE_YEAR, validate_calendar, validate_year
+from volatility_lab.core.annual_calendar import BASE_YEAR, dated_windows, validate_calendar, validate_year
 
 MIN_SUPPORTED_YEAR = 2023
 _annual_path = os.environ.get('VL_EXCHANGE_CALENDAR')
-_annual = validate_calendar(json.loads(Path(_annual_path).read_bytes())) if _annual_path else {}
+_calendar = json.loads(Path(_annual_path).read_bytes()) if _annual_path else {'schema': 1, 'years': {}}
+_annual = validate_calendar(_calendar)
+_dated = dated_windows(_calendar)
 LAST_SOURCED_HOLIDAY_YEAR = BASE_YEAR + len(_annual)
 MAX_SUPPORTED_YEAR = max(2028, LAST_SOURCED_HOLIDAY_YEAR)
-CALENDAR_REVISION = hashlib.sha256(json.dumps(_annual, sort_keys=True).encode()).hexdigest()[:16]
+CALENDAR_REVISION = hashlib.sha256(json.dumps([_annual, _dated], sort_keys=True).encode()).hexdigest()[:16]
 
 
 class CalendarHorizonError(ValueError):
@@ -109,6 +111,9 @@ def session_window(d):
             raise ValueError('A session timestamp must specify its timezone.')
         d = d.astimezone(IST)
     cur = _coerce_date(d)
+    if cur.year > LAST_SOURCED_HOLIDAY_YEAR and cur.isoformat() in _dated:
+        hours = _dated[cur.isoformat()]
+        return tuple(datetime.combine(cur, time(m // 60, m % 60), tzinfo=IST) for m in hours) if hours else None
     if not is_trading_day(cur, include_special=True):
         return None
     if cur in SPLIT_SESSIONS:
@@ -139,8 +144,8 @@ def expiry_close(d):
         raise ValueError(f'No verified expiry session timing for {cur}.')
     # From 7 Dec 2026 expiring index contracts cease at 15:30, while other
     # index derivatives continue to 15:45 (NSE/FAOP/77356).
-    if cur >= date(2026, 12, 7) and cur not in SPECIAL_SESSIONS:
-        return datetime.combine(cur, time(15, 30), tzinfo=IST)
+    if cur >= date(2026, 12, 7) and window[0].time() == time(9, 15):
+        return min(window[1], datetime.combine(cur, time(15, 30), tzinfo=IST))
     return window[1]
 
 
@@ -154,12 +159,14 @@ def _coerce_date(value) -> date:
 
 def require_sourced(d):
     cur = _coerce_date(d)
-    if cur.year > LAST_SOURCED_HOLIDAY_YEAR:
+    if cur.year > LAST_SOURCED_HOLIDAY_YEAR and cur.isoformat() not in _dated:
         raise CalendarHorizonError(f"Provisional NSE calendar for {cur}; last sourced year is {LAST_SOURCED_HOLIDAY_YEAR}.")
 
 
 def is_trading_day(d, include_special: bool = False, *, allow_provisional=False) -> bool:
     cur = _coerce_date(d)
+    if cur.year > LAST_SOURCED_HOLIDAY_YEAR and cur.isoformat() in _dated:
+        return bool(_dated[cur.isoformat()]) and (include_special or cur.weekday() < 5)
     if cur.year < MIN_SUPPORTED_YEAR or cur.year > MAX_SUPPORTED_YEAR:
         raise CalendarHorizonError(f"Date {cur} falls outside configured NSE holiday calendar horizon ({MIN_SUPPORTED_YEAR}-{MAX_SUPPORTED_YEAR}).")
     if not allow_provisional:
@@ -214,9 +221,12 @@ def completed_session(now):
     # Publication can still serve the last confirmed session across a year rollover.
     # Expiry clocks and new forecasts keep their strict sourced-horizon checks.
     last_sourced_day = date(LAST_SOURCED_HOLIDAY_YEAR, 12, 31)
-    search_from = min(now.date(), last_sourced_day)
+    last_dated = max((date.fromisoformat(d) for d in _dated), default=last_sourced_day)
+    search_from = min(now.date(), max(last_sourced_day, last_dated))
     for offset in range(30):
         day = search_from - timedelta(days=offset)
+        if day.year > LAST_SOURCED_HOLIDAY_YEAR and day.isoformat() not in _dated:
+            continue
         window = session_window(day)
         if window:
             available = max(window[1] + timedelta(minutes=30), datetime.combine(day, time(16, 30), IST))

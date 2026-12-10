@@ -24,7 +24,10 @@ from scripts.publish_index_pilot_history import KEYS
 from scripts.publish_live_state import build_catalog, verify_forecast_availability, withhold_provisional_forecasts
 from scripts.refresh_forecasts import attach_surface_references, fetch
 from scripts.surface_publication import publication
-from volatility_lab.core.market_calendar import CALENDAR_REVISION, IST, LAST_SOURCED_HOLIDAY_YEAR, completed_session, is_trading_day
+from volatility_lab.core.market_calendar import (
+    CALENDAR_REVISION, IST, LAST_SOURCED_HOLIDAY_YEAR, CalendarHorizonError,
+    completed_session, is_trading_day, require_sourced,
+)
 from volatility_lab.forecasting.expiry_forecast import TERM_VERSION
 from volatility_lab.core.market_data import candles_to_frame
 from volatility_lab.ingestion.snapshot_risk import closing_risk_history
@@ -173,7 +176,9 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
             baseline = previous
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
         print("Prior publication:", type(exc).__name__)
-    if now.year > LAST_SOURCED_HOLIDAY_YEAR:
+    try:
+        require_sourced(now.date())
+    except CalendarHorizonError:
         if set(baseline["indices"]) != set(KEYS) or not baseline.get("published_at") or any(
                 not entry.get("series") or not entry.get("forecast", {}).get("training_through")
                 for entry in baseline["indices"].values()):

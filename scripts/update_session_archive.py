@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -24,6 +25,18 @@ FIRST_SESSION = date(2026, 12, 4)  # The five-index manual archive was closed on
 BASE = ROOT / "archive/backtest/replay"
 SESSION_GRACE = timedelta(minutes=30)
 COVERAGE_VERSION = 1
+SCAN_DAYS = 7
+
+
+def scan_days(receipts, today, explicit_day=None):
+    if explicit_day:
+        return [explicit_day]
+    recent = max(FIRST_SESSION, today - timedelta(days=SCAN_DAYS - 1))
+    last = max((date.fromisoformat(d) for d in receipts), default=FIRST_SESSION - timedelta(days=1))
+    # Catch up sequentially after an outage. Keep old gap receipts for explicit day repairs.
+    start = min(last + timedelta(days=1), recent)
+    end = min(today, start + timedelta(days=SCAN_DAYS - 1))
+    return [start + timedelta(days=n) for n in range((end - start).days + 1)]
 
 
 def needs_coverage_retry(receipt):
@@ -120,14 +133,19 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
     state_file = directory / (group + "-imports.json")
     receipts = json.loads(state_file.read_bytes()) if state_file.is_file() else {}
     today = now.date()
-    last = max((date.fromisoformat(d) for d in receipts), default=FIRST_SESSION)
-    since = max(FIRST_SESSION, last - timedelta(days=7))
-    days = [explicit_day] if explicit_day else [
-        since + timedelta(days=i) for i in range((today - since).days + 1)]
+    days = scan_days(receipts, today, explicit_day)
+    if not days:
+        return
+    sparse = (directory / ".git").exists() and subprocess.run(
+        ["git", "-C", str(directory), "config", "--bool", "core.sparseCheckout"],
+        capture_output=True, text=True, check=False,
+    ).stdout.strip() == "true"
     if not explicit_day:
-        days.extend(date.fromisoformat(d) for d, r in receipts.items()
-                    if d < str(since) and (r["missing"] or r.get("pendingDailyClose") or needs_coverage_retry(r)
-                                           or r.get("coverageVersion") != COVERAGE_VERSION))
+        older = [d for d, row in receipts.items() if d < str(days[0])
+                 and (row.get("missing") or row.get("pendingDailyClose") or needs_coverage_retry(row))]
+        if older:
+            print(f"{group}: {len(older)} earlier sessions still have recorded gaps. "
+                  f"See {state_file.name} and use the day input for targeted imports.", flush=True)
     references = published_closes(GROUPS[group], candles, research)
     with session_sources((group,)) as sources:
         reader = sources[group]
@@ -143,6 +161,10 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                 if not symbols:
                     if files:
                         raise ValueError("Captured files on a day without verified derivative timings")
+                    if not explicit_day and day == days[-1] and day < today:
+                        # Also advance through a catch-up window containing only exchange holidays.
+                        receipts[key] = {"files": 0, "missing": [], "exchangeClosed": True}
+                        save(state_file, receipts)
                     continue
                 ready = max(max(end for _, end in windows.values()) + SESSION_GRACE,
                             datetime.combine(day, time(16, 30), IST))
@@ -158,6 +180,10 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     missing = set(previous["missing"])
                     coverage = previous["coverage"]
                 elif files:
+                    if sparse:
+                        paths = [f"/replay/{sym}-{key}.json" for sym in GROUPS[group]]
+                        subprocess.run(["git", "-C", str(directory), "sparse-checkout", "add", "--stdin"],
+                                       input="\n".join(paths) + "\n", text=True, check=True)
                     with TemporaryDirectory() as temp:
                         raw = Path(temp)
                         fetch_captures(reader, key, raw, files)

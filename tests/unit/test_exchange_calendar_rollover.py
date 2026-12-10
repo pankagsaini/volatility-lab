@@ -104,3 +104,80 @@ def test_source_outage_retains_checkpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['refresh', '--checkpoint', str(checkpoint), '--docs', str(docs)])
     refresh.main()
     assert json.loads(checkpoint.read_bytes())['years'] == years
+
+
+def test_dated_rollover_preserves_estimates_and_bounds_the_session(tmp_path, monkeypatch):
+    class Clock(refresh.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 5, 17, tzinfo=tz)
+
+    def timing(day):
+        assert day <= date(2027, 1, 5)
+        return [555, 945] if day.weekday() < 5 else []
+
+    def outage(*args):
+        raise OSError('no annual calendar')
+
+    docs = tmp_path/'docs'
+    shutil.copytree(ROOT/'docs/scripts', docs/'scripts')
+    (docs/'index.html').write_text('trading-sessions.js?v=test')
+    checkpoint = tmp_path/'verified.json'
+    checkpoint.write_text(json.dumps({'schema': 1, 'years': {}}))
+    monkeypatch.setattr(refresh, 'datetime', Clock)
+    monkeypatch.setattr(refresh, 'dated_nfo', timing)
+    monkeypatch.setattr(refresh, 'fetch', outage)
+    monkeypatch.setattr(refresh, 'bse_page', outage)
+    monkeypatch.setattr(sys, 'argv', ['refresh', '--checkpoint', str(checkpoint), '--docs', str(docs)])
+    refresh.main()
+    data = json.loads(checkpoint.read_bytes())
+    assert data['verified_through'] == 2026 and data['years'] == {}
+    assert set(data['dated_nfo']) == {f'2027-01-{n:02}' for n in range(1, 6)}
+    monkeypatch.setattr(sys, 'argv', ['refresh', '--checkpoint', str(checkpoint), '--published-only'])
+    refresh.main()
+    assert json.loads(checkpoint.read_bytes()) == data
+    code = """
+from datetime import datetime, date
+from volatility_lab.core.market_calendar import completed_session, session_window, expiry_close, CalendarHorizonError
+from volatility_lab.forecasting.expiry_forecast import estimated_session_count
+assert completed_session(datetime.fromisoformat('2027-01-05T17:00:00+05:30')) == date(2027,1,5)
+assert completed_session(datetime.fromisoformat('2027-01-04T09:30:00+05:30')) == date(2027,1,1)
+assert session_window('2027-01-02') is None
+assert expiry_close('2027-01-05').strftime('%H:%M') == '15:30'
+assert estimated_session_count('2027-01-05','2027-01-12') == 5
+try:
+    session_window('2027-01-06')
+except CalendarHorizonError:
+    pass
+else:
+    raise AssertionError('missing evidence must stay unknown')
+"""
+    subprocess.run([sys.executable, '-c', code], env=dict(os.environ, VL_EXCHANGE_CALENDAR=str(checkpoint)), cwd=ROOT, check=True)
+    script = (docs/'scripts/trading-sessions.js').read_text()
+    subprocess.run(['node', '-'], input=script + """
+const assert = require('assert/strict');
+assert.equal(TradingSessions.previous('2027-01-04'), '2027-01-01');
+assert.equal(TradingSessions.annualSourced('2027-01-04'), false);
+assert.equal(TradingSessions.session('2027-01-05').endMins, 945);
+assert.equal(TradingSessions.expiryMillis('2027-01-05'), Date.parse('2027-01-05T15:30:00+05:30'));
+assert.equal(TradingSessions.session('2027-01-06'), null);
+const evidence = {day:'2027-01-06', startMins:555, endMins:945};
+TradingSessions.applyDated(evidence, '2027-01-05T10:00:00+05:30');
+assert.equal(TradingSessions.session('2027-01-06'), null);
+TradingSessions.applyDated(evidence, '2027-01-06T10:00:00+05:30');
+assert.equal(TradingSessions.session('2027-01-06').startMins, 555);
+assert.equal(TradingSessions.session('2027-01-07'), null);
+""", text=True, check=True)
+
+
+def test_dated_hours_validate_segment_day_and_duplicates(monkeypatch):
+    day = date(2027, 1, 4)
+    row = {'exchange': 'NFO', 'start_time': 1799034300000, 'end_time': 1799057700000}
+    rows = [row]
+    monkeypatch.setattr(refresh, 'fetch', lambda url: json.dumps({'status': 'success', 'data': rows}))
+    assert refresh.dated_nfo(day) == [555, 945]
+    with pytest.raises(ValueError):
+        refresh.dated_nfo(date(2027, 1, 5))
+    rows.append(row)
+    with pytest.raises(ValueError):
+        refresh.dated_nfo(day)

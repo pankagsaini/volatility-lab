@@ -7,6 +7,18 @@ from scripts import update_session_archive as job
 from scripts import import_replay_sessions as importer
 
 
+def test_scheduled_scan_is_bounded_and_explicit_history_remains_repairable():
+    first = job.FIRST_SESSION
+    today = first + timedelta(days=200)
+    receipt = {"missing": ["NIFTY"], "coverage": {}}
+    days = job.scan_days({first.isoformat(): receipt}, today)
+    assert days == [first + timedelta(days=i) for i in range(1, 8)]
+    current = {first.isoformat(): receipt, today.isoformat(): receipt}
+    assert job.scan_days(current, today) == [today - timedelta(days=i) for i in range(6, -1, -1)]
+    assert job.scan_days(current, today, first) == [first]
+    assert job.scan_days({}, today)[0] == first
+
+
 def test_earlier_candle_only_tail_never_proves_a_live_book_or_close(tmp_path, monkeypatch):
     close = datetime(2026,12,4,15,40,tzinfo=job.IST)
     op = close.replace(hour=9,minute=15)

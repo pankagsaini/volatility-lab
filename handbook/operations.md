@@ -34,7 +34,7 @@ The scheduled five-index Backtest archive reads both capture folders after each 
 
 ## NSE derivatives calendar
 
-The collector uses confirmed F&O special-session circulars ahead of the weekend rule. Its bundled 2026 holiday fallback is based on NSE/FAOP/71777 and the amendment NSE/FAOP/72262. The daily Upstox refresh supplies additional closures and special-session hours. A temporary outage preserves announced dates already in the same-year cache, and a failed refresh retries after five minutes. On an unverified weekend, the scheduler continues looking for a published session and surfaces the unavailable calendar without assuming normal hours. Add each year's official F&O holiday circular to `NSE_FO_HOLIDAYS` and use exact hours from the separate circular for each special session in `SPECIAL_SESSIONS`. The operational override is `SPECIAL_SESSIONS_JSON`. [Annual NSE circular](https://nsearchives.nseindia.com/content/circulars/FAOP71777.pdf) · [January amendment](https://nsearchives.nseindia.com/content/circulars/FAOP72262.pdf) · [Muhurat hours](https://archives.nseindia.com/content/circulars/FAOP76940.pdf)
+Pages checks both exchanges on every scheduled publication. Matching annual schedules extend the calendar used by the dashboard and forecast jobs. The last verified release survives an exchange outage. When the new annual schedule is pending, dated broker session times can establish individual trading days. An unknown future close stays unknown. The collectors also read dated derivative-market hours, including announced weekend sessions. The primary collector's special-session override is `SPECIAL_SESSIONS_JSON`. [Calendar publisher](../scripts/refresh_exchange_calendar.py) · [Published calendar](https://volatilitylab.in/exchange-calendar.json)
 
 ## Collector runtime
 
@@ -43,3 +43,11 @@ Google allows 90 minutes of trigger runtime per user per day for consumer accoun
 The snapshot-only trigger uses the default 85-minute consumer admission threshold for the entire regular or special session. Both the active rolling window and a lower explicit operator limit survive deployment. Check `capture_profile`, `runtime_policy`, `last_snapshot_slot` and `snapshot_gap` on the status endpoint. The private Drive archive records the actual captures. A full regular session in November 2026 has 386 slots and requires average accounted runtime below 13.2 seconds per slot.
 
 The Lab performs chart, risk and replay calculations after archive creation. Index candle publication runs in the Pages job. Legacy EOD archives remain available for historical reads. [Collector operations](../volatility_lab/cloud/apps_script/SETUP.md)
+
+## Where the secondary captures go
+
+Pankaj2 collects SENSEX, FINNIFTY and MIDCPNIFTY. Pankaj1 writes the compressed snapshots into the restricted secondary capture folder. File ownership determines which account uses the Drive space. Both collectors and the replay importer can read the same file. If the primary writer is unavailable, the secondary collector saves the minute locally and reports the fallback in its status response. Check `last_archive_writer` for the timestamp and owner of the latest write. Files saved during a fallback use Pankaj2's quota. Earlier archives keep their existing owners.
+
+## Outage notifications
+
+GitHub Actions checks the two live collectors and the published dashboard every 30 minutes. It uses dated NFO and BFO hours and gives the scheduled evening publication time to finish. An incident opens a GitHub issue assigned to the repository owner. The owner receives it through their GitHub notification settings. The half-hour primary Apps Script watchdog also checks that GitHub's scheduled health workflow has run recently. A persistent gap raises a Google trigger failure, delivered according to the primary owner's Apps Script notification settings. [Hosted health checks](https://github.com/pankagsaini/volatility-lab/actions/workflows/capture-health.yml) · [Repository issues](https://github.com/pankagsaini/volatility-lab/issues)

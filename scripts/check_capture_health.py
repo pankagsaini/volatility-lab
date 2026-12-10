@@ -1,0 +1,243 @@
+"""Check captures and deployed market data against dated NFO and BFO sessions."""
+
+import argparse
+import gzip
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, time as clock, timedelta, timezone
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+IST = timezone(timedelta(hours=5, minutes=30))
+MINUTE = timedelta(minutes=1)
+LIVE_GRACE = 8 * MINUTE
+GROUPS = {"primary": ("NIFTY", "BANKNIFTY"), "secondary": ("SENSEX", "FINNIFTY", "MIDCPNIFTY")}
+EXCHANGES = ("BFO", "NFO")
+PUBLIC = ("latest-snapshot.json", "secondary-latest-snapshot.json", "live_state.json",
+          "index-research.json", "eod-chains.json")
+
+
+def timestamp(value):
+    try:
+        if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
+            return datetime.fromtimestamp(int(value) / 1000, IST)
+        instant = datetime.fromisoformat(value)
+        return instant.astimezone(IST) if instant.tzinfo else None
+    except (ValueError, TypeError, OSError, OverflowError):
+        return None
+
+
+def fetch(url):
+    request = Request(url, headers={"User-Agent": "VolatilityLab/1.0", "Accept": "application/json",
+                                    "Accept-Encoding": "gzip", "Cache-Control": "no-cache"})
+    limit = 32_000_000
+    for attempt in range(2):
+        try:
+            with urlopen(request, timeout=25) as response:
+                source = gzip.GzipFile(fileobj=response) if response.headers.get("Content-Encoding") == "gzip" else response
+                payload = source.read(limit + 1)
+            if len(payload) > limit:
+                raise ValueError("oversized JSON")
+            value = json.loads(payload)
+            if not isinstance(value, dict):
+                raise ValueError("invalid JSON document")
+            return value
+        except (OSError, ValueError, EOFError):
+            if attempt:
+                raise
+            time.sleep(2)
+
+
+def sessions(day):
+    result = fetch("https://api.upstox.com/v2/market/timings/" + day.isoformat())
+    if result.get("status") != "success" or not isinstance(result.get("data"), list):
+        raise ValueError("invalid exchange calendar")
+    windows = {exchange: [] for exchange in EXCHANGES}
+    for row in result["data"]:
+        exchange = row["exchange"]
+        if exchange in windows:
+            start, end = timestamp(row["start_time"]), timestamp(row["end_time"])
+            if not start or not end or start.date() != day or end.date() != day or start >= end:
+                raise ValueError("invalid dated exchange session")
+            windows[exchange].append((start, end))
+    return windows
+
+
+def publication_due(close):
+    # Pages starts at 08:30, 17:30 and 20:30 IST. Allow 1h for source publication
+    # and up to 2h for scheduling, artifact generation and CDN deployment.
+    for day in (close.date(), close.date() + timedelta(days=1)):
+        for hour in (8, 17, 20):
+            slot = datetime.combine(day, clock(hour, 30), IST)
+            if slot >= close + 60 * MINUTE:
+                return slot + 120 * MINUTE
+
+
+def targets(now, calendar=sessions):
+    """Earliest acceptable live timestamp and last publication owed per exchange."""
+    live, published = {}, {}
+    for offset in range(21):
+        hours = calendar(now.date() - timedelta(days=offset))
+        for exchange, windows in hours.items():
+            for start, end in sorted(windows, reverse=True):
+                if now >= start + LIVE_GRACE:
+                    live.setdefault(exchange, max(start, min(now, end) - LIVE_GRACE))
+            if windows:
+                close = max(end for _, end in windows)
+                if now >= publication_due(close):
+                    published.setdefault(exchange, close)
+        if set(live) == set(published) == set(EXCHANGES):
+            return live, published
+    raise ValueError("no recent dated session")
+
+
+def endpoints():
+    config = ROOT / "volatility_lab/cloud/apps_script/sync_config.json"
+    primary = json.loads(config.read_text(encoding="utf-8"))["web_app_url"]
+    pilot_source = (ROOT / "docs/scripts/index-pilot.js").read_text(encoding="utf-8")
+    secondary = re.search(r"const url = '(https://script\.google\.com/macros/s/[^']+/exec)'", pilot_source)[1]
+    return {**{group + " " + action: relay + "?action=" + action
+               for group, relay in (("primary", primary), ("secondary", secondary))
+               for action in ("status", "latest")},
+            **{name: "https://volatilitylab.in/" + name for name in PUBLIC},
+            "repository": "https://api.github.com/repos/pankagsaini/volatility-lab"}
+
+
+def check_snapshot(label, report, cutoffs, now, alerts, live=False):
+    stamp = timestamp(report.get("retrieved_at"))
+    if (report.get("provider") != "Upstox" or report.get("mode") != "snapshot"
+            or report.get("status") not in (("complete", "partial") if live else ("complete",))
+            or not stamp or stamp > now + MINUTE or report.get("day") != stamp.date().isoformat()):
+        alerts.append(f"{label} has no valid dated capture")
+        return
+    records = report.get("records", [])
+    if live and report.get("feed") == "index-pilot":
+        records = [*records, *report.get("option_only", {}).get("records", [])]
+    for symbol, cutoff in cutoffs.items():
+        stamps = []
+        for record in records:
+            prefix, _, expiry = record.get("label", "").partition("|")
+            if prefix == symbol and expiry >= stamp.date().isoformat() and record.get("data"):
+                when = timestamp(record.get("chain_retrieved_at") or record.get("retrieved_at"))
+                if when and when.date() == stamp.date() and abs(stamp - when) <= 2 * MINUTE:
+                    stamps.append(when)
+        if not stamps or max(stamps) < cutoff or max(stamps) > now + MINUTE:
+            observed = max(stamps).strftime("%Y-%m-%d %H:%M IST") if stamps else "no usable chain"
+            alerts.append(f"{label} {symbol} has {observed}; expected {cutoff:%Y-%m-%d %H:%M} IST or later")
+
+
+def assess(documents, now, live, published):
+    alerts = []
+    if "repository" in documents:
+        size_kib = documents["repository"].get("size")
+        if type(size_kib) is not int or size_kib < 0:
+            alerts.append("GitHub repository storage usage could not be verified")
+        elif size_kib >= 1024 ** 2:
+            alerts.append(f"GitHub reports {size_kib / 1024:.0f} MiB in the repository; review replay storage growth")
+    for group, symbols in GROUPS.items():
+        status = documents.get(group + " status")
+        if status is not None:
+            if group == "primary":
+                triggers = status.get("triggers") or []
+                configured = (status.get("mode") == "intraday" and str(status.get("interval")) == "1"
+                              and all(t in triggers for t in ("scheduledCapture", "scheduledWatchdog")))
+                write_stamp = timestamp(status.get("last_snapshot_at_ms"))
+            else:
+                configured = (status.get("minute_schedule") == "enabled" and status.get("watchdog_installed") is True
+                              and status.get("archive_folder_ready") is True)
+                writer = status.get("last_archive_writer") or {}
+                if status.get("primary_archive_configured") is not True or writer.get("writer") != "primary":
+                    alerts.append("secondary captures do not have a confirmed primary Drive writer")
+                write_stamp = timestamp(writer.get("at"))
+            if not configured:
+                alerts.append(f"{group} minute capture or recovery trigger is unavailable")
+            if status.get("archive_storage") != "ok":
+                alerts.append(f"{group} archive storage is low or unverified")
+        exchanges = {s: "BFO" if s == "SENSEX" else "NFO" for s in symbols}
+        if not live:
+            continue
+        deadlines = {s: live[ex] for s, ex in exchanges.items()}
+        if status is not None and (not write_stamp or write_stamp < max(deadlines.values()) or write_stamp > now + MINUTE):
+            alerts.append(f"{group} archive writer has no fresh receipt")
+        latest = documents.get(group + " latest")
+        if latest is not None:
+            # A mixed-exchange report contains only instruments still capturing if
+            # one market is closed. Use its own per-symbol last report in that case.
+            stamp = timestamp(latest.get("retrieved_at"))
+            cutoffs = dict(deadlines)
+            for sym, lower in deadlines.items():
+                if group == "secondary" and stamp and lower < max(deadlines.values()) and stamp > lower + LIVE_GRACE + MINUTE:
+                    saved = documents.get("last " + sym)
+                    if saved is not None:
+                        check_snapshot("secondary last", saved, {sym: lower}, now, alerts, live=True)
+                        del cutoffs[sym]
+            check_snapshot(group + " latest", latest, cutoffs, now, alerts, live=True)
+        fallback = PUBLIC[0 if group == "primary" else 1]
+        if documents.get(fallback) is not None:
+            # These files require a complete group snapshot. On a split-session
+            # day only the common session can be represented by one complete file.
+            due = min(published[ex] for ex in exchanges.values())
+            check_snapshot(fallback, documents[fallback], {s: due - 30 * MINUTE for s in symbols}, now, alerts)
+        for sym, ex in exchanges.items():
+            name = "live_state.json" if group == "primary" else "index-research.json"
+            if documents.get(name) is not None:
+                doc = documents[name]
+                forecast = (doc.get("forecasts", {}).get(sym, {}) if group == "primary"
+                            else doc.get("indices", {}).get(sym, {}).get("forecast", {}))
+                check_day(name, sym, forecast.get("training_through"), published[ex], now, alerts)
+            if documents.get("eod-chains.json") is not None:
+                entry = documents["eod-chains.json"].get("indices", {}).get(sym, {})
+                check_day("eod-chains.json", sym, entry.get("day"), published[ex], now, alerts)
+                if not entry.get("contracts"):
+                    alerts.append(f"eod-chains.json {sym} has no contracts")
+    return alerts
+
+
+def check_day(name, symbol, value, expected, now, alerts):
+    try:
+        observed = date.fromisoformat(value)
+    except (ValueError, TypeError):
+        observed = None
+    if not observed or not expected.date() <= observed <= now.date():
+        alerts.append(f"{name} {symbol} is dated {observed or 'unknown'}; expected {expected:%Y-%m-%d} or later")
+
+
+def run():
+    now = datetime.now(IST)
+    urls = endpoints()
+    alerts, documents = [], {}
+    with ThreadPoolExecutor(max_workers=len(urls) + 1) as pool:
+        jobs = {name: pool.submit(fetch, url) for name, url in urls.items()}
+        timing = pool.submit(targets, now)
+        try:
+            live, published = timing.result()
+        except Exception as exc:
+            live, published = {}, {}
+            alerts.append(f"Exchange session timings unavailable ({type(exc).__name__})")
+        if live and live["BFO"] != live["NFO"]:
+            for sym in GROUPS["secondary"]:
+                if live["BFO" if sym == "SENSEX" else "NFO"] < max(live.values()):
+                    jobs["last " + sym] = pool.submit(fetch, urls["secondary latest"].split("?")[0] + "?action=last&symbol=" + sym)
+        for name, job in jobs.items():
+            try:
+                documents[name] = job.result()
+            except Exception as exc:
+                alerts.append(f"{name} unreadable ({type(exc).__name__})")
+    return sorted(alerts + assess(documents, now, live, published))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    try:
+        failures = run()
+    except Exception as error:
+        failures = [f"Capture health check could not complete ({type(error).__name__})"]
+    if args.report:
+        args.report.write_text(json.dumps(failures), encoding="utf-8")
+    print("\n".join(failures) if failures else "Both collectors and all five published index datasets are current.")
+    raise SystemExit(bool(failures))

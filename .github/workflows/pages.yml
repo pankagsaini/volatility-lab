@@ -27,6 +27,11 @@ jobs:
         with:
           ref: backtest-session-data
           path: .session-archive
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /historical-prices.json
+            /replay/manifest.json
+            /replay/verified-index.json
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -185,10 +190,10 @@ jobs:
           cd "$RUNNER_TEMP"
           fetch_release() {
             mkdir -p "$(dirname -- "$1")"
-            curl --silent --show-error --fail --max-time 35 \
-              "https://volatilitylab.in/$1?release=$GITHUB_RUN_ID" -o "$1"
+            curl --compressed --silent --show-error --fail --max-time 90 \
+              "https://volatilitylab.in/$1?release=$GITHUB_RUN_ID&probe=$attempt" -o "$1"
           }
-          for attempt in {1..12}; do
+          for attempt in {1..18}; do
             if fetch_release release.sha256 && echo "$MANIFEST_SHA256  release.sha256" | sha256sum --check --status; then
               ok=true
               while read -r digest file; do
@@ -198,7 +203,7 @@ jobs:
               if [[ "$ok" == true ]] && sha256sum --check release.sha256 &&
                  fetch_release robots.txt &&
                  python -c "from urllib.robotparser import RobotFileParser; from pathlib import Path; r = RobotFileParser(); r.parse(Path('robots.txt').read_text().splitlines()); assert 'https://volatilitylab.in/sitemap.xml' in (r.site_maps() or []) and r.can_fetch('Googlebot', '/') and r.can_fetch('Googlebot-Image', '/favicon-192.png')" &&
-                 curl --silent --show-error --fail --max-time 15 "https://volatilitylab.in/?release=$GITHUB_RUN_ID" -o homepage.html &&
+                 curl --compressed --silent --show-error --fail --max-time 30 "https://volatilitylab.in/?release=$GITHUB_RUN_ID&probe=$attempt" -o homepage.html &&
                  test -n "$DASHBOARD_SCRIPT" && grep -Fq "$DASHBOARD_SCRIPT" homepage.html &&
                  grep -Fq '<title>Volatility Lab | Indian Index Options</title>' homepage.html &&
                  grep -Fq 'href="/favicon-192.png"' homepage.html; then exit 0; fi

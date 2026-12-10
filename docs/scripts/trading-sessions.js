@@ -28,12 +28,13 @@ const TradingSessions = (() => {
     ['2025-10-21', {startMins:825, endMins:885, label:'MUHURAT'}]
   ]);
   const annual = {}; // verified annual schedules
+  const dated = {}; // dated NFO timings
   for (const record of Object.values(annual)) {
     record.closed.forEach(day => holidays.add(day));
     holidays.add(record.muhurat); // The session clock requires separately confirmed hours.
   }
   const lastSourcedYear = 2026 + Object.keys(annual).length;
-  function sourced(day) {
+  function annualSourced(day) {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
     const year = Number(day.slice(0, 4)), parsed = new Date(day + 'T00:00:00Z');
     return year >= 2022 && year <= lastSourcedYear && Number.isFinite(parsed.getTime())
@@ -42,9 +43,24 @@ const TradingSessions = (() => {
   function regularClose(day) {
     return day < '2026-08-03' ? 930 : day < '2026-12-07' ? 940 : 945;
   }
-  function expiryMillis(day) {
-    if (!session(day)) return NaN;
-    const close = special.get(day)?.endMins ?? (day >= '2026-12-07' ? 930 : regularClose(day));
+  function sourced(day) { return annualSourced(day) || Object.hasOwn(dated, day); }
+  function captureHours(window, captureAt) {
+    const day = window?.day, stamp = Date.parse(captureAt);
+    if (typeof day !== 'string' || !Number.isFinite(stamp) ||
+        new Date(stamp + 19800000).toISOString().slice(0, 10) !== day || sourced(day) || holidays.has(day)) return;
+    const {startMins:start, endMins:end} = window, midnight = Date.parse(day+'T00:00:00+05:30');
+    if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end > start && end < 1440 &&
+        stamp >= midnight + start*60000 && stamp < midnight + (end+1)*60000) return window;
+  }
+  function applyDated(window, captureAt) {
+    const observed = captureHours(window, captureAt);
+    if (observed) dated[observed.day] = [observed.startMins, observed.endMins];
+  }
+  function expiryMillis(day, observed) {
+    const hours = observed?.day === day ? observed : session(day);
+    if (!hours) return NaN;
+    const close = special.has(day) || hours.startMins !== 555 ? hours.endMins :
+      Math.min(hours.endMins, day >= '2026-12-07' ? 930 : regularClose(day));
     return Date.parse(day + 'T00:00:00+05:30') + close * 60000;
   }
   function apply(calendar) {
@@ -65,6 +81,10 @@ const TradingSessions = (() => {
   }
   function session(day) {
     if (!sourced(day)) return null;
+    if (!annualSourced(day)) {
+      const hours = dated[day];
+      return hours.length ? {startMins:hours[0], endMins:hours[1]} : null;
+    }
     if (special.has(day)) return special.get(day);
     const weekday = new Date(day + 'T00:00:00Z').getUTCDay();
     return weekday > 0 && weekday < 6 && !holidays.has(day)
@@ -76,6 +96,7 @@ const TradingSessions = (() => {
       const stamp = Date.parse(day) - i * 86400000;
       if (!Number.isFinite(stamp)) return null;
       const prior = new Date(stamp).toISOString().slice(0, 10);
+      if (!sourced(prior)) return null;
       if (session(prior)) return prior;
     }
     return null;
@@ -91,5 +112,5 @@ const TradingSessions = (() => {
     }
     return result;
   }
-  return {apply, session, previous, history, expiryMillis, sourced};
+  return {apply, applyDated, captureHours, session, previous, history, expiryMillis, sourced, annualSourced};
 })();

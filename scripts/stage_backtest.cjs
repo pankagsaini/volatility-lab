@@ -13,9 +13,14 @@ const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) &&
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function loadSession(directory, item) {
+function checkIdentity(item) {
   assert(symbols.has(item.symbol) && day(item.date) && item.file === item.symbol + '-' + item.date + '.json',
     'Unexpected replay filename ' + item.file);
+  assert(/^[a-f0-9]{64}$/.test(item.sha256), 'Missing replay checksum for ' + item.file);
+}
+
+function loadSession(directory, item) {
+  checkIdentity(item);
   const bytes = fs.readFileSync(path.join(directory, 'replay', item.file));
   const digest = crypto.createHash('sha256').update(bytes).digest('hex');
   assert.equal(digest, item.sha256, 'Replay checksum mismatch for ' + item.file);
@@ -132,18 +137,34 @@ function mergePrices(history, delta) {
   return history;
 }
 
-function stage(archive, overlay, destination, revision) {
+// Only the archive writer records these receipts, after verifying the actual session bytes.
+// Bind the source row and its derived contract list to the Git blob in this immutable tree.
+function receiptSignature(blob, item, expiry, expiries) {
+  return crypto.createHash('sha256').update(JSON.stringify([blob, item, expiry, expiries])).digest('hex');
+}
+
+function stage(archive, overlay, destination, revision, recordReceipts = false) {
   const manifest = read(path.join(archive, 'replay', 'manifest.json'));
   const hasOverlay = fs.existsSync(overlay);
   const delta = hasOverlay ? read(path.join(overlay, 'replay', 'manifest.json')) : {schema:1, sessions:[]};
   assert(manifest.schema === 1 && Array.isArray(manifest.sessions) && delta.schema === 1 && Array.isArray(delta.sessions), 'Invalid replay manifest');
-  if (hasOverlay && fs.existsSync(path.join(overlay, '.git'))) {
-    const changes = execFileSync('git', ['-C', overlay, 'status', '--porcelain', '--', 'replay', 'historical-prices.json'], {encoding:'utf8'});
+  const git = (args, options = {}) => execFileSync('git', ['-C', overlay, ...args], {encoding:'utf8', ...options});
+  const inGit = hasOverlay && fs.existsSync(path.join(overlay, '.git'));
+  const receiptFile = path.join(overlay, 'replay', 'verified-index.json');
+  const receipts = inGit && fs.existsSync(receiptFile) ? read(receiptFile) : {};
+  const blobs = new Map();
+  if (inGit) {
+    const changes = git(['status', '--porcelain', '--', 'replay', 'historical-prices.json']);
     assert(!changes.trim(), 'Commit archived replay files and historical prices before referencing their revision');
-    const head = execFileSync('git', ['-C', overlay, 'rev-parse', '--verify', 'HEAD'], {encoding:'utf8'}).trim();
+    const head = git(['rev-parse', '--verify', 'HEAD']).trim();
     assert(revision === undefined || revision === head, 'Recorded-session revision differs from checkout');
     revision = head;
+    for (const line of git(['ls-tree', '-r', '--full-tree', 'HEAD', '--', 'replay']).trimEnd().split('\n')) {
+      const match = /^100644 blob ([a-f0-9]{40})\treplay\/(.+)$/.exec(line);
+      if (match) blobs.set(match[2], match[1]);
+    }
   }
+  assert(!recordReceipts || inGit, 'Recording replay receipts requires a committed archive');
   if (hasOverlay && revision !== undefined) {
     assert(/^[a-f0-9]{40}$/.test(revision), 'Invalid recorded-session revision');
     manifest.archiveRevision = revision;
@@ -151,8 +172,26 @@ function stage(archive, overlay, destination, revision) {
   const baseline = new Set(manifest.sessions.map(item => item.file));
   const latest = new Map();
   for (const item of [...manifest.sessions, ...delta.sessions]) {
+    checkIdentity(item);
     if ((latest.get(item.symbol) || '') < item.date) latest.set(item.symbol, item.date);
   }
+  const local = item => baseline.has(item.file) || latest.get(item.symbol) === item.date;
+  const verified = new Map();
+  const fetchPaths = [];
+  for (const item of delta.sessions) {
+    if (!inGit) continue;
+    const blob = blobs.get(item.file);
+    assert(blob, 'Replay missing from archive revision: ' + item.file);
+    const receipt = receipts[item.file];
+    if (!local(item) && receipt && receipt.signature === receiptSignature(blob, item, receipt.expiry, receipt.expiries)) {
+      verified.set(item.file, receipt);
+    } else if (!fs.existsSync(path.join(overlay, 'replay', item.file))) {
+      fetchPaths.push('/replay/' + item.file);
+    }
+  }
+  // Non-cone sparse checkouts fetch only new, changed, or locally served payloads.
+  if (fetchPaths.length) git(['sparse-checkout', 'add', '--stdin'], {input:fetchPaths.join('\n') + '\n'});
+  const nextReceipts = {};
   const entries = new Map();
   let replayBytes = 0;
   fs.mkdirSync(path.dirname(destination), {recursive:true});
@@ -166,21 +205,32 @@ function stage(archive, overlay, destination, revision) {
       for (const item of list.sessions) {
         assert(!seen.has(item.file), 'Duplicate replay manifest entry ' + item.file);
         seen.add(item.file);
-        const {bytes, session} = loadSession(directory, item);
+        const fromOverlay = directory === overlay;
+        const cached = fromOverlay && verified.get(item.file);
+        let bytes, session, expiry, expiries;
+        if (cached) {
+          ({expiry, expiries} = cached);
+        } else {
+          ({bytes, session} = loadSession(directory, item));
+          expiry = session.expiry;
+          const contracts = [session, ...Object.values(session.otherExpiries || {})];
+          expiries = contracts.filter(contract => contract.points.some(point =>
+            point.chain.some(cell => cell[1] > 0 || cell[6] > 0))).map(contract => contract.expiry).sort();
+        }
+        if (fromOverlay && recordReceipts) {
+          nextReceipts[item.file] = {expiry, expiries, signature:receiptSignature(blobs.get(item.file), item, expiry, expiries)};
+        }
         const old = entries.get(item.file);
         const staged = path.join(output, 'replay', item.file);
         if (old) {
           if (old.sha256 !== item.sha256) preserveSession(read(staged), session, item.file);
           replayBytes -= fs.statSync(staged).size;
         }
-        const contracts = [session, ...Object.values(session.otherExpiries || {})];
-        const expiries = contracts.filter(contract => contract.points.some(point =>
-          point.chain.some(cell => cell[1] > 0 || cell[6] > 0))).map(contract => contract.expiry).sort();
-        const published = {expiry:session.expiry, expiries};
+        const published = {expiry, expiries};
         for (const key of ['symbol','date','file','sha256','points','first','last','source','capturePoints','candlePoints','lastSnapshot','coverage','coverageByExpiry']) {
           if (Object.hasOwn(item,key)) published[key] = item[key];
         }
-        if (baseline.has(item.file) || latest.get(item.symbol) === item.date) {
+        if (local(item)) {
           fs.writeFileSync(staged, bytes);
           replayBytes += bytes.length;
         } else {
@@ -213,11 +263,12 @@ function stage(archive, overlay, destination, revision) {
     // If recovery itself failed, retain the last good directory for the operator.
     if (!fs.existsSync(backup) || fs.existsSync(destination)) fs.rmSync(temp, {recursive:true, force:true});
   }
+  if (recordReceipts) fs.writeFileSync(receiptFile, JSON.stringify(nextReceipts) + '\n');
   return {sessions:entries.size, bytes:replayBytes, overlaySessions:delta.sessions.length};
 }
 
-function stageProject() {
-  const result = stage(path.join(root, 'archive', 'backtest'), path.join(root, '.session-archive'), path.join(root, 'docs', 'backtest-data'));
+function stageProject(recordReceipts = false) {
+  const result = stage(path.join(root, 'archive', 'backtest'), path.join(root, '.session-archive'), path.join(root, 'docs', 'backtest-data'), undefined, recordReceipts);
   const mib = result.bytes / (1024 * 1024);
   const report = 'Backtest replay: ' + result.sessions + ' session files, ' + mib.toFixed(1) + ' MiB uncompressed, ' +
     result.overlaySessions + ' manifest entries from the persistent archive.';
@@ -225,5 +276,5 @@ function stageProject() {
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n');
   if (mib > 256) console.warn('::warning::Replay data exceeds the 256 MiB review threshold.');
 }
-if (require.main === module) stageProject();
+if (require.main === module) stageProject(process.argv.includes('--record-receipts'));
 module.exports = {stage, stageProject};

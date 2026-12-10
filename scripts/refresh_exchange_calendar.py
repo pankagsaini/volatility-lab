@@ -4,12 +4,12 @@ import hashlib
 import json
 import re
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from volatility_lab.core.annual_calendar import BASE_YEAR, validate_calendar, validate_year
+from volatility_lab.core.annual_calendar import BASE_YEAR, dated_windows, validate_calendar, validate_year
 
 NSE = 'https://www.nseindia.com/api/holiday-master?type=trading'
 BSE = 'https://www.bseindia.com/static/markets/marketinfo/listholi'
@@ -112,11 +112,28 @@ def prior_release():
     manifest = fetch(SITE + 'release.sha256')
     match = re.search(r'^([0-9a-f]{64})  exchange-calendar\.json$', manifest, re.M)
     if not match:
-        return {}
+        return {'schema': 1, 'years': {}}
     text = fetch(SITE + FILE)
     if hashlib.sha256(text.encode()).hexdigest() != match[1]:
         raise ValueError('Calendar release checksum mismatch')
-    return validate_calendar(json.loads(text))
+    data = json.loads(text)
+    validate_calendar(data)
+    dated_windows(data)
+    return data
+
+
+def dated_nfo(day):
+    reply = json.loads(fetch('https://api.upstox.com/v2/market/timings/' + day.isoformat()))
+    if reply.get('status') != 'success' or not isinstance(reply.get('data'), list):
+        raise ValueError('Invalid market timings')
+    rows = [r for r in reply['data'] if r['exchange'] == 'NFO']
+    if not rows:
+        return []
+    row, = rows  # Split sessions require explicit intervals rather than an invented continuous window.
+    times = [datetime.fromtimestamp(row[field] / 1000, ZoneInfo('Asia/Kolkata')) for field in ('start_time', 'end_time')]
+    if any(t.date() != day or t.second or t.microsecond for t in times) or times[1] <= times[0]:
+        raise ValueError('Invalid dated NFO hours')
+    return [t.hour * 60 + t.minute for t in times]
 
 
 def publish(docs, data):
@@ -128,6 +145,10 @@ def publish(docs, data):
                             script.read_text(encoding='utf8'), flags=re.ASCII)
     if count != 1:
         raise ValueError('Missing calendar insertion point')
+    windows = json.dumps(dated_windows(data), sort_keys=True, separators=(',', ':'))
+    source, count = re.subn(r'  const dated = .*?; // dated NFO timings', lambda _: '  const dated = ' + windows + '; // dated NFO timings', source)
+    if count != 1:
+        raise ValueError('Missing dated calendar insertion point')
     script.write_text(source, encoding='utf8', newline='\n')
     page = docs / 'index.html'
     token = hashlib.sha256(source.encode()).hexdigest()[:16].encode()
@@ -146,19 +167,20 @@ def main():
     args = parser.parse_args()
     checked = datetime.now(ZoneInfo('Asia/Kolkata'))
     today = checked.date()
-    years = {}
+    previous = {'schema': 1, 'years': {}}
     if args.checkpoint.exists():
-        years = validate_calendar(json.loads(args.checkpoint.read_bytes()))
+        previous = json.loads(args.checkpoint.read_bytes())
     else:
         try:
-            years = prior_release()
+            previous = prior_release()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise RuntimeError('Previous calendar and checkpoint unavailable. Retry to preserve the verified release.') from exc
+    years = validate_calendar(previous)
+    windows = dated_windows(previous).copy()
     if args.published_only:
         args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
-        if today.year > BASE_YEAR + len(years):
-            raise RuntimeError('Archive requires a verified current-year calendar')
-        args.checkpoint.write_text(json.dumps({'schema': 1, 'years': years}), encoding='utf8')
+        # Each archive import independently verifies NFO/BFO hours for the actual day.
+        args.checkpoint.write_text(json.dumps(previous), encoding='utf8')
         return
     results = {}
     for name, load in [('NSE', lambda: nse_calendar(fetch(NSE))), ('BSE', lambda: bse_calendar(bse_page()))]:
@@ -175,10 +197,23 @@ def main():
     through = BASE_YEAR + len(years)
     print('Verified exchange calendar through', through)
     if through < today.year:
-        print('::warning::Current-year exchange calendar unavailable. Expiry forecasts remain gated.')
+        print('::warning::Annual calendar pending. Reading dated NFO session timings.')
+        first_unknown = date(through + 1, 1, 1)
+        missing = [first_unknown + timedelta(days=i) for i in range((today - first_unknown).days + 1)
+                   if (first_unknown + timedelta(days=i)).isoformat() not in windows]
+        # Recover older holes too after an extended data or publishing outage.
+        days = set(missing[:5] + missing[-8:] + [today, max(first_unknown, today - timedelta(days=1))])
+        for day in sorted(days):
+            try:
+                hours = dated_nfo(day)
+                if hours or (day < today and not windows.get(day.isoformat())):
+                    windows[day.isoformat()] = hours
+            except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+                print(f'::warning::NFO timing unavailable for {day}: {type(exc).__name__}')
     if through == today.year and today.month >= 10:
         print(f'::warning::Awaiting matching NSE and BSE trading holidays for {through + 1}')
     data = {'schema': 1, 'years': years, 'verified_through': through,
+            'dated_nfo': {d: hours for d, hours in windows.items() if int(d[:4]) > through},
             'checked_at': checked.isoformat(), 'sources': [NSE, BSE],
             'source_years': {name: result[0] for name, result in results.items()}}
     publish(args.docs, data)

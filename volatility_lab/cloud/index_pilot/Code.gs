@@ -275,24 +275,24 @@ function saveSessionCapture_(props, session, started) {
   report.capture_slot = marks.some(m=>m.startsWith('close')) ? 'close' : marks[0] || 'minute';
   const name = session.day + '_snapshot_' + Utilities.formatDate(new Date(started),'Asia/Kolkata','HHmmss') + '_' + report.status + '.json.gz';
   const blob = Utilities.gzip(Utilities.newBlob(JSON.stringify(report),'application/json'), name);
-  let file;
+  let receipt;
   try {
-    const size = blob.getBytes().length;
-    file = folder.createFile(blob);
-    if (!size || file.getSize() !== size) throw new Error();
+    receipt = writePilotArchive_(props, folder, name, blob);
   } catch (_) { throw new Error('Capture archive write incomplete'); }
   const spotSymbols = Object.keys(report.catalogue.indices);
   const optionOnly = Object.keys(report.option_only?.indices || {});
   const symbols = spotSymbols.concat(optionOnly);
   const slot = Math.floor(started/60000);
-  const pointer = JSON.stringify({id:file.getId(), stamp:report.retrieved_at, slot, symbols});
+  const pointer = JSON.stringify({id:receipt.id, stamp:report.retrieved_at, slot, symbols});
   const missing = Object.keys(PILOT_INDEX).filter(sym => {
     const w = session.exchanges?.[sym==='SENSEX'?'BFO':'NFO'] || (!session.exchanges && session);
     return w && started>=w.start && started<w.end+60000 && !symbols.includes(sym);
   });
   const success = {at:report.retrieved_at, slot, status:report.status, spot_symbols:spotSymbols,
     option_only:optionOnly, missing_symbols:missing, marks};
-  const updates = {LATEST_PILOT:pointer, LAST_PILOT_SUCCESS:JSON.stringify(success)};
+  const writer = JSON.stringify({at:report.retrieved_at, writer:receipt.writer, storage:receipt.storage});
+  const updates = {LATEST_PILOT:pointer, LAST_PILOT_SUCCESS:JSON.stringify(success), LAST_ARCHIVE_WRITER:writer};
+  if (receipt.writer === 'secondary_fallback' || receipt.recovered) updates.LAST_PRIMARY_WRITE_FALLBACK = writer;
   try {
     Object.assign(updates,expiryMinuteUpdates_(props,report));
   } catch (_) {
@@ -613,8 +613,12 @@ function doGet(e) {
     }
     let archiveFolderReady = false;
     try { archiveFolderReady = !!pilotFolder_(); } catch (_) { /* Share only the result of the owner-side check. */ }
+    const writer = JSON.parse(props.getProperty('LAST_ARCHIVE_WRITER') || 'null');
+    const primaryConfigured = !!(props.getProperty('PRIMARY_ARCHIVE_URL') || props.getProperty('SECONDARY_ARCHIVE_SECRET'));
     result = {feed:'index-pilot', minute_schedule:schedule, watchdog_installed:watchdog, archive_folder_ready:archiveFolderReady,
-      archive_storage:archiveStorage_(),
+      primary_archive_configured:primaryConfigured, last_archive_writer:writer,
+      last_primary_write_fallback:JSON.parse(props.getProperty('LAST_PRIMARY_WRITE_FALLBACK') || 'null'),
+      archive_storage:primaryConfigured && writer?.writer !== 'secondary_fallback' ? (writer?.writer === 'primary' ? writer.storage : 'unknown') : archiveStorage_(),
       last_archived_at:latest?.stamp || null, last_archived_symbols:latest?.symbols || null,
       last_success:JSON.parse(props.getProperty('LAST_PILOT_SUCCESS') || 'null'),
       last_error:JSON.parse(props.getProperty('LAST_PILOT_ERROR') || 'null'),
