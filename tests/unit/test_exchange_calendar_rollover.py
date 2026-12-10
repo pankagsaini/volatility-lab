@@ -173,11 +173,14 @@ assert.equal(TradingSessions.session('2027-01-07'), null);
 def test_dated_hours_validate_segment_day_and_duplicates(monkeypatch):
     day = date(2027, 1, 4)
     row = {'exchange': 'NFO', 'start_time': 1799034300000, 'end_time': 1799057700000}
-    rows = [row]
+    rows = [row, {**row, 'exchange': 'BFO'}]
     monkeypatch.setattr(refresh, 'fetch', lambda url: json.dumps({'status': 'success', 'data': rows}))
     assert refresh.dated_nfo(day) == [555, 945]
     with pytest.raises(ValueError):
         refresh.dated_nfo(date(2027, 1, 5))
     rows.append(row)
     with pytest.raises(ValueError):
+        refresh.dated_nfo(day)
+    rows[:] = [row]
+    with pytest.raises(ValueError, match='NFO and BFO'):
         refresh.dated_nfo(day)

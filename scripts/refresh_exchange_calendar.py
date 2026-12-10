@@ -126,7 +126,14 @@ def dated_nfo(day):
     reply = json.loads(fetch('https://api.upstox.com/v2/market/timings/' + day.isoformat()))
     if reply.get('status') != 'success' or not isinstance(reply.get('data'), list):
         raise ValueError('Invalid market timings')
+    # This published clock is shared by NSE and BSE dashboard consumers. A
+    # disagreement belongs to the individual collectors' exchange-specific clocks.
     rows = [r for r in reply['data'] if r['exchange'] == 'NFO']
+    bfo = [r for r in reply['data'] if r['exchange'] == 'BFO']
+    def intervals(records):
+        return sorted((r['start_time'], r['end_time']) for r in records)
+    if intervals(rows) != intervals(bfo):
+        raise ValueError('NFO and BFO dated hours differ')
     if not rows:
         return []
     row, = rows  # Split sessions require explicit intervals rather than an invented continuous window.
