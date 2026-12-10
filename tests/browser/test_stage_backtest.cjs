@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
-const {stage} = require('../../scripts/stage_backtest.cjs');
+const {stage,loadSession,preserveSession} = require('../../scripts/stage_backtest.cjs');
 const assets = require('../../scripts/replay_assets.cjs');
 const {gzipSync} = require('node:zlib');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vl-stage-test-'));
@@ -146,7 +146,8 @@ async function test() {
       gitHere(['init','--quiet']);
       gitHere(['add','.']);
       gitHere(['-c','user.email=fixture@example.invalid','-c','user.name=Fixture','commit','-qm','Existing replays']);
-      assets.externalize(paths,(directory,row)=>({bytes:fs.readFileSync(path.join(directory,'replay',row.file))}),mockSave);
+      const validator = {validate:loadSession,preserve:preserveSession,baseline:new Set()};
+      assets.externalize(paths,validator,mockSave);
       const first = read(path.join(paths,'replay','manifest.json')).sessions.find(row=>row.releaseAsset);
       assert.equal(fs.readFileSync(path.join(paths,'replay',first.file),'utf8'),assets.pointer(first));
       assert.equal(stored.size,1);
@@ -155,6 +156,15 @@ async function test() {
       stage(archive,paths,destination,undefined,true);
       assert.equal(manifest().sessions.find(row=>row.file===first.file).storage,'release');
       assert.equal(crypto.createHash('sha256').update(stored.get(first.sha256)).digest('hex'),first.sha256);
+      const changed = structuredClone(latest);
+      changed.points[0].chain[0][1] += 50;
+      const oldIndex = read(path.join(paths,'replay','manifest.json'));
+      const revisedBytes = Buffer.from(JSON.stringify(changed));
+      const revised = oldIndex.sessions.find(row=>row.date===changed.date);
+      revised.sha256 = crypto.createHash('sha256').update(revisedBytes).digest('hex');
+      fs.writeFileSync(path.join(paths,'replay',revised.file),revisedBytes);
+      write(path.join(paths,'replay','manifest.json'),oldIndex);
+      assert.throws(()=>assets.externalize(paths,validator,()=>assert.fail('unverified upload')), /point removed or changed/);
     } finally { assets.getAsset = originalGet; }
   }
   stage(archive,sparse,destination,undefined,true);

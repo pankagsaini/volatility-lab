@@ -148,6 +148,27 @@ def test_import_extends_each_expiry_preserves_candles_and_retries(tmp_path):
     assert h["SENSEX"][DAY] == {"indexClose": 105, "marks": {}}
 
 
+def test_changed_release_becomes_new_raw_candidate(tmp_path, monkeypatch):
+    _, out, raw, run = setup(tmp_path)
+    snapshot(raw, "09:20:05")
+    run()
+    catalogue = importer.read(out / "manifest.json")
+    row = next(r for r in catalogue["sessions"] if r["symbol"] == "SENSEX")
+    archived = (out / row["file"]).read_bytes()
+    (out / row["file"]).write_text(f"volatility-lab-replay-release-v1 {row['sha256']}\n")
+    row["releaseAsset"] = True
+    write(out / "manifest.json", catalogue)
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.raw = BytesIO(gzip.compress(archived))
+    monkeypatch.setattr("requests.get", lambda *args, **kwargs: response)
+    snapshot(raw, "09:21:05")
+    run()
+    revised = next(r for r in importer.read(out / "manifest.json")["sessions"] if r["symbol"] == "SENSEX")
+    assert "releaseAsset" not in revised and revised["sha256"] != row["sha256"]
+    assert importer.previous_payload(out,revised,revised["file"])["points"][0] == json.loads(archived)["points"][0]
+
+
 def test_corrupt_conflicting_and_ineligible_sources_leave_catalog_unchanged(tmp_path):
     base, out, raw, run = setup(tmp_path)
     f = snapshot(raw, "09:20:05")

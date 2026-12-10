@@ -423,6 +423,9 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
                 known or row, sha256=digest(data), points=len(points), first=points[0]["at"], last=points[-1]["at"],
                 coverage=coverage[sym], coverageByExpiry=by_expiry,
             )
+            # The updated local file contains JSON until the writer independently
+            # uploads and verifies its new immutable release object.
+            entry.pop("releaseAsset", None)
             if new.get("backfill"):
                 native = [p for p in points if p["source"] != CANDLE]
                 entry.update(

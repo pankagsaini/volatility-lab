@@ -282,7 +282,17 @@ function stageProject(recordReceipts = false) {
   if (mib > 256) console.warn('::warning::Replay data exceeds the 256 MiB review threshold.');
 }
 if (require.main === module) {
-  if (process.argv.includes('--publish-assets')) assets.externalize(path.join(root,'.session-archive'),loadSession);
-  else stageProject(process.argv.includes('--record-receipts'));
+  if (process.argv.includes('--publish-assets')) {
+    const archive = path.join(root,'archive/backtest');
+    const rows = read(path.join(archive,'replay','manifest.json')).sessions;
+    const baseline = new Map(rows.map(row=>[row.file,row]));
+    const validate = (directory,row) => {
+      const candidate = loadSession(directory,row);
+      const old = baseline.get(row.file);
+      if (old && old.sha256 !== row.sha256) preserveSession(loadSession(archive,old).session,candidate.session,row.file);
+      return candidate;
+    };
+    assets.externalize(path.join(root,'.session-archive'),{validate,preserve:preserveSession,baseline});
+  } else stageProject(process.argv.includes('--record-receipts'));
 }
-module.exports = {stage, stageProject};
+module.exports = {stage, stageProject, loadSession, preserveSession};
