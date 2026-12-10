@@ -59,14 +59,23 @@ const RollingReplay = (() => {
     }
     if (!openPair(start+1,-1,c.distance)) return why('Incomplete','Missing original short-leg fill at '+fmt(start+1));
     const credit=legs[0].entry+legs[1].entry;
-    const unresolved=reason=>({...why('Unresolved',reason),iv,spread,legs});
-    let trigger=null;
+    const entrySpot=bars.get(start+1)?.spot;
+    const risk={shortCallPerUnit:positive(entrySpot)?entrySpot:null,shortPutPerUnit:positive(entrySpot)?entrySpot:null};
+    let trigger=null, hedgeEvidence=null;
+    const unresolved=reason=>({...why('Unresolved',reason),iv,spread,legs,risk,trigger,hedgeEvidence});
     if (c.loss!==null) {
       for (let t=start+2;t<end;t++) {
         const prices=legs.map(l=>quote(bars.get(t),l.strike,l.side)?.close);
         if (!prices.every(positive)) return unresolved('Cannot evaluate the loss trigger at '+fmt(t));
         if ((prices[0]+prices[1]-credit)*100+1e-9<credit*c.loss) continue;
         trigger=fmt(t);
+        hedgeEvidence={thresholdLoss:round(credit*c.loss/100),observedLoss:round(prices[0]+prices[1]-credit),nextClose:null};
+        for (let later=t+1;later<=end;later++) {
+          const pair=legs.map(l=>quote(bars.get(later),l.strike,l.side)?.close);
+          if (!pair.every(positive)) continue;
+          hedgeEvidence.nextClose={at:fmt(later),loss:round(pair[0]+pair[1]-credit)};
+          break;
+        }
         // A scheduled exit takes precedence over an adjustment due on the same bar.
         if (t+1<end && !openPair(t+1,1,c.distance+c.width))
           return {...unresolved('Missing protective wing fill at '+fmt(t+1)),trigger};
@@ -80,7 +89,7 @@ const RollingReplay = (() => {
       gross+=leg.sign*(leg.exit-leg.entry);
       slippage+=c.slip+(leg.sign>0?Math.min(leg.exit,c.slip):c.slip);
     }
-    return {day,status:'Closed',atm,iv,hv,spread,credit:round(credit),trigger,legs,
+    return {day,status:'Closed',atm,iv,hv,spread,credit:round(credit),trigger,legs,risk,hedgeEvidence,
       gross:round(gross),slippage:round(slippage),net:round(gross-slippage),exit:fmt(end)};
   }
   return {steps,minute,fmt,positive,validate,hv30,trade};

@@ -239,7 +239,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
       const key=input.id.slice('cx_on_'.length);
       criteria.push({key,min:optional('cx_min_'+key),max:optional('cx_max_'+key)});
     }
-    return {symbol:value('btSymbolSelect'),structure:'CUSTOM',legs,criteria,logic:value('cxLogic'),priceMode:value('btPriceMode'),
+    return {symbol:value('btSymbolSelect'),structure:'CUSTOM',legs,criteria,logic:value('cxLogic'),priceMode:value('btPriceMode'),equity:optional('btReferenceEquity'),
       from:value('cxFrom'),to:value('cxTo'),weekday:value('cxWeekday'),start:value('cxStart'),end:value('cxEnd')||value('cxStart'),exit:value('cxExit'),
       lots:Number(value('btLotsInput')),slipUnit:value('btSlipUnit'),slip:Number(value('btSlippageTicks')),stop:optional('cxStop'),target:optional('cxTarget'),
       trail:optional('cxTrail'),exitUnit:value('btExitUnit'),hold:optional('cxHold'),spotMove:optional('cxSpotMove'),ivMove:optional('cxIvMove')};
@@ -295,6 +295,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
       // Earlier setups used tick slippage and had no comparison checkbox.
       if (!Object.hasOwn(fields,'btSlipUnit')) fields.btSlipUnit='ticks';
       if (!Object.hasOwn(fields,'btCompareRules')) fields.btCompareRules=false;
+      if (!Object.hasOwn(fields,'btReferenceEquity')) fields.btReferenceEquity='';
       // Validate before applying any saved field. A malformed value assigned to
       // a number input or select can silently become an empty field.
       for (const field of setupFields()) {
@@ -416,6 +417,52 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
     if (trade.hvAsOf) details.append('HV through '+dayLabel(trade.hvAsOf));
     return details;
   }
+  function riskDetails(trade) {
+    const {risk,stops}=trade;
+    const details=document.createElement('details'), summary=document.createElement('summary');
+    summary.textContent='Entry exposure, stress and stops';
+    details.append(summary);
+    function line(value) {
+      const p=document.createElement('p');
+      p.textContent=value;details.append(p);
+    }
+    const amount=value=>Number.isFinite(value)?money(value)+(risk.equity?' ('+(100*value/risk.equity).toFixed(2)+'% of equity)':''):'Unavailable';
+    details.addEventListener('toggle',()=>{
+      if (!details.open || details.childElementCount>1) return;
+      line('At '+risk.entryAt.slice(11,-6)+' IST · spot '+risk.spot.toLocaleString('en-IN')+
+        (risk.equity?' · reference equity '+money(risk.equity):' · reference equity unavailable'));
+      line('Short calls '+amount(risk.shortCall)+' · short puts '+amount(risk.shortPut)+' · signed delta notional '+amount(risk.signedDelta));
+      if (risk.scenarios.length) {
+        const table=document.createElement('table');
+        table.className='bt-days';
+        table.createCaption().textContent='Instantaneous change from entry model value';
+        const head=table.createTHead().insertRow();
+        for (const label of ['Spot move','IV unchanged','IV +10 pp','IV +20 pp']) {
+          const cell=document.createElement('th');cell.scope='col';cell.textContent=label;head.append(cell);
+        }
+        const body=table.createTBody();
+        for (const spotPct of [-10,-5,0,5,10]) {
+          appendCells(body.insertRow(),[(spotPct>0?'+':'')+spotPct+'%',
+            ...risk.scenarios.filter(s=>s.spotPct===spotPct).map(s=>amount(s.pnl))]);
+        }
+        details.append(table);
+        line('European spot model, entry strikes and time to expiry held fixed. Each IV shock adds percentage points to every leg’s recorded IV. RBI rate '+
+          (100*risk.carry.rate).toFixed(3)+'% checked '+risk.carry.rateCheckedAt.slice(0,10)+' · dividend yield '+
+          (100*risk.carry.dividend).toFixed(3)+'% as of '+risk.carry.dividendAsOf+'. Changes exclude costs.');
+      } else line('Full repricing unavailable. '+risk.reason+'.');
+      for (const stop of stops) {
+        line(stop.rule+' · '+stop.contracts.join(' / ')+' · '+stop.at.slice(11,-6)+' IST · '+stop.triggerBasis+
+          ' · '+(stop.unit==='net'?'after-cost P&L':'premium')+' threshold '+money(stop.threshold)+' · observed '+money(stop.observed)+'.');
+        for (const [name,observation] of [['First later captured LTP (may repeat an earlier trade)',stop.nextSnapshot],
+          ['First later traded minute close',stop.nextClose],['First later sized exit book',stop.nextBook]]) {
+          line(name+' · '+(observation?observation.at.slice(11,-6)+' IST · '+observation.prices.map(money).join(' / ')+
+            ' · gross change from trigger marks '+money(observation.change):'Unavailable in the remaining session'));
+        }
+        line('Subsequent closes and displayed book prices are comparisons. The replay P&L uses the modeled exit at the trigger.');
+      }
+    });
+    return details;
+  }
   function show(result,selected) {
     const rows=result.rows, {net,wins,average,drawdown,profitFactor}=RecordedReplay.performance(rows);
     const incomplete=result.skips.filter(s=>s.incomplete).length;
@@ -459,9 +506,12 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
         (r.strikeSelection?' · '+r.strikeSelection:''),
       r.entryAt+' / '+r.exitAt+' · '+sources[r.source]+' · '+(r.priceMode==='marks'?'historical marks':'time-verified prices'),r.exitReason,money(r.cost),money(r.net)]);
       row.cells[1].append(entryReadings(r));
+      if (r.risk) row.cells[1].append(riskDetails(r));
     }
     el('cxSkipped').replaceChildren(...result.skips.map(r=>{
-      const li=document.createElement('li');li.textContent=dayLabel(r.date)+' · '+r.reason;return li;
+      const li=document.createElement('li');li.textContent=dayLabel(r.date)+' · '+r.reason;
+      if (r.risk) li.append(riskDetails(r));
+      return li;
     }));
     const gross=rows.reduce((a,r)=>a+r.gross,0), fees=rows.reduce((a,r)=>a+r.cost,0);
     el('btTotals').textContent=rows.length ? (incomplete?'Completed trades only · ':'')+
@@ -591,13 +641,21 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
   function download() {
     if(!lastRun || (!lastRun.rows.length && !lastRun.skips.length))return;
     const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis','priceMode','entrySpot','hvAsOf',...signalFields,'slipPercent'];
+    keys.push('shortCallNotional','shortPutNotional','signedDeltaNotional','referenceEquity','deltaPctEquity','stressModel','entryPositions','scenarioPnlInr','stressUnavailable','stopEvidence');
     const esc=value=>{
       const safe=typeof value==='string' && /^[=+@\-\t\r]/.test(value) ? "'"+value : value;
       return '"'+String(safe??'').replaceAll('"','""')+'"';
     };
     const outcomes=lastRun.rows.map(r=>({...r,outcome:'Completed'})).concat(lastRun.skips.map(s=>({
       date:s.date,sym:el('btSymbolSelect').value,priceMode:lastRun.priceMode,...lastRun.slippage,
-      outcome:s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
+      exp:s.exp,risk:s.risk,stops:s.stops,outcome:s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
+    for (const row of outcomes) if (row.risk) {
+      const r=row.risk;
+      Object.assign(row,{shortCallNotional:r.shortCall,shortPutNotional:r.shortPut,signedDeltaNotional:r.signedDelta,referenceEquity:r.equity,
+        deltaPctEquity:r.equity && Number.isFinite(r.signedDelta)?100*r.signedDelta/r.equity:null,entryPositions:JSON.stringify(r.positions),
+        stressModel:r.carry?JSON.stringify({model:'Spot BSM, fixed entry time and strikes',...r.carry}):null,
+        scenarioPnlInr:r.scenarios.length?JSON.stringify(r.scenarios):null,stressUnavailable:r.reason,stopEvidence:JSON.stringify(row.stops)});
+    }
     const csv=[keys.join(','),...outcomes.sort((a,b)=>a.date.localeCompare(b.date)).map(r=>keys.map(k=>esc(r[k])).join(','))].join('\r\n');
     const a=document.createElement('a');
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));

@@ -46,6 +46,27 @@ Open **See trades, costs and skipped days** to review each exit reason. Complete
 
 The original archived ledger and the research audit remain available in [the repository archive](../archive/backtest/). The interactive tab uses the positions you build.
 
+## Reading exposure, stress and stops
+
+In **Recorded chains**, expand a trade to see each short side's spot notional and the signed delta notional. A short call and a short put can offset in delta while both retain substantial exposure. Enter reference equity to express these amounts as percentages. Equity is a comparison for one trade. It does not aggregate simultaneous positions, estimate broker margin or enforce a loss limit.
+
+The 15 entry scenarios move spot by −10%, −5%, 0%, +5% or +10% and each leg's IV by 0, 10 or 20 percentage points. The desk subtracts the original model value from the shocked model value at the same instant. It keeps time, rate and dividend yield fixed. Costs, time decay, jumps in spreads and changing skew are outside this calculation. Missing dated inputs leave the grid unavailable.
+
+The stop comparison separates the trigger from later marks, traded closes and sized exit quotes. A later snapshot can repeat an old trade. The comparison leaves the original modeled exit in replay P&L. In **Rolling options**, Dhan marks support per-unit notional and the hedge trigger comparison only. Publish the updated rolling reader separately to return those fields from Drive.
+
+## Does wing repricing help forecast the next half hour?
+
+Run these two checks separately with local archives. Keep session exports private.
+
+```sh
+python scripts/research/wing_divergence.py --packs /path/to/verified-rolling-replay-v1 --sessions dhan-sessions.csv
+python scripts/research/wing_divergence.py --replay archive/backtest/replay --sessions upstox-sessions.csv
+```
+
+Lock the ATM pair and wings at 09:45 IST. At 10:00, subtract the log change in the straddle price from the log change in the wing pair price. The rolling study uses two strike steps on either side and traded closes. Recorded chains use the nearest bracketed 20-delta wings and synchronized one-lot quote midpoints. Neither measure isolates IV changes from spot movement or time decay.
+
+The target is the sum of 30 squared one-minute log spot returns through 10:30. All 31 spot levels are required. Compare a linear forecast using current ATM IV squared with two extensions, one adding the price divergence and one adding only its positive sign. Fit each index separately through November and score the following December–November year, ending in 2024, 2025 or 2026. Each fit needs 252 observations spanning at least 700 days to the cutoff. Resample held-out calendar weeks 2,000 times to estimate uncertainty in paired mean absolute error reductions. Positive values indicate improvement. Sparse coverage, changing expiry cycles and the lack of a dated Dhan expiry limit interpretation.
+
 ## Publishing captured sessions
 
 Use a scratch directory for each batch. Both commands below take the same private source and prior-close file. For the secondary collector, use `--indices SENSEX FINNIFTY MIDCPNIFTY --research index-research.json` in place of `--candles daily-candle-history.json`.

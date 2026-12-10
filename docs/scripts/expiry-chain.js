@@ -35,6 +35,105 @@ const ExpiryChain = (() => {
     return {at,spot,atm,iv:positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
   }
 
+  function quoteTime(value) {
+    if (Number.isSafeInteger(value)) return value;
+    if (typeof value !== 'string') return NaN;
+    if (/^\d{13}$/.test(value)) return Number(value);
+    return /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+  }
+
+  // A listed mark stores [receipt, event time, level, source, spot time, spot].
+  // A parity observation retains K and Cmid − Pmid for a separately dated rate.
+  function basisQuote(report, symbol, day) {
+    const spec = report?.catalogue?.indices?.[symbol];
+    if (!Object.hasOwn(keys,symbol) || report.day !== day || report.catalogue?.day !== day ||
+        !spec?.option_expiries?.includes(day) || !Array.isArray(spec.futures) || !Array.isArray(report.records)) return null;
+    const futures = spec.futures.filter(f => f?.expiry === day);
+    const records = report.records.filter(r => r.label === 'quotes');
+    if (futures.length > 1 || records.length !== 1) return null;
+    const prefix = symbol==='SENSEX' ? 'BSE_FO|' : 'NSE_FO|';
+    const quotes = Object.values(records[0].data || {});
+    const byKey = k => {
+      const matches = quotes.filter(q => q?.instrument_token === k);
+      return matches.length===1 ? matches[0] : null;
+    };
+    const spot = byKey(keys[symbol]), st = quoteTime(spot?.timestamp);
+    const at = quoteTime(report.retrieved_at), received = quoteTime(records[0].retrieved_at);
+    const fresh = (t, receipt) => Number.isSafeInteger(t) && t <= receipt && at-t <= 120000 && dayAt(t)===day;
+    if (!Number.isSafeInteger(at) || dayAt(at)!==day || !fresh(received,at)) return null;
+    const spotValid = fresh(st,received) && positive(spot?.last_price);
+    if (!futures.length) {
+      // Only a dated weekly listing can supply a synthetic mark. The underlying quote
+      // fixes the ATM strike, and both sides must carry the original full-quote evidence.
+      if (!['NIFTY','SENSEX'].includes(symbol) || !spotValid) return null;
+      const contract = spec.contracts?.[day], lot = spec.option_lot_sizes?.[day] ?? contract?.lot_size;
+      if (contract?.weekly === false || (!spec.futures.length && contract?.weekly !== true) ||
+          !Number.isInteger(lot) || lot < 1) return null;
+      const chains = report.records.filter(r => r.label===symbol+'|'+day);
+      const chain = chains[0], chainAt = quoteTime(chain?.retrieved_at);
+      if (chains.length!==1 || !fresh(chainAt,at) || !Array.isArray(chain.data) || !chain.data.length) return null;
+      const strikes = new Set();
+      let atm;
+      for (const r of chain.data) {
+        if (r?.expiry!==day || r.underlying_key!==keys[symbol] || !positive(r.strike_price) || strikes.has(r.strike_price)) return null;
+        strikes.add(r.strike_price);
+        const d = Math.abs(r.strike_price-spot.last_price);
+        if (!atm || d<Math.abs(atm.strike_price-spot.last_price) ||
+            (d===Math.abs(atm.strike_price-spot.last_price) && r.strike_price<atm.strike_price)) atm=r;
+      }
+      const sides = [atm.call_options,atm.put_options];
+      if (sides.some(o=>typeof o?.instrument_key!=='string' || !o.instrument_key.startsWith(prefix)) ||
+          sides[0].instrument_key===sides[1].instrument_key) return null;
+      const books = sides.map(o=>o.market_data);
+      const times = books.map(b=>quoteTime(b?.quote_timestamp));
+      if (!times.every(t=>fresh(t,chainAt) && Math.floor(t/minute)===Math.floor(st/minute)) ||
+          Math.abs(times[0]-times[1])>5000) return null;
+      for (const b of books) {
+        if (b.quote_source!=='Upstox /v2/market-quote/quotes' || !positive(b.bid_price) ||
+            !positive(b.ask_price) || b.ask_price<=b.bid_price ||
+            ![b.bid_qty,b.ask_qty].every(n=>Number.isInteger(n) && n>=lot) ||
+            2*(b.ask_price-b.bid_price)/(b.bid_price+b.ask_price)>=0.03) return null;
+      }
+      const [call,put] = books.map(b=>(b.bid_price+b.ask_price)/2);
+      return [at,Math.max(...times),atm.strike_price,'parity',st,spot.last_price,call-put];
+    }
+    const key = futures[0].instrument_key;
+    if (typeof key !== 'string' || !key.startsWith(prefix)) return null;
+    const future = byKey(key);
+    if (!future) return null;
+    let ft = quoteTime(future.timestamp), price, mark;
+    const bid = future.depth?.buy?.[0], ask = future.depth?.sell?.[0];
+    if (fresh(ft,received) && positive(bid?.price) && positive(ask?.price) && bid.price < ask.price &&
+        positive(bid.quantity) && positive(ask.quantity)) {
+      price = (bid.price+ask.price)/2;
+      mark = 'mid';
+    } else {
+      ft = quoteTime(future.last_trade_time);
+      if (!fresh(ft,received) || !positive(future.last_price)) return null;
+      price = future.last_price;
+      mark = 'trade';
+    }
+    const paired = spotValid && Math.floor(st/minute)===Math.floor(ft/minute);
+    return [at,ft,price,mark,paired ? st : null,paired ? spot.last_price : null];
+  }
+
+  const archiveRequests = new Map();
+  function archiveFile(day, symbol) {
+    const group = ['NIFTY','BANKNIFTY'].includes(symbol) ? 'primary' : 'secondary';
+    const key = day+'-'+group, prior = archiveRequests.get(key), time = Date.now();
+    if (prior && time-prior.time < minute) return prior.request;
+    const url='https://raw.githubusercontent.com/pankagsaini/volatility-lab/expiry-iv-data/'+key+'.json';
+    const request = fetch(url,{cache:'no-cache',signal:AbortSignal.timeout(12000)}).then(async response => {
+      if (!response.ok) throw Error('Expiry archive unavailable');
+      const file = await response.json();
+      if (file.schema!==1 || file.day!==day) throw Error('Invalid expiry archive');
+      return file;
+    });
+    if (archiveRequests.size >= 16) archiveRequests.delete(archiveRequests.keys().next().value);
+    archiveRequests.set(key,{time,request});
+    return request;
+  }
+
   function sessionMinutes(day, through, ...sources) {
     const slots = new Map();
     const start = Date.parse(day+'T00:00:00+05:30');
@@ -174,14 +273,11 @@ const ExpiryChain = (() => {
         }});
       }
     }
-    function refresh(key, state, day, group) {
+    function refresh(key, state, day) {
       if (state.busy || now()-state.checked < 60000) return;
       state.busy=true;
       state.checked=now();
-      const url='https://raw.githubusercontent.com/pankagsaini/volatility-lab/expiry-iv-data/'+day+'-'+group+'.json';
-      fetch(url,{cache:'no-cache',signal:AbortSignal.timeout(12000)}).then(async response => {
-        if (!response.ok) throw Error('History unavailable');
-        const file=await response.json();
+      archiveFile(day,state.symbol).then(file => {
         const rows=file.series?.[state.symbol];
         if (file.schema!==1 || file.day!==day || !Array.isArray(rows) || rows.length>1440) throw Error('Invalid IV history');
         state.archive=rows;
@@ -206,7 +302,7 @@ const ExpiryChain = (() => {
         if (!state.live.has(m) || state.live.get(m)[0]<=tuple[0]) state.live.set(m,tuple);
       }
       draw();
-      refresh(key,state,row.expiry,['NIFTY','BANKNIFTY'].includes(row.symbol)?'primary':'secondary');
+      refresh(key,state,row.expiry);
     }
     function clear() {
       current=null; lastChain=null;
@@ -218,9 +314,9 @@ const ExpiryChain = (() => {
     return {show,clear,tick() {
       if (current) {
         draw();
-        refresh(range.key,feeds.get(range.key),current.expiry,['NIFTY','BANKNIFTY'].includes(current.symbol)?'primary':'secondary');
+        refresh(range.key,feeds.get(range.key),current.expiry);
       }
     }};
   }
-  return {capture,minuteSeries,sessionMinutes,createDesk,keys};
+  return {capture,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();

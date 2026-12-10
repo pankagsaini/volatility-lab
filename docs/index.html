@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-NfSpdO3zNpmZqRCjFXsWjcH3SZzyVEx3tTeBetrl+bk='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4FtrfOP9HkgjwCsFHYCebVetBApLMRL9mnWsEYVhAHw='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -41,12 +41,14 @@
   </script>
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261206" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
-  <script src="scripts/trading-sessions.js?v=dated-sessions-1"></script>
-  <script src="scripts/rolling-replay.js?v=1"></script>
-  <script src="scripts/rolling-workspace.js?v=drive-4"></script>
-  <script src="scripts/backtest-workspace.js?v=release-1"></script>
+  <script src="scripts/trading-sessions.js?v=dated-sessions-2"></script>
+  <script src="scripts/forward-bands.js?v=1"></script>
+  <script src="scripts/rolling-replay.js?v=2"></script>
+  <script src="scripts/rolling-workspace.js?v=drive-5"></script>
+  <script src="scripts/backtest-workspace.js?v=risk-1"></script>
   <script src="scripts/index-pilot.js?v=20261208-expiry"></script>
-  <script src="scripts/expiry-chain.js?v=3"></script>
+  <script src="scripts/expiry-chain.js?v=4"></script>
+  <script src="scripts/expiry-settlement.js?v=1"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=dated-sessions-1"></script>
   <script src="scripts/eod-desk.js?v=20261207-refresh"></script>
@@ -165,7 +167,7 @@
     #noResearchExpiry, .no-research-expiry #optionsKpis, .no-research-expiry #panel-smile > * { display:none; }
     .no-research-expiry #noResearchExpiry { display:block; }
     #workspaceOptions:has(#panel-zerodte:not(.hidden)) #optionsKpis { display:none; }
-    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview) { display:none; }
+    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview):not(#expiryBasisPanel) { display:none; }
     #expiryTable { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
     #expiryTable th, #expiryTable td { text-align:right; padding:6px 8px; border-bottom:1px solid #24344d; }
     #expiryTable thead th { color:#cbd5e1; }
@@ -456,6 +458,26 @@
             </div>
             <p id="expiryComparisonTiming" class="research-caption mt-2"></p>
           </section>
+          <section class="bg-[#080d16] border border-[#24344d] rounded-xl p-4" aria-labelledby="forwardBandHeading">
+            <h2 id="forwardBandHeading" class="research-heading">Executable forward interval</h2>
+            <p id="forwardBandSummary" class="text-sm text-slate-200 mt-2"></p>
+            <details class="research-details mt-3">
+              <summary>Strike intervals and quote quality</summary>
+              <p class="research-caption px-4 py-2">Each bound uses the strike plus the call–put price difference grown to expiry at the dated RBI rate. The lower bound sells the call bid and buys the put ask. The upper bound buys the call ask and sells the put bid. Values are in index points before costs.</p>
+              <p class="research-caption px-4 py-2">Each side needs one dated contract lot and a full quote at most 120 seconds old at capture. Every quote in a comparison must fall within five seconds of the others. Disjoint intervals flag inconsistent quotes.</p>
+              <p id="forwardBandCoverage" class="research-caption px-4 py-2"></p>
+              <div id="forwardBandTable" class="overflow-auto max-h-[520px]" hidden>
+                <table class="w-full text-left text-xs mono">
+                  <thead class="bg-[#111c2d] text-slate-300"><tr>
+                    <th scope="col" class="px-3 py-2">Strike</th><th scope="col" class="px-3 py-2">Lower (pts)</th>
+                    <th scope="col" class="px-3 py-2">Upper (pts)</th><th scope="col" class="px-3 py-2">Other strikes</th>
+                    <th scope="col" class="px-3 py-2">Matched future</th>
+                  </tr></thead>
+                  <tbody id="forwardBandRows" class="divide-y divide-[#1a2639]"></tbody>
+                </table>
+              </div>
+            </details>
+          </section>
           <details class="research-details">
             <summary>Contract details &amp; forward volatility</summary>
             <p class="research-caption px-4 py-3">Forward volatility is the volatility implied between two expiries by the change in total implied variance. It is not a prediction of future ATM IV.</p>
@@ -467,9 +489,9 @@
                   <th class="py-2.5 px-3">Cycle</th>
                   <th class="py-2.5 px-3 text-right">DTE</th>
                   <th class="py-2.5 px-3 text-right">ATM Strike</th>
-                  <th class="py-2.5 px-3 text-right">Synthetic Fut</th>
-                  <th class="py-2.5 px-3 text-right">Dated Fut</th>
-                  <th class="py-2.5 px-3 text-right">Basis (pts)</th>
+                  <th class="py-2.5 px-3 text-right">Synthetic forward mark</th>
+                  <th class="py-2.5 px-3 text-right">Dated future mark</th>
+                  <th class="py-2.5 px-3 text-right">Mark difference (pts)</th>
                   <th class="py-2.5 px-3 text-right text-sky-300">ATM IV (%)</th>
                   <th class="py-2.5 px-3 text-right text-purple-300">Forward Vol σ_fwd</th>
                   <th class="py-2.5 px-3 text-right text-emerald-300">IV − HV30</th>
@@ -498,6 +520,7 @@
             </div>
             <div id="smileSource" class="text-xs text-slate-300 mt-2">
             </div>
+            <p id="smileForwardQuality" class="research-caption mt-2"></p>
           </div>
 
           <details class="research-details">
@@ -542,6 +565,23 @@
             <p id="zerodteSessionHours" class="text-sm font-bold text-white"></p>
             <p id="zerodtePriorCapture" class="text-xs mono text-slate-300"></p>
           </div>
+
+          <section id="expiryBasisPanel" aria-labelledby="expiryBasisTitle" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 id="expiryBasisTitle" class="text-sm font-bold text-white">Expiry forward basis</h3>
+              <label class="text-xs">Review expiry date <input id="expiryBasisDate" type="date" class="desk-input"></label>
+            </div>
+            <p id="expiryBasisRegime" class="text-xs text-slate-300"></p>
+            <dl class="space-y-2 text-sm"><div><dt>Latest intraday basis to spot</dt><dd id="expiryBasisLive" class="mono"></dd></div>
+              <div><dt>Official final settlement · post-session</dt><dd><span id="expiryBasisOfficial" class="mono"></span>
+                <a id="expiryBasisReceipt" class="guide-link" hidden target="_blank" rel="noopener">Exchange file</a></dd></div></dl>
+            <details id="expiryBasisMinutes"><summary id="expiryBasisCount" class="text-xs">Minute observations</summary>
+              <p class="research-caption">Each basis is 10,000 × (forward − reference) / reference. Intraday uses a spot quote from the same minute. The post-session column uses the published final settlement. Missing minutes remain gaps.</p>
+              <div class="overflow-x-auto"><table class="w-full text-xs" aria-label="Expiry forward observations by minute">
+                <thead><tr><th>Forward time (IST)</th><th>Forward</th><th>Spot · time (IST)</th><th>Intraday (bp)</th><th>Post-session (bp)</th></tr></thead><tbody id="expiryBasisRows"></tbody>
+              </table></div>
+            </details>
+          </section>
 
           <section class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
             <h3 class="text-sm font-bold text-white">Intraday ATM IV · 1 minute</h3>
@@ -649,6 +689,7 @@
             <label>Close at (IST)<input id="cxExit" type="time" class="desk-input" required></label></div>
           <details class="research-details bt-more" id="btAdvanced"><summary>More settings</summary><div class="space-y-3.5">
             <div class="bt-picker"><label>Lots<input class="desk-input" id="btLotsInput" type="number" min="1" max="50" value="1" required></label>
+              <label>Reference equity per trade (₹)<input class="desk-input" id="btReferenceEquity" type="number" min="0.01" step="0.01" placeholder="Optional"></label>
               <label>Expiry<select id="btExpirySelect" class="desk-select"></select></label>
               <label>Backtest prices<select id="btPriceMode" class="desk-select"><option value="verified">Recent trades and traded minute closes</option><option value="marks">Historical marks (trade time may be unknown)</option></select></label>
               <label>Slippage unit<select id="btSlipUnit" class="desk-select"><option value="ticks">Ticks (₹0.05 each)</option><option value="percent">% of each option premium</option></select></label>
@@ -1963,6 +2004,7 @@
 
       function renderTab2Term() {
         var selected = currentRow();
+        ForwardBands.render(document,{...selected,symbol:activeSymbol});
         var list = researchExpiries(activeSymbol).map(item => snapshotRow(item))
           .sort((a, b) => a.expiry.localeCompare(b.expiry));
         var labels = [], ivArr = [];
@@ -2014,7 +2056,7 @@
               '<td class="py-2.5 px-3 text-right text-slate-200">' + escapeHtml(item.atm?.toLocaleString('en-IN') ?? '—') + '</td>' +
               '<td class="py-2.5 px-3 text-right text-slate-200">' + (chartNumber(item.syn) !== null ? Number(item.syn).toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—') + '</td>' +
               '<td class="py-2.5 px-3 text-right text-slate-300">' + formatLiveNumber(item.fut, 1) + '</td>' +
-              '<td class="py-2.5 px-3 text-right ' + (basis !== null && Math.abs(basis) > 25 ? 'text-sky-300 font-bold' : 'text-slate-300') + '">' + (basis !== null ? (basis >= 0 ? '+' : '') + basis.toFixed(1) : '—') + '</td>' +
+              '<td class="py-2.5 px-3 text-right text-slate-300">' + (basis !== null ? (basis >= 0 ? '+' : '') + basis.toFixed(1) : '—') + '</td>' +
               '<td class="py-2.5 px-3 text-right font-bold text-sky-300">' + formatLiveNumber(ivArr[i], 2, '%') + '</td>' +
               '<td class="py-2.5 px-3 text-right font-bold text-purple-300">' + fwdText + '</td>' +
               '<td class="py-2.5 px-3 text-right font-bold ' + (vrp >= 0 ? 'text-emerald-400' : 'text-rose-400') + '">' + (vrp === null ? '—' : (vrp >= 0 ? '+' : '') + vrp.toFixed(2) + ' pp') + '</td>' +
@@ -2088,6 +2130,7 @@
       // ===================================================================
       function renderTab3Smile() {
         var r = currentRow();
+        document.getElementById('smileForwardQuality').textContent = 'Forward quote quality · '+ForwardBands.summary(ForwardBands.inspect(r));
         if (!r) return;
         var allStrikes = (r.chain && r.chain.length) ? r.chain : [];
         var chain = allStrikes;
@@ -2139,13 +2182,15 @@
         const subtitle = document.getElementById('zerodteSubtitle');
         const captureTime = r?.ivCapturedAt;
         const capture = istDayAndMinute(captureTime);
-        const hours = r && TradingSessions.session(r.expiry);
         const listedWindow = r && window.IndexPilot?.sessionFor?.(activeSymbol,r.expiry);
-        const start = !hours || listedWindow === null ? NaN : listedWindow?.start ?? Date.parse(r.expiry+'T00:00:00+05:30') + hours.startMins*60000;
-        const end = hours ? Math.min(TradingSessions.expiryMillis(r.expiry),listedWindow?.end ?? Infinity) : NaN;
-        const inSession = start <= Date.now() && Date.now() < end;
+        const observedWindow = listedWindow === undefined ? r?.exchangeWindow : listedWindow;
+        const session = r && TradingSessions.expirySession(r.expiry,activeSymbol,observedWindow);
+        const {hours,start,end} = session || {};
+        window.expiryBasisDesk?.show(activeSymbol,deskSessionDay,r,observedWindow);
+        const onBreak = t => { const mins=(t/60000+330)%1440; return mins>=hours?.breakStart && mins<hours?.breakEnd; };
+        const inSession = start <= Date.now() && Date.now() < end && !onBreak(Date.now());
         const ready = !!hours && !r.eod && !r.catalogueOnly && r.sessionDate === deskSessionDay &&
-          capture?.day === deskSessionDay && capture.ms >= start && capture.ms < end && capture.ms <= Date.now();
+          capture?.day === deskSessionDay && capture.ms >= start && capture.ms < end && !onBreak(capture.ms) && capture.ms <= Date.now();
         document.getElementById('zerodtePreview').hidden = !r || ready;
         document.getElementById('panel-zerodte').classList.toggle('waiting', !ready && !inSession);
         if (r && hours && Number.isFinite(start) && Number.isFinite(end) && (inSession || ready)) {
@@ -2159,7 +2204,7 @@
           if (badge) badge.textContent = r ? activeSymbol + ' ' + r.expiry + ' · active' : 'No listed expiry for ' + deskSessionDay;
           if (subtitle) subtitle.textContent = r ? 'Awaiting the first expiry-session broker capture.' : 'This desk activates at the market close preceding a listed expiry.';
           if (r) {
-            const cutoff = istDayAndMinute(TradingSessions.expiryMillis(r.expiry));
+            const cutoff = istDayAndMinute(end);
             document.getElementById('zerodteSessionHours').textContent = hours && cutoff
               ? 'Expiry trading hours · ' + r.expiry + ' · ' + fmtIstClockMin(hours.startMins) + '–' + fmtIstClockMin(cutoff.mins) + ' IST'
               : 'Expiry trading hours awaiting confirmation';
@@ -2482,7 +2527,17 @@
           var inputs = currentPricingInputs(sym, asOf);
           var futureDepth = futureQuote && futureQuote.depth || {};
           var bid = (futureDepth.buy || [])[0] || {}, ask = (futureDepth.sell || [])[0] || {};
+          let exchangeWindow;
+          if (expiry === sessionDay) {
+            const session = payload.exchange_session;
+            if (session?.exchanges) exchangeWindow = session.exchanges[sym === 'SENSEX' ? 'BFO' : 'NFO'] ?? null;
+            else if (session?.day === expiry) exchangeWindow = session;
+            else if (sym !== 'SENSEX' && dated?.day === expiry)
+              exchangeWindow = {start:midnight + dated.startMins*60000,end:midnight + dated.endMins*60000};
+          }
           var item = { rate: inputs.rate, dividend: inputs.dividend, symbol: sym, lotSize:lot, spotQuoteAt: spotQuote && spotQuote.timestamp,
+            exchangeWindow,
+            catalogueDay:payload.catalogue?.day, forwardRateReceipt:pricingInputs?.schema === 1 ? pricingInputs.rate : null,
             futureBook: futureQuote ? {expiry:future.expiry, fBid:liveNumber(bid.price), fAsk:liveNumber(ask.price),
               fBidQty:liveNumber(bid.quantity), fAskQty:liveNumber(ask.quantity), fQuoteAt:futureQuote.timestamp} : null,
             expiry: expiry, kind: spec ? (spec.weekly ? 'Weekly' : 'Monthly') : future ? 'Monthly' : (metadata ? 'Weekly' : 'Listed'), dte: dte, spot: spot, atm: atm.k,
@@ -2515,6 +2570,7 @@
           const previous = (marketCatalog[sym] || []).find(x => x.expiry === expiry &&
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
           item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf);
+          item.basisQuote = ExpiryChain.basisQuote(payload,sym,expiry);
           const history = payload.expiry_iv_history, snap = item.expiryChain;
           item.expiryIvMinutes = ExpiryChain.sessionMinutes(expiry,captured,previous?.expiryIvMinutes,
             history?.day === expiry ? history.series?.[sym] : null, snap ? [[snap.at,snap.atm,snap.iv]] : null);
@@ -2884,6 +2940,7 @@
         window._vlDeskInitialized = true;
         window.remainingVolDesk = RemainingVolatility.createDesk(document,ExpiryChain.keys);
         window.expiryIvDesk = ExpiryChain.createDesk(document,window.Chart,() => Date.now());
+        window.expiryBasisDesk = ExpirySettlement.createDesk(document);
         window.VL_PUBLIC_STATE = JSON.parse(document.getElementById('deskPublicState').textContent);
         window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
         try { restoreMarketSnapshot(JSON.parse(localStorage.getItem('vl.market.snapshot.v1'))); } catch (_) {}
@@ -2977,6 +3034,7 @@
           updateMarketClock();
           if (visibleOptions() && activeResTab === 'zerodte') {
             window.expiryIvDesk.tick();
+            window.expiryBasisDesk.tick();
             window.remainingVolDesk.tick();
           }
         }, 15000);

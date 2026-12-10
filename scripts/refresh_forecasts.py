@@ -97,6 +97,9 @@ def write_public_snapshot(snapshot, output, now):
     fields = ('provider', 'schema', 'status', 'mode', 'nfo_session_validated', 'day', 'retrieved_at',
               'records', 'catalogue', 'risk_metrics', 'exchange_calendar', 'daily_history', 'closing_risk')
     saved = {key: snapshot[key] for key in fields if key in snapshot}
+    window = snapshot.get('nfo_window')
+    if isinstance(window, dict) and window.get('day') == snapshot.get('day'):
+        saved['nfo_window'] = {k: window[k] for k in ('day', 'startMins', 'endMins') if k in window}
     validate_report(saved)
     captured = pd.Timestamp(saved['retrieved_at'])
     if captured > now + timedelta(seconds=30):

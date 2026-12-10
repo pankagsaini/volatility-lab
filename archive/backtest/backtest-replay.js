@@ -7,6 +7,7 @@
   const clock = v => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? Number(v.slice(0,2))*60+Number(v.slice(3,5)) : NaN;
   const structures = Object.freeze(['S1','S2']);
   function validate(c) {
+    if (c.equity != null && !(finite(c.equity) && c.equity > 0)) throw new Error('Enter a positive reference equity or leave it blank.');
     if (!['verified','marks'].includes(c.priceMode ?? 'verified')) throw new Error('Choose a recorded price mode.');
     if (c.structure === 'CUSTOM') {
       if (!Array.isArray(c.legs) || !c.legs.length) throw new Error('Add an option to build your trade.');
@@ -60,6 +61,60 @@
     const shortQty=Math.max(short('CE'),short('PE'));
     return Math.round(qty('CE')<0||qty('PE')<0 ? Math.max(worst+.02*spot*shortQty,.05*spot*shortQty)
       : shortQty===0 ? Math.max(0,-credit) : Math.max(worst,.015*spot*shortQty));
+  }
+  function datedCarry(receipts, symbol, at) {
+    const dayMs=86400000, capture=Date.parse(at);
+    const stamped=r=>r && /^[0-9a-f]{64}$/.test(r.sha256) && /(?:Z|[+-]\d{2}:\d{2})$/.test(r.checked_at) &&
+      Date.parse(r.checked_at)<=capture;
+    const records=Array.isArray(receipts)?receipts:[];
+    const rate=records.map(r=>r?.rate).filter(r=>stamped(r) && r.source==='https://www.rbi.org.in/' &&
+      capture-Date.parse(r.checked_at)<=7*dayMs && finite(r.yield_percent) && r.yield_percent>0 && r.yield_percent<30 &&
+      finite(r.model_rate) && Math.abs(r.model_rate-Math.log1p(r.yield_percent/100*91/365)*365/91)<1e-10)
+      .sort((a,b)=>Date.parse(b.checked_at)-Date.parse(a.checked_at))[0];
+    const pdf={NIFTY:'ind_nifty50.pdf',BANKNIFTY:'ind_nifty_bank.pdf',FINNIFTY:'ind_Nifty_Financial_Services.pdf',MIDCPNIFTY:'Factsheet_NiftyMidcapSelect.pdf'}[symbol];
+    const dividend=records.map(r=>r?.dividends?.[symbol]).filter(d=>{
+      if (!stamped(d) || !finite(d.model_yield) || d.model_yield<0 || d.model_yield>.15 ||
+          !finite(d.yield_percent) || Math.abs(d.model_yield-d.yield_percent/100)>1e-10) return false;
+      const date=new Date(d.as_of+'T00:00:00Z');
+      const published=Date.parse(d.as_of+'T00:00:00+05:30');
+      if (!Number.isFinite(+date) || date.toISOString().slice(0,10)!==d.as_of ||
+          !(published<=Date.parse(d.checked_at) && capture-published<=62*dayMs)) return false;
+      const source=pdf?'https://www.niftyindices.com/Factsheet/'+pdf:
+        symbol==='SENSEX'?'https://www.bseindices.com/Downloads/Factsheet/Factsheet_BSESENSEX_'+date.toLocaleString('en-US',{month:'short',timeZone:'UTC'})+date.getUTCFullYear()+'.pdf':null;
+      return source && d.source===source;
+    }).sort((a,b)=>b.as_of.localeCompare(a.as_of) || Date.parse(b.checked_at)-Date.parse(a.checked_at))[0];
+    return rate && dividend ? {rate:rate.model_rate,rateCheckedAt:rate.checked_at,rateSource:rate.source,rateSha256:rate.sha256,
+      dividend:dividend.model_yield,dividendAsOf:dividend.as_of,dividendCheckedAt:dividend.checked_at,
+      dividendSource:dividend.source,dividendSha256:dividend.sha256} : null;
+  }
+  function entryRisk(s,p,legs,c,receipts) {
+    const chain=new Map(p.chain.map(row=>[row[0],row]));
+    const positions=legs.map(l=>{
+      const col=l.kind==='CE'?2:7, row=chain.get(l.strike);
+      return {kind:l.kind,strike:l.strike,units:l.side*l.quantity*c.lots,iv:row?.[col],delta:row?.[col+1]};
+    });
+    const shortValue=kind=>p.spot*positions.reduce((n,l)=>n+(l.kind===kind?Math.max(0,-l.units):0),0);
+    const hasDelta=positions.every(l=>finite(l.delta) && (l.kind==='CE'?l.delta:-l.delta)>=0 && Math.abs(l.delta)<=1);
+    const delta=hasDelta?p.spot*positions.reduce((n,l)=>n+l.units*l.delta,0):null;
+    const risk={entryAt:p.at,spot:p.spot,positions,shortCall:round(shortValue('CE')),shortPut:round(shortValue('PE')),
+      signedDelta:hasDelta?round(delta):null,equity:c.equity??null,scenarios:[]};
+    if (positions.some(l=>!(finite(l.iv) && l.iv>0))) return {...risk,reason:'Missing entry IV for a selected option side'};
+    const carry=datedCarry(receipts,s.symbol,p.at);
+    if (!carry) return {...risk,reason:'Missing dated RBI rate or index dividend yield at entry'};
+    const close=typeof TradingSessions!=='undefined'?TradingSessions.expirySession(s.expiry,s.symbol)?.end:NaN;
+    const years=(close-Date.parse(p.at))/(365*86400000);
+    if (!(years>0) || typeof root.black76Price!=='function') return {...risk,reason:'Expiry clock or option pricer unavailable'};
+    const modelValue=(spotPct,ivPp)=>{
+      const forward=p.spot*(1+spotPct/100)*Math.exp((carry.rate-carry.dividend)*years);
+      return positions.reduce((sum,l)=>sum+l.units*root.black76Price(forward,l.strike,years,carry.rate,(l.iv+ivPp)/100,l.kind==='CE'),0);
+    };
+    const base=modelValue(0,0);
+    for (const spotPct of [-10,-5,0,5,10]) for (const ivPp of [0,10,20]) {
+      const pnl=round(modelValue(spotPct,ivPp)-base);
+      if (!finite(pnl)) return {...risk,scenarios:[],reason:'The option pricer could not value every leg'};
+      risk.scenarios.push({spotPct,ivPp,pnl});
+    }
+    return {...risk,carry};
   }
   function closingBars(s) {
     const closes=new Map();
@@ -164,6 +219,39 @@
   function legExitFill(leg,mark,c) {
     return adverseFill(mark,-leg.side,c);
   }
+  // Post-trigger observations are counterfactual diagnostics. They do not drive replay exits.
+  function stopEvidence(s,points,index,legs,triggerMarks,rule,threshold,observed,unit,c,closes) {
+    const trigger=points[index], triggered=Date.parse(trigger.at);
+    const contracts=legs.map(l=>l.strike+l.kind);
+    const triggerChain=new Map(trigger.chain.map(row=>[row[0],row]));
+    const verified=legs.every(l=>observedPrice(trigger,triggerChain.get(l.strike),l.kind,'verified',s,closes)!==null);
+    const result={rule,unit,threshold,observed,at:trigger.at,contracts,triggerMarks,
+      triggerBasis:verified?'Time-verified trade or close':'Historical mark',nextClose:null,nextBook:null,nextSnapshot:null};
+    function outcome(at,prices) {
+      const change=legs.reduce((n,l,j)=>n+l.side*l.quantity*c.lots*(prices[j]-triggerMarks[j]),0);
+      return {at,prices,change:round(change)};
+    }
+    for (let i=index+1;i<points.length && !(result.nextClose && result.nextBook && result.nextSnapshot);i++) {
+      const q=points[i], at=Date.parse(q.at);
+      if (!(at>triggered) || q.at.slice(0,10)!==s.date) continue;
+      const bar=s.source==='Dhan traded minute close' || q.source==='Upstox 1-minute candle close';
+      if ((bar && !result.nextClose) || (!bar && !result.nextSnapshot)) {
+        const chain=new Map(q.chain.map(row=>[row[0],row]));
+        const prices=legs.map(l=>observedPrice(q,chain.get(l.strike),l.kind,bar?'verified':'marks',s,closes));
+        if (prices.every(finite)) result[bar?'nextClose':'nextSnapshot']=outcome(q.at,prices);
+      }
+      if (!bar && !result.nextBook && q.quoteEvidence) {
+        const books=legs.map(l=>q.quoteEvidence[l.strike]?.[l.kind==='CE'?0:1]);
+        if (!books.every((b,j)=>b?.length===6 && Number.isSafeInteger(b[1]) && b[1]>triggered && b[1]<=at &&
+            at-b[1]<=120000 && b.slice(2).every(v=>finite(v) && v>0) && b[3]>b[2] &&
+            b.slice(4).every(Number.isSafeInteger) && b[legs[j].side>0?4:5]>=legs[j].quantity*c.lots)) continue;
+        const times=books.map(b=>b[1]);
+        if (Math.max(...times)-Math.min(...times)>2000) continue;
+        result.nextBook={...outcome(q.at,books.map((b,j)=>b[legs[j].side>0?2:3])),quoteTimes:times};
+      }
+    }
+    return result;
+  }
   function fillLabel(price) {
     return Math.abs(price-round(price))<1e-8 ? price.toFixed(2) : String(Math.round(price*1e6)/1e6);
   }
@@ -175,7 +263,7 @@
     const isWhole=Math.abs(amount-nearest)<=Number.EPSILON*Math.max(1,amount)*2;
     return Math.max(1,isWhole ? nearest : Math.ceil(amount));
   }
-  function sessionTrade(s,code,geometry,c) {
+  function sessionTrade(s,code,geometry,c,receipts=[]) {
     if (code!=='CUSTOM' && !structures.includes(code)) throw new Error('Unsupported backtest structure.');
     if (s.hvAsOf && s.hvAsOf>=s.date) throw new Error('Historical volatility must precede the entry session.');
     if (!Number.isSafeInteger(s.lot) || s.lot<=0 ||
@@ -231,6 +319,8 @@
     if (unknownEntry) return {skip:'An earlier entry could not be evaluated from the recorded data',incomplete:true};
     const {i,p,legs,m}=entry,cap=capital(legs,p.spot,s.symbol)*c.lots;
     if (!(cap>0)) return {skip:'Capital unavailable',incomplete:true};
+    const risk=entryRisk(s,p,legs,c,receipts), stops=[];
+    const unresolved=skip=>({skip,open:true,risk,stops});
     const legStops=legs.some(leg=>leg.stopPct!==null);
     if (legStops && legs.some(leg=>leg.stopPct!==null && !(leg.entryFill>0)))
       return {skip:'A leg premium stop requires a positive entry fill',incomplete:true};
@@ -248,12 +338,13 @@
     const conditional=[c.stop,c.target,c.trail,c.spotMove,c.ivMove].some(v=>v!==null);
     let peak=0,low=0,high=0,used=0,total=0,maxGap=0,lastTime=Date.parse(p.at);
     let previousMinute=Math.floor(lastTime/60000);
-    for (const q of points.slice(i+1)) {
+    for (let qi=i+1;qi<points.length;qi++) {
+      const q=points[qi];
       if (minute(q.at)>deadline+5) break;
       const at=Date.parse(q.at), slot=Math.floor(at/60000);
       const watchingLeg=legStops && legs.some(leg=>leg.stopPct!==null && !leg.closed);
       if ((conditional || watchingLeg) && slot-previousMinute>1)
-        return {skip:'Missing observation minutes while a conditional exit was active',open:true};
+        return unresolved('Missing observation minutes while a conditional exit was active');
       previousMinute=slot;
       total++;
       const chain=new Map(q.chain.map(x=>[x[0],x]));
@@ -262,15 +353,18 @@
         for (const [j,leg] of legs.entries()) {
           if (leg.stopPct===null || leg.closed) continue;
           const mark=values[j];
-          if (mark===null) return {skip:'Missing contract price while a leg premium stop was active',open:true};
+          if (mark===null) return unresolved('Missing contract price while a leg premium stop was active');
           const loss=(leg.entryFill-mark)*leg.side*100, trigger=leg.entryFill*leg.stopPct;
-          if (loss>0 && (loss>=trigger || Math.abs(loss-trigger)<=Number.EPSILON*Math.max(1,leg.entryFill*100)*2))
+          if (loss>0 && (loss>=trigger || Math.abs(loss-trigger)<=Number.EPSILON*Math.max(1,leg.entryFill*100)*2)) {
             leg.closed={mark,at:q.at,source:q.source,reason:leg.stopPct+'% leg stop'};
+            const threshold=leg.entryFill*(1-leg.side*leg.stopPct/100);
+            stops.push(stopEvidence(s,points,qi,[leg],[mark],leg.closed.reason,threshold,mark,'premium',c,closes));
+          }
         }
       }
       if (values.includes(null)) {
         if (conditional)
-          return {skip:'Missing contract prices while a conditional exit was active',open:true};
+          return unresolved('Missing contract prices while a conditional exit was active');
         continue;
       }
       used++;maxGap=Math.max(maxGap,(at-lastTime)/60000);lastTime=at;
@@ -290,8 +384,17 @@
       const allStopped=legStops && legs.every(leg=>leg.closed);
       if (allStopped) reasons.push('All legs stopped');
       if (!reasons.length && ((c.spotMove!==null && !(q.spot>0)) || (c.ivMove!==null && !(finite(iv) && finite(m.iv)))))
-        return {skip:'Missing spot or volatility required to test the exit',open:true};
+        return unresolved('Missing spot or volatility required to test the exit');
       if (!reasons.length) continue;
+      // Leg and strategy stops act on the same observation. Include legs that just stopped.
+      const active=legs.filter(l=>!l.closed || l.closed.at===q.at);
+      if (active.length) {
+        const activeMarks=values.filter((v,j)=>!legs[j].closed || legs[j].closed.at===q.at);
+        for (const rule of reasons.filter(r=>r==='Stop loss' || r==='Trailing stop')) {
+          const threshold=rule==='Stop loss'?-stopPaise/100:(Math.round(peak*100)-trailPaise)/100;
+          stops.push(stopEvidence(s,points,qi,active,activeMarks,rule,threshold,result.net,'net',c,closes));
+        }
+      }
       const legText=legs.map((l,j)=>{
         const label=(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind;
         if (!legStops && c.slipUnit!=='percent') return label+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')';
@@ -303,7 +406,7 @@
       const candle='Upstox 1-minute candle close';
       const exitSources=legs.map(l=>l.closed?.source ?? q.source);
       const usedCandle=q.source===candle || (legStops && (p.source===candle || exitSources.includes(candle)));
-      return {row:{...m,...result,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,priceMode,
+      return {row:{...m,...result,risk,stops,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,priceMode,
         ...(entry.selections.length ? {strikeSelection:entry.selections.join(' / ')} : {}),
         ...(percentExit ? {entryPremiumBasis:premiumBasis} : {}),
         capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,
@@ -317,7 +420,7 @@
           ? (p.source===candle && exitSources.every(src=>src===candle)?'upstox_minute_close':'upstox_snapshot_and_minute_close')
           : s.source==='Dhan traded minute close'?'dhan_minute_close':'recorded_ltp_replay'}};
     }
-    return {skip:'No complete exit capture within five minutes of the exit deadline',open:true};
+    return unresolved('No complete exit capture within five minutes of the exit deadline');
   }
   function replay(sessions,manifest,c) {
     validate(c);const rows=[],skips=[];
@@ -328,8 +431,9 @@
       const codes=c.structure==='ANY'?Object.keys(manifest.geometry[s.symbol]).filter(code=>structures.includes(code)):[c.structure];
       for (const code of codes) {
         const g=code==='CUSTOM'?c.legs:manifest.geometry[s.symbol]?.[code];if(!g) throw new Error('Unknown structure');
-        const out=sessionTrade(s,code,g,c);
-        if(out.row)rows.push(out.row);else skips.push({date:s.date,strat:code,reason:out.skip,unclosed:!!out.open,incomplete:!!(out.incomplete||out.open)});
+        const out=sessionTrade(s,code,g,c,manifest.pricingReceipts);
+        if(out.row)rows.push(out.row);else skips.push({date:s.date,strat:code,reason:out.skip,unclosed:!!out.open,incomplete:!!(out.incomplete||out.open),
+          ...(out.risk?{exp:s.expiry,risk:out.risk,stops:out.stops}:{})});
       }
     }
     rows.sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)||a.strat.localeCompare(b.strat));

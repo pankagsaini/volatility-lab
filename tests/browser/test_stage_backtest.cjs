@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const {execFileSync} = require('node:child_process');
-const {stage,loadSession,preserveSession} = require('../../scripts/stage_backtest.cjs');
+const {stage,loadSession,preserveSession,refreshPricing} = require('../../scripts/stage_backtest.cjs');
 const assets = require('../../scripts/replay_assets.cjs');
 const {gzipSync} = require('node:zlib');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vl-stage-test-'));
@@ -45,6 +45,16 @@ async function test() {
   write(path.join(archive,'historical-prices.json'),{NIFTY:{[original.date]:{marks:{'09:25':[15500,101,99]},indexClose:15501}}});
   stage(archive,overlay,destination);
   const manifest=()=>read(path.join(destination,'replay','manifest.json'));
+  const pricing=path.join(temp,'receipts.json');
+  const prior={checked_at:'2020-03-19T01:00:00Z',sha256:'f'.repeat(64),source:'https://www.rbi.org.in/',
+    yield_percent:5,model_rate:Math.log1p(.05*91/365)*365/91};
+  write(pricing,[{rate:prior}]);
+  refreshPricing(destination,pricing);
+  refreshPricing(destination,pricing);
+  assert.deepEqual(manifest().pricingReceipts,read(pricing));
+  assert.deepEqual(read(pricing).filter(b=>b.rate?.checked_at===prior.checked_at).map(b=>b.rate),[prior]);
+  write(pricing,[{rate:{...prior,yield_percent:6}}]);
+  assert.throws(()=>refreshPricing(destination,pricing),/Conflicting pricing receipts/);
   assert.deepEqual(manifest().sessions[0].expiries,['2026-12-15','2026-12-22']);
   assert.equal(manifest().archiveRevision,undefined);
   publish(overlay,[payload('2026-12-02')]);

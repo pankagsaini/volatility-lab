@@ -101,6 +101,7 @@ function initRollingWorkspace() {
     amount.textContent=closed.length ? fmt(net)+' premium points'+(partial?' on completed trades only':'') : 'No completed trades';
     el('rollingCounts').textContent=closed.length+' closed · '+filtered+' filtered · '+issues.length+' incomplete or unresolved · '+
       closed.filter(r=>r.legs.length===4).length+' hedged. One unit per leg, after modeled slippage, before brokerage and taxes.'+
+      ' Cash exposure and full repricing are unavailable because rolling packs lack verified contract dates, lots and Greeks.'+
       (partial?' Full-period P&L is unavailable.':'');
     const stats=el('rollingStats'), comparison=el('rollingComparison');
     stats.hidden=!closed.length || partial;
@@ -126,6 +127,9 @@ function initRollingWorkspace() {
       const legs=(r.legs || []).map(l=>(l.sign<0?'Sell ':'Buy ')+l.strike+l.side+' @ '+l.at+' ('+fmt(l.entry)+' → '+(fmt(l.exit)||'unpriced')+')').join(' / ');
       return {date:r.day,index:c.symbol,source_window:r.window||'',cycle:c.cycle,shape:c.distance?'Strangle':'Straddle',status:r.status,reason:r.reason||'',
         entry_credit_points:fmt(r.credit),hv30_pct:fmt(r.hv),atm_iv_pct:fmt(r.iv),iv_minus_hv30_pp:fmt(r.spread),signal_ist:c.start,trigger_ist:r.trigger||'',
+        short_call_exposure_per_unit:fmt(r.risk?.shortCallPerUnit),short_put_exposure_per_unit:fmt(r.risk?.shortPutPerUnit),
+        hedge_threshold_loss_points:fmt(r.hedgeEvidence?.thresholdLoss),hedge_observed_loss_points:fmt(r.hedgeEvidence?.observedLoss),
+        next_pair_close_ist:r.hedgeEvidence?.nextClose?.at??'',next_pair_loss_points:fmt(r.hedgeEvidence?.nextClose?.loss),
         legs,scheduled_exit_ist:c.exit,gross_points:fmt(r.gross),slippage_points:fmt(r.slippage),net_points_before_fees:fmt(r.net),
         unhedged_status:r.unhedgedStatus||'',unhedged_points:fmt(r.unhedged),
         short_steps:c.distance,wing_steps:c.loss===null?'':c.width,loss_trigger_pct:c.loss??'',slippage_per_fill:c.slip,
@@ -133,7 +137,13 @@ function initRollingWorkspace() {
     });
     for (const r of exportRows.slice(-100).reverse()) {
       const tr=body.insertRow();
-      for (const cell of [r.date,r.status,r.legs,r.trigger_ist,r.net_points_before_fees,r.reason]) tr.insertCell().textContent=cell;
+      const hedge=r.trigger_ist?r.trigger_ist+' IST · '+(r.hedge_observed_loss_points?
+        'loss '+r.hedge_observed_loss_points+' points against '+r.hedge_threshold_loss_points+' threshold. First later short-pair close '+
+          (r.next_pair_close_ist?r.next_pair_close_ist+' IST, loss '+r.next_pair_loss_points+' points':'unavailable by scheduled exit'):
+        'trigger prices unavailable')+'. Executable book unavailable.':'';
+      const exposure=r.short_call_exposure_per_unit?' · entry spot × one short unit per side (call '+r.short_call_exposure_per_unit+
+        ', put '+r.short_put_exposure_per_unit+' index points)':'';
+      for (const cell of [r.date,r.status,r.legs+exposure,hedge,r.net_points_before_fees,r.reason]) tr.insertCell().textContent=cell;
     }
     el('rollingStatus').textContent='Checked '+rows.length+' sessions. The table shows the latest 100.'+
       (failedWindows.length?' '+failedWindows.length+' archive window(s) could not be verified. Run again to retry.':'');

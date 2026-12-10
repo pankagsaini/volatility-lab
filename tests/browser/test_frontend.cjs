@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 require('./test_expiry_chain.cjs');
+require('./test_forward_bands.cjs');
 const html = fs.readFileSync(path.join(__dirname, '../../docs/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {
@@ -16,6 +17,7 @@ const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'
   regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/forward-bands.js'),'utf8'),web);
 const calendarSource = fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8');
 // The dated fixtures reproduce the desk before the 2027 calendar was published.
 vm.runInContext(calendarSource.replace(/const annual = .*?; \/\/ verified annual schedules/, 'const annual = {};'),web);

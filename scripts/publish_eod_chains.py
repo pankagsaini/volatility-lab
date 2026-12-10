@@ -2,46 +2,23 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-import csv
 from datetime import date, datetime, timedelta
-from hashlib import sha256
-from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import sys
-from zipfile import ZipFile, BadZipFile
+from zipfile import BadZipFile
 
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts.exchange_bhavcopy import SYMBOLS, exchange_file
 from scripts.public_artifact import fetch_json
 from scripts.refresh_pricing_inputs import rate_check_time, source_dates
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
 from volatility_lab.pricing.factsheet_sources import factsheet_url
 from volatility_lab.pricing.pricing_policy import number
 from volatility_lab.storage.collector_support import atomic_json
-
-SYMBOLS = {"NSE": {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"}, "BSE": {"SENSEX"}}
-URL = {"NSE": "https://archives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0_0_{}_F_0000.csv.zip",
-       "BSE": "https://www.bseindia.com/download/BhavCopy/Derivative/BhavCopy_BSE_FO_0_0_0_{}_F_0000.CSV"}
-
-
-def exchange_file(exchange, day):
-    url = URL[exchange].format(day.strftime("%Y%m%d"))
-    response = requests.get(url, timeout=(8, 35), headers={"User-Agent": "Mozilla/5.0"})
-    response.raise_for_status()
-    data = response.content
-    if exchange == "NSE":
-        with ZipFile(BytesIO(data)) as archive:
-            name, = archive.namelist()
-            data = archive.read(name)
-    rows = csv.DictReader(StringIO(data.decode("utf-8-sig")))
-    if not {"TckrSymb", "ClsPric", "TtlTradgVol", "FininstrmActlXpryDt"} <= set(rows.fieldnames or []):
-        raise ValueError("Unrecognized exchange closing report")
-    return url, sha256(data).hexdigest(), [r for r in rows if r["TckrSymb"] in SYMBOLS[exchange]
-        and r["TradDt"] == str(day) and r["BizDt"] == str(day) and r["FinInstrmTp"] in ("IDF", "IDO")]
-
 
 def instrument(rows, symbol, day):
     spots = set()

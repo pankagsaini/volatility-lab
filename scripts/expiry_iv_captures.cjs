@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const vm = require('node:vm');
-const {capture} = vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
+const {capture,basisQuote} = vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
+const calendar = vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8')+';TradingSessions');
 const [day,group] = process.argv.slice(2);
 const symbols = group === 'primary' ? ['NIFTY','BANKNIFTY'] : ['SENSEX','FINNIFTY','MIDCPNIFTY'];
 const files = JSON.parse(fs.readFileSync(0,'utf8'));
@@ -17,14 +18,27 @@ for (const file of files) {
       !['partial','complete'].includes(report.status) || !Array.isArray(report.records)) throw Error('Invalid archive identity');
   const indices=report.catalogue?.indices || {};
   const listed=symbols.filter(s=>indices[s]?.option_expiries?.includes(day));
-  const points={};
+  const points={}, basis={}, windows={};
   for (const symbol of listed) {
+    const exchanges = report.exchange_session?.exchanges;
+    const midnight = Date.parse(day+'T00:00:00+05:30'), dated = report.nfo_window;
+    const observed = exchanges ? exchanges[symbol==='SENSEX' ? 'BFO' : 'NFO'] || null :
+      dated?.day===day && group==='primary' ? {start:midnight+dated.startMins*60000,end:midnight+dated.endMins*60000} : undefined;
+    const session = calendar.expirySession(day,symbol,observed);
+    if (!session || at<session.start || at>=session.segmentEnd+60000) continue;
+    windows[symbol]={start:session.start,end:session.segmentEnd};
+    const inside = t => {
+      const mins = (t-midnight)/60000;
+      return t>=session.start && t<session.end && !(mins>=session.hours.breakStart && mins<session.hours.breakEnd);
+    };
+    const quote = basisQuote(report,symbol,day);
+    if (quote && inside(at) && inside(quote[1]) && (quote[4]===null || inside(quote[4]))) basis[symbol]=quote;
     const recs=report.records.filter(r=>r.label===symbol+'|'+day);
     if (recs.length!==1 || (group==='primary' && report.status!=='complete')) continue;
     const snap=capture(recs[0],symbol,day,report.retrieved_at);
-    if (snap) points[symbol]=[snap.at,snap.atm,snap.iv];
+    if (snap && inside(snap.at)) points[symbol]=[snap.at,snap.atm,snap.iv];
   }
   const verifiedCatalogue=report.status==='complete' && symbols.every(s=>Array.isArray(indices[s]?.option_expiries) && indices[s].option_expiries.length);
-  result[path.basename(file)]={outsideExpiry:verifiedCatalogue && listed.length===0,points};
+  result[path.basename(file)]={outsideExpiry:verifiedCatalogue && listed.length===0,points,basis,windows};
 }
 process.stdout.write(JSON.stringify(result));

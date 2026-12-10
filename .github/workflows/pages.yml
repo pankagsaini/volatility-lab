@@ -144,6 +144,8 @@ jobs:
           restore-keys: eod-chains-v1-
       - name: Publish official exchange closing option chains
         run: python scripts/publish_eod_chains.py --checkpoint "$RUNNER_TEMP/eod-checkpoint/eod-chains.json"
+      - name: Retain dated pricing receipts for recorded replay
+        run: node scripts/stage_backtest.cjs --refresh-pricing "$RUNNER_TEMP/eod-checkpoint/replay-pricing.json"
       - name: Verify paper data is absent from the Pages artifact
         run: |
           test ! -e docs/paper-ledger.json
