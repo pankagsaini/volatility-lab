@@ -1,12 +1,13 @@
 // Official traded closing prices. Derived IV stays separate from broker observations.
 function createEodDesk(math) {
   let files = {}, seed = {}, historicalCloses = {}, forecasts = {}, cache = new Map();
-  let publishedAt;
+  let publishedAt, rateObservations = [];
   function setChains(data) {
     if (data?.schema !== 1 || !data.indices) return false;
     const stamp = Date.parse(data.published_at);
     if ((data.published_at && !(stamp <= Date.now())) || (publishedAt && !(stamp >= publishedAt))) return false;
     if (Number.isFinite(stamp)) publishedAt = stamp;
+    rateObservations = Array.isArray(data.rate_observations) ? data.rate_observations : [];
     for (const [sym, e] of Object.entries(data.indices)) {
       if (!e.contracts || !Number.isFinite(e.spot) || e.spot <= 0 || !(Date.parse(e.as_of) <= Date.now()) ||
           !e.as_of.startsWith(e.day) || e.day < (files[sym]?.day || '')) continue;
@@ -123,5 +124,6 @@ function createEodDesk(math) {
       return closingRow(sym,item) || item;
     return item;
   }
-  return {setChains,withContractMonths,setHistory,history,closingRow,displayRow,isClose,comparison};
+  return {setChains,withContractMonths,setHistory,history,closingRow,displayRow,isClose,comparison,
+    get rateObservations() { return rateObservations; }};
 }

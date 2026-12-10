@@ -37,7 +37,7 @@ const ForwardBands = (() => {
   }
 
   // The snapshot normalizer verifies underlying, expiry and unique strike before pairing sides.
-  function inspect(row) {
+  function inspect(row, receipts = [row?.forwardRateReceipt]) {
     const result = {reasons:[], excluded:{}, bands:[], count:row?.chain?.length || 0, paired:0, lot:null,
       comparisons:0, conflicts:0, common:null, future:null, futureIssue:null};
     const captured = liveTimestamp(row?.snapshotId);
@@ -54,7 +54,14 @@ const ForwardBands = (() => {
     result.lot = lot;
     const expiry = TradingSessions.expirySession(row.expiry,row.symbol,row.exchangeWindow)?.end;
     const years = (expiry-captured)/(365*86400000);
-    const rate = rateAtCapture(row.forwardRateReceipt, captured);
+    let rate = null;
+    for (const receipt of receipts) {
+      const validRate = rateAtCapture(receipt, captured);
+      if (validRate !== null && (!result.receipt || liveTimestamp(receipt.checked_at) > liveTimestamp(result.receipt.checked_at))) {
+        result.receipt = receipt;
+        rate = validRate;
+      }
+    }
     result.cutoff = expiry;
     result.rate = rate;
     if (!(years > 0)) result.reasons.push('Positive time to a verified expiry cutoff unavailable');
@@ -121,15 +128,15 @@ const ForwardBands = (() => {
     return parts.join(' · ');
   }
 
-  function render(doc, row) {
-    const check = inspect(row), stamp = liveTimestamp(row?.snapshotId);
+  function render(doc, row, receipts) {
+    const check = inspect(row,receipts), stamp = liveTimestamp(row?.snapshotId);
     const at = Number.isFinite(stamp) ? ist(stamp) : '';
     doc.getElementById('forwardBandSummary').textContent = [row?.symbol,row?.expiry,at,summary(check)].filter(Boolean).join(' · ');
     const future = check.future ? 'Matched future bid–ask '+fmt(check.future.lower)+'–'+fmt(check.future.upper)+' pts' :
       check.futureIssue && 'Matched future · '+check.futureIssue;
     doc.getElementById('forwardBandCoverage').textContent = [
       check.lot && 'Dated lot '+fmt(check.lot),
-      Number.isFinite(check.rate) && 'RBI rate '+fmt(check.rate*100)+'% checked '+ist(liveTimestamp(row.forwardRateReceipt.checked_at)),
+      Number.isFinite(check.rate) && 'RBI rate '+fmt(check.rate*100)+'% checked '+ist(liveTimestamp(check.receipt.checked_at)),
       Number.isFinite(check.cutoff) && 'Expiry cutoff '+ist(check.cutoff),
       ...Object.entries(check.excluded).map(([reason,count])=>reason+' ('+count+')'),future
     ].filter(Boolean).join(' · ');
