@@ -34,6 +34,7 @@ const web = vm.createContext({ Date: Clock, console, window: {}, B76_RISK_FREE_R
 });
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/snapshot-metrics.js'),'utf8'),web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/option-move.js'),'utf8'),web);
 const forwardBands = vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/forward-bands.js'),'utf8')+'\nForwardBands',web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8'),web);
 for (const name of ['forwardRateReceipts', 'normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
