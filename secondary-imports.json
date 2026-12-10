@@ -196,5 +196,66 @@
     "files": 389,
     "missing": [],
     "pendingDailyClose": []
+  },
+  "2026-12-10": {
+    "coverage": {
+      "FINNIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "15:06",
+          "15:17"
+        ],
+        "missingNativeRanges": [
+          "15:06",
+          "15:17"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389
+      },
+      "MIDCPNIFTY": {
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "15:06",
+          "15:17"
+        ],
+        "missingNativeRanges": [
+          "15:06",
+          "15:17"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389
+      },
+      "SENSEX": {
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "15:06",
+          "15:17"
+        ],
+        "missingNativeRanges": [
+          "15:06",
+          "15:17"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389
+      }
+    },
+    "coverageVersion": 1,
+    "digest": "4969763134d1ede3a070280f5e8ee099119446900255740860506c7b7277465b",
+    "files": 390,
+    "missing": [],
+    "pendingDailyClose": [
+      "FINNIFTY",
+      "MIDCPNIFTY",
+      "SENSEX"
+    ]
   }
 }
