@@ -1,5 +1,6 @@
 // Run the pilot scheduler, capture path and public view with in-memory services.
 const assert = require('node:assert/strict');
+require('./test_secondary_archive.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');

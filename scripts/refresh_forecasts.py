@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.publish_live_state import build, verify_forecast_availability, write_state  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
 from volatility_lab.core.market_data import IST, candles_to_frame  # noqa: E402
-from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR, completed_session, expiry_close  # noqa: E402
+from volatility_lab.core.market_calendar import CalendarHorizonError, completed_session, expiry_close, require_sourced  # noqa: E402
 from volatility_lab.ingestion.google_archive_sync import validate_report  # noqa: E402
 from volatility_lab.core.vol_lib import validate_ohlc  # noqa: E402
 from volatility_lab.storage.references import text_digest  # noqa: E402
@@ -143,9 +143,10 @@ def attach_surface_references(state, surface):
 
 def refresh(now=None, candle_history=None):
     now = now or datetime.now(IST)
-    if now.astimezone(IST).year > LAST_SOURCED_HOLIDAY_YEAR:
-        # Pages' verified retention path preserves the original generation and training dates.
-        raise ValueError('Exchange calendar unavailable for the current year. Retain dated forecasts.')
+    try:
+        require_sourced(now.astimezone(IST).date())
+    except CalendarHorizonError as exc:
+        raise ValueError('Exchange session unavailable for today. Retain dated forecasts.') from exc
     expected = completed_session(now)
     config = json.loads((ROOT / 'volatility_lab/cloud/apps_script/sync_config.json').read_text())
     url = config['web_app_url']

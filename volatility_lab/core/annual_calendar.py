@@ -25,3 +25,16 @@ def validate_calendar(data):
             raise ValueError('Missing or out-of-order calendar year')
         validate_year(year, data['years'][key])
     return data['years']
+
+
+def dated_windows(data):
+    """Dated NFO hours apply only to the named session. An empty list means closed."""
+    values = data.get('dated_nfo', {})
+    if not isinstance(values, dict):
+        raise ValueError('Invalid dated NFO sessions')
+    for key, hours in values.items():
+        day = date.fromisoformat(key)
+        if day.isoformat() != key or not isinstance(hours, list) or (hours and
+                (len(hours) != 2 or any(type(m) is not int for m in hours) or not 0 <= hours[0] < hours[1] < 1440)):
+            raise ValueError(f'Invalid dated NFO hours for {key}')
+    return values

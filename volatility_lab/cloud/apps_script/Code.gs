@@ -446,6 +446,54 @@ function calendarSpecial_(calendar, day) {
   };
 }
 
+// Retain the last annual release verified against both official exchange lists.
+function publishedNfoYear_(properties, year) {
+  const cached = readJsonProperty_(properties, 'PUBLISHED_NFO_YEAR', {});
+  if (cached.year === year && cached.retryAt > Date.now()) return cached.record;
+  let record = cached.year === year ? cached.record : null;
+  try {
+    const response = UrlFetchApp.fetch('https://volatilitylab.in/exchange-calendar.json', {
+      muteHttpExceptions:true, followRedirects:false, timeoutSeconds:8
+    });
+    const body = response.getResponseCode() === 200 && JSON.parse(response.getContentText());
+    const candidate = body?.schema === 1 && body.verified_through >= Number(year) && body.years?.[year];
+    const inYear = day => typeof day === 'string' && day.length === 10 && day.startsWith(year+'-') && /^\d{4}-\d{2}-\d{2}$/.test(day);
+    if (candidate && Array.isArray(candidate.closed) && candidate.closed.length >= 10 && candidate.closed.length <= 30 &&
+        candidate.closed.every(inYear) && inYear(candidate.muhurat)) record = candidate;
+  } catch (_) { /* Keep the last verified release during a publishing outage. */ }
+  properties.setProperty('PUBLISHED_NFO_YEAR', JSON.stringify({year, record, retryAt:Date.now()+6*3600000}));
+  return record;
+}
+
+// Future broker timetable rows can still be provisional. Verify today's NFO only.
+function datedNfoWindow_(properties, targetDay) {
+  if (targetDay !== day_(new Date())) return null;
+  const cached = readJsonProperty_(properties, 'DATED_NFO_TIMING', null);
+  if (cached?.day === targetDay && (cached.window || cached.retryAt > Date.now())) return cached.window;
+  const key = 'DATED_NFO_TIMING';
+  properties.setProperty(key, JSON.stringify({day:targetDay, retryAt:Date.now()+300000, window:null}));
+  try {
+    const response = UrlFetchApp.fetch('https://api.upstox.com/v2/market/timings/' + targetDay, {
+      headers:{Accept:'application/json'}, muteHttpExceptions:true, followRedirects:false, timeoutSeconds:8
+    });
+    if (response.getResponseCode() !== 200) return null;
+    const body = JSON.parse(response.getContentText());
+    if (body.status !== 'success' || !Array.isArray(body.data)) return null;
+    const rows = body.data.filter(row => row.exchange === 'NFO');
+    if (rows.length !== 1) return null;
+    const {start_time:start, end_time:end} = rows[0];
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start ||
+        day_(new Date(start)) !== targetDay || day_(new Date(end)) !== targetDay) return null;
+    const startMins = minute_(new Date(start)), endMins = minute_(new Date(end));
+    const weekday = Number(Utilities.formatDate(new Date(start), CONFIG.timeZone, 'u'));
+    const special = weekday > 5 || startMins !== CONFIG.regularStartMins || endMins !== regularCloseMinutes_(targetDay);
+    const window = {closed:false, special, startMins, endMins, eodStartMins:endMins+5,
+      eodEndMins:CONFIG.eodEndMins, label:'Dated broker NFO session', dated:true};
+    properties.setProperty(key, JSON.stringify({day:targetDay, window}));
+    return window;
+  } catch (_) { return null; }
+}
+
 function marketWindow_(dateObj) {
   const properties = props_();
   const targetDay = day_(dateObj);
@@ -520,20 +568,25 @@ function marketWindow_(dateObj) {
 
   const saved = calendar?.year === year && Array.isArray(calendar.closed) &&
     Number.isFinite(Date.parse(calendar.checked)) && calendar.checked <= targetDay ? calendar : null;
-  const exchangeHolidays = NSE_FO_HOLIDAYS[year] || [];
+  const annual = NSE_FO_HOLIDAYS[year] ? null : publishedNfoYear_(properties, year);
+  const exchangeHolidays = NSE_FO_HOLIDAYS[year] || annual?.closed || [];
   // A saved full-year calendar keeps announced dates through a failed refresh.
   // Fresh broker dates can include additional closures issued after the annual circular.
   const special = calendarSpecial_(saved, targetDay);
   if (special) return Object.assign({ closed: false, special: true }, special);
-  if (weekday > 5) return { closed: true, special: false, label: saved?.checked === targetDay ? 'Weekend' : 'Market calendar unavailable' };
+  if (annual?.muhurat === targetDay) {
+    return datedNfoWindow_(properties, targetDay) || {closed:true, special:false, label:'Market calendar unavailable'};
+  }
   if (saved?.closed.includes(targetDay) || exchangeHolidays.includes(targetDay)) {
     return { closed: true, special: false, label: 'Trading Holiday' };
   }
 
-  const recent = saved && Date.parse(targetDay) - Date.parse(saved.checked) <= 7 * 86400000;
-  if (!recent && !NSE_FO_HOLIDAYS[year]) {
-    return { closed: true, special: false, label: 'Market calendar unavailable' };
+  if (!NSE_FO_HOLIDAYS[year]) {
+    const dated = datedNfoWindow_(properties, targetDay);
+    if (dated) return dated;
+    if (!annual) return { closed: true, special: false, label: 'Market calendar unavailable' };
   }
+  if (weekday > 5) return { closed: true, special: false, label: saved?.checked === targetDay ? 'Weekend' : 'Market calendar unavailable' };
   return {
     closed: false,
     special: false,
@@ -744,7 +797,9 @@ function capture_(mode) {
 
   try {
     if (mode === 'snapshot') {
-      if (marketClosed_(now)) throw new Error('NFO session is closed');
+      const session = marketWindow_(now);
+      if (session.closed) throw new Error('NFO session is closed');
+      if (session.dated) report.nfo_window = {day:today, startMins:session.startMins, endMins:session.endMins};
       report.nfo_session_validated = true;
     }
     const catalogue = catalogue_(now);
@@ -815,6 +870,10 @@ function capture_(mode) {
           if (keys.some(k => !returnedTokens.has(k))) {
             throw new Error('Incomplete quote response');
           }
+          if (report.nfo_window && Object.values(CONFIG.indices).some(key => {
+            const quote = Object.values(data).find(q => q.instrument_token === key);
+            return !captureQuoteFresh_(quote?.timestamp);
+          })) throw new Error('No fresh index quotes for dated session');
         } else if (res.path === '/v2/option/chain') {
           if (!Array.isArray(data) || !data.length) {
             throw new Error('Invalid option-chain response');
@@ -1047,6 +1106,7 @@ function scheduledWatchdog() {
     properties.setProperty('COLLECTOR_STATUS', 'recovered missing scheduledCapture trigger ' + new Date().toISOString());
   }
   const now = new Date();
+  checkHostedMonitor_(properties, now);
   const minute = minute_(now);
   if (minute < 420 || minute > CONFIG.eodEndMins) return;
   const session = marketWindow_(now);
@@ -1054,6 +1114,36 @@ function scheduledWatchdog() {
   if (!session.closed && minute >= session.startMins + 3 && minute <= session.endMins && now.getTime()-at > 3*60000) {
     properties.setProperty('COLLECTOR_STATUS', 'stale snapshot health alert ' + new Date().toISOString());
   }
+}
+
+// GitHub cannot report an outage of its own scheduler. A failed Google trigger
+// also appears in the owner's Apps Script trigger-failure notifications.
+function checkHostedMonitor_(properties, now) {
+  const key = 'HOSTED_MONITOR_WATCH';
+  const current = now.getTime();
+  const grace = 3 * 60 * 60000;
+  const state = readJsonProperty_(properties, key, {});
+  let stamp = 0;
+  try {
+    const result = UrlFetchApp.fetch(
+      'https://api.github.com/repos/pankagsaini/volatility-lab/actions/workflows/capture-health.yml/runs?branch=master&event=schedule&status=completed&per_page=1',
+      {muteHttpExceptions: true, headers: {Accept: 'application/vnd.github+json'}}
+    );
+    if (result.getResponseCode() === 200) {
+      const runs = JSON.parse(result.getContentText()).workflow_runs;
+      if (Array.isArray(runs) && runs.length) stamp = Date.parse(runs[0].created_at);
+    }
+  } catch (err) { /* The same grace period covers GitHub API outages. */ }
+  if (stamp > 0 && stamp <= current && current - stamp <= grace) {
+    if (state.since) properties.deleteProperty(key);
+    return;
+  }
+  const since = state.since || (stamp > 0 && stamp < current ? stamp : current);
+  const due = current - since >= grace && (!state.alerted || current - state.alerted >= 24 * 60 * 60000);
+  if (!state.since || due) {
+    properties.setProperty(key, JSON.stringify({since: since, alerted: due ? current : 0}));
+  }
+  if (due) throw new Error('Volatility Lab: no recent scheduled collector/dashboard health check could be verified. Check the capture-health workflow in GitHub Actions.');
 }
 
 /**
@@ -1092,9 +1182,9 @@ function scheduledCapture() {
   // Refresh before selecting a window, including after a failed premarket lookup.
   // Unknown weekends can still discover an announced afternoon session.
   if (!sp && mins >= 420 && mins < CONFIG.eodEndMins &&
-    (calendar?.checked !== today || !calendar.special)) {
+    (calendar?.checked !== today || !calendar.special || !NSE_FO_HOLIDAYS[today.slice(0,4)])) {
     const session = marketWindow_(now);
-    if (session.special) sp = session;
+    if (session.special || session.dated) sp = session;
     else if (weekend && session.label === 'Market calendar unavailable' && mins >= 540) {
       const status = 'Weekend session unverified · NSE F&O calendar unavailable · ' + today;
       if (properties.getProperty('COLLECTOR_STATUS') !== status) properties.setProperty('COLLECTOR_STATUS', status);

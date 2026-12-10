@@ -321,6 +321,29 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   assert.match(values.get('COLLECTOR_STATUS'),/stale/,'a day without any successful capture produces an alert');
 }
 
+// Alert when the independent GitHub scheduler stalls and re-arm after recovery.
+{
+  const state = new Map();
+  const props = {getProperty:k=>state.get(k), setProperty:(k,v)=>state.set(k,v), deleteProperty:k=>state.delete(k)};
+  const start = Date.parse('2027-01-04T12:37:00Z');
+  let created;
+  const context = vm.createContext({Date, UrlFetchApp:{fetch:url=>{
+    assert.match(url, /event=schedule&status=completed/);
+    return {getResponseCode:()=>200, getContentText:()=>JSON.stringify({
+      workflow_runs: created ? [{created_at:new Date(created).toISOString()}] : []
+    })};
+  }}});
+  vm.runInContext(source,context);
+  const check = t => context.checkHostedMonitor_(props,new Date(t));
+  check(start);
+  assert.throws(()=>check(start+3*3600000), /no recent scheduled/);
+  check(start+4*3600000);
+  created = start+4*3600000;
+  check(created);
+  assert.equal(state.size,0);
+  assert.throws(()=>check(created+4*3600000), /no recent scheduled/);
+}
+
 // A prior-year holiday response cannot verify a weekday in an unsourced new year.
 {
   const calendar=vm.createContext({Date,Utilities:{formatDate:(d,z,f)=>f==='u'?'1':'2027-01-04'},
@@ -331,4 +354,34 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   calendar.props_=()=>({getProperty:k=>data.get(k),setProperty:(k,v)=>data.set(k,v)});
   assert.equal(calendar.marketWindow_(new Date('2027-01-04T09:15:00+05:30')).label,'Market calendar unavailable');
   assert(!data.has('MARKET_CALENDAR'));
+}
+
+// Prior-year calendars cannot authorize a new-year capture. The dated fallback
+// verifies the current NFO row, and keeps the separate 15:30 expiry cutoff.
+{
+  const day = '2027-01-04', ms = time => Date.parse(day+'T'+time+':00+05:30');
+  const state = new Map([['MARKET_CALENDAR',JSON.stringify({year:'2026',checked:'2026-12-31',closed:[],special:{}})]]);
+  const props = {getProperty:k=>state.get(k),setProperty:(k,v)=>state.set(k,v),deleteProperty:k=>state.delete(k)};
+  let timing = [{exchange:'NFO', start_time:ms('09:15'), end_time:ms('15:45')}], queries=0;
+  const context=vm.createContext({Date,PropertiesService:{getScriptProperties:()=>props},
+    Utilities:{formatDate:(d,z,f)=>{
+      const ist=new Date(d.getTime()+19800000);
+      return f==='u'?'1':f==='H'?String(ist.getUTCHours()):f==='m'?String(ist.getUTCMinutes()):day;
+    }},
+    UrlFetchApp:{fetch:url=>{
+      if (!url.endsWith('/market/timings/'+day)) return {getResponseCode:()=>503};
+      queries++;
+      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'success',data:timing})};
+    }}});
+  vm.runInContext(source,context);
+  const window=context.marketWindow_(new Date(ms('10:00')));
+  assert.deepEqual([window.closed, window.dated, window.startMins, window.endMins],[false,true,555,945]);
+  assert.equal(context.indexExpiryMillis_(day),ms('15:30'));
+  context.marketWindow_(new Date(ms('11:00')));
+  assert.equal(queries,1);
+  state.delete('DATED_NFO_TIMING');
+  timing=[{exchange:'BFO',start_time:ms('09:15'),end_time:ms('15:45')}];
+  assert.equal(context.marketWindow_(new Date(ms('11:01'))).closed,true);
+  assert.equal(context.marketWindow_(new Date(ms('11:02'))).closed,true);
+  assert.equal(queries,2);
 }

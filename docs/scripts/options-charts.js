@@ -44,7 +44,7 @@ const OptionsCharts = (() => {
     const series = state?.forecasts?.[symbol];
     const matches = (series?.expiries || []).filter(item => item.expiry === expiry);
     const record = matches[0];
-    const sourced = TradingSessions.sourced(expiry);
+    const sourced = TradingSessions.annualSourced(expiry);
     const estimated = !sourced && record?.calendar_status === 'Estimated weekday horizon' &&
       TradingSessions.sourced(record.training_through) && Number.isInteger(record.estimated_sessions) &&
       record.estimated_sessions > 0 && record.estimated_sessions <= 265 && record.egarch == null;
