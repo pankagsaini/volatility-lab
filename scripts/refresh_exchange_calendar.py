@@ -57,37 +57,56 @@ def annual(rows, special):
     return special.year, result
 
 
-def nse_calendar(text):
-    rows, specials = [], []
+def nse_calendars(text):
+    years, specials = {}, {}
     for row in json.loads(text)['FO']:
         day = datetime.strptime(row['tradingDate'], '%d-%b-%Y').date()
         if day.strftime('%A') != row['weekDay']:
             raise ValueError('NSE weekday mismatch')
-        rows.append(day)
+        years.setdefault(day.year, []).append(day)
         if re.search(r'laxmi|lakshmi|muhurat', row['description'], re.I):
-            specials.append(day)
-    special, = specials
-    return annual(rows, special)
+            if day.year in specials:
+                raise ValueError('Ambiguous NSE Muhurat date')
+            specials[day.year] = day
+    if not years or years.keys() != specials.keys():
+        raise ValueError('NSE Muhurat date missing')
+    return {year: annual(rows, specials[year])[1] for year, rows in years.items()}
 
 
-def bse_calendar(text):
-    match = re.search(r'title:"Trading Holidays for (?:the Calendar Year )?(\d{4}) - Equity Segment, Equity Derivatives? Segment\.?"', text, re.I)
-    if not match:
+def bse_calendars(text):
+    title = r'title:"Trading Holidays for (?:the Calendar Year )?(\d{4}) - Equity Segment, Equity Derivatives? Segment\.?"'
+    years = {}
+    matches = list(re.finditer(title, text, re.I))
+    for i, match in enumerate(matches):
+        year = int(match[1])
+        end = matches[i+1].start() if i+1 < len(matches) else len(text)
+        section = text[match.end():end].split('},{id:"info', 1)[0]
+        record = bse_table(year, section)
+        if year in years and years[year] != record:
+            raise ValueError(f'Conflicting BSE schedules for {year}')
+        years[year] = record
+    if not years:
         raise ValueError('BSE equity derivatives table missing')
-    section = text[match.end():].split('},{id:"info', 1)[0]
+    return years
+
+
+def bse_table(year, section):
     table, notes = section.split('],notes:', 1)
     rows = []
     for stamp, weekday in re.findall(r'date:"([^"]+)",day:"([^"]+)"', table):
         day = datetime.strptime(stamp, '%d-%b-%y' if len(stamp.split('-')[-1]) == 2 else '%d-%b-%Y').date()
-        if day.strftime('%A') != weekday or day.year != int(match[1]):
+        if day.strftime('%A') != weekday or day.year != year:
             raise ValueError('BSE date mismatch')
         rows.append(day)
     if len(rows) != table.count('holiday:'):
         raise ValueError('Incomplete BSE table')
-    note = re.search(r'Muhurat Trading[^"]{0,100}?([A-Za-z]+ \d{1,2}, \d{4})', notes, re.I)
+    note = re.search(r'Muhurat Trading[^"]{0,100}?([A-Za-z]+ \d{1,2}, \d{4})', notes.split(']', 1)[0], re.I)
     if not note:
         raise ValueError('BSE Muhurat date missing')
-    return annual(rows, datetime.strptime(note[1], '%B %d, %Y').date())
+    special = datetime.strptime(note[1], '%B %d, %Y').date()
+    if special.year != year:
+        raise ValueError('BSE Muhurat year mismatch')
+    return annual(rows, special)[1]
 
 
 def merge(years, nse, bse, today):
@@ -190,17 +209,20 @@ def main():
         args.checkpoint.write_text(json.dumps(previous), encoding='utf8')
         return
     results = {}
-    for name, load in [('NSE', lambda: nse_calendar(fetch(NSE))), ('BSE', lambda: bse_calendar(bse_page()))]:
+    for name, load in [('NSE', lambda: nse_calendars(fetch(NSE))), ('BSE', lambda: bse_calendars(bse_page()))]:
         try:
             results[name] = load()
-            print(name, results[name][0], len(results[name][1]['closed']), 'weekday holidays')
+            for year, record in sorted(results[name].items()):
+                print(name, year, len(record['closed']), 'weekday holidays')
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'::warning::{name} calendar unavailable: {type(exc).__name__} {str(exc)[:100]}')
     if len(results) == 2:
-        try:
-            merge(years, results['NSE'], results['BSE'], today)
-        except ValueError as exc:
-            print('::warning::', exc)
+        for year in sorted(results['NSE'].keys() & results['BSE'].keys()):
+            if year >= BASE_YEAR:
+                try:
+                    merge(years, (year, results['NSE'][year]), (year, results['BSE'][year]), today)
+                except ValueError as exc:
+                    print('::warning::', exc)
     through = BASE_YEAR + len(years)
     print('Verified exchange calendar through', through)
     if through < today.year:
@@ -222,7 +244,7 @@ def main():
     data = {'schema': 1, 'years': years, 'verified_through': through,
             'dated_nfo': {d: hours for d, hours in windows.items() if int(d[:4]) > through},
             'checked_at': checked.isoformat(), 'sources': [NSE, BSE],
-            'source_years': {name: result[0] for name, result in results.items()}}
+            'source_years': {name: max(result) for name, result in results.items()}}
     publish(args.docs, data)
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
     args.checkpoint.write_bytes((args.docs / FILE).read_bytes())

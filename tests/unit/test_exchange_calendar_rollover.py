@@ -41,7 +41,7 @@ def test_two_exchanges_roll_over_together_and_preserve_verified_years():
     years = {}
     for year in (2027, 2028, 2029):
         n, b = feeds(year)
-        nse, bse = refresh.nse_calendar(n), refresh.bse_calendar(b)
+        nse, bse = (year, refresh.nse_calendars(n)[year]), (year, refresh.bse_calendars(b)[year])
         assert nse == bse
         refresh.merge(years, nse, bse, date(year - 1, 12, 15))
     validate_calendar({'schema': 1, 'years': years})
@@ -50,11 +50,39 @@ def test_two_exchanges_roll_over_together_and_preserve_verified_years():
         refresh.merge(years, nse, (2026, {}), date(2028, 12, 15))
     assert json.dumps(years) == prior
     with pytest.raises(ValueError):
-        refresh.bse_calendar(b.replace('Equity Derivative Segment', 'Currency Segment'))
+        refresh.bse_calendars(b.replace('Equity Derivative Segment', 'Currency Segment'))
     with pytest.raises(ValueError):
-        refresh.nse_calendar(n.replace('Monday', 'Tuesday'))
+        refresh.nse_calendars(n.replace('Monday', 'Tuesday'))
     with pytest.raises(ValueError):
         validate_calendar({'schema': 1, 'years': {'2029': bse[1]}})
+
+
+@pytest.mark.parametrize('both_published', [False, True])
+def test_publisher_selects_only_years_available_from_both_exchanges(tmp_path, monkeypatch, both_published):
+    class Clock(refresh.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 15, 17, tzinfo=tz)
+
+    current, following = feeds(2026), feeds(2027)
+    nse = json.dumps({'FO': json.loads(following[0])['FO'] + json.loads(current[0])['FO']})
+    # NSE's newer year appears first. BSE's newer table follows last year's.
+    bse = current[1] + ('},{id:"info2",' + following[1] if both_published else '')
+    docs = tmp_path / 'docs'
+    shutil.copytree(ROOT/'docs/scripts', docs/'scripts')
+    (docs/'index.html').write_text('trading-sessions.js?v=test')
+    checkpoint = tmp_path / 'verified.json'
+    checkpoint.write_text(json.dumps({'schema': 1, 'years': {}}))
+    monkeypatch.setattr(refresh, 'datetime', Clock)
+    monkeypatch.setattr(refresh, 'fetch', lambda url: nse)
+    monkeypatch.setattr(refresh, 'bse_page', lambda: bse)
+    monkeypatch.setattr(sys, 'argv', ['refresh', '--checkpoint', str(checkpoint), '--docs', str(docs)])
+    refresh.main()
+    published = json.loads(checkpoint.read_bytes())
+    expected = 2027 if both_published else 2026
+    assert published['source_years'] == {'NSE': 2027, 'BSE': expected}
+    assert published['verified_through'] == expected
+    assert ('2027' in published['years']) is both_published
 
 
 def test_accepted_calendar_drives_forecast_and_browser(tmp_path):
@@ -63,7 +91,7 @@ def test_accepted_calendar_drives_forecast_and_browser(tmp_path):
     shutil.copy(ROOT/'docs/scripts/trading-sessions.js', docs/'scripts')
     (docs/'index.html').write_text('<script src="scripts/trading-sessions.js?v=fixture"></script>')
     n, _ = feeds(2027)
-    record = refresh.nse_calendar(n)[1]
+    record = refresh.nse_calendars(n)[2027]
     refresh.publish(docs, {'schema': 1, 'years': {'2027': record}})
     env = dict(os.environ, VL_EXCHANGE_CALENDAR=str(docs / refresh.FILE))
     # Use the real training horizon. Jan 25 and 27 trade and Jan 26 is closed.
@@ -94,7 +122,7 @@ def test_source_outage_retains_checkpoint(tmp_path, monkeypatch):
     shutil.copytree(ROOT/'docs/scripts', docs/'scripts')
     (docs/'index.html').write_text('trading-sessions.js?v=test')
     nse, _ = feeds(2027)
-    years = {'2027': refresh.nse_calendar(nse)[1]}
+    years = {'2027': refresh.nse_calendars(nse)[2027]}
     checkpoint = tmp_path/'verified.json'
     checkpoint.write_text(json.dumps({'schema': 1, 'years': years}))
     def outage(*args):
