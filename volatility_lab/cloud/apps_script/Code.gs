@@ -1345,6 +1345,19 @@ function doGet(e) {
     const properties = props_();
     const requiredKey = properties.getProperty('WEBHOOK_KEY');
     if (requiredKey && e?.parameter?.key !== requiredKey) return respond(JSON.stringify({ error: 'Unauthorized' }));
+    if (action === 'recorded_replay') {
+      const {symbol, day, sha256} = e.parameter;
+      if (!/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)$/.test(symbol || '') ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(day || '') || !/^[a-f0-9]{64}$/.test(sha256 || '')) {
+        return respond(JSON.stringify({error:'Invalid recorded session'}));
+      }
+      const url = 'https://github.com/pankagsaini/volatility-lab/releases/download/replay-' +
+        day.slice(0,7) + '/' + symbol + '-' + day + '-' + sha256 + '.json.gz';
+      const asset = UrlFetchApp.fetch(url, {muteHttpExceptions:true});
+      if (asset.getResponseCode() !== 200) return respond(JSON.stringify({error:'Recorded session unavailable'}));
+      return ContentService.createTextOutput(Utilities.base64Encode(asset.getBlob().getBytes()))
+        .setMimeType(ContentService.MimeType.TEXT);
+    }
     const cache = scriptCache_();
     if (action === 'list_days') {
       const folderId = folder_().getId();

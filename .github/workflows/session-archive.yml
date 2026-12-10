@@ -75,6 +75,10 @@ jobs:
           day_args=()
           if [[ -n "$IMPORT_DAY" ]]; then day_args=(--day "$IMPORT_DAY"); fi
           python -u scripts/update_session_archive.py --data .session-archive --proof "$RUNNER_TEMP/proof.json" "${day_args[@]}"
+      - name: Verify and archive changed public replays before committing their pointers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/stage_backtest.cjs --publish-assets
       - name: Prepare candidate session data and receipts
         id: save
         working-directory: .session-archive

@@ -209,6 +209,21 @@ def previous_payload(directory, row, name):
     if row["file"] != name:
         raise ValueError("Replay filename differs from its index and date")
     raw = (directory / name).read_bytes()
+    if row.get("releaseAsset") is True:
+        import requests
+        if (not re.fullmatch(r"[a-f0-9]{64}", row["sha256"])
+                or raw.replace(b"\r\n", b"\n") != f"volatility-lab-replay-release-v1 {row['sha256']}\n".encode()
+                or not re.fullmatch(r"(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)-\d{4}-\d{2}-\d{2}\.json", name)):
+            raise ValueError("Invalid recorded-session release pointer")
+        month = name.removesuffix(".json")[-10:-3]
+        asset = name.removesuffix(".json") + "-" + row["sha256"] + ".json.gz"
+        url = f"https://github.com/pankagsaini/volatility-lab/releases/download/replay-{month}/{asset}"
+        with requests.get(url, stream=True, timeout=(6, 90)) as response:
+            response.raise_for_status()
+            with gzip.GzipFile(fileobj=response.raw) as compressed:
+                raw = compressed.read(128 * 1024 * 1024 + 1)
+            if len(raw) > 128 * 1024 * 1024:
+                raise ValueError("Oversized recorded-session asset")
     if digest(raw) != row["sha256"]:
         raise ValueError("Existing replay checksum mismatch")
     payload = json.loads(raw)
@@ -408,6 +423,9 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
                 known or row, sha256=digest(data), points=len(points), first=points[0]["at"], last=points[-1]["at"],
                 coverage=coverage[sym], coverageByExpiry=by_expiry,
             )
+            # The updated local file contains JSON until the writer independently
+            # uploads and verifies its new immutable release object.
+            entry.pop("releaseAsset", None)
             if new.get("backfill"):
                 native = [p for p in points if p["source"] != CANDLE]
                 entry.update(

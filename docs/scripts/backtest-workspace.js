@@ -1,14 +1,24 @@
 // Verify every file before its prices can reach a replay, from either location.
-async function readRecordedSession(item, revision, read) {
+async function readRecordedSession(item, revision, read, collectorUrl) {
   const name = item.file;
   if (!/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)-\d{4}-\d{2}-\d{2}\.json$/.test(name) ||
       name !== item.symbol + '-' + item.date + '.json') throw new Error('Invalid archived session name.');
   let location = 'replay/' + name;
-  if (item.storage !== undefined) {
+  let bytes;
+  if (item.storage === 'release') {
+    if (!/^[0-9a-f]{64}$/.test(item.sha256)) throw new Error('Invalid archived session digest.');
+    const params = new URLSearchParams({action:'recorded_replay',symbol:item.symbol,day:item.date,sha256:item.sha256});
+    const response = await read(collectorUrl + '?' + params, true);
+    const encoded = await response.text();
+    if (encoded.length > 28 * 1024 * 1024) throw new Error('Recorded session exceeds the transfer limit.');
+    const zipped = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+    const uncompressed = new Blob([zipped]).stream().pipeThrough(new DecompressionStream('gzip'));
+    bytes = await new Response(uncompressed).arrayBuffer();
+  } else if (item.storage !== undefined) {
     if (item.storage !== 'archive' || !/^[a-f0-9]{40}$/.test(revision)) throw new Error('Invalid archived session location.');
     location = 'https://raw.githubusercontent.com/pankagsaini/volatility-lab/' + revision + '/' + location;
   }
-  const bytes = await (await read(location)).arrayBuffer();
+  if (!bytes) bytes = await (await read(location)).arrayBuffer();
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)), n => n.toString(16).padStart(2,'0')).join('');
   if (digest !== item.sha256) throw new Error('The archive changed. Reload the page to use the new prices.');
   return JSON.parse(new TextDecoder().decode(bytes));
@@ -44,7 +54,7 @@ function recordedPeriodStats(result, grouping) {
 }
 
 // Load recorded prices when the Backtest tab is opened.
-function initBacktestWorkspace(chartOpts, drawChart) {
+function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
   const asset=document.querySelector('script[src*="scripts/backtest-workspace.js"]');
   const replayVersion=asset ? new URL(asset.src).search : '';
   const el = id => document.getElementById(id);
@@ -54,8 +64,8 @@ function initBacktestWorkspace(chartOpts, drawChart) {
   let manifest, history={}, loading, lastRun, curve, version=0, legNumber=0;
   const cache = new Map();
 
-  async function read(path) {
-    const response=await fetch(new URL(path,root),{cache:'no-cache',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(45000)});
+  async function read(path, collectorRedirect = false) {
+    const response=await fetch(new URL(path,root),{cache:'no-cache',redirect:collectorRedirect?'follow':'error',credentials:'omit',signal:AbortSignal.timeout(45000)});
     if (!response.ok) throw new Error('Could not load the recorded prices. Please try again.');
     return response;
   }
@@ -542,7 +552,7 @@ function initBacktestWorkspace(chartOpts, drawChart) {
           try {
             let session=cache.get(item.sha256);
             if (!session) {
-              session=await readRecordedSession(item,archive.archiveRevision,read);
+              session=await readRecordedSession(item,archive.archiveRevision,read,collectorUrl);
               if (session.schema!==1 || session.symbol!==item.symbol || session.date!==item.date || session.expiry<session.date ||
                   session.points?.length!==item.points || session.points[0]?.at!==item.first || session.points.at(-1)?.at!==item.last)
                 throw new Error('The archived session does not match the index and recording listed.');
