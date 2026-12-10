@@ -55,7 +55,7 @@ const ExpirySettlement = (() => {
 
   function createDesk(doc, request = ExpiryChain.archiveFile, now = Date.now) {
     const el = id => doc.getElementById(id), date = el('expiryBasisDate'), details = el('expiryBasisMinutes');
-    let current, live = new Map(), liveRates = new Map(), selected, lastRender;
+    let current, live = new Map(), selected, lastRender;
     function draw() {
       if (!selected) return;
       const {symbol,day,file} = selected, time=now();
@@ -66,7 +66,7 @@ const ExpirySettlement = (() => {
       const archived = file?.basis?.[symbol];
       const tuples = Array.isArray(archived) && archived.length<=1440 ? archived : [];
       const rates = Array.isArray(file?.rates) ? file.rates : [];
-      const observed = observations([...tuples,...(useCurrent ? live.values() : [])],session,time,[...rates,...(useCurrent ? liveRates.values() : [])]);
+      const observed = observations([...tuples,...(useCurrent ? live.values() : [])],session,time,[...rates,...current.rates]);
       const recorded = official(file?.settlements?.[symbol],symbol,day,session,time);
       el('expiryBasisRegime').textContent = session ? day+' · '+session.regime+' · Expiring contracts close '+
         clock(session.end).slice(0,5)+' IST · Other maturities close '+clock(session.segmentEnd).slice(0,5)+' IST' :
@@ -86,8 +86,8 @@ const ExpirySettlement = (() => {
         ' · '+observed.filter(r=>r.paired).length+' paired with spot'+(selected.failed ? ' · Archive unavailable' : '');
       if (!details.open) return;
       if (lastRender?.archive===file && lastRender?.live===live.size && lastRender?.latest===current.quote &&
-          lastRender?.receipt===recorded && lastRender?.session===session?.start && lastRender?.n===observed.length) return;
-      lastRender={archive:file,live:live.size,latest:current.quote,receipt:recorded,session:session?.start,n:observed.length};
+          lastRender?.rates===current.rates && lastRender?.receipt===recorded && lastRender?.session===session?.start && lastRender?.n===observed.length) return;
+      lastRender={archive:file,live:live.size,latest:current.quote,rates:current.rates,receipt:recorded,session:session?.start,n:observed.length};
       const body = doc.createDocumentFragment();
       for (const row of observed) {
         const tr=doc.createElement('tr');
@@ -129,11 +129,10 @@ const ExpirySettlement = (() => {
     }
     date.addEventListener('change',select);
     details.addEventListener('toggle',()=>{if (details.open) draw();});
-    function show(symbol,day,row,window) {
-      if (!current || current.symbol!==symbol || current.day!==day) { live=new Map(); liveRates=new Map(); }
-      current={symbol,day,window,listed:!!row,quote:row?.basisQuote};
+    function show(symbol,day,row,window,rates=[]) {
+      if (!current || current.symbol!==symbol || current.day!==day) live=new Map();
+      current={symbol,day,window,listed:!!row,quote:row?.basisQuote,rates};
       if (row?.basisQuote) live.set(row.basisQuote[0],row.basisQuote);
-      if (row?.forwardRateReceipt) liveRates.set(row.forwardRateReceipt.checked_at,row.forwardRateReceipt);
       date.max=dayOf(now());
       select();
     }

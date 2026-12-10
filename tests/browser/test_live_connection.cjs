@@ -36,7 +36,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/snapshot-metrics.js'),'utf8'),web);
 const forwardBands = vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/forward-bands.js'),'utf8')+'\nForwardBands',web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8'),web);
-for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
+for (const name of ['forwardRateReceipts', 'normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
   'black76IvDec', 'black76Iv', 'bsmIvDec', 'bsmGreeks', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
   'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'snapshotRow', 'getMarketSessionState', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
   'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','syncDeskExpiry']) {
@@ -653,7 +653,23 @@ async function main() {
   web.pricingInputs.rate = {...oldReceipt,sha256:'a'.repeat(64),checked_at:forwardCapture.retrieved_at,
     yield_percent:100*Math.expm1(oldReceipt.model_rate*91/365)*365/91};
   const parityRow = () => web.normalizeLiveSnapshot(forwardCapture).catalog.NIFTY[0];
-  assert.equal(forwardBands.inspect(parityRow()).bands.length,forwardRec.data.length);
+  const fixedCapture = parityRow();
+  const checkpoint = web.pricingInputs.rate;
+  const checkedAt = offset=>new Date(Date.parse(fixedCapture.snapshotId)+offset).toISOString();
+  const prior = {...checkpoint,checked_at:checkedAt(-60000)};
+  const future = {...checkpoint,checked_at:checkedAt(1)};
+  const eodRates = {schema:1,indices:{},rate_observations:[
+    {...checkpoint,checked_at:checkedAt(-7*86400000-1)},prior,{...prior,checked_at:checkedAt(-1),model_rate:null},future]};
+  const evaluate = () => forwardBands.inspect(fixedCapture,web.forwardRateReceipts());
+  assert.equal(evaluate().bands.length,forwardRec.data.length);
+  web.pricingInputs.rate = future;
+  assert.equal(evaluate().bands.length,0);
+  assert(web.eod.setChains(eodRates));
+  assert.equal(evaluate().receipt,prior,'EOD receipts arriving after a capture must restore the eligible books');
+  assert.equal(evaluate().bands.length,forwardRec.data.length);
+  web.pricingInputs.rate=checkpoint;
+  assert.equal(evaluate().receipt,checkpoint,'A subsequently loaded valid pricing receipt wins by check time');
+  assert.equal(forwardBands.inspect(parityRow(),web.forwardRateReceipts()).receipt,checkpoint,'Same outcome for a later capture load');
   forwardCapture.catalogue.day = '2026-11-13';
   assert.match(forwardBands.summary(forwardBands.inspect(parityRow())),/No verified contract lot/);
   web.pricingInputs.rate = oldReceipt;
