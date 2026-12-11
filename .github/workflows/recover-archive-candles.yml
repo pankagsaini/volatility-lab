@@ -1,0 +1,67 @@
+name: Recover missing Upstox minute candles
+
+on:
+  workflow_run:
+    workflows: [Update five-index Backtest archive]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      day:
+        description: Optional audited session date (YYYY-MM-DD)
+        type: string
+
+concurrency:
+  group: upstox-gap-candles
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  recover:
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: backtest-session-data
+          persist-credentials: false
+          path: .session-archive
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /primary-imports.json
+            /secondary-imports.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install locked archive dependencies
+        run: |
+          python -m pip install uv==0.13.8
+          uv export --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+          python -m pip install google-api-python-client==2.202.0 google-auth==2.63.1
+      - name: Download missing one-minute candles
+        env:
+          DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
+          SESSION_DAY: ${{ inputs.day }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
+          CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}
+          SECONDARY_CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.SECONDARY_CAPTURE_DRIVE_FOLDER_ID }}
+          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+        run: |
+          args=()
+          if [[ -n "$SESSION_DAY" ]]; then args=(--day "$SESSION_DAY"); fi
+          python -u -m scripts.recover_archive_gaps --data .session-archive "${args[@]}"

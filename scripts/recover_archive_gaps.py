@@ -1,0 +1,327 @@
+"""Archive Upstox one-minute candles for audited live-capture gaps after close."""
+
+import argparse
+from bisect import bisect_left
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from datetime import date, datetime, timedelta
+import gzip
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import time
+from urllib.parse import quote
+
+import requests
+
+from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, stamp
+from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
+from scripts.recover_session_candles import throttle
+from scripts.replay_capture_source import fetch_captures, session_sources
+
+BASE = "https://api.upstox.com"
+FIELDS = ["start", "open", "high", "low", "close", "volume", "open_interest"]
+
+
+def minutes(day, ranges):
+    result = set()
+    for interval in ranges:
+        first, _, last = interval.partition("–")
+        at, end = (datetime.fromisoformat(f"{day}T{clock}:00+05:30") for clock in (first, last or first))
+        if end < at:
+            raise ValueError("Invalid coverage interval")
+        while at <= end:
+            result.add(at.strftime("%H:%M"))
+            at += timedelta(minutes=1)
+    return sorted(result)
+
+
+def nearby_files(files, clocks):
+    # Prefer complete chains. At a session boundary only one neighbour may exist.
+    ordered = sorted((row for row in files if row["name"].endswith("_complete.json.gz")),
+                     key=lambda r: r["name"]) or sorted(files, key=lambda r: r["name"])
+    times = [SNAPSHOT.fullmatch(row["name"])[2] for row in ordered]
+    by_clock = {}
+    for clock in clocks:
+        i = bisect_left(times, clock.replace(":", "") + "00")
+        by_clock[clock] = ordered[max(0, i-1):i+1]
+    return by_clock
+
+
+def read_contracts(path, day, sym):
+    with gzip.open(path, "rt", encoding="utf8") as src:
+        packet = json.load(src)
+    if packet["day"] != day or packet["provider"] != "Upstox" or packet["mode"] != "snapshot":
+        raise ValueError("Wrong source capture for gap")
+    contracts = {}
+    for rec in packet["records"] + packet.get("option_only", {}).get("records", []):
+        name, _, expiry = rec["label"].partition("|")
+        if name != sym:
+            continue
+        if date.fromisoformat(expiry) < date.fromisoformat(day):
+            raise ValueError("Capture contains an expired contract")
+        for strike in rec["data"]:
+            if strike["expiry"] != expiry or strike["underlying_key"] != SPOT_TOKENS[sym]:
+                raise ValueError("Option identity differs from archived chain")
+            for field, kind in (("call_options", "CE"), ("put_options", "PE")):
+                leg = strike.get(field)
+                if not leg:
+                    continue
+                key = leg["instrument_key"]
+                segment = "BSE_FO" if sym == "SENSEX" else "NSE_FO"
+                if not re.fullmatch(segment + r"\|\d+", key):
+                    raise ValueError("Unexpected archived option instrument key")
+                identity = {"expiry": expiry, "strike": strike["strike_price"], "kind": kind}
+                if contracts.setdefault(key, identity) != identity:
+                    raise ValueError("Conflicting archived instrument identities")
+    return contracts
+
+
+def plan(state, sym, day, clocks, files, reader):
+    neighbours = nearby_files(files, clocks)
+    selected = {row["name"]: row for rows in neighbours.values() for row in rows}
+    instruments = state["instruments"]
+    with TemporaryDirectory() as tmp:
+        paths = fetch_captures(reader, day, tmp, list(selected.values()))
+        by_name = {p.name: read_contracts(p, day, sym) for p in paths}
+    scope = {}
+    option_minutes = set()
+    for clock, rows in neighbours.items():
+        group = {SPOT_TOKENS[sym]: {"kind": "index"}}
+        for row in rows:
+            for key, identity in by_name[row["name"]].items():
+                if group.setdefault(key, identity) != identity:
+                    raise ValueError("Option identity changed between adjacent captures")
+                option_minutes.add(clock)
+        for key, identity in group.items():
+            item = instruments.setdefault(key, {"contract": identity, "bars": {}, "empty": []})
+            if item["contract"] != identity:
+                raise ValueError("Archived instrument key was reassigned in the session")
+            scope.setdefault(key, []).append(clock)
+    for key, item in instruments.items():
+        item["wanted"] = scope.get(key, [])
+    state["minutesWithoutContractMap"] = sorted(set(clocks) - option_minutes)
+
+
+def endpoint(key, expiry, day, today):
+    if expiry and expiry < today:
+        # Upstox's expired key binds the original exchange token to its dated contract.
+        expired = key + "|" + date.fromisoformat(expiry).strftime("%d-%m-%Y")
+        return f"{BASE}/v2/expired-instruments/historical-candle/{quote(expired, safe='')}/1minute/{day}/{day}"
+    encoded = quote(key, safe="")
+    if day == today:
+        return f"{BASE}/v3/historical-candle/intraday/{encoded}/minutes/1"
+    return f"{BASE}/v3/historical-candle/{encoded}/minutes/1/{day}/{day}"
+
+
+def select_bars(rows, day, wanted):
+    if not isinstance(rows, list):
+        raise ValueError("Invalid candle response")
+    selected = {}
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 7:
+            raise ValueError("Invalid candle fields")
+        start = stamp(row[0])
+        if start.date().isoformat() != day or start.second or start.microsecond:
+            raise ValueError("Unexpected candle timestamp")
+        clock = start.strftime("%H:%M")
+        if clock not in wanted:
+            continue
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in row[1:]):
+            raise ValueError("Non-numeric candle values")
+        op, high, low, close, volume, oi = row[1:]
+        if not (0 < low <= min(op, close) <= max(op, close) <= high and volume >= 0 and oi >= 0):
+            raise ValueError("Inconsistent broker candle")
+        if selected.setdefault(clock, row) != row:
+            raise ValueError("Conflicting candles for the same minute")
+    return selected
+
+
+def download(key, item, day, today, wanted):
+    throttle()
+    token = os.getenv("UPSTOX_ANALYTICS_TOKEN")
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    response = requests.get(endpoint(key, item["contract"].get("expiry"), day, today),
+                            headers=headers, timeout=(12, 25), allow_redirects=False)
+    response.raise_for_status()
+    body = response.json()
+    if body.get("status") != "success":
+        raise ValueError("Unsuccessful broker response")
+    return select_bars(body["data"]["candles"], day, wanted)
+
+
+def save(path, state):
+    atomic_bytes(path, gzip.compress(encode(state), compresslevel=5, mtime=0))
+
+
+def pending(item, same_day):
+    checked = set(item["bars"]) | set(item["empty"])
+    if same_day:
+        checked.update(item.get("awaitingHistory", []))
+    return set(item["wanted"]) - checked
+
+
+def recover(state, path, today, pool, budget, blocked, deadline, write=save):
+    day = state["day"]
+    failures = set()
+    queue = []
+    for key, item in state["instruments"].items():
+        wanted = pending(item, today == day)
+        if wanted:
+            family = "expired" if item["contract"].get("expiry", today) < today else "active"
+            queue.append((key, item, wanted, family))
+    for i in range(0, len(queue), 8):
+        if budget[0] <= 0 or time.monotonic() >= deadline:
+            break
+        batch = [(k, v, w, family) for k, v, w, family in queue[i:i+8]
+                 if family not in blocked and "all" not in blocked][:budget[0]]
+        jobs = [(pool.submit(download, k, v, day, today, w), v, w, family) for k, v, w, family in batch]
+        budget[0] -= len(jobs)
+        for job, item, wanted, family in jobs:
+            try:
+                bars = job.result()
+            except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+                response = getattr(exc, "response", None)
+                code = response.status_code if response is not None else None
+                failures.add(str(code or type(exc).__name__))
+                if code in (401, 403):
+                    blocked.add(family)
+                if code == 429:
+                    blocked.add("all")
+                continue
+            item["bars"].update(bars)
+            missing = wanted - bars.keys()
+            if today == day:
+                if missing:
+                    item["awaitingHistory"] = sorted(set(item.get("awaitingHistory", [])) | missing)
+            else:
+                item["empty"] = sorted(set(item["empty"]) | missing)
+                item.pop("awaitingHistory", None)
+        if jobs and (i // 8) % 16 == 15:
+            write(path, state)
+    return failures
+
+
+class DriveCandles:
+    """Persist only gap data in its own folder using the existing Drive writer."""
+
+    def __init__(self, directory):
+        from scripts.dhan_options_downloader import DriveMirror, drive_credentials
+        self.mirror = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], directory, drive_credentials(),
+                                  history_name="upstox-gap-candles")
+        self.files = self.mirror._list_children(self.mirror.history_id)
+        self.index = directory / "settled.json"
+        self.restore(self.index)
+        self.settled = json.loads(self.index.read_bytes()) if self.index.exists() else {}
+
+    def restore(self, path):
+        item = self.files.get(path.name)
+        if item:
+            self.mirror._download_file(item["id"], path)
+            if hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest() != item["md5Checksum"]:
+                raise ValueError("Drive candle checkpoint checksum mismatch")
+
+    def upload(self, path, mime):
+        self.files[path.name] = self.mirror._upload_file(self.mirror.history_id, path, mime, children=self.files)
+
+    def write(self, path, state):
+        save(path, state)
+        self.upload(path, "application/gzip")
+
+    def finished(self, path, signature):
+        checksum = self.files.get(path.name, {}).get("md5Checksum")
+        return bool(checksum and self.settled.get(path.name) == [signature, checksum])
+
+    def finish(self, path, signature):
+        self.settled[path.name] = [signature, self.files[path.name]["md5Checksum"]]
+        atomic_bytes(self.index, encode(self.settled))
+        self.upload(self.index, "application/json")
+
+
+def run(directory, explicit_day=None, request_limit=1650, store=None):
+    today = datetime.now(IST).date().isoformat()
+    deadline = time.monotonic() + 20 * 60
+    tasks = []
+    for group in GROUPS:
+        receipts = directory / (group + "-imports.json")
+        for day, receipt in json.loads(receipts.read_bytes()).items():
+            if explicit_day and day != explicit_day or not receipt.get("digest"):
+                continue
+            date.fromisoformat(day)
+            for sym, coverage in receipt.get("coverage", {}).items():
+                if sym not in GROUPS[group]:
+                    raise ValueError("Invalid symbol in collector receipt")
+                wanted = minutes(day, coverage["missingNativeRanges"])
+                if wanted:
+                    tasks.append((day, group, sym, wanted, receipt["files"], receipt["digest"]))
+    budget, blocked, problems = [request_limit], set(), []
+    with ExitStack() as stack, ThreadPoolExecutor(max_workers=8) as pool:
+        readers, inventories = {}, {}
+        for day, group, sym, wanted, count, digest in sorted(tasks, reverse=True):
+            if budget[0] <= 0 or time.monotonic() >= deadline or "all" in blocked:
+                break
+            path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
+            signature = [wanted, digest]
+            if store and store.finished(path, signature):
+                continue
+            if store:
+                store.restore(path)
+            write = store.write if store else save
+            state = json.loads(gzip.decompress(path.read_bytes())) if path.exists() else {
+                "source": "Upstox", "day": day, "symbol": sym, "interval": "1 minute",
+                "timeBasis": "bar start IST", "fields": FIELDS, "instruments": {},
+            }
+            if state.get("plan") != signature:
+                try:
+                    if group not in readers:
+                        readers.update(stack.enter_context(session_sources((group,))))
+                    reader = readers[group]
+                    if (day, group) not in inventories:
+                        inventories[day, group] = reader.inventory(day, day).get(day, [])
+                    files = inventories[day, group]
+                    if len(files) != count:
+                        raise ValueError("Drive inventory changed since the completeness check")
+                    plan(state, sym, day, wanted, files, reader)
+                except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+                    problems.append(f"{sym} {day}: contract mapping pending ({type(exc).__name__})")
+                    continue
+                state["plan"] = signature
+                write(path, state)
+            if not any(pending(v, today == day) for v in state["instruments"].values()):
+                if store and not any(pending(v, False) for v in state["instruments"].values()):
+                    store.finish(path, signature)
+                continue
+            before = budget[0]
+            failures = recover(state, path, today, pool, budget, blocked, deadline, write)
+            if budget[0] != before:
+                values = state["instruments"].values()
+                state["counts"] = {
+                    "requestedInstrumentMinutes": sum(len(v["wanted"]) for v in values),
+                    "brokerCandles": sum(len(set(v["wanted"]) & v["bars"].keys()) for v in values),
+                    "confirmedEmpty": sum(len(set(v["wanted"]).intersection(v["empty"])) for v in values),
+                }
+                write(path, state)
+                if store and not any(pending(v, False) for v in values):
+                    store.finish(path, signature)
+            if failures:
+                problems.append(f"{sym} {day}: {', '.join(sorted(failures))}")
+            print(f"{sym} {day}: {before-budget[0]} instrument requests", flush=True)
+    report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
+    print(report, flush=True)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf8") as out:
+            print(report, *problems, sep="\n\n", file=out)
+    if problems:
+        raise RuntimeError("Broker requests pending for automatic retry: " + "; ".join(problems))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--data", type=Path, required=True)
+    cli.add_argument("--day", type=date.fromisoformat)
+    args = cli.parse_args()
+    run(args.data, args.day and args.day.isoformat(), store=DriveCandles(args.data))

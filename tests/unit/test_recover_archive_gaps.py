@@ -1,0 +1,113 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import date, timedelta
+import gzip
+import json
+import time
+
+import pytest
+import requests
+
+from scripts import recover_archive_gaps as job
+
+
+def test_actual_bar_start_is_selected_and_bad_or_duplicate_prices_are_rejected():
+    day = '2026-12-10'
+    at = day + 'T10:38:00+05:30'
+    row = [at, 12, 14, 10, 13, 0, 3]
+    assert job.select_bars([row, [at.replace('10:38', '10:39'), *row[1:]]], day, {'10:38'}) == {'10:38': row}
+    for invalid in ([at, 12, 14, 10, 17, 1, 3], [at, 12, 14, 10, 13, -1, 3],
+                    [at.replace('+05:30', ''), *row[1:]]):
+        with pytest.raises(ValueError):
+            job.select_bars([invalid], day, {'10:38'})
+    with pytest.raises(ValueError):
+        job.select_bars([row, [*row[:-1], 4]], day, {'10:38'})
+
+
+def test_dated_requests_and_no_reused_exchange_id():
+    key = 'NSE_FO|123'
+    assert '/intraday/NSE_FO%7C123/' in job.endpoint(key, '2026-12-15', '2026-12-10', '2026-12-10')
+    assert job.endpoint(key, '2026-12-15', '2026-12-10', '2026-12-11').endswith('/minutes/1/2026-12-10/2026-12-10')
+    assert '/expired-instruments/historical-candle/NSE_FO%7C123%7C15-12-2026/1minute/' in job.endpoint(
+        key, '2026-12-15', '2026-12-10', '2026-12-16')
+
+
+def test_automatic_run_batches_missing_minutes_and_resumes_without_new_api_calls(tmp_path, monkeypatch):
+    day = (date.today() - timedelta(days=4)).isoformat()
+    clock = ['10:38', '10:39']
+    receipt = {'digest': 'verified', 'files': 2, 'coverage': {'NIFTY': {'missingNativeRanges': ['10:38–10:39']}}}
+    (tmp_path/'primary-imports.json').write_text(json.dumps({day: receipt}))
+    (tmp_path/'secondary-imports.json').write_text('{}')
+    listing = [{'name': f'{day}_snapshot_{t}_complete.json.gz'} for t in ['103741', '104041']]
+    requests_seen = []
+    drive_reads = []
+    packet = {'provider':'Upstox', 'mode':'snapshot', 'day':day, 'records':[], 'option_only':{'records':[
+        {'label':'NIFTY|2099-12-31','data':[{'expiry':'2099-12-31','underlying_key':job.SPOT_TOKENS['NIFTY'],
+         'strike_price':100,'call_options':{'instrument_key':'NSE_FO|321'},'put_options':{'instrument_key':'NSE_FO|322'}}]}]}}
+    class Reader:
+        def inventory(self, first, last):
+            assert first == last == day
+            return {day:listing}
+
+    @contextmanager
+    def sources(groups):
+        yield {'primary': Reader()}
+
+    def captures(reader, date_key, dest, files):
+        drive_reads.append(files)
+        paths = []
+        for row in files:
+            path = job.Path(dest) / row['name']
+            path.write_bytes(gzip.compress(json.dumps(packet).encode()))
+            paths.append(path)
+        return paths
+
+    def fetch(key, item, day, today, wanted):
+        requests_seen.append(key)
+        assert wanted == set(clock)
+        if key.endswith('322') and requests_seen.count(key) == 1:
+            raise requests.Timeout()
+        if key.endswith('321'):
+            return {}
+        return {t:[f'{day}T{t}:00+05:30', 1, 1, 1, 1, 0, 0] for t in wanted}
+
+    monkeypatch.setattr(job, 'session_sources', sources)
+    monkeypatch.setattr(job, 'fetch_captures', captures)
+    monkeypatch.setattr(job, 'download', fetch)
+    with pytest.raises(RuntimeError, match='pending'):
+        job.run(tmp_path)
+    job.run(tmp_path)
+    output = tmp_path/'gap-candles'/f'NIFTY-{day}.json.gz'
+    before = output.read_bytes()
+    job.run(tmp_path)
+    assert output.read_bytes() == before
+    assert len(drive_reads) == 1
+    assert len(requests_seen) == 4 and requests_seen.count('NSE_FO|322') == 2
+    state = json.loads(gzip.decompress(before))
+    assert state['instruments']['NSE_FO|321']['empty'] == clock
+    assert set(state['instruments']['NSE_FO|322']['bars']) == set(clock)
+    assert state['minutesWithoutContractMap'] == []
+
+
+def test_intraday_missing_is_revisited_once_and_rate_limits_leave_work_pending(tmp_path, monkeypatch):
+    day = '2026-12-10'
+    item = {'contract': {'kind':'index'}, 'wanted':['10:38','10:39'], 'empty':[], 'bars':{}}
+    state = {'day':day,'instruments':{'spot':item}}
+    def fetch(key, instrument, session, today, wanted):
+        if today == day:
+            return {'10:38':[day+'T10:38:00+05:30',1,1,1,1,0,0]}
+        response = requests.Response()
+        response.status_code = 429
+        raise requests.HTTPError(response=response)
+    monkeypatch.setattr(job, 'download', fetch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def run(today, blocked):
+            return job.recover(state,tmp_path/'data.gz',today,pool,[10],blocked,time.monotonic()+60)
+        assert not run(day, set())
+        assert not job.pending(item, True)
+        assert job.pending(item, False) == {'10:39'}
+        blocked = set()
+        assert run('2026-12-11',blocked) == {'429'} and blocked == {'all'}
+        monkeypatch.setattr(job, 'download', lambda *a: {})
+        assert not run('2026-12-11',set())
+        assert item['empty'] == ['10:39'] and not job.pending(item, False)
