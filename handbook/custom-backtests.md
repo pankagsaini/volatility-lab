@@ -103,3 +103,11 @@ python scripts/merge_backtest_batch.py history/replay history/ledger.json
 ```
 
 Archived preset entry uses its first complete mark within ten minutes of the preset time. The fixed exit uses the last complete mark between 15:10 and 15:15:59 IST. Custom deadlines follow the separate forward-looking clock rule above. The older prices view shows daily index closes, recorded ATM IV and paired prices when available. SENSEX costs use the dated BSE options rate. [Upstox charge schedules](https://upstox.com/brokerage-charges/).
+
+### Recovery after a missed live capture
+
+After each five-index archive run, the candle recovery job reads its completed-session coverage receipts. For a missing native minute it requests the underlying and the dated options identified in neighbouring captures. Upstox serves a day at a time per instrument. The job keeps only candles whose **start minute** matches the gap and records the broker's OHLC, volume and open interest. The close becomes observable at the end of the minute. A zero-volume candle is retained as reported and supplies no evidence of a trade.
+
+The job saves `SYMBOL-YYYY-MM-DD.json.gz` in the `upstox-gap-candles` folder inside the project’s Google Drive staging folder. Each compressed JSON file records the requested times, contract identities, returned bars and confirmed missing bars. A successful response missing a requested minute on the session date gets a second check against historical data on a later date. Subsequent runs skip settled requests and resume pending work. Expired-contract access depends on the Upstox plan and authorization. The workflow can use the repository's optional `UPSTOX_ANALYTICS_TOKEN` secret.
+
+The native snapshot and verified-book counts continue to describe the live recordings. The candle archive is available for historical-price research. Historical candles cannot establish the original bid, ask or observed IV.
