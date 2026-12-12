@@ -78,8 +78,8 @@ web.enrichItemWithBlack76(r,true);
 assert.equal(solves,84,'Applying a new exchange clock invalidates the prices');
 web.enrichItemWithBlack76(item(),true);
 assert.equal(solves,86,'A newly arrived row gets priced even with the same expiry clock');
-const source={schema:1,rate:{source:'https://www.rbi.org.in/',sha256:'fixture',checked_at:new Date(now).toISOString(),model_rate:.06},
-  dividends:{NIFTY:{source:'https://www.niftyindices.com/Factsheet/ind_nifty50.pdf',sha256:'fixture',as_of:'2026-10-30',model_yield:.0142}}};
+const source={schema:1,rate:{source:'https://www.rbi.org.in/',sha256:'a'.repeat(64),yield_percent:100*Math.expm1(0.06*91/365)*365/91,checked_at:new Date(now).toISOString(),model_rate:.06},
+  dividends:{NIFTY:{source:'https://www.niftyindices.com/Factsheet/ind_nifty50.pdf',sha256:'b'.repeat(64),yield_percent:1.42,checked_at:new Date(now).toISOString(),as_of:'2026-10-30',model_yield:.0142}}};
 web.pricingInputs=clone(source);assert.equal(web.currentPricingInputs('NIFTY',now).rate,.06);
 web.pricingInputs.rate.checked_at=new Date(now-8*86400000).toISOString();
 assert(Number.isNaN(web.currentPricingInputs('NIFTY',now).rate));
@@ -96,7 +96,7 @@ for (const [symbol,url] of Object.entries({
   FINNIFTY:'https://www.niftyindices.com/Factsheet/ind_Nifty_Financial_Services.pdf',
   MIDCPNIFTY:'https://www.niftyindices.com/Factsheet/Factsheet_NiftyMidcapSelect.pdf'})) {
   web.pricingInputs=clone(source);
-  const div={source:url,as_of:'2026-10-30',sha256:'test',model_yield:.01,checked_at:new Date(now-100).toISOString()};
+  const div={source:url,as_of:'2026-10-30',sha256:'b'.repeat(64),yield_percent:1,model_yield:.01,checked_at:new Date(now-100).toISOString()};
   web.IndexPilot.research.indices[symbol]={dividend:div};
   assert.equal(web.currentPricingInputs(symbol,now).dividend,.01);
   div.checked_at=new Date(now+100).toISOString();
@@ -105,3 +105,20 @@ for (const [symbol,url] of Object.entries({
   assert(Number.isNaN(web.currentPricingInputs(symbol,now).rate));
 }
 console.log('Pricing policy passed: exact expiry, spread boundary, freshness, sources, BSM inversion/Greeks and immutable broker IV.');
+
+for (const symbol of ['NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY','SENSEX']) {
+  const div = {...(web.IndexPilot.research.indices[symbol]?.dividend || source.dividends.NIFTY),
+    checked_at:new Date(now-60000).toISOString()};
+  if (symbol==='BANKNIFTY') div.source='https://www.niftyindices.com/Factsheet/ind_nifty_bank.pdf';
+  const later = new Date(now+100).toISOString();
+  web.pricingInputs={schema:1,rate:{...source.rate,checked_at:later},dividends:{[symbol]:{...div,checked_at:later}}};
+  web.eod={rateObservations:[],dividendObservations:{}};
+  const absent=web.currentPricingInputs(symbol,now);
+  assert(Number.isNaN(absent.rate) && Number.isNaN(absent.dividend),symbol+' withholds later receipts');
+  const earlier={...source.rate,checked_at:div.checked_at};
+  web.eod.rateObservations.push(earlier,{...source.rate,model_rate:.16});
+  web.eod.dividendObservations[symbol]=[div,{...div,checked_at:new Date(now).toISOString(),model_yield:.045}];
+  const eligible=web.currentPricingInputs(symbol,now);
+  assert.equal(eligible.rate,.06);
+  assert.equal(eligible.dividend,div.model_yield);
+}

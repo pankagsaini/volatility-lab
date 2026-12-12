@@ -76,6 +76,12 @@ def test_preclose_rate_survives_overnight_refresh_and_fresh_checkout(tmp_path, m
         assert entry["rate"] == verified["model_rate"]
         assert entry["rate_checked_at"] == verified["checked_at"]
         assert entry["rate_sha256"] == verified["sha256"]
+        if symbol in inputs(verified)["dividends"]:
+            assert entry["dividend_checked_at"] == verified["checked_at"]
+            assert entry["dividend_sha256"] == inputs(verified)["dividends"][symbol]["sha256"]
+            assert close["dividend_checked_at"] == verified["checked_at"]
+        else:
+            assert entry["dividend"] is None
 
     # A previously published price-only close is also repairable during an exchange outage.
     for entry in restored["indices"].values():
@@ -104,3 +110,17 @@ def test_unverified_or_out_of_window_rates_leave_price_only(invalid):
     rate = {**receipt(BEFORE, 6.1), **invalid}
     _, selected = eod.closing_rate([{"rate_observations": [rate]}], receipt(NEXT, 6.2), CLOSE, NEXT)
     assert not selected
+
+
+@pytest.mark.parametrize("symbol", sorted(SYMBOLS))
+def test_dated_dividends_reject_later_stale_and_invalid_checks(symbol):
+    dated = "2026-11-30"
+    valid = dict(source=eod.factsheet_url(symbol, dated), sha256="a"*64, as_of=dated,
+                 yield_percent=1.1, model_yield=.011, checked_at=BEFORE.isoformat())
+    later = dict(valid, checked_at=NEXT.isoformat(), model_yield=.013, yield_percent=1.3)
+    bad = [dict(valid, model_yield=.1), dict(valid, sha256="broken"), dict(valid, source=""),
+           dict(valid, as_of="2026-08-01"), dict(valid, checked_at=None)]
+    kept, selected = eod.closing_dividends(symbol, [later, valid, *bad], CLOSE, NEXT)
+    assert kept == [valid, later] and selected == valid
+    assert eod.closing_dividends(symbol, [later, *bad], CLOSE, NEXT)[1] == {}
+    assert eod.closing_dividends(symbol, kept, NEXT, NEXT)[1] == later

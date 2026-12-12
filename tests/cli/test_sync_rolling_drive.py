@@ -1,4 +1,8 @@
 """Eligibility for publishing historical Drive windows to Rolling Backtest."""
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -21,8 +25,56 @@ class RollingDriveTests(unittest.TestCase):
         item = {"size": "10", "md5Checksum": "b" * 32}
         receipt = {"sha256": "a" * 64, "corrupt_members": {}}
         self.assertTrue(sync.accepted(name, item, receipt, True))
+        self.assertFalse(sync.accepted(name, item, {"sha256": "a"*64}, True))
         self.assertFalse(sync.accepted(name, item, receipt, False))
         self.assertFalse(sync.accepted(name, item, dict(receipt, corrupt_members={"spot": "bad"}), True))
+
+    def test_missing_close_receipt_revokes_published_inputs_before_failing(self):
+        root, dest, index, secondary = "root", "dest", "index", "secondary"
+        files = {root: {sync.DEST: {"id": dest}, "index-candles-1m": {"id": index},
+                        sync.HISTORY: {"id": secondary}, sync.PRIMARY: {"id": "options"}},
+                 dest: {}, index: {}, secondary: {"index-candles-1m": {"id": "other-index"}},
+                 "other-index": {}, "options": {}}
+        blobs = {}
+
+        def add(parent, name, content):
+            raw = json.dumps(content).encode()
+            blobs[name] = raw
+            files[parent][name] = {"id": name, "md5Checksum": hashlib.md5(raw).hexdigest()}
+
+        add(root, "offline-integrity-summary.json", {})
+        add(secondary, "progress.json", {})
+        add(dest, "catalog.json", {"schema": 1, "windows": {},
+                                  "closes": {"NIFTY": {"2026-11-17": 25000}},
+                                  "closeSources": {"NIFTY": ["c"*64, "d"*32]}})
+        mirror = Mock(history_id=dest)
+        mirror._list_children.side_effect = files.__getitem__
+        mirror._download_file.side_effect = lambda key, path: path.write_bytes(blobs[key])
+        updates = []
+
+        def upload(folder, path, mime, **kwargs):
+            updates.append(json.loads(path.read_bytes()))
+            return files[folder][path.name]
+
+        mirror._upload_file.side_effect = upload
+        with TemporaryDirectory() as folder, patch.object(sync, "verify_destination"), \
+                patch.object(sync.dhan, "DriveMirror", return_value=mirror), \
+                patch.object(sync, "drive_retry", side_effect=lambda call: call()):
+            with self.assertRaisesRegex(ValueError, "verification failed"):
+                sync.sync(root, Mock(), Path(folder))
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(updates[0]["closes"], {})
+        self.assertEqual(updates[0]["closeSources"], {})
+
+    def test_close_source_needs_a_valid_receipt_and_matching_file(self):
+        name = "FINNIFTY_1minute.csv.zip"
+        receipt = {"file": name, "md5": "b"*32}
+        listing = {name: {"md5Checksum": "b"*32}}
+        self.assertEqual(sync.close_source("FINNIFTY", receipt, listing, False), (name, ["b"*32, "b"*32]))
+        for bad, files in [(None, listing), (receipt, {}), (dict(receipt, md5="a"*32), listing),
+                           (dict(receipt, file="OTHER_1minute.csv.zip"), listing)]:
+            with self.assertRaises(ValueError):
+                sync.close_source("FINNIFTY", bad, files, False)
 
     def test_dispatch_targets_master_and_preserves_download_on_api_failure(self):
         env = dict(GITHUB_TOKEN="fixture", QUEUE_ROLLING_SYNC="true", GITHUB_REF="refs/heads/master",

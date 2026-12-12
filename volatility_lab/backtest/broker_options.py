@@ -21,6 +21,7 @@ def chain_from_response(raw,expiry):
                 bid=number(m.get('bid_price')),ask=number(m.get('ask_price')),
                 bid_qty=number(m.get('bid_qty')),ask_qty=number(m.get('ask_qty')),ltp=number(m.get('ltp')),
                 volume=m.get('volume'),oi=m.get('oi'),instrument_key=leg.get('instrument_key')))
-    frame=pd.DataFrame(records,columns=['strike','option_type','iv','delta','source','gamma','theta','vega','bid','ask','ltp','volume','oi','instrument_key'])
+    frame=pd.DataFrame(records,columns=['strike','option_type','iv','delta','source','gamma','theta','vega','bid','ask','bid_qty','ask_qty','ltp','volume','oi','instrument_key'])
     frame.attrs['quote_quality']=audit
+    frame.attrs['listed_strikes'] = sorted({r['strike'] for r in audit})
     return frame

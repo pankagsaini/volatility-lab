@@ -270,3 +270,19 @@ def test_calendar_deadline_and_recovery():
     assert "Muhurat" in ops.calendar_alerts(day, data)[0]
     data["dated_nfo"] = {"2027-11-07": [800, 860]}
     assert not ops.calendar_alerts(day, data)
+
+
+def test_public_recovery_and_paired_evidence_are_distinct(tmp_path, monkeypatch):
+    summary = tmp_path / "report"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    coverage = dict(expectedMinutes=391, nativeMinutes=389, candleOnlyMinutes=1,
+                    nativePoints=390, atmTradePairs=1, atmBookPairs=390, atmTradePairsAt0922=0)
+    row = dict(symbol="SENSEX", date=NOW.date().isoformat(), expiry="2026-12-17",
+               coverageByExpiry={"2026-12-17": coverage})
+    assert ops.replay_quality({"BFO": NOW}, [row])
+    output = summary.read_text(encoding="utf8")
+    assert "1 candle-only, 1 unresolved" in output and "trade pairs 1/390" in output
+    coverage["atmTradePairs"] = 390
+    assert not ops.replay_quality({"BFO": NOW}, [row])
+    coverage["unresolvedMinutes"] = 0
+    assert ops.replay_quality({"BFO": NOW}, [row])

@@ -137,7 +137,7 @@ class FuturesMonitor(Monitor):
     def __init__(self):
         super().__init__();self.loaded=set()
 
-    @serialized
+    @serialized()
     def refresh(self,client,root,symbol,now=None,force_history=False,history_only=False):
         now=now or datetime.now(IST);self.masters(client,now)
         listed=contracts(self.nfo,symbol,now)

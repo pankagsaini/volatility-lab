@@ -31,6 +31,57 @@ async function readRecordedSession(item, revision, read, collectorUrl) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+function recordedCoverageSummary(items, expiry) {
+  if (!items.length) return '';
+  const reports=items.map(item=>{
+    const contract=item.coverageByExpiry?.[expiry || item.expiry];
+    return {stats:contract || item.coverage,contract:!!contract,defaultExpiry:!expiry || expiry===item.expiry};
+  }).filter(r=>r.stats);
+  if (!reports.length) return '';
+  const allContracts=reports.every(r=>r.contract);
+  const scope=allContracts ? ((expiry || items.length===1) ? 'Expiry '+(expiry || items[0].expiry) : 'Daily default expiries')
+    : 'Includes coverage across all expiries';
+  const recordings=n=>n+(n===1?' recording':' recordings');
+  const count=(rows,key)=>rows.reduce((sum,r)=>sum+r.stats[key],0);
+  const measured=(rows,keys)=>rows.filter(r=>keys.every(k=>Number.isInteger(r.stats[k]) && r.stats[k]>=0));
+  const facts=[scope+(items.length>1?' · coverage for '+reports.length+' of '+items.length+' selected recordings':'')];
+  const minutes=measured(reports,['nativeMinutes','expectedMinutes','bookMinutes']);
+  if (minutes.length===reports.length) facts.push(count(minutes,'nativeMinutes')+'/'+count(minutes,'expectedMinutes')+
+    ' minutes captured, '+count(minutes,'bookMinutes')+' with a two-sided book at any strike');
+  const recovered=measured(reports,['candleOnlyMinutes']);
+  if (recovered.length===reports.length) facts.push(count(recovered,'candleOnlyMinutes')+' candle-only minutes');
+  const gaps=measured(reports,['unresolvedMinutes']);
+  if (gaps.length) facts.push(count(gaps,'unresolvedMinutes')+' unresolved minutes'+
+    (gaps.length<reports.length?' across '+recordings(gaps.length):''));
+  const pairs=measured(reports.filter(r=>r.contract || r.defaultExpiry),['nativePoints','atmTradePairs','atmBookPairs']);
+  if (pairs.length) {
+    const n=count(pairs,'nativePoints');
+    if (n) facts.push('Moving ATM across '+recordings(pairs.length)+(expiry?'':' at daily default expiry')+' · '+
+      count(pairs,'atmTradePairs')+'/'+n+' snapshots with recent trades on both legs, '+count(pairs,'atmBookPairs')+'/'+n+
+      ' with synchronized one-lot books on both legs');
+    const opening=measured(pairs,['atmTradePairsAt0922']);
+    if (opening.length) facts.push('Recent ATM trades on both legs at 09:22 IST · '+
+      opening.filter(r=>r.stats.atmTradePairsAt0922>0).length+'/'+recordings(opening.length));
+  }
+  if (items.length===1) {
+    const row=reports[0].stats;
+    if (typeof row.nativeClose==='boolean' && typeof row.bookAtClose==='boolean')
+      facts.push('Closing minute · capture '+(row.nativeClose?'present':'missing')+', book '+(row.bookAtClose?'present':'missing'));
+    if (row.missingNativeRanges?.length) facts.push('Missing capture times '+row.missingNativeRanges.join(', '));
+  }
+  facts.push('Run the strategy to check your selected strikes and times. Book coverage alone cannot establish a recent trade or a fill');
+  return facts.join('. ')+'.';
+}
+
+function recordedSelectionCounts(result) {
+  const outside=result.skips.filter(s=>s.outside).length;
+  const incomplete=result.skips.filter(s=>s.incomplete).length;
+  const unclosed=result.skips.filter(s=>s.unclosed).length;
+  const noEntry=result.skips.length-incomplete-outside;
+  const closed=result.rows.length, eligible=closed+noEntry+incomplete;
+  return {outside,incomplete,unclosed,noEntry,closed,eligible,entered:closed+unclosed};
+}
+
 function recordedPeriodStats(result, grouping) {
   const periods = new Map();
   function periodFor(date) {
@@ -41,6 +92,7 @@ function recordedPeriodStats(result, grouping) {
   }
   for (const trade of result.rows) periodFor(trade.date).trades.push(trade);
   for (const skip of result.skips) {
+    if (skip.outside) continue;
     const period = periodFor(skip.date);
     if (skip.incomplete) period.incomplete++;
     else period.noEntry++;
@@ -115,17 +167,10 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
   }
   function updateCoverage() {
     const selected=manifest ? selectedDays() : [];
-    const item=selected.length===1 ? selected[0] : null;
-    const expiry=el('btExpirySelect').value || item?.expiry;
-    const expiryCoverage=item?.coverageByExpiry?.[expiry];
-    const coverage=expiryCoverage || item?.coverage;
-    const scope=expiryCoverage ? 'Expiry '+dayLabel(expiry) : 'All expiries combined';
     const report=el('btCaptureCoverage');
-    report.hidden=!coverage;
-    if (coverage) report.textContent=dayLabel(item.date)+' · '+scope+' · '+coverage.nativeMinutes+'/'+coverage.expectedMinutes+
-      ' minutes captured · '+coverage.bookMinutes+' minutes with a two-sided book · '+coverage.candleOnlyMinutes+' candle-only minutes.'+
-      ' Closing minute: capture '+(coverage.nativeClose?'present':'missing')+', book '+(coverage.bookAtClose?'present':'missing')+'.'+
-      (coverage.missingNativeRanges?.length ? ' Missing capture times: '+coverage.missingNativeRanges.join(', ')+'.':'');
+    const summary=recordedCoverageSummary(selected,el('btExpirySelect').value);
+    report.hidden=!summary;
+    report.textContent=summary && (selected.length===1 ? dayLabel(selected[0].date)+' · ' : '')+summary;
   }
   function priceDay() {
     const item=history?.[el('btSymbolSelect').value]?.[el('btPriceDate').value];
@@ -470,19 +515,19 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
     });
     return details;
   }
-  function show(result,selected) {
+  function show(result) {
     const rows=result.rows, {net,wins,average,drawdown,profitFactor}=RecordedReplay.performance(rows);
-    const incomplete=result.skips.filter(s=>s.incomplete).length;
-    const unclosed=result.skips.filter(s=>s.unclosed).length;
+    const {incomplete,unclosed,noEntry,outside}=recordedSelectionCounts(result);
     el('btResults').hidden=false;
     el('btSimpleAmount').textContent=rows.length ? money(Math.abs(net))+' '+(net<0?'loss':net>0?'profit':'change')+
       (incomplete?' on completed trades only':'') : 'No completed trades';
     el('btSimpleAmount').className=rows.length && net ? (net>0?'text-emerald-400':'text-rose-400') : '';
-    const noEntry=result.skips.length-incomplete;
     el('btSimpleTrades').textContent=incomplete ? 'Completed trades: '+rows.length+'. Unresolved exits: '+unclosed+
       '. Days with incomplete entry data: '+(incomplete-unclosed)+'. Total profit and win rate are unavailable.' : rows.length ? wins+' of '+rows.length+' trades made money after estimated costs.' :
-      noEntry ? 'No entries qualified for these settings.' : 'There are no recordings for the dates and weekday you chose.';
+      noEntry ? 'No entries qualified for these settings.' : outside ? 'The entry window was outside trading hours.' :
+        'There are no recordings for the dates and weekday you chose.';
     if (noEntry) el('btSimpleTrades').textContent+=' '+noEntry+(noEntry===1?' day':' days')+' with no entry.';
+    if (outside) el('btSimpleTrades').textContent+=' '+outside+' outside trading hours.';
     if (result.priceMode==='marks') el('btSimpleTrades').textContent+=' Historical marks only. Trade times and liquidity may be unknown.';
     const issues=new Map();
     for (const skip of result.skips) {
@@ -492,9 +537,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
     reason.hidden=!issues.size;
     reason.textContent=[...issues].sort((a,b)=>b[1]-a[1]).slice(0,3)
       .map(([message,n])=>n+' '+(n===1?'day':'days')+' · '+message).join('. ');
-    const markedDays=new Set(selected.filter(day=>day.source!=='Dhan traded minute close').map(day=>day.date));
-    el('btRetryMarks').hidden=result.priceMode!=='verified' || !result.skips.some(s=>
-      s.incomplete && !s.unavailable && markedDays.has(s.date));
+    el('btRetryMarks').hidden=result.priceMode!=='verified' || !result.skips.some(s=>s.canRetryMarks);
     const recent=el('btRecent'); recent.replaceChildren();
     if (rows.length) {
       const table=document.createElement('table'); table.className='bt-days';
@@ -551,8 +594,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
     const body=el('btComparisonRows');
     body.replaceChildren();
     const totals=[filtered,baseline].map((result,i)=>{
-      const incomplete=result.skips.filter(s=>s.incomplete).length;
-      const noEntry=result.skips.length-incomplete;
+      const {incomplete,noEntry}=recordedSelectionCounts(result);
       const net=incomplete ? null : RecordedReplay.performance(result.rows).net;
       appendCells(body.insertRow(),[i===0?'On':'Off',result.rows.length,noEntry,incomplete,
         net===null?'Unavailable':money(net)]);
@@ -577,7 +619,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
         return minutes(c.end)<session.startMins || minutes(c.start)>session.endMins ||
           (minutes(c.start)>=session.breakStart && minutes(c.end)<session.breakEnd);
       };
-      const noSessionEntry=date=>({date,strat:c.structure,incomplete:false,unclosed:false,
+      const noSessionEntry=date=>({date,strat:c.structure,incomplete:false,unclosed:false,outside:true,
         reason:'The entry window falls outside exchange trading hours'});
       const recorded=new Set(selected.map(s=>s.date));
       const knownDays = new Set(recordings().map(item => item.date));
@@ -594,7 +636,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
       }
       const missing = [...knownDays].filter(date => inRange(date) && (!expiry || date <= expiry) && !recorded.has(date))
         .map(date => outsideSession(date)?noSessionEntry(date):({date, strat:c.structure, incomplete:true, unclosed:false,
-          reason:'The index traded, but this option recording is missing'}));
+          exp:expiry || undefined,reason:'The index traded, but this option recording is missing'+(expiry?' for expiry '+expiry:'')}));
       el('runBacktestBtn').disabled=true; status.textContent='Loading recorded prices…';
       let next=0,done=0; const outcomes=new Array(selected.length);
       const baselineOutcomes=baseline ? new Array(selected.length) : null;
@@ -619,6 +661,13 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
             const contract=expiry && expiry!==session.expiry ? session.otherExpiries?.[expiry] : session;
             if (!contract || (expiry && contract.expiry!==expiry)) throw new Error('Expiry does not match the recorded contract.');
             outcomes[i]=RecordedReplay.replay([contract],archive,c);
+            const skip=outcomes[i].skips[0];
+            if (skip) {
+              skip.exp=contract.expiry;
+              // Offer the weaker mode only when it can actually close this skipped trade.
+              if (skip.incomplete && c.priceMode==='verified' && contract.source!=='Dhan traded minute close')
+                skip.canRetryMarks=RecordedReplay.replay([contract],archive,{...c,priceMode:'marks'}).rows.length>0;
+            }
             if (baseline) baselineOutcomes[i]=RecordedReplay.replay([contract],archive,baseline);
           } catch (error) {
             const failed={rows:[],skips:[{date:item.date,strat:c.structure,incomplete:true,unavailable:true,
@@ -631,15 +680,18 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
       }));
       if(current!==version)return;
       const failure=workers.find(r=>r.status==='rejected'); if(failure)throw failure.reason;
-      lastRun={archive,prices,priceMode:c.priceMode,slippage:c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip},
+      lastRun={archive,prices,priceMode:c.priceMode,expiry,slippage:c.slipUnit==='percent' ? {slipPercent:c.slip} : {slipTicks:c.slip},
         rows:outcomes.flatMap(r=>r.rows).sort((a,b)=>a.date.localeCompare(b.date)||a.exitAt.localeCompare(b.exitAt)),
         skips:outcomes.flatMap(r=>r.skips).concat(missing).sort((a,b)=>a.date.localeCompare(b.date))};
       if (manifest !== archive || history !== prices) el('btLoadStatus').textContent='Archive updated. Run the strategy again for the latest results.';
-      show(lastRun,selected);
+      show(lastRun);
       showRuleComparison(lastRun,baseline && {
         rows:baselineOutcomes.flatMap(r=>r.rows),skips:baselineOutcomes.flatMap(r=>r.skips).concat(missing)
       });
-      status.textContent='Checked '+(selected.length+missing.length)+' trading days · '+lastRun.skips.length+' skipped.';
+      const counts=recordedSelectionCounts(lastRun);
+      status.textContent='Selected legs · '+counts.eligible+' eligible '+(counts.eligible===1?'day':'days')+
+        ', '+counts.entered+' '+(counts.entered===1?'entry':'entries')+', '+counts.closed+' closed.'+
+        (counts.incomplete?' Missing price or signal data can change the result.':'');
       if (!el('workspaceBacktest').hidden && !el('recordedPanel').hidden) el('btSimpleAmount').focus();
     } catch(error) {
       if(current===version)status.textContent=error.message;
@@ -648,14 +700,18 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
   function download() {
     if(!lastRun || (!lastRun.rows.length && !lastRun.skips.length))return;
     const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis','priceMode','entrySpot','hvAsOf',...signalFields,'slipPercent'];
-    keys.push('shortCallNotional','shortPutNotional','signedDeltaNotional','referenceEquity','deltaPctEquity','stressModel','entryPositions','scenarioPnlInr','stressUnavailable','stopEvidence');
+    keys.push('shortCallNotional','shortPutNotional','signedDeltaNotional','referenceEquity','deltaPctEquity','stressModel','entryPositions','scenarioPnlInr','stressUnavailable','stopEvidence',
+      'requestedExpiry','eligibleDay','archiveRevision','recordingSha256');
     const esc=value=>{
       const safe=typeof value==='string' && /^[=+@\-\t\r]/.test(value) ? "'"+value : value;
       return '"'+String(safe??'').replaceAll('"','""')+'"';
     };
     const outcomes=lastRun.rows.map(r=>({...r,outcome:'Completed'})).concat(lastRun.skips.map(s=>({
       date:s.date,sym:el('btSymbolSelect').value,priceMode:lastRun.priceMode,...lastRun.slippage,
-      exp:s.exp,risk:s.risk,stops:s.stops,outcome:s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
+      exp:s.exp,risk:s.risk,stops:s.stops,outcome:s.outside?'Outside hours':s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
+    const hashes=new Map(lastRun.archive.sessions.filter(s=>s.symbol===el('btSymbolSelect').value).map(s=>[s.date,s.sha256]));
+    for (const row of outcomes) Object.assign(row,{requestedExpiry:lastRun.expiry || 'Automatic',eligibleDay:row.outcome!=='Outside hours',
+      archiveRevision:lastRun.archive.archiveRevision,recordingSha256:hashes.get(row.date)});
     for (const row of outcomes) if (row.risk) {
       const r=row.risk;
       Object.assign(row,{shortCallNotional:r.shortCall,shortPutNotional:r.shortPut,signedDeltaNotional:r.signedDelta,referenceEquity:r.equity,

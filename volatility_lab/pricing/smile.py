@@ -59,7 +59,11 @@ def smile_points(chain, strikes, spot, forward=None, years=None, rate=None, use_
             if not valid.empty and ref_px is not None and np.isfinite(ref_px):
                 pairs = valid.groupby('strike').option_type.agg(lambda kinds: set(kinds))
                 paired = [float(strike) for strike, kinds in pairs.items() if kinds == {'CE', 'PE'}]
-                listed = chain.loc[chain.strike.notna(), 'strike']
+                # Broker normalization drops legs with missing IV. Anchor to the complete listing.
+                if strikes is None or not len(strikes):
+                    strikes = chain.attrs.get('listed_strikes', chain.strike)
+                listed = pd.to_numeric(pd.Series(strikes), errors='coerce')
+                listed = listed[np.isfinite(listed) & (listed > 0)]
                 strike = min(listed, key=lambda k: (abs(k - ref_px), k)) if len(listed) else None
                 if strike in paired:
                     contributors = valid[valid.strike == strike]
@@ -90,7 +94,7 @@ def smile_points(chain, strikes, spot, forward=None, years=None, rate=None, use_
 
 def black76_smile_points(chain, strikes=None, spot=None, forward=None, years=None, rate=None, *, as_of=None, expiry=None):
     """Compute 5-point smile using Fischer Black (1976) implied volatilities and discounted deltas off Forward F."""
-    return smile_points(chain, strikes or [], spot, forward=forward, years=years, rate=rate, use_black76=True, as_of=as_of, expiry=expiry)
+    return smile_points(chain, strikes, spot, forward=forward, years=years, rate=rate, use_black76=True, as_of=as_of, expiry=expiry)
 
 
 def save_smile(path, symbol, expiry, config, as_of, result, capture_source=None):

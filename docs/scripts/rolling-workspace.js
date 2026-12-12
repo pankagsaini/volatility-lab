@@ -1,13 +1,13 @@
 // Evaluate the two sets of entry rules on one download. Only the prior HV
 // and the signal-minute spread can decide whether to include a session.
-function rollingReview(source, config, windowFailed) {
+function rollingReview(source, config, windowFailed, calendar=TradingSessions) {
   const active=['hvMin','hvMax','spreadMin','spreadMax'].some(k=>config[k]!==null);
   const time=RollingReplay.minute(config.start);
   const universe=source.map(r=>{
     // An exchange-confirmed late open (e.g. Muhurat) rules out the signal.
     // Never excuse a missing price after a pair has opened.
     if (r.status!=='Incomplete') return r;
-    const h=TradingSessions.session(r.day);
+    const h=calendar.session(r.day);
     if (h && (time<h.startMins || time>=h.endMins || (time>=h.breakStart && time<h.breakEnd)))
       return {...r,status:'Outside hours',reason:'Signal outside the confirmed session'};
     return r;
@@ -48,17 +48,35 @@ function rollingReview(source, config, windowFailed) {
   return {rows,selected:totals(rows),baseline:active?totals(universe):null};
 }
 
+function rollingCalendarSnapshot(days) {
+  if (!days || Array.isArray(days) || typeof days!=='object' || !Object.keys(days).length)
+    throw Error('Missing rolling session calendar.');
+  const sessions=new Map();
+  for (const [day,h] of Object.entries(days)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || (h!==null &&
+        (!Array.isArray(h) || ![2,4].includes(h.length) || !h.every(n=>Number.isInteger(n) && n>=0 && n<1440) ||
+        h[0]>=h[1] || (h.length===4 && !(h[0]<h[2] && h[2]<h[3] && h[3]<h[1])))))
+      throw Error('Invalid rolling session calendar.');
+    sessions.set(day,h && {startMins:h[0],endMins:h[1],breakStart:h[2],breakEnd:h[3]});
+  }
+  return {session:day=>sessions.get(day),sourced:day=>sessions.has(day)};
+}
+
 function initRollingWorkspace() {
+  class ChangedArchive extends Error {}
   const el=id=>document.getElementById(id), form=el('rollingForm'), source=el('rollingSource');
   const endpoint='https://script.google.com/macros/s/AKfycbyKPzm7zMINuVxQzkDbF0JUtBvWuVAUWgsD_pHYDp9VWYsRYeY0OOFFQyo3m0I0gQRBoQ/exec';
   const namePattern=/^(NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY)_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\.zip$/;
-  let windows=[], exportRows, rangeSymbol, activeRun, catalogRequest, completedRun;
+  let windows=[], generation, exportRows, rangeSymbol, activeRun, catalogRequest, completedRun;
   let datesEdited=false;
   const matchingWindows=c=>windows.filter(w=>w.symbol===c.symbol && w.cycles.includes(c.cycle) && w.from<=c.to && w.to>c.from);
   const revisions=list=>JSON.stringify(list.map(w=>[w.name,w.revision]));
   function checkResultRevision() {
-    if (completedRun && completedRun.revisions!==revisions(matchingWindows(completedRun.config)))
+    if (completedRun && (generation!==completedRun.generation ||
+        completedRun.revisions!==revisions(matchingWindows(completedRun.config)))) {
+      clear();
       el('rollingStatus').textContent='The archive changed for these dates. Run the backtest again for updated results.';
+    }
   }
   async function request(params, signal) {
     const url=new URL(endpoint);
@@ -68,7 +86,10 @@ function initRollingWorkspace() {
       signal:signal?AbortSignal.any([timeout,signal]):timeout});
     if (!response.ok) throw Error('Drive replay request failed. Please retry.');
     const data=await response.json();
-    if (data.error || data.schema!==1) throw Error(data.error || 'Unexpected replay response.');
+    if (data.error && !data.changed) throw Error(data.error);
+    if (data.changed || data.schema!==2 || data.calculation!==RollingReplay.version ||
+        !/^[a-f0-9]{64}$/.test(data.generation) || (params.generation && params.generation!==data.generation))
+      throw new ChangedArchive(data.error || 'The archive or replay version changed. Refresh coverage and run again.');
     return data;
   }
   function clear() {
@@ -95,15 +116,18 @@ function initRollingWorkspace() {
     if (!catalogRequest) catalogRequest=request({action:'catalog'}).then(data=>{
       if (!Array.isArray(data.windows)) throw Error('Invalid Drive catalogue.');
       const seen=new Set();
+      const calendar=rollingCalendarSnapshot(data.calendar);
       windows=data.windows.map(w=>{
         const m=namePattern.exec(w.name);
         if (!m || m[2]>=m[3] || seen.has(w.name) || !/^[a-f0-9]{32}$/.test(w.revision) ||
-            !Array.isArray(w.cycles) || !w.cycles.every(v=>['WEEK','MONTH'].includes(v)) ||
+            !Array.isArray(w.cycles) || !w.cycles.length || !w.cycles.every(v=>['WEEK','MONTH'].includes(v)) ||
             [w.first,w.last].some(d=>d!==null && !(d>=m[2] && d<m[3]))) throw Error('Invalid Drive window.');
         seen.add(w.name);return {...w,symbol:m[1],from:m[2],to:m[3]};
       }).sort((a,b)=>a.name.localeCompare(b.name));
+      generation=data.generation;
       coverage();
       checkResultRevision();
+      return {calendar,generation};
     }).finally(()=>{catalogRequest=null;});
     return catalogRequest;
   }
@@ -142,8 +166,8 @@ function initRollingWorkspace() {
       hvMin:optional('rollingHvMin'),hvMax:optional('rollingHvMax'),spreadMin:optional('rollingSpreadMin'),spreadMax:optional('rollingSpreadMax'),
       from:value('rollingFrom'),to:value('rollingTo'),start:value('rollingStart'),exit:value('rollingExit')};
   }
-  function display(sourceRows,c,failedWindows) {
-    const {rows,selected:s,baseline}=rollingReview(sourceRows,c,failedWindows.length>0);
+  function display(sourceRows,c,failedWindows,snapshot) {
+    const {rows,selected:s,baseline}=rollingReview(sourceRows,c,failedWindows.length>0,snapshot.calendar);
     el('rollingResults').hidden=false;
     const fmt=n=>Number.isFinite(n)?n.toFixed(2):'';
     const amount=el('rollingAmount');
@@ -187,7 +211,8 @@ function initRollingWorkspace() {
     const body=el('rollingLedger');body.replaceChildren();
     exportRows=rows.map((r,i)=>{
       const legs=(r.legs || []).map(l=>(l.sign<0?'Sell ':'Buy ')+l.strike+l.side+' @ '+l.at+' ('+fmt(l.entry)+' → '+(fmt(l.exit)||'unpriced')+')').join(' / ');
-      return {date:r.day,index:c.symbol,source_window:r.window||'',cycle:c.cycle,shape:c.distance?'Strangle':'Straddle',status:r.status,reason:r.reason||'',
+      return {date:r.day,index:c.symbol,source_window:r.window||'',archive_generation:snapshot.generation,
+        calculation_version:RollingReplay.version,cycle:c.cycle,shape:c.distance?'Strangle':'Straddle',status:r.status,reason:r.reason||'',
         entry_credit_points:fmt(r.credit),hv30_pct:fmt(r.hv),atm_iv_pct:fmt(r.iv),iv_minus_hv30_pp:fmt(r.spread),signal_ist:c.start,
         short_call_exposure_per_unit:fmt(r.risk?.shortCallPerUnit),short_put_exposure_per_unit:fmt(r.risk?.shortPutPerUnit),
         legs,scheduled_exit_ist:c.exit,gross_points:fmt(r.gross),slippage_points:fmt(r.slippage),net_points_before_fees:fmt(r.net),
@@ -211,7 +236,7 @@ function initRollingWorkspace() {
       const c=config();RollingReplay.validate(c);
       const unfiltered={...c,hvMin:null,hvMax:null,spreadMin:null,spreadMax:null};
       el('rollingStatus').textContent='Checking the latest Drive windows…';
-      await catalog();
+      const snapshot=await catalog();
       if (controller.signal.aborted) return;
       const selected=matchingWindows(c);
       const rows=new Map(), failedWindows=[];let next=0,done=0;
@@ -220,8 +245,9 @@ function initRollingWorkspace() {
         while (next<selected.length && !controller.signal.aborted) {
           const w=selected[next++];
           try {
-            const result=await request({action:'replay',window:w.name,revision:w.revision,config:JSON.stringify(unfiltered)},controller.signal);
-            if (result.window!==w.name || result.revision!==w.revision || !Array.isArray(result.rows)) throw Error('Drive replay revision changed.');
+            const result=await request({action:'replay',window:w.name,revision:w.revision,generation:snapshot.generation,
+              config:JSON.stringify(unfiltered)},controller.signal);
+            if (result.window!==w.name || result.revision!==w.revision || !Array.isArray(result.rows)) throw new ChangedArchive('Drive replay revision changed.');
             const days=new Set();
             for (const r of result.rows) {
               if (!/^\d{4}-\d{2}-\d{2}$/.test(r.day) || r.day<w.from || r.day>=w.to || r.day<c.from || r.day>c.to || days.has(r.day) || r.window!==w.name ||
@@ -233,6 +259,7 @@ function initRollingWorkspace() {
             for (const r of result.rows) rows.set(r.day,r);
           } catch(error) {
             if (controller.signal.aborted) return;
+            if (error instanceof ChangedArchive) throw error;
             failedWindows.push({...w,reason:'Archive window unavailable. '+error.message});
           }
           if (!controller.signal.aborted) el('rollingStatus').textContent='Checked '+(++done)+' of '+selected.length+' Drive windows.';
@@ -240,15 +267,17 @@ function initRollingWorkspace() {
       }
       await Promise.all(Array.from({length:Math.min(3,selected.length)},consume));
       if (controller.signal.aborted) return;
+      if (snapshot.generation!==generation) throw Error('The archive changed. Run the backtest again.');
+      const calendar=snapshot.calendar;
       for (let ms=Date.parse(c.from);ms<=Date.parse(c.to);ms+=86400000) {
         const day=new Date(ms).toISOString().slice(0,10);
-        if (!rows.has(day) && (TradingSessions.session(day) || (!TradingSessions.sourced(day) && ![0,6].includes(new Date(ms).getUTCDay())))) {
+        if (!rows.has(day) && (calendar.session(day) || (!calendar.sourced(day) && ![0,6].includes(new Date(ms).getUTCDay())))) {
           const failed=failedWindows.find(w=>day>=w.from && day<w.to);
           rows.set(day,{day,status:'Incomplete',reason:failed?.reason || 'No verified Drive recording for this session',window:failed?.name});
         }
       }
-      display([...rows.values()].sort((a,b)=>a.day.localeCompare(b.day)),c,failedWindows);
-      completedRun={config:c,revisions:revisions(selected)};
+      display([...rows.values()].sort((a,b)=>a.day.localeCompare(b.day)),c,failedWindows,snapshot);
+      completedRun={config:c,generation:snapshot.generation,revisions:revisions(selected)};
       checkResultRevision();
     } catch(error) {
       if (!controller.signal.aborted) {controller.abort();el('rollingStatus').textContent=error.message;}

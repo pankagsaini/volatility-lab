@@ -79,6 +79,49 @@ def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
     assert manifest['excluded'] == [{'date': day, 'unreadableCaptures': 1}]
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_secondary_trade_uses_matched_full_quote_and_preserves_original_chain(tmp_path, legacy):
+    day, expiry = "2026-12-11", "2026-12-17"
+    stamp = day + "T11:30:00+05:30"
+    now = exporter.event_millis(stamp)
+    call = {"instrument_key": "BSE_FO|12", "chain_market_data": {"ltp": 97},
+            "market_data": {"ltp": 97 if legacy else 101, "quote_timestamp": now - 1,
+                            "quote_source": "Upstox /v2/market-quote/quotes", "bid_price": 100,
+                            "ask_price": 102, "bid_qty": 25, "ask_qty": 25}}
+    if not legacy:
+        call["market_data"]["last_trade_time"] = now - 1000
+    put = {"instrument_key": "BSE_FO|13", "market_data": {"ltp": 92}}
+    quotes = {"call": {"instrument_token": "BSE_FO|12", "last_price": 101,
+                       "last_trade_time": now - 1000, "timestamp": now - 1},
+              "put": {"instrument_token": "BSE_FO|13", "last_price": 85,
+                      "last_trade_time": now - 125000, "timestamp": now - 1}}
+    data = [{"expiry": expiry, "strike_price": 83000, "underlying_spot_price": 83001,
+             "underlying_key": "BSE_INDEX|SENSEX", "call_options": call, "put_options": put}]
+    doc = {"provider": "Upstox", "status": "complete", "feed": "index-pilot", "retrieved_at": stamp,
+           "catalogue": {"day": day, "indices": {"SENSEX": {"contracts": {expiry: {"lot_size": 20}}}}},
+           "records": [{"label": "SENSEX|" + expiry, "data": data}, {"label": "quotes", "data": quotes}]}
+    path = tmp_path / f"{day}_snapshot_113000_complete.json.gz"
+    path.write_bytes(gzip.compress(json.dumps(doc).encode()))
+    exporter.build(tmp_path, tmp_path / "out", symbols=["SENSEX"], closes={"SENSEX": []})
+    point = json.loads((tmp_path / "out" / f"SENSEX-{day}.json").read_bytes())["points"][0]
+    assert point["chain"][0][1] == 101 and point["chain"][0][6] == 92
+    assert point["chainLtp"] == {"83000": [97, 92]}
+    assert point["quoteEvidence"]["83000"] == [[now - 1000, now - 1, 100, 102, 25, 25], None]
+
+
+def test_secondary_no_trade_upgrade_for_conflict_or_impossible_event_order():
+    now = 1796350000000
+    key = "BSE_FO|12"
+    leg = {"instrument_key": key, "market_data": {"ltp": 97}}
+    quote = {"instrument_token": key, "timestamp": now, "last_trade_time": now - 1, "last_price": 101}
+    duplicated = exporter.unique_quotes([{"label": "quotes", "data": {"a": quote, "b": dict(quote, last_price=97)}}])
+    for quotes in (duplicated, {key: dict(quote, timestamp=now - 2)}, {key: dict(quote, timestamp=now + 1)},
+                   {key: dict(quote, instrument_token="BSE_FO|13")}, {key: dict(quote, last_trade_time=None)}):
+        assert exporter.replay_leg(leg, quotes, now, secondary=True) == (97, None, 97)
+    assert exporter.replay_leg(leg, {key: quote}, now, secondary=False) == (97, None, 97)
+    assert leg["market_data"] == {"ltp": 97}
+
+
 @pytest.mark.skipif(not shutil.which('node'), reason='Node is needed for browser/Python parity')
 def test_browser_charges_match_dated_python_model():
     root = Path(__file__).resolve().parents[2]

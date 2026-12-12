@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from scripts import check_capture_health as health
 from scripts.capture_health_issue import reconcile
+from scripts.snapshot_membership import UNDERLYINGS
 
 
 def at(day, hour):
@@ -18,10 +19,16 @@ def regular(day):
 
 
 def report(symbols, stamp):
-    return {"status": "complete", "mode": "snapshot", "provider": "Upstox",
+    pilot = symbols[0] in health.GROUPS["secondary"]
+    return {"status": "complete", "mode": "snapshot", "provider": "Upstox", "schema": 1,
+            **({"feed": "index-pilot"} if pilot else {"nfo_session_validated": True}),
+            "catalogue": {"day": str(stamp.date()), "indices": {
+                s: {"option_expiries": ["2027-01-25"]} for s in symbols}},
             "day": str(stamp.date()), "retrieved_at": stamp.isoformat(),
-            "records": [{"label": f"{s}|2027-01-26", "chain_retrieved_at": stamp.isoformat(),
-                         "data": [{"strike_price": 100}]} for s in symbols]}
+            "records": [{"label": f"{s}|2027-01-25", "chain_retrieved_at": stamp.isoformat(),
+                         "retrieved_at": stamp.isoformat(),
+                         "data": [{"strike_price": 100, "expiry": "2027-01-25", "underlying_spot_price": 100,
+                                   "underlying_key": UNDERLYINGS[s]}]} for s in symbols]}
 
 
 def documents(now, published):
@@ -129,6 +136,19 @@ class TestData(unittest.TestCase):
         self.assertEqual(len(alerts), 4)
         self.assertTrue(any("primary Drive writer" in line for line in alerts))
 
+    def test_later_expiry_cannot_hide_missing_front_or_future_chain(self):
+        for key, symbol in [("primary latest", "NIFTY"), ("latest-snapshot.json", "NIFTY"),
+                            ("secondary latest", "SENSEX"), ("secondary-latest-snapshot.json", "SENSEX")]:
+            with self.subTest(key=key):
+                report = self.docs[key]
+                listed = report["catalogue"]["indices"][symbol]["option_expiries"]
+                listed.insert(0, "2026-12-15")
+                self.assertEqual(len(self.assess()), 1)
+                self.assertIn(f"{key} {symbol} has no usable chain", self.assess()[0])
+                listed.pop(0)
+        self.docs["primary latest"]["records"][0]["chain_retrieved_at"] = (self.now + timedelta(seconds=1)).isoformat()
+        self.assertEqual(len(self.assess()), 1)
+
     def test_repository_warning_precedes_pages_source_recommendation(self):
         self.docs["repository"] = {"size": 750_000_000 // 1024}
         self.assertEqual(self.assess(), [])
@@ -148,8 +168,10 @@ class TestData(unittest.TestCase):
         latest = self.docs["secondary latest"]
         latest.update(feed="index-pilot", status="partial")
         sensex, finnifty, midcap = latest["records"]
+        midcap["data"][0].pop("underlying_spot_price")
         latest["records"] = [finnifty]
-        latest["option_only"] = {"records": [midcap]}
+        latest["option_only"] = {"records": [midcap], "indices": {
+            "MIDCPNIFTY": latest["catalogue"]["indices"].pop("MIDCPNIFTY")}}
         self.docs["last SENSEX"] = report(["SENSEX"], self.due["BFO"])
         self.assertEqual(self.assess(), [])
         del self.docs["last SENSEX"]

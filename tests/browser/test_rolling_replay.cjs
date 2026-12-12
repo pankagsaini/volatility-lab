@@ -112,8 +112,9 @@ async function driveFixture(file=fixture()) {
   } finally { fs.rmSync(temp,{recursive:true,force:true}); }
   const revision=crypto.createHash('md5').update(new Uint8Array(await file.arrayBuffer())).digest('hex');
   const cycles=Object.fromEntries(range.cycles.map(cycle=>[cycle,{id:cycle,sha256:crypto.createHash('sha256').update(packs[cycle]).digest('hex')}]));
-  const record={name:file.name,symbol:'NIFTY',revision,cycles,first:range.first,last:range.last};
-  const catalog={schema:1,windows:{[file.name]:record},closes:{NIFTY:{}}};
+  const record={name:file.name,symbol:'NIFTY',revision,sourceSha:'a'.repeat(64),cycles,first:range.first,last:range.last};
+  const catalog={schema:1,windows:{[file.name]:record},closes:{NIFTY:{'2026-11-17':25000}},
+    closeSources:{NIFTY:['c'.repeat(64),'d'.repeat(32)]}};
   function blob(bytes,name) {return {getBytes:()=>bytes,getName:()=>name,setContentType(){return this;},
     getDataAsString:()=>Buffer.from(bytes).toString('utf8')};}
   function iterator(item) {let available=true;return {hasNext:()=>available,next:()=>{available=false;return item;}};}
@@ -125,14 +126,16 @@ async function driveFixture(file=fixture()) {
     getFileById:id=>({getBlob:()=>blob(packs[id],id)})
   };
   const utilities={
-    DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(algorithm,bytes)=>Array.from(crypto.createHash(algorithm).update(bytes).digest()),
+    Charset:{UTF_8:'UTF-8'},DigestAlgorithm:{SHA_256:'sha256'},
+    computeDigest:(algorithm,bytes)=>Array.from(crypto.createHash(algorithm).update(bytes).digest()),
     unzip:item=>Object.entries(unzipSync(item.getBytes())).map(([name,bytes])=>blob(bytes,name)),
     ungzip:item=>blob(gunzipSync(item.getBytes()),item.getName())
   };
   const gas=vm.createContext({DriveApp:drive,Utilities:utilities});
   for (const filename of ['trading-sessions.js','rolling-replay.js','../../volatility_lab/cloud/rolling_backtest/Gateway.gs'])
     vm.runInContext(fs.readFileSync(path.resolve(dir,filename),'utf8'),gas);
-  return {file,packs,catalog,revision,bars:gas.rollingBars_,reply:params=>JSON.parse(JSON.stringify(gas.rollingReply_(params)))};
+  return {file,packs,catalog,revision,bars:gas.rollingBars_,reader:vm.runInContext('RollingReplay',gas),
+    calendar:vm.runInContext('TradingSessions',gas),reply:params=>JSON.parse(JSON.stringify(gas.rollingReply_(params)))};
 }
 async function verify() {
   const options={...c,loss:null,slip:0};
@@ -163,21 +166,66 @@ async function verify() {
   assert.equal(decodes,1);
   assert.throws(()=>drive.bars([[565,100,[]],[565,101,[]]]),/Duplicate replay minute/);
   const summary=drive.reply({action:'catalog'});
+  assert.equal(summary.schema,2);
+  assert.equal(summary.calculation,engine.version);
+  assert.match(summary.generation,/^[a-f0-9]{64}$/);
+  const calendar=ctx.rollingCalendarSnapshot(summary.calendar);
+  assert.equal(calendar.session('2026-11-08').startMins,860);
+  assert.equal(calendar.session('2026-11-10'),null);
+  assert.equal(calendar.sourced('2026-11-10'),true);
+  assert.equal(calendar.sourced('2021-11-10'),false);
+  assert.throws(()=>ctx.rollingCalendarSnapshot({'2026-11-18':[930,555]}),/calendar/);
   assert.deepEqual(summary.windows,[{name:drive.file.name,revision:drive.revision,cycles:['WEEK','MONTH'],first:c.from,last:c.to}]);
   for (const [cycle,net] of [['WEEK',-6],['MONTH',-4]]) {
     const config={...options,cycle};
     const expected=await ctx.run([drive.file],config,()=>{});
-    const params={action:'replay',window:drive.file.name,revision:drive.revision,config:JSON.stringify(config)};
+    const params={action:'replay',window:drive.file.name,revision:drive.revision,generation:summary.generation,config:JSON.stringify(config)};
     const answer=drive.reply(params);
+    assert.equal(answer.generation,summary.generation);
+    assert.equal(answer.calculation,engine.version);
     assert.deepEqual(answer.rows,JSON.parse(JSON.stringify(expected)));
     assert.equal(answer.rows[0].net,net);
     assert.throws(()=>drive.reply({...params,revision:'f'.repeat(32)}),/archive changed/);
   }
   const repeated=await driveFixture(drive.file);
   assert.deepEqual(repeated.packs,drive.packs,'An unchanged source must keep its content-addressed pack names on retry');
+  assert.equal(repeated.reply({action:'catalog'}).generation,summary.generation);
+  const params={action:'replay',window:drive.file.name,revision:drive.revision,config:JSON.stringify(options)};
+  assert.throws(()=>drive.reply(params),/archive changed/,'Older clients must not bypass the generation check');
+  const oldRequest={...params,generation:summary.generation};
+  const changed=()=>{
+    const after=repeated.reply({action:'catalog'});
+    assert.notEqual(after.generation,summary.generation);
+    assert.throws(()=>repeated.reply(oldRequest),/archive changed/);
+    return after;
+  };
+  const inputs=repeated.catalog, receipt=inputs.closeSources.NIFTY;
+  delete inputs.closeSources.NIFTY;
+  assert.deepEqual(changed().windows,[],'Missing close verification revokes coverage');
+  inputs.closeSources.NIFTY=['e'.repeat(64),receipt[1]];
+  changed();
+  inputs.closeSources.NIFTY=receipt;
+  const ref=inputs.windows[drive.file.name].cycles.WEEK, prior=ref.sha256;
+  ref.sha256='f'.repeat(64);changed();ref.sha256=prior;
+  repeated.reader.version='future-version';changed();repeated.reader.version=engine.version;
+  assert.equal(repeated.reply({action:'catalog'}).generation,summary.generation);
+  let next=c.from;
+  for(let j=0;j<31;j++) {
+    next=repeated.calendar.previous(next);
+    inputs.closes.NIFTY[next]=25000+j*5;
+  }
+  const original={...params,generation:changed().generation};
+  const first=repeated.reply(original).rows[0];
+  inputs.closes.NIFTY['2026-11-17']=27000;
+  assert.throws(()=>repeated.reply(original),/archive changed/,'A corrected close must invalidate an in-flight run');
+  const corrected={...params,generation:changed().generation};
+  const second=repeated.reply(corrected).rows[0];
+  assert(first.spread>0 && second.spread<0);
+  repeated.calendar.apply({year:2026,closed:['2026-11-17']});
+  assert.throws(()=>repeated.reply(corrected),/archive changed/,'A calendar change must invalidate an in-flight run');
   const damaged=drive.packs.WEEK;
   damaged[0]^=1;
-  assert.throws(()=>drive.reply({action:'replay',window:drive.file.name,revision:drive.revision,config:JSON.stringify(options)}),/checksum/i);
+  assert.throws(()=>drive.reply(oldRequest),/checksum/i);
   console.log('Rolling replay and private ZIP regressions passed.');
 }
 if (require.main===module) verify().catch(err=>{console.error(err);process.exitCode=1;});

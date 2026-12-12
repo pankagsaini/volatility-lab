@@ -196,3 +196,32 @@ def test_snapshot_is_written_while_candles_are_still_pending(tmp_path, monkeypat
     with pytest.raises(ValueError, match='Missing completed candle'):
         refresh.refresh(now=datetime.fromisoformat('2026-11-25T17:00:00+05:30'))
     assert json.loads((tmp_path / 'docs/latest-snapshot.json').read_bytes()) == {'id': 1}
+
+
+def test_snapshot_requires_all_listed_active_chains_and_preserves_last_release(tmp_path):
+    day, front, later = "2026-12-11", "2026-12-15", "2027-01-25"
+    path = tmp_path / "latest-snapshot.json"
+    now = datetime.fromisoformat(day + "T15:45:12+05:30")
+    stamp = now.isoformat()
+    indices = {symbol: {"option_expiries": [later], "futures": []} for symbol in refresh.KEYS}
+    records = [{"label": "quotes", "retrieved_at": stamp, "data": {}}]
+    for symbol, token in refresh.KEYS.items():
+        records.append({"label": f"{symbol}|{later}", "retrieved_at": stamp, "chain_retrieved_at": stamp,
+                        "data": [{"expiry": later, "underlying_key": token, "strike_price": 100,
+                                  "underlying_spot_price": 100}]})
+    snapshot = {"provider": "Upstox", "schema": 1, "mode": "snapshot", "status": "complete",
+                "day": day, "retrieved_at": stamp, "nfo_session_validated": True, "records": records,
+                "catalogue": {"day": day, "indices": indices}}
+    # An expiring contract stops at 15:30. The future-year listing remains required.
+    indices["NIFTY"]["option_expiries"].insert(0, day)
+    refresh.write_public_snapshot(snapshot, path, now)
+    old = path.read_bytes()
+    indices["NIFTY"]["option_expiries"].insert(1, front)
+    with pytest.raises(ValueError, match="Incomplete NIFTY expiry membership"):
+        refresh.write_public_snapshot(snapshot, path, now)
+    assert path.read_bytes() == old
+    indices["NIFTY"]["option_expiries"] = [later]
+    records[1]["chain_retrieved_at"] = (now + timedelta(seconds=1)).isoformat()
+    with pytest.raises(ValueError, match="chain time"):
+        refresh.write_public_snapshot(snapshot, path, now)
+    assert path.read_bytes() == old

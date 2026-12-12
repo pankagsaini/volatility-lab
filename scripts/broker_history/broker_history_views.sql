@@ -41,7 +41,7 @@ FROM rolling GROUP BY symbol, cycle, ordinal, strike, side, minute HAVING varian
 
 CREATE OR REPLACE VIEW upstox_chain_observations AS
 SELECT *, iv_time_us // 60000000 * 60 iv_minute, book_time_us // 60000000 * 60 book_minute,
-       bid>0 AND ask>=bid AND bid_qty>0 AND ask_qty>0 AS valid_book,
+       bid>0 AND ask>bid AND bid_qty>0 AND ask_qty>0 AS valid_book,
        NOT received_only AND captured_us>=book_time_us AND captured_us-book_time_us<=120000000 AS fresh_exchange_time
 FROM quotes;
 

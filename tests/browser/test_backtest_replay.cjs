@@ -287,6 +287,27 @@ assert.equal(engine.performance([]).average,null);
 
 // Period tables include verified no-entry days and withhold only groups with an unknown outcome.
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/backtest-workspace.js'),'utf8'),context);
+{
+  const coverage={nativeMinutes:3,expectedMinutes:5,bookMinutes:3,candleOnlyMinutes:1,unresolvedMinutes:1,
+    nativePoints:4,atmTradePairs:1,atmBookPairs:3,atmTradePairsAt0922:0,missingNativeRanges:['10:10','12:05']};
+  const item={expiry:'2026-11-24',coverageByExpiry:{'2026-11-24':coverage,
+    '2026-12-01':{...coverage,atmTradePairs:0,atmBookPairs:1}}};
+  const description=context.recordedCoverageSummary([item],'');
+  assert.match(description,/Expiry 2026-11-24.*3\/5 minutes captured/);
+  assert.match(description,/any strike.*1 candle-only.*1 unresolved/);
+  assert.match(description,/Moving ATM.*1\/4 snapshots.*3\/4 with synchronized/);
+  assert.match(description,/10:10.*12:05.*selected strikes and times/);
+  const alternate=context.recordedCoverageSummary([item,item,{}],'2026-12-01');
+  assert.match(alternate,/Expiry 2026-12-01.*2 of 3.*0\/8 snapshots.*2\/8 with synchronized/);
+  assert.doesNotMatch(context.recordedCoverageSummary([{coverage}],'2026-11-24'),/Moving ATM|Expiry 2026-11-24/);
+  assert.match(context.recordedCoverageSummary([{coverage}],''),/Moving ATM.*09:22 IST · 0\/1 recording/);
+  assert.equal(context.recordedCoverageSummary([{}],''),'');
+  const partial={rows:[{date:'2026-11-18',net:5}],skips:[{date:'2026-11-08',outside:true},
+    {date:'2026-11-16',incomplete:true,unclosed:true},{date:'2026-11-17',incomplete:true},{date:'2026-11-19'}]};
+  assert.deepEqual({...context.recordedSelectionCounts(partial)},
+    {eligible:4,closed:1,entered:2,outside:1,noEntry:1,unclosed:1,incomplete:2});
+  assert.equal(context.recordedPeriodStats(partial,'month')[0].noEntry,1);
+}
 const periodResult = {
   rows: [{date:'2026-10-02', net:-12.34}, {date:'2026-10-09', net:42.99}, {date:'2026-11-06', net:100}],
   skips: [{date:'2026-11-02', incomplete:true}, {date:'2026-11-08', incomplete:false}, {date:'2026-12-04', incomplete:false}]

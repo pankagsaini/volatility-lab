@@ -73,7 +73,39 @@ def minute_coverage(window, native, books, candle_points):
     books = native & books
     return {"expectedMinutes": len(expected), "nativeMinutes": len(native), "bookMinutes": len(books),
             "candleOnlyMinutes": len((candles & expected)-native), "nativeClose": end in native, "bookAtClose": end in books,
+            "unresolvedMinutes": len(expected - native - candles),
+            "unresolvedRanges": minute_ranges(expected - native - candles),
             "missingNativeRanges": minute_ranges(expected-native), "missingBookRanges": minute_ranges(expected-books)}
+
+
+def paired_coverage(contract):
+    """Measure two-leg evidence at the captured ATM. This is not a fixed-strike fill check."""
+    points = trades = books = entries = 0
+    lot = contract.get("lot")
+    for p in contract["points"]:
+        if p["source"] == CANDLE:
+            continue
+        points += 1
+        atm = p.get("atm")
+        if not atm:
+            continue
+        events = p.get("quoteEvidence", {}).get(f"{atm:g}")
+        if not events or len(events) != 2 or not all(events):
+            continue
+        observed = stamp(p["at"])
+        ms = int(observed.timestamp()*1000)
+        chain = next((row for row in p.get("chain", []) if row[0] == atm), None)
+        if chain and all((chain[i] or 0) > 0 for i in (1, 6)) and all(
+                type(ev[0]) is int and 0 <= ms - ev[0] <= 120000 for ev in events):
+            trades += 1
+            if (observed.hour, observed.minute) == (9, 22):
+                entries += 1
+        if (lot and lot > 0 and all(len(ev) == 6 and type(ev[1]) is int
+                and 0 <= ms - ev[1] <= 120000 and not book_issue(*ev[2:])
+                and min(ev[4:]) >= lot for ev in events)
+                and abs(events[0][1] - events[1][1]) <= 30000):
+            books += 1
+    return dict(nativePoints=points, atmTradePairs=trades, atmBookPairs=books, atmTradePairsAt0922=entries)
 
 
 def expiry_coverage(contract, window):
@@ -89,7 +121,7 @@ def expiry_coverage(contract, window):
         if any(event and len(event) == 6 and 0 <= now_ms - event[1] <= 120000
                for sides in point.get("quoteEvidence", {}).values() for event in sides):
             books.add(minute)
-    return minute_coverage(window, native, books, contract["points"])
+    return {**minute_coverage(window, native, books, contract["points"]), **paired_coverage(contract)}
 
 
 def inspect_capture(path, day, group, market_windows, now, observations=None):
@@ -239,6 +271,39 @@ def previous_payload(directory, row, name):
     return payload
 
 
+def trade_upgrade(old, point):
+    """Only reconcile undated pilot prices when the same capture attests both values."""
+    originals = point.get("chainLtp")
+    if not originals or old.get("chainLtp") or old["source"] != point["source"]:
+        return False
+    new_events, previous = point.get("quoteEvidence", {}), old.get("quoteEvidence", {})
+    if not previous.keys() <= new_events.keys():
+        return False
+    chain = [row.copy() for row in point["chain"]]
+    indexed = {f"{row[0]:g}": row for row in chain}
+    ms = int(stamp(point["at"]).timestamp()*1000)
+    for key, prices in originals.items():
+        if key not in indexed or len(prices) != 2 or key not in new_events:
+            return False
+        row = indexed[key]
+        for side, offset in enumerate((1, 6)):
+            if prices[side] == row[offset]:
+                continue
+            event = new_events[key][side]
+            prior = previous.get(key, [None, None])[side]
+            if (not event or type(event[0]) is not int or not 0 <= ms - event[0] <= 120000
+                    or (row[offset] or 0) <= 0 or (prior and prior[0] is not None)):
+                return False
+            row[offset] = prices[side]
+    for key, events in previous.items():
+        for prior, event in zip(events, new_events[key], strict=True):
+            if prior and (not event or prior[1:] != event[1:] or (prior[0] is not None and event != prior)):
+                return False
+    return (chain == old["chain"] and
+            {k: v for k, v in point.items() if k not in ("chainLtp", "quoteEvidence", "chain")} ==
+            {k: v for k, v in old.items() if k not in ("quoteEvidence", "chain")})
+
+
 def merge_expiry(existing, incoming):
     for field in ("date", "symbol", "expiry", "lot"):
         if existing[field] != incoming[field]:
@@ -256,6 +321,8 @@ def merge_expiry(existing, incoming):
             points[at] = p
         elif old["source"] == CANDLE:
             continue  # Preserve independently receipted candles until explicitly reconciled.
+        elif existing["symbol"] in SECONDARY and trade_upgrade(old, p):
+            points[at] = p
         elif {k: v for k, v in old.items() if k not in ("source", "quoteEvidence")} != {
             k: v for k, v in p.items() if k not in ("source", "quoteEvidence")
         }:
@@ -414,6 +481,9 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
             coverage[sym] = minute_coverage(market_windows[sym], **observations[sym],
                                             candle_points=(p for book in books for p in book["points"]))
             by_expiry = {book["expiry"]: expiry_coverage(book, market_windows[sym]) for book in books}
+            default = by_expiry[new["expiry"]]
+            for key_name in ("nativePoints", "atmTradePairs", "atmBookPairs", "atmTradePairsAt0922"):
+                coverage[sym][key_name] = default[key_name]
             if (known and new == old and known.get("coverage") == coverage[sym]
                     and known.get("coverageByExpiry") == by_expiry):
                 continue

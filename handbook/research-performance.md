@@ -6,10 +6,9 @@ The changes on `codex/research-performance` were tested locally on 12 December 2
 |---|---:|---:|---|
 | Implied volatility from futures-backed EOD chains | 118.0 ms | 4.3 ms | Same 1,396 finite solutions among 3,588 input slots. Maximum difference 0.00000042 percentage points. |
 | Five-index paired exit study | 77.17 s | 32.69 s first run, 2.86 s repeat | Both JSON outputs byte-for-byte, including 8,259 session and cycle rows, exclusions, dated costs and slippage. |
-| Five-index wing study | Prior saved results | 41.36 s first run, 6.46 s repeat | 5,979 session rows byte-for-byte and identical parsed summary. |
+| Five-index Dhan wing study at two fixed strike steps | Prior saved results | 41.36 s first run, 6.46 s repeat | 5,979 session rows byte-for-byte and identical parsed summary. These timings exclude the separate Upstox 20-delta book study. |
 | Chart capture selection on a mounted local archive | 312 reads | 312 first run, 6 repeat | Same marks, surfaces and close observations for 38 dates. The latest date was read again. |
-| Rolling reader in Node, 89 sessions, no hedge | 1.54 s | 1.24 s | All 89 results, including missing-data statuses. |
-| Rolling reader in Node, same 89 sessions with hedging | 1.57 s | 1.51 s | All 89 results and their unhedged comparisons. |
+| Rolling reader in Node, 89 fixed-pair sessions | 1.54 s | 1.24 s | All 89 results, including missing-data statuses. |
 
 The chart comparison used 10,868 snapshot filenames with stand-in identity metadata from local file stats. Production requires Drive IDs, sizes and checksums. Local measurements exclude live Drive round trips, the rest of the Pages build and live Apps Script runtime. Measure those separately after deployment.
 
@@ -23,7 +22,10 @@ python -m scripts.research.paired_exits "$env:PACKS" "$env:SCORED" "$env:WORK/ba
 python -m scripts.research.paired_exits "$env:PACKS" "$env:SCORED" "$env:WORK/first" --workers 4 --cache "$env:WORK/cache"
 python -m scripts.research.paired_exits "$env:PACKS" "$env:SCORED" "$env:WORK/repeat" --cache "$env:WORK/cache"
 Get-FileHash "$env:WORK/*/early-exit*.json"
-python -m scripts.research.wing_divergence --packs "$env:PACKS" --sessions "$env:WORK/wings.csv" --workers 4 --cache "$env:WORK/cache"
+python -m scripts.research.wing_divergence --packs "$env:PACKS" --sessions "$env:WORK/base/wings.csv"
+python -m scripts.research.wing_divergence --packs "$env:PACKS" --sessions "$env:WORK/first/wings.csv" --workers 4 --cache "$env:WORK/cache"
+python -m scripts.research.wing_divergence --packs "$env:PACKS" --sessions "$env:WORK/repeat/wings.csv" --cache "$env:WORK/cache"
+Get-FileHash "$env:WORK/*/wings.csv"
 python -m pytest -q tests/unit/test_batch_iv.py tests/unit/test_research_packs.py tests/unit/test_surface_publication.py tests/unit/test_paired_exits.py tests/unit/test_wing_divergence.py
 node tests/browser/test_rolling_replay.cjs
 ```
@@ -36,7 +38,9 @@ The IV benchmark runs five passes on the checked-in EOD chains and compares the 
 
 The Pages job already saves the checksummed history checkpoint. Its new daily summaries include no raw chains or Drive IDs. A changed inventory, processing rules or calendar invalidates reuse. Unknown checksums, future availability and the latest completed session require a fresh read. Candle-dependent calculations and calibration precedence are rebuilt. A missing checkpoint triggers a cold build when the archive is healthy. The existing dated fallback for an outage remains in place.
 
-Check the `Reused X of Y daily capture summaries` log on the second successful build and compare the latest observation timestamps against the source. Keep the existing checkpoint available during outages. To force a cold rebuild, use a new empty checkpoint directory with the normal authenticated publisher. The Apps Script reader is a separate deployment. Verify both hedged and unhedged runs against a fixed window after publishing it.
+Check the `Reused X of Y daily capture summaries` log on the second successful build and compare the latest observation timestamps against the source. Keep the existing checkpoint available during outages. To force a cold rebuild, use a new empty checkpoint directory with the normal authenticated publisher.
+
+The Apps Script reader is a separate deployment. Verify a fixed-strike straddle and strangle with filters on and off against one archive generation. The reader rejects automatic hedge adjustments. A revised close, source receipt, calendar, pack or calculation version requires a new run. Check that a request pinned to the old generation fails and the CSV identifies the generation used.
 
 ## C++ decision
 

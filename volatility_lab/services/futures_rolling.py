@@ -99,7 +99,7 @@ def validate_overlap(root,symbol,listed,as_of):
     return checks
 
 
-@serialized
+@serialized()
 def fetch_rolling(engine,client,root,symbol,now=None,progress=None,start_date=None,force=False):
     if getattr(client,'provider',None)!='Upstox':
         raise ValueError('Upstox read-only market-data client required.')

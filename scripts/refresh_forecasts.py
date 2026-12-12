@@ -15,8 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.publish_live_state import build, verify_forecast_availability, write_state  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
+from scripts.snapshot_membership import active_chain_times  # noqa: E402
 from volatility_lab.core.market_data import IST, candles_to_frame  # noqa: E402
-from volatility_lab.core.market_calendar import CalendarHorizonError, completed_session, expiry_close, require_sourced  # noqa: E402
+from volatility_lab.core.market_calendar import CalendarHorizonError, completed_session, require_sourced  # noqa: E402
 from volatility_lab.ingestion.google_archive_sync import validate_report  # noqa: E402
 from volatility_lab.core.vol_lib import validate_ohlc  # noqa: E402
 from volatility_lab.storage.references import text_digest  # noqa: E402
@@ -102,23 +103,10 @@ def write_public_snapshot(snapshot, output, now):
         saved['nfo_window'] = {k: window[k] for k in ('day', 'startMins', 'endMins') if k in window}
     validate_report(saved)
     captured = pd.Timestamp(saved['retrieved_at'])
-    if captured > now + timedelta(seconds=30):
+    if captured > now:
         raise ValueError('Snapshot timestamp is in the future')
-    active = set()
-    for record in saved['records']:
-        symbol, _, expiry = record['label'].partition('|')
-        if symbol not in KEYS or not expiry:
-            continue
-        # The desk rejects a snapshot if any option chain was stale when captured.
-        times = (record['retrieved_at'], record.get('chain_retrieved_at') or record['retrieved_at'])
-        if any(not 0 <= (captured - pd.Timestamp(value)).total_seconds() <= 120 for value in times):
-            raise ValueError('Option chain outside the desk capture window')
-        expiry_day = datetime.strptime(expiry, '%Y-%m-%d').date()
-        if expiry_day > captured.astimezone(IST).date() or (
-                expiry_day == captured.astimezone(IST).date() and captured < expiry_close(expiry_day)):
-            active.add(symbol)
-    if active != set(KEYS):
-        raise ValueError('Snapshot lacks an active option chain for both indices')
+    for symbol in KEYS:
+        active_chain_times(saved, symbol, captured)
     output.write_text(json.dumps(saved, separators=(',', ':'), allow_nan=False), encoding='utf-8')
 
 
