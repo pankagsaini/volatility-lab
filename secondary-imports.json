@@ -8,20 +8,18 @@
         "bookAtClose": false,
         "bookMinutes": 368,
         "candleOnlyMinutes": 18,
-        "expectedMinutes": 391,
+        "expectedMinutes": 386,
         "missingBookRanges": [
-          "15:23\u201315:45"
+          "15:23\u201315:40"
         ],
         "missingNativeRanges": [
-          "15:23\u201315:45"
+          "15:23\u201315:40"
         ],
         "nativeClose": false,
         "nativeMinutes": 368,
         "nativePoints": 368,
-        "unresolvedMinutes": 5,
-        "unresolvedRanges": [
-          "15:41\u201315:45"
-        ]
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
       },
       "MIDCPNIFTY": {
         "atmBookPairs": 368,
@@ -30,20 +28,18 @@
         "bookAtClose": false,
         "bookMinutes": 368,
         "candleOnlyMinutes": 18,
-        "expectedMinutes": 391,
+        "expectedMinutes": 386,
         "missingBookRanges": [
-          "15:23\u201315:45"
+          "15:23\u201315:40"
         ],
         "missingNativeRanges": [
-          "15:23\u201315:45"
+          "15:23\u201315:40"
         ],
         "nativeClose": false,
         "nativeMinutes": 368,
         "nativePoints": 368,
-        "unresolvedMinutes": 5,
-        "unresolvedRanges": [
-          "15:41\u201315:45"
-        ]
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
       },
       "SENSEX": {
         "atmBookPairs": 368,
@@ -52,24 +48,22 @@
         "bookAtClose": false,
         "bookMinutes": 368,
         "candleOnlyMinutes": 18,
-        "expectedMinutes": 391,
+        "expectedMinutes": 386,
         "missingBookRanges": [
-          "15:23\u201315:45"
+          "15:23\u201315:40"
         ],
         "missingNativeRanges": [
-          "15:23\u201315:45"
+          "15:23\u201315:40"
         ],
         "nativeClose": false,
         "nativeMinutes": 368,
         "nativePoints": 368,
-        "unresolvedMinutes": 5,
-        "unresolvedRanges": [
-          "15:41\u201315:45"
-        ]
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
       }
     },
     "coverageVersion": 2,
-    "digest": "1db1ba1c43753118309630b48d503e7cc8dda5275801903a4ba9cb0571d558e3",
+    "digest": "2540503a2a306a4a2a4ec40da89070c5c0ce136a64d277470aaba1c1767f2c6c",
     "files": 368,
     "missing": [],
     "pendingDailyClose": []

@@ -5,10 +5,10 @@
         "atmBookPairs": 383,
         "atmTradePairs": 383,
         "atmTradePairsAt0922": 1,
-        "bookAtClose": false,
+        "bookAtClose": true,
         "bookMinutes": 379,
         "candleOnlyMinutes": 0,
-        "expectedMinutes": 391,
+        "expectedMinutes": 386,
         "missingBookRanges": [
           "10:02",
           "10:18",
@@ -16,8 +16,7 @@
           "11:21",
           "12:29",
           "12:52",
-          "13:01",
-          "15:41\u201315:45"
+          "13:01"
         ],
         "missingNativeRanges": [
           "10:02",
@@ -25,31 +24,29 @@
           "11:21",
           "12:29",
           "12:52",
-          "13:01",
-          "15:41\u201315:45"
+          "13:01"
         ],
-        "nativeClose": false,
+        "nativeClose": true,
         "nativeMinutes": 380,
         "nativePoints": 385,
-        "unresolvedMinutes": 11,
+        "unresolvedMinutes": 6,
         "unresolvedRanges": [
           "10:02",
           "10:18",
           "11:21",
           "12:29",
           "12:52",
-          "13:01",
-          "15:41\u201315:45"
+          "13:01"
         ]
       },
       "NIFTY": {
         "atmBookPairs": 383,
         "atmTradePairs": 383,
         "atmTradePairsAt0922": 1,
-        "bookAtClose": false,
+        "bookAtClose": true,
         "bookMinutes": 379,
         "candleOnlyMinutes": 0,
-        "expectedMinutes": 391,
+        "expectedMinutes": 386,
         "missingBookRanges": [
           "10:02",
           "10:18",
@@ -57,8 +54,7 @@
           "11:21",
           "12:29",
           "12:52",
-          "13:01",
-          "15:41\u201315:45"
+          "13:01"
         ],
         "missingNativeRanges": [
           "10:02",
@@ -66,26 +62,24 @@
           "11:21",
           "12:29",
           "12:52",
-          "13:01",
-          "15:41\u201315:45"
+          "13:01"
         ],
-        "nativeClose": false,
+        "nativeClose": true,
         "nativeMinutes": 380,
         "nativePoints": 385,
-        "unresolvedMinutes": 11,
+        "unresolvedMinutes": 6,
         "unresolvedRanges": [
           "10:02",
           "10:18",
           "11:21",
           "12:29",
           "12:52",
-          "13:01",
-          "15:41\u201315:45"
+          "13:01"
         ]
       }
     },
     "coverageVersion": 2,
-    "digest": "17d345c9cf63e1bb03c417f0d02ffa923791187ae560ca160c3b90f38cffa674",
+    "digest": "af3f97e697584dca37d4d301d4cb3cd26320e0a787ba1b7526436c5db5d2ceea",
     "files": 386,
     "missing": [],
     "pendingDailyClose": []
