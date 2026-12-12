@@ -13,7 +13,7 @@ except ImportError:
     IST = ZoneInfo('Asia/Kolkata')
 from market_calendar import MIN_SUPPORTED_YEAR, LAST_SOURCED_HOLIDAY_YEAR, expiry_close, is_trading_day, last_trading_day_on_or_before, session_window
 
-VERSION = 'expiry-v6-session-close-garch265'
+VERSION = 'expiry-v7-stable-garch265'
 TERM_VERSION = 'term-v4-listed-expiry-estimates'
 ESTIMATED_CALENDAR = 'Estimated weekday horizon'
 CALENDAR_SOURCE = 'https://nsearchives.nseindia.com/content/circulars/FAOP71777.pdf'

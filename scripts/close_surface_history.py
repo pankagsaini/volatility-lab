@@ -5,8 +5,9 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 
 from scripts.publish_snapshot_history import average, pair
-from volatility_lab.core.market_calendar import CalendarHorizonError, IST, research_session, session_window
-from volatility_lab.forecasting.expiry_forecast import expiry_forecast, term_structure_forecast
+from volatility_lab.core.market_calendar import CALENDAR_REVISION, CalendarHorizonError, IST, research_session, session_window
+from volatility_lab.forecasting.expiry_forecast import VERSION, TERM_VERSION, expiry_forecast, term_structure_forecast
+from volatility_lab.forecasting.forecast import GARCH_BOUNDARY
 from volatility_lab.pricing.pricing_policy import number, timestamp
 from volatility_lab.research.surface_norms import close_forecast_norms
 from volatility_lab.storage.close_forecasts import close_quote
@@ -105,11 +106,25 @@ def front_close_mark(report, symbol, origin, rolled):
                 "chain_at": row["Retrieved at"], "expiry": row["Expiry"], "atm_iv_pct": row["IV"]}
 
 
-def reconstruct_close_history(observations, frames, *, clock=None, previous=None):
+def _reusable_fit(old, model, row, origin, now):
+    saved = old.get("models", {}).get(model)
+    if not isinstance(saved, dict):
+        return False
+    available = timestamp(saved.get("available_at"))
+    value = number(saved.get("forecast_pct"))
+    return (saved.get("version") == (VERSION if model == "GARCH" else TERM_VERSION)
+            and old.get("training_sha256") == row["training_sha256"]
+            and timestamp(saved.get("origin")) == origin
+            and available is not None and max(origin, timestamp(row["AvailableAt"])) <= available <= now
+            and value is not None and value > 0)
+
+
+def reconstruct_close_history(observations, frames, *, clock=None, previous=None, training_limit=None):
     """The model input ends on the observed session. Availability starts after the fit completes."""
     clock = clock or (lambda: datetime.now(IST))
     fitted = defaultdict(list)
     cached = {(s, r["date"], r["expiry"]): r for s, history in (previous or {}).items()
+              if history.get("calendar_revision") == CALENDAR_REVISION
               for r in history.get("history", [])}
     for symbol, observation in observations:
         day = timestamp(observation["As of"]).astimezone(IST).date()
@@ -119,15 +134,16 @@ def reconstruct_close_history(observations, frames, *, clock=None, previous=None
         if training.empty or str(training.Date.iloc[-1]) != day.isoformat():
             continue
         row = dict(observation)
-        if previous is not None:
-            training = training.tail(751)
+        # Reusing a fit must never change how much training data the publisher supplies.
+        if training_limit is not None:
+            training = training.tail(training_limit)
         row["training_sha256"] = sha256(training.to_csv(index=False, lineterminator="\n").encode()).hexdigest()
         old = cached.get((symbol, day.isoformat(), row["Expiry"]), {})
         for model, fit in (("GARCH", expiry_forecast), ("EGARCH", term_structure_forecast)):
             if row.get("Exchange close") and timestamp(row["Exchange close"]) != origin:
                 continue  # Keep the observed IV when the model calendar has a different close.
-            saved = old.get("models", {}).get(model)
-            if saved and old.get("training_sha256") == row["training_sha256"] and timestamp(saved["origin"]) == origin:
+            if old and _reusable_fit(old, model, row, origin, clock()):
+                saved = old["models"][model]
                 row.update({model + " expiry RV": saved["forecast_pct"], model + " expiry": row["Expiry"],
                             model + " as of": saved["origin"], model + " training through": day.isoformat(),
                             model + " version": saved["version"], model + " available at": saved["available_at"]})
@@ -135,6 +151,9 @@ def reconstruct_close_history(observations, frames, *, clock=None, previous=None
             try:
                 result = fit(training, row["Expiry"], origin)
             except (ValueError, RuntimeError, FloatingPointError):
+                continue
+            if model == "GARCH" and result.get("GARCH status") == GARCH_BOUNDARY:
+                row["GARCH status"] = GARCH_BOUNDARY
                 continue
             value = number(result.get(model + " expiry RV"))
             if (
@@ -166,6 +185,7 @@ def reconstruct_close_history(observations, frames, *, clock=None, previous=None
         norms = close_forecast_norms(rows, latest, now)
         result[symbol] = {
             "basis": "reconstructed_at_publication",
+            "calendar_revision": CALENDAR_REVISION,
             "calculated_at": now.isoformat(),
             "observed_at": latest["Retrieved at"],
             "expiry": latest["Expiry"],
@@ -182,6 +202,7 @@ def reconstruct_close_history(observations, frames, *, clock=None, previous=None
                     "chain_at": r["Retrieved at"],
                     "archive_available_at": r["AvailableAt"],
                     "training_sha256": r["training_sha256"],
+                    **({"garch_status": r["GARCH status"]} if r.get("GARCH status") == GARCH_BOUNDARY else {}),
                     "models": {
                         m: {
                             "forecast_pct": r[m + " expiry RV"],

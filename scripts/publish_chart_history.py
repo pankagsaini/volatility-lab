@@ -235,7 +235,7 @@ def _daily_observations(files, read, start, through, as_of, cache):
     return latest, surfaces, closes, eod, final
 
 
-def publish(bundle_path, archive=None, root=ROOT, capture_days=None):
+def publish(bundle_path, archive=None, root=ROOT, capture_days=None, prior_closes=None):
     html = (root / "docs/index.html").read_text(encoding="utf-8")
     history = json.loads(HISTORY.search(html)[1])
     rows = {sym: {r["d"]: r for r in history[sym]} for sym in SYMBOLS}
@@ -291,7 +291,7 @@ def publish(bundle_path, archive=None, root=ROOT, capture_days=None):
             name = symbol.lower() + "_one_year.csv"
             (Path(tmp) / name).write_text(bundle["files"][name]["csv"], encoding="utf-8")
         surface = publication(seed, captures, Path(tmp), through, as_of)
-        close_history = reconstruct_close_history(close_marks, frames)
+        close_history = reconstruct_close_history(close_marks, frames, previous=prior_closes)
         for symbol in surface.keys() & eod_marks.keys():
             surface[symbol]["eod_observations"] = list(eod_marks[symbol].values())
         for symbol in surface.keys() & final_minute_marks.keys():
@@ -322,13 +322,16 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
     """Keep integrity failures fatal. Reuse only a trusted build's dated history on outage."""
     checkpoint = folder / "history.json"
     checksum = folder / "history.sha256"
-    capture_days = {}
+    capture_days, prior_closes = {}, {}
     if archive is None and checkpoint.exists() and checksum.exists():
         raw = checkpoint.read_bytes()
         if sha256(raw).hexdigest() == checksum.read_text(encoding="ascii").strip():
-            capture_days = json.loads(raw).get("capture_days", {})
+            verified = json.loads(raw)
+            capture_days = verified.get("capture_days", {})
+            prior_closes = {symbol: surface["close_history"] for symbol, surface in verified["surface"].items()
+                            if surface.get("close_history")}
     try:
-        publish(bundle, archive, root, capture_days)
+        publish(bundle, archive, root, capture_days, prior_closes)
     except (DriveUnavailable, requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
         print("Archive unavailable:", error.__class__.__name__)
         html = (root / "docs/index.html").read_text(encoding="utf-8")

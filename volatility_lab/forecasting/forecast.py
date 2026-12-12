@@ -11,6 +11,11 @@ from vol_lib import validate_ohlc, rolling_rv_suite
 
 HORIZON_CAP = 265
 
+# An integrated fit can land one floating-point step below one. Treat this
+# numerical neighbourhood as non-stationary, without clipping the coefficients.
+GARCH_UNIT_TOL = 1e-8
+GARCH_BOUNDARY = "GARCH withheld because fitted persistence is indistinguishable from or above one."
+
 
 def _scipy_garch11_fallback(r: np.ndarray, max_h: int):
     """Exact Gaussian zero-mean GARCH(1,1) MLE via SciPy L-BFGS-B when `arch` package is absent."""
@@ -86,8 +91,10 @@ def _cached_garch_mle(returns_digest: str, returns_bytes: bytes, n_obs: int):
         ll, aic, bic = float(fit.loglikelihood), float(fit.aic), float(fit.bic)
         cond_vol = np.asarray(fit.conditional_volatility, dtype=float)
         omega, alpha, beta = (parameters[k] for k in ('omega', 'alpha[1]', 'beta[1]'))
+        if alpha + beta >= 1.0 - GARCH_UNIT_TOL:
+            raise ValueError(GARCH_BOUNDARY)
         if not (np.isfinite([omega, alpha, beta, ll, aic, bic]).all() and omega > 0 and alpha >= 0
-                and beta >= 0 and alpha + beta < 1 and np.isfinite(cond_vol).all() and (cond_vol > 0).all()
+                and beta >= 0 and np.isfinite(cond_vol).all() and (cond_vol > 0).all()
                 and np.isfinite(daily_variance).all() and (daily_variance > 0).all()):
             raise ValueError('Invalid arch GARCH parameters or variance path; forecasts withheld.')
         notes = sorted(set(type(w.message).__name__ for w in caught))
