@@ -283,6 +283,31 @@ def test_exact_atm_evidence_and_original_trade_upgrade():
             importer.merge_expiry(contract, dict(contract, points=[invalid]))
 
 
+@pytest.mark.parametrize("with_price_change", [False, True])
+def test_legacy_trade_after_quote_is_retired_only_with_intact_book(with_price_change):
+    pair = importer.read(Path(__file__).parents[1] / "fixtures/recorded_trade_upgrade.json")
+    old = pair["old"]
+    new = json.loads(json.dumps(pair["new"] if with_price_change else old))
+    prior = old["points"][0]["quoteEvidence"]["100"][1]
+    event = new["points"][0]["quoteEvidence"]["100"][1]
+    prior[1] -= 133
+    assert importer.paired_coverage(pair["new"] if with_price_change else old)["atmTradePairs"] == int(with_price_change)
+    dated = json.loads(json.dumps(pair["new"]))
+    dated["points"][0]["quoteEvidence"]["100"][1] = prior
+    assert importer.paired_coverage(dated)["atmTradePairs"] == 0
+    event[:2] = [None, prior[1]]
+    assert importer.merge_expiry(old, new) == new
+    assert prior[0] == prior[1] + 133
+    for field, value in enumerate([prior[1], prior[1]-1, 8, 12, 50, 50]):
+        bad = json.loads(json.dumps(new))
+        bad["points"][0]["quoteEvidence"]["100"][1][field] = value
+        with pytest.raises(ValueError, match="Conflicting"):
+            importer.merge_expiry(old, bad)
+    prior[0] = prior[1]
+    with pytest.raises(ValueError, match="Conflicting"):
+        importer.merge_expiry(old, new)
+
+
 def test_same_secondary_trade_upgrade_as_pages_staging():
     pair = importer.read(Path(__file__).parents[1] / "fixtures/recorded_trade_upgrade.json")
     assert importer.merge_expiry(pair["old"], pair["new"]) == pair["new"]

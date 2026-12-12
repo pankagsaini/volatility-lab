@@ -41,6 +41,23 @@ async function test() {
   const nested=contract=>({...pilot,expiry:'2026-12-17',otherExpiries:{[pilot.expiry]:contract}});
   checkUpgrade(nested(pilot),nested(corrected));
   checkUpgrade(corrected,corrected);
+  for (const next of [structuredClone(pilot),structuredClone(corrected)]) {
+    const legacy=structuredClone(pilot);
+    const prior=legacy.points[0].quoteEvidence[100][1];
+    const after=next.points[0].quoteEvidence[100][1];
+    prior[1]-=133;
+    after[0]=null;
+    after[1]=prior[1];
+    checkUpgrade(nested(legacy),nested(next));
+    assert.equal(prior[0],prior[1]+133);
+    for (const [i,value] of [prior[1],prior[1]-1,8,12,50,50].entries()) {
+      const bad=structuredClone(next);
+      bad.points[0].quoteEvidence[100][1][i]=value;
+      assert.throws(()=>checkUpgrade(legacy,bad),/Recorded/);
+    }
+    prior[0]=prior[1];
+    assert.throws(()=>checkUpgrade(legacy,next),/Recorded/);
+  }
   for (const symbol of ['NIFTY','BANKNIFTY'])
     assert.throws(()=>checkUpgrade({...pilot,symbol},{...corrected,symbol}),/Recorded point/);
   const eventAt=Date.parse(pilot.points[0].at);

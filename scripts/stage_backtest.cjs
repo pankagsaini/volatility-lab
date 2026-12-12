@@ -132,6 +132,25 @@ function validateContract(session, item) {
   }
 }
 
+// Mirror reconcile_trade_order. A legacy trade timestamp after the quote
+// can only be withdrawn with the identical source and intact book.
+function reconcileTradeOrder(old, next) {
+  if (old.source !== next.source || old.source === 'Upstox 1-minute candle close' || !old.quoteEvidence) return old;
+  let cleaned;
+  for (const [strike,pair] of Object.entries(old.quoteEvidence)) {
+    for (const [side,prior] of pair.entries()) {
+      if (prior?.length !== 6 || !Number.isSafeInteger(prior[0]) ||
+          !Number.isSafeInteger(prior[1]) || prior[0] <= prior[1]) continue;
+      const event = next.quoteEvidence?.[strike]?.[side];
+      if (!isDeepStrictEqual(event,[null,...prior.slice(1)])) continue;
+      cleaned ??= {...old.quoteEvidence};
+      if (cleaned[strike] === pair) cleaned[strike] = pair.slice();
+      cleaned[strike][side] = event;
+    }
+  }
+  return cleaned ? {...old,quoteEvidence:cleaned} : old;
+}
+
 // Mirror import_replay_sessions.trade_upgrade. The first timestamped trade can
 // replace a secondary pilot LTP only if the same capture retains the old chain.
 function tradeUpgrade(old, next) {
@@ -168,9 +187,10 @@ function tradeUpgrade(old, next) {
 function preserveSession(old, updated, filename) {
   const secondary = ['SENSEX','FINNIFTY','MIDCPNIFTY'].includes(old.symbol);
   const byTime = new Map(updated.points.map(point => [point.at, point]));
-  for (const point of old.points) {
-    const next = byTime.get(point.at);
-    assert(next, 'Recorded point removed or changed in ' + filename + ' at ' + point.at);
+  for (const original of old.points) {
+    const next = byTime.get(original.at);
+    assert(next, 'Recorded point removed or changed in ' + filename + ' at ' + original.at);
+    const point = reconcileTradeOrder(original,next);
     if (secondary && next.chainLtp && !point.chainLtp && tradeUpgrade(point,next)) continue;
     const {quoteEvidence:before, ...oldPoint}=point, {quoteEvidence:after, ...newPoint}=next;
     assert(isDeepStrictEqual(oldPoint, newPoint), 'Recorded point removed or changed in ' + filename + ' at ' + point.at);

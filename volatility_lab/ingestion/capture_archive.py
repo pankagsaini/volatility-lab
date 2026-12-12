@@ -1,5 +1,7 @@
 """Read verified Upstox captures from the private Drive archive."""
+from datetime import datetime, time as clock, timedelta
 import base64
+import math
 from contextlib import contextmanager
 from dataclasses import dataclass
 import gzip
@@ -12,6 +14,7 @@ import time
 
 import requests
 
+from volatility_lab.core.market_calendar import IST
 from volatility_lab.ingestion.google_archive_sync import validate_report
 
 DRIVE_FILES = "https://www.googleapis.com/drive/v3/files"
@@ -157,6 +160,37 @@ class DriveReader:
                 raise RuntimeError("Drive capture changed or transfer was incomplete")
 
 
+def archived_surface_report(report, name):
+    """Interpret the first collector's start stamp only for historical surface publication."""
+    if (not isinstance(report, dict) or report.get("schema") != 1 or report.get("status") != "complete"
+            or report.get("source") or "nfo_session_validated" in report
+            or not "2026-10-20" <= str(report.get("day")) <= "2026-11-13"):
+        return report
+    start = datetime.fromisoformat(report["retrieved_at"])
+    if start.tzinfo is None:
+        raise ValueError("Missing legacy fetch timezone")
+    start = start.astimezone(IST)
+    duration = report.get("fetch_seconds")
+    if (name != start.strftime("%Y-%m-%d_snapshot_%H%M%S_complete.json.gz")
+            or type(duration) not in (float, int) or not math.isfinite(duration) or not 0 < duration <= 600):
+        return report
+    # The legacy collector recorded fetch_seconds after all requests returned.
+    finish = start + timedelta(seconds=duration)
+    receipts = [datetime.fromisoformat(r["retrieved_at"]) for r in report["records"]]
+    if any(r.tzinfo is None for r in receipts):
+        raise ValueError("Missing legacy receipt timezone")
+    if not receipts or max(receipts) <= start:
+        return report
+    if min(receipts) < start or max(receipts) > finish:
+        raise ValueError("Legacy receipt falls outside the recorded fetch")
+    available = datetime.fromisoformat(report.get("available_at", finish.isoformat()))
+    if available.tzinfo is None or available < finish:
+        raise ValueError("Legacy capture availability precedes the completed fetch")
+    # The writer did not record when it had finished assembling the archive.
+    next_day = datetime.combine(start.date() + timedelta(days=1), clock.min, IST)
+    return {**report, "retrieved_at": finish.isoformat(), "available_at": max(available, next_day).isoformat()}
+
+
 def read_report(path, *, historical=False):
     if path.stat().st_size > 20_000_000:
         raise ValueError("Compressed capture exceeds the archive limit")
@@ -164,7 +198,15 @@ def read_report(path, *, historical=False):
         body = fp.read(40_000_001)
     if len(body) > 40_000_000:
         raise ValueError("Decompressed capture exceeds the archive limit")
-    report = validate_report(json.loads(body), historical=historical)
+    raw = json.loads(body)
+    if historical:
+        # Old captures recorded the fetch start. Normalize a verified duration
+        # before enforcing receipt order, without changing the bytes we hash.
+        try:
+            raw = archived_surface_report(raw, path.name)
+        except (AttributeError, KeyError, TypeError, OverflowError) as exc:
+            raise ValueError("Invalid historical capture timing") from exc
+    report = validate_report(raw, historical=historical)
     if report.get("mode") != "snapshot" or report.get("day") != path.name[:10]:
         raise ValueError("Capture identity mismatch")
     return report, hashlib.sha256(body).hexdigest()  # Hash of uncompressed JSON bytes.
