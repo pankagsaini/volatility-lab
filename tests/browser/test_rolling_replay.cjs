@@ -108,7 +108,7 @@ async function driveFixture(file=fixture()) {
   const gas=vm.createContext({DriveApp:drive,Utilities:utilities});
   for (const filename of ['trading-sessions.js','rolling-replay.js','../../volatility_lab/cloud/rolling_backtest/Gateway.gs'])
     vm.runInContext(fs.readFileSync(path.resolve(dir,filename),'utf8'),gas);
-  return {file,packs,catalog,revision,reply:params=>JSON.parse(JSON.stringify(gas.rollingReply_(params)))};
+  return {file,packs,catalog,revision,bars:gas.rollingBars_,reply:params=>JSON.parse(JSON.stringify(gas.rollingReply_(params)))};
 }
 async function verify() {
   const options={...c,loss:null,slip:0};
@@ -131,6 +131,15 @@ async function verify() {
   assert.equal(daily.get(c.from),130);
   await assert.rejects(ctx.readSpotChunk(spotFile,'BANKNIFTY',daily),/Unexpected underlying/);
   const drive=await driveFixture();
+  let decodes=0;
+  const counted={map(fn){decodes++;return [['100CE',11,13]].map(fn);}};
+  const loaded=drive.bars([[565,100,counted],[566,100,counted]]);
+  assert.equal(decodes,0);
+  assert.equal(loaded.get(565).quotes.get('100CE').close,11);
+  assert.equal(loaded.get(565).quotes.get('100CE').iv,13);
+  assert.equal(loaded.get(567),undefined);
+  assert.equal(decodes,1);
+  assert.throws(()=>drive.bars([[565,100,[]],[565,101,[]]]),/Duplicate replay minute/);
   const summary=drive.reply({action:'catalog'});
   assert.deepEqual(summary.windows,[{name:drive.file.name,revision:drive.revision,cycles:['WEEK','MONTH'],first:c.from,last:c.to}]);
   for (const [cycle,loss,net] of [['WEEK',null,-6],['MONTH',null,-4],['WEEK',5,undefined]]) {

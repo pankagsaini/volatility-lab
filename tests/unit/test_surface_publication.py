@@ -326,3 +326,75 @@ def test_rejected_immutable_capture_is_downloaded_once_per_validation_mode(tmp_p
             read(item, historical)
     assert downloads == [cap, cap, revision]
     assert not list(tmp_path.iterdir())
+
+
+def test_incremental_archive_reuses_only_unchanged_verified_days(monkeypatch):
+    from dataclasses import replace
+    from scripts import publish_chart_history as charts
+
+    first, last = "2026-11-17", "2026-11-18"
+    now = datetime.fromisoformat(last + "T17:00:00+05:30")
+    def item(day, stamp="151500"):
+        return charts.Capture(f"{day}_snapshot_{stamp}_complete.json.gz", "private-id", 40, "a" * 32)
+    seen = []
+    future = False
+    def read(entry, historical=False):
+        seen.append(entry.name)
+        return dict(retrieved_at=entry.name[:10] + "T15:15:32+05:30",
+                    available_at=(now + timedelta(days=1) if future else now).isoformat())
+    def scan(files, read, start, through, as_of, *, marks):
+        day = files[0].name[:10]
+        for f in files:
+            read(f, historical=True)
+        point = mark(day, len(files), native=True)
+        return [[day, "NIFTY", point]], [["NIFTY", point]], [], {"NIFTY":{day:point}}, {}
+
+    monkeypatch.setattr(charts, "_observations", scan)
+    cache = {}
+    def run(files, at=now):
+        seen.clear()
+        return charts._daily_observations(files, read, first, last, at, cache)
+
+    base = [item(first), item(last)]
+    cold = run(base)
+    assert len(seen) == 2
+    assert "private-id" not in json.dumps(cache)
+    cache = json.loads(json.dumps(cache))
+    assert run(list(reversed(base))) == cold
+    assert seen == [item(last).name]  # Always refresh latest, even after close.
+    assert run([replace(item(first), md5="b"*32), item(last)]) == cold
+    assert len(seen) == 2
+    assert run(base + [item(first, "151530")])[3]["NIFTY"][first]["atm_iv_pct"] == 2
+    assert len(seen) == 3
+    assert run(base) == cold and len(seen) == 2  # deletion
+    assert run(base, now - timedelta(minutes=1)) == cold and len(seen) == 2
+    assert run([replace(item(first), md5=None), item(last)]) == cold and first not in cache
+    future = True
+    run(base)
+    assert not cache
+    future = False
+    run(base)
+    from volatility_lab.core import market_calendar
+    monkeypatch.setattr(market_calendar, "CALENDAR_REVISION", "revised")
+    assert run(base) == cold and len(seen) == 2
+    with pytest.raises(charts.DriveUnavailable):
+        run([])
+
+
+def test_daily_archive_keeps_transport_errors_retryable(monkeypatch):
+    from scripts import publish_chart_history as charts
+
+    capture = charts.Capture("2026-11-17_snapshot_151500_complete.json.gz", "id", 40, "a"*32)
+    now = datetime.fromisoformat("2026-11-18T16:00:00+05:30")
+    cache, calls = {}, []
+    def read(item, historical=False):
+        calls.append(item)
+        raise error("bad")
+    def scan(files, read, *args, **kwargs):
+        with pytest.raises(ValueError):
+            read(files[0], historical=True)
+        return [], [], [], {}, {}
+    monkeypatch.setattr(charts, "_observations", scan)
+    for error in (ValueError, charts.RejectedCapture, charts.RejectedCapture):
+        charts._daily_observations([capture], read, "2026-11-17", "2026-11-18", now, cache)
+    assert len(calls) == 2

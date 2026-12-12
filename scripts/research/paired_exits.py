@@ -106,6 +106,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("packs", "scored_sessions", "output"):
         parser.add_argument(key, type=Path)
+    parser.add_argument("--workers", type=int, default=1, help="Local pack reader processes")
+    parser.add_argument("--cache", type=Path, help="Private local directory for checksummed study results")
     args = parser.parse_args()
     with args.scored_sessions.open(encoding="utf-8") as stream:
         listings = {}
@@ -116,7 +118,8 @@ def main():
             listings[key] = record
     all_rows, report = [], {}
     for cycle in ("WEEK", "MONTH"):
-        for row in dhan_rows(args.packs, study=simulate, requested_cycle=cycle):
+        for row in dhan_rows(args.packs, study=simulate, requested_cycle=cycle,
+                             workers=args.workers, cache=args.cache):
             sym, day = row["symbol"], row["day"]
             meta = listings.get((sym,cycle,day), {})
             row.update(cycle=cycle, expiry=meta.get("expiry"), lot=meta.get("lot"))
