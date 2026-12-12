@@ -87,8 +87,8 @@ def test_saved_archive_with_native_gaps_only_catches_up_recovery():
     assert check(at(FRIDAY, "18:00")) == (job.RECOVERY, FRIDAY)
     history[job.RECOVERY] = [run(at(FRIDAY, "18:05"))]
     # A successful but capped pass must resume once its throttle window has expired.
-    assert check(at(FRIDAY, "18:39")) is None
-    assert check(at(FRIDAY, "18:41")) == (job.RECOVERY, FRIDAY)
+    assert check(at(FRIDAY, "18:09")) is None
+    assert check(at(FRIDAY, "18:11")) == (job.RECOVERY, FRIDAY)
     receipts.add(job.pass_name(FRIDAY, {"NIFTY": "verified"}, False))
     assert check(at(FRIDAY, "21:00")) is None
     assert check(at(SATURDAY, "02:59")) is None

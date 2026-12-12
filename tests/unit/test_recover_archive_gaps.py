@@ -158,3 +158,39 @@ def test_empty_intraday_pass_issues_only_an_intraday_receipt(tmp_path, monkeypat
     monkeypatch.setattr(job, "download", lambda *args: {})
     job.run(tmp_path)
     assert output.read_text().strip() == "checked=" + job.pass_name(day, {"NIFTY": "verified"}, False)
+
+
+def test_latest_index_candles_are_saved_before_any_option_even_on_resume(tmp_path, monkeypatch):
+    day = (date.today() - timedelta(days=2)).isoformat()
+    symbols = ["NIFTY", "BANKNIFTY"]
+    coverage = {s: {"missingNativeRanges": ["09:15"]} for s in symbols}
+    receipt = {"digest": "ok", "files": 2, "coverage": coverage}
+    (tmp_path / "primary-imports.json").write_text(json.dumps({day: receipt}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    for sym in symbols:
+        instruments = {sym + "-" + k: {"contract": {"kind": k}, "bars": {}, "empty": [], "wanted": ["09:15"]}
+                       for k in ("CE", "index")}
+        job.save(tmp_path / "gap-candles" / f"{sym}-{day}.json.gz", {
+            "day": day, "plan": [["09:15"], "ok"], "instruments": instruments,
+        })
+    seen = []
+
+    def download(key, *args):
+        seen.append(key)
+        return {}
+
+    monkeypatch.setattr(job, "download", download)
+    job.run(tmp_path, request_limit=2)
+    assert seen == ["NIFTY-index", "BANKNIFTY-index"]
+    job.run(tmp_path, request_limit=2)
+    assert seen == ["NIFTY-index", "BANKNIFTY-index", "NIFTY-CE", "BANKNIFTY-CE"]
+
+
+def test_completed_runs_reserve_their_allowance_until_the_window_expires():
+    now = job.datetime.fromisoformat("2026-12-12T08:30:00+05:30")
+    def samples(*ages):
+        return list(job.previous_usage([(now - timedelta(seconds=s)).isoformat() for s in ages], now, 5000))
+    assert not samples(1801, 3000)
+    assert samples(300, 1801) == [4700] * 1650
+    assert samples(1000, 1200, 300) == [4000] * 230 + [4700] * 1650
+    assert samples(-2) == [5000] * 1650

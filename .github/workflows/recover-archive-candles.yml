@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 55
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,6 +51,12 @@ jobs:
           uv export --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
           python -m pip install google-api-python-client==2.202.0 google-auth==2.63.1
+      - name: Account for recent recovery runs in the rolling rate limit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/recover-archive-candles.yml/runs?branch=master&status=completed&per_page=30" \
+            --jq '[.workflow_runs[] | select(.conclusion != "skipped") | .updated_at]' > "$RUNNER_TEMP/prior-runs.json"
       - name: Download missing one-minute candles
         id: candles
         env:
@@ -65,7 +72,7 @@ jobs:
         run: |
           args=()
           if [[ -n "$SESSION_DAY" ]]; then args=(--day "$SESSION_DAY"); fi
-          python -u -m scripts.recover_archive_gaps --data .session-archive "${args[@]}"
+          python -u -m scripts.recover_archive_gaps --data .session-archive --prior-runs "$RUNNER_TEMP/prior-runs.json" "${args[@]}"
       - name: Record the latest completed pass without uploading market data
         if: ${{ !cancelled() && steps.candles.outputs.checked }}
         env:

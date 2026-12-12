@@ -21,11 +21,24 @@ import requests
 from scripts.archive_watchdog import pass_name
 from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, stamp
 from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
-from scripts.recover_session_candles import throttle
+from scripts.recover_session_candles import REQUEST_TIMES, WINDOW_LIMIT, WINDOW_SECONDS, throttle
 from scripts.replay_capture_source import fetch_captures, session_sources
 
 BASE = "https://api.upstox.com"
+REQUEST_LIMIT = 1650
 FIELDS = ["start", "open", "high", "low", "close", "volume", "open_interest"]
+
+
+def previous_usage(completions, now, monotonic):
+    """Conservatively place earlier runs' full budgets at their finish times."""
+    ages = sorted(max(0, (now - datetime.fromisoformat(stamp)).total_seconds())
+                  for stamp in completions)
+    samples = []
+    for age in ages:
+        if age >= WINDOW_SECONDS or len(samples) == WINDOW_LIMIT:
+            break
+        samples.extend([monotonic - age] * min(REQUEST_LIMIT, WINDOW_LIMIT - len(samples)))
+    return reversed(samples)
 
 
 def minutes(day, ranges):
@@ -166,11 +179,14 @@ def pending(item, same_day):
     return set(item["wanted"]) - checked
 
 
-def recover(state, path, today, pool, budget, blocked, deadline, write=save):
+def recover(state, path, today, pool, budget, blocked, deadline, write=save, phase="all"):
     day = state["day"]
     failures = set()
     queue = []
     for key, item in state["instruments"].items():
+        is_index = item["contract"].get("kind") == "index"
+        if phase != "all" and is_index != (phase == "index"):
+            continue
         wanted = pending(item, today == day)
         if wanted:
             family = "expired" if item["contract"].get("expiry", today) < today else "active"
@@ -243,9 +259,9 @@ class DriveCandles:
         self.upload(self.index, "application/json")
 
 
-def run(directory, explicit_day=None, request_limit=1650, store=None):
+def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     today = datetime.now(IST).date().isoformat()
-    deadline = time.monotonic() + 20 * 60
+    deadline = time.monotonic() + (45 if REQUEST_TIMES else 20) * 60
     tasks = []
     for group in GROUPS:
         receipts = directory / (group + "-imports.json")
@@ -266,7 +282,15 @@ def run(directory, explicit_day=None, request_limit=1650, store=None):
     budget, blocked, problems = [request_limit], set(), []
     with ExitStack() as stack, ThreadPoolExecutor(max_workers=8) as pool:
         readers, inventories = {}, {}
-        for day, group, sym, wanted, count, digest in sorted(tasks, reverse=True):
+        # Save every affected index on the latest date before spending the
+        # window on its option chains. Reuse the prepared local checkpoint.
+        ordered = sorted(tasks, reverse=True)
+        passes = [(task, "index") for task in ordered if task[0] == latest]
+        passes.extend((task, "options" if task[0] == latest else "all") for task in ordered)
+        prepared = set()
+        for (day, group, sym, wanted, count, digest), phase in passes:
+            if phase == "options" and sym not in prepared:
+                continue
             if budget[0] <= 0 or time.monotonic() >= deadline or "all" in blocked:
                 break
             path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
@@ -275,7 +299,7 @@ def run(directory, explicit_day=None, request_limit=1650, store=None):
                 if day == latest:
                     remaining.discard(sym)
                 continue
-            if store:
+            if store and phase != "options":
                 store.restore(path)
             write = store.write if store else save
             state = json.loads(gzip.decompress(path.read_bytes())) if path.exists() else {
@@ -298,9 +322,11 @@ def run(directory, explicit_day=None, request_limit=1650, store=None):
                     continue
                 state["plan"] = signature
                 write(path, state)
+            if phase == "index":
+                prepared.add(sym)
             values = state["instruments"].values()
             before = budget[0]
-            failures = recover(state, path, today, pool, budget, blocked, deadline, write)
+            failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase)
             if budget[0] != before:
                 state["counts"] = {
                     "requestedInstrumentMinutes": sum(len(v["wanted"]) for v in values),
@@ -317,7 +343,8 @@ def run(directory, explicit_day=None, request_limit=1650, store=None):
                     awaiting_history |= historical_pending
             if failures:
                 problems.append(f"{sym} {day}: {', '.join(sorted(failures))}")
-            print(f"{sym} {day}: {before-budget[0]} instrument requests", flush=True)
+            if budget[0] != before:
+                print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
     if remaining:
         report += f" Pending for {latest}: {', '.join(sorted(remaining))}."
@@ -337,5 +364,10 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--data", type=Path, required=True)
     cli.add_argument("--day", type=date.fromisoformat)
+    cli.add_argument("--prior-runs", type=Path)
     args = cli.parse_args()
+    if args.prior_runs:
+        completed = json.loads(args.prior_runs.read_bytes())
+        REQUEST_TIMES.extend(previous_usage(completed, datetime.now(IST), time.monotonic()))
+        print(f"Reserved {len(REQUEST_TIMES)} requests from previous runs.", flush=True)
     run(args.data, args.day and args.day.isoformat(), store=DriveCandles(args.data))
