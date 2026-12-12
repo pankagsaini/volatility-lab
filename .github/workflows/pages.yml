@@ -176,12 +176,18 @@ jobs:
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
           sha256sum favicon-192.png sitemap.xml documentation.html guide/*.png guide/*.json expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
           python - <<'PY' >> release.sha256
+          import hashlib
           import json
           from pathlib import Path
           sessions = json.loads(Path('backtest-data/replay/manifest.json').read_bytes())['sessions']
           for symbol in ('NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY'):
               latest = max((s for s in sessions if s['symbol'] == symbol), key=lambda s: s['date'])
-              print(latest['sha256'], ' backtest-data/replay/' + latest['file'])
+              name = 'backtest-data/replay/' + latest['file']
+              if latest.get('storage') == 'gzip':
+                  name += '.gz'
+                  print(hashlib.sha256(Path(name).read_bytes()).hexdigest(), '', name)
+              else:
+                  print(latest['sha256'], '', name)
           PY
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Measure the uncompressed site before deployment
@@ -253,7 +259,9 @@ jobs:
           cd "$RUNNER_TEMP"
           fetch_release() {
             mkdir -p "$(dirname -- "$1")"
-            curl --compressed --silent --show-error --fail --max-time 90 \
+            local encoding=(--compressed)
+            if [[ "$1" == *.gz ]]; then encoding=(-H 'Accept-Encoding: identity'); fi
+            curl "${encoding[@]}" --silent --show-error --fail --max-time 90 \
               "https://volatilitylab.in/$1?release=$GITHUB_RUN_ID&probe=$attempt" -o "$1"
           }
           for attempt in {1..18}; do

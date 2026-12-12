@@ -113,6 +113,31 @@ def backlog_pending(history):
                  if r["status"] == "completed" and r["id"] in states), False)
 
 
+def calendar_alerts(now, data):
+    """Escalate failed rollover checks without treating every autumn as an outage."""
+    today = now.date()
+    checked = datetime.fromisoformat(data["checked_at"])
+    through = data["verified_through"]
+    if (data["schema"] != 1 or type(through) is not int or not checked.tzinfo
+            or sorted(data["years"]) != [str(year) for year in range(2027, through + 1)] or through < 2026):
+        raise ValueError("Invalid published calendar")
+    alerts = []
+    if not now - 36 * HOUR <= checked <= now + 5 * MINUTE:
+        alerts.append("Published exchange calendar check is stale. Inspect the Pages calendar step.")
+    deadline = date(today.year, 12, 24)
+    if through < today.year or (today >= deadline and through == today.year):
+        alerts.append(f"Awaiting matching NSE and BSE calendars for {through + 1}. "
+                      "Check the exchange feeds and dated NFO/BFO fallback.")
+    if data.get("review_years"):
+        alerts.append("Exchange schedules conflict or a verified holiday was removed. Review the calendar build.")
+    if now.hour >= 10:
+        key = today.isoformat()
+        record = data["years"].get(str(today.year), {})
+        if record.get("muhurat") == key and not data.get("dated_nfo", {}).get(key):
+            alerts.append("Muhurat hours are unverified. Check today's NFO and BFO session windows.")
+    return alerts
+
+
 def release_alerts(releases):
     alerts = []
     for release in releases:
@@ -293,6 +318,8 @@ def main():
         receipts = {group: watch.receipt(group) for group in GROUPS}
         saved = watch.api("contents/replay/manifest.json?ref=backtest-session-data", raw=True)
         live = fetch("https://volatilitylab.in/backtest-data/replay/manifest.json")
+        if live.get("pagesReplayBytes", 0) > 256 * 2**20:
+            alerts.append("Pages replay exceeds 256 MiB. Check compression and monthly release storage.")
         missing, stale, gaps = replay_audit(expected, receipts, saved["sessions"], live["sessions"])
         if missing:
             alerts.append("Archive incomplete for " + ", ".join(d + " " + s for d, s in sorted(missing)))
@@ -322,6 +349,7 @@ def main():
     guard("Expiry schedule", market)
     guard("Post-close archive and publication", verify)
     guard("Older candle recovery", archive_backlog)
+    guard("Exchange calendar", lambda: alerts.extend(calendar_alerts(now, fetch("https://volatilitylab.in/exchange-calendar.json"))))
     guard("Cache and backup storage", storage)
     guard("Monthly replay releases", lambda: alerts.extend(release_alerts(watch.api("releases?per_page=3"))))
     guard("Independent scheduler", backups)

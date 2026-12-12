@@ -112,6 +112,32 @@ async function test() {
   assert.equal(fromRelease.date,cold.date);
   await assert.rejects(app.readRecordedSession({...released,sha256:'0'.repeat(64)},revision,
     ()=>new Response(compressed),'https://collector.example/exec'),/archive changed/);
+  // Compress only the final validated payload. Preserve original digest and source files.
+  const fat=structuredClone(extra);
+  fat.notes='A'.repeat(70000);
+  publish(overlay,[fat,older,latest]);
+  const packed=stage(archive,overlay,destination,revision);
+  assert.equal(packed.compressed,1);
+  assert.equal(manifest().pagesReplayBytes,packed.bytes);
+  assert(packed.originalBytes-packed.bytes>60000);
+  const local=manifest().sessions.find(row=>row.date===original.date);
+  assert.equal(local.storage,'gzip');
+  const file=path.join(destination,'replay',local.file);
+  const raw=fs.readFileSync(path.join(overlay,'replay',local.file));
+  const gz=fs.readFileSync(file+'.gz');
+  assert(!fs.existsSync(file));
+  assert.equal(crypto.createHash('sha256').update(raw).digest('hex'),local.sha256);
+  for(const body of [gz,raw]) {
+    const decoded=await app.readRecordedSession(local,revision,url=>{
+      assert.equal(url,'replay/'+local.file+'.gz');
+      return new Response(body);
+    });
+    assert.equal(decoded.notes,fat.notes);
+  }
+  await assert.rejects(app.readRecordedSession(local,revision,
+    ()=>new Response(gzipSync(Buffer.from('{}')))),/archive changed/);
+  await assert.rejects(app.readRecordedSession(local,revision,()=>new Response(gz.subarray(0,12))));
+  publish(overlay,[latest,extra,older,otherIndex],{geometry:{NIFTY:{}}});
   const again=stage(archive,overlay,destination,revision);
   assert.deepEqual(again,stats);
   assert.deepEqual(manifest(),m);

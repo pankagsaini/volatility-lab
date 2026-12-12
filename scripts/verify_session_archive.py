@@ -37,6 +37,9 @@ def verify(proof, revision=None):
             if not re.fullmatch("[a-f0-9]{40}", sha):
                 raise ValueError("Invalid archive revision")
             url = RAW + sha + "/replay/" + name
+        compressed = published.get('storage') == 'gzip'
+        if compressed:
+            url += '.gz'
         query = {}
         released = published.get("storage") == "release"
         if released:
@@ -46,7 +49,10 @@ def verify(proof, revision=None):
         with requests.get(url, params=query, stream=True, timeout=(8, 90)) as response:
             response.raise_for_status()
             digest = hashlib.sha256()
-            if released:
+            if compressed:
+                data = response.content
+                digest.update(gzip.decompress(data) if data.startswith(b'\x1f\x8b') else data)
+            elif released:
                 digest.update(gzip.decompress(base64.b64decode(response.content, validate=True)))
             else:
                 for block in response.iter_content(262144):

@@ -370,7 +370,7 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#btResults').isVisible());
     assert.equal(await page.locator('#btLedgerBody tr').count(),1);
     await page.unroute('**/backtest-data/replay/manifest.json');
-    await page.route('**/backtest-data/replay/NIFTY-2026-11-12.json', route=>route.abort());
+    await page.route('**/backtest-data/replay/NIFTY-2026-11-12.json*', route=>route.abort());
     await page.locator('#cxTo').fill('2026-11-12');
     await page.locator('#runBacktestBtn').click();
     await page.locator('#btResults').waitFor();
@@ -378,7 +378,7 @@ const server = http.createServer((request,response) => {
     assert.match(await page.locator('#btSimpleAmount').textContent(),/on completed trades only/);
     assert.match(await page.locator('#btCoverageReason').textContent(),/Recording unavailable/);
     assert(await page.locator('#btChartFrame').isHidden());
-    await page.unroute('**/backtest-data/replay/NIFTY-2026-11-12.json');
+    await page.unroute('**/backtest-data/replay/NIFTY-2026-11-12.json*');
     await page.locator('#btAdvanced > summary').click();
     await page.locator('#btPriceMode').selectOption('verified');
     await page.locator('#btAdvanced > summary').click();
@@ -472,7 +472,9 @@ const server = http.createServer((request,response) => {
       assert(newest>=fixture.date);
       await page.locator('#cxFrom').fill(fixture.date);
       await page.locator('#cxTo').fill(fixture.date);
-      const publicDay=JSON.parse(fs.readFileSync(path.join(root,'docs/backtest-data/replay',fixture.file)));
+      const localFile=path.join(root,'docs/backtest-data/replay',fixture.file);
+      const publicDay=JSON.parse(fs.existsSync(localFile) ? fs.readFileSync(localFile)
+        : require('node:zlib').gunzipSync(fs.readFileSync(localFile+'.gz')));
       const priced=[publicDay,...Object.values(publicDay.otherExpiries||{})].filter(contract=>
         contract.points.some(point=>point.chain.some(row=>row[1]>0 || row[6]>0)));
       assert.deepEqual(await expiryValues(),['',...priced.map(c=>c.expiry).sort()],symbol+' lists only priced contracts');

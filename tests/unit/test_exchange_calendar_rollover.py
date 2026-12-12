@@ -212,3 +212,45 @@ def test_dated_hours_validate_segment_day_and_duplicates(monkeypatch):
     rows[:] = [row]
     with pytest.raises(ValueError, match='NFO and BFO'):
         refresh.dated_nfo(day)
+
+
+def test_annual_arrival_keeps_confirmed_hours_in_both_clocks(tmp_path, monkeypatch):
+    nse, _ = feeds(2027)
+    years = {'2027': refresh.nse_calendars(nse)[2027]}
+    day = date(2027, 11, 7)
+    prior = {'2027-01-26': [555, 945], '2027-01-27': [555, 945], '2027-01-30': [555, 945]}
+
+    def timing(d):
+        if d == day:
+            return [800, 860]
+        return [] if d.weekday() >= 5 else [555, 945]
+
+    monkeypatch.setattr(refresh, 'dated_nfo', timing)
+    windows = refresh.refresh_windows(years, prior, day)
+    assert windows == {'2027-01-30': [555, 945], '2027-11-07': [800, 860]}
+
+    def outage(d):
+        raise OSError('unavailable')
+
+    monkeypatch.setattr(refresh, 'dated_nfo', outage)
+    assert refresh.refresh_windows(years, windows.copy(), day) == windows
+    docs = tmp_path/'docs'
+    shutil.copytree(ROOT/'docs/scripts', docs/'scripts')
+    (docs/'index.html').write_text('trading-sessions.js?v=test')
+    refresh.publish(docs, {'schema': 1, 'years': years, 'dated_nfo': windows})
+    env = dict(os.environ, VL_EXCHANGE_CALENDAR=str(docs / refresh.FILE))
+    code = """from volatility_lab.core.market_calendar import is_trading_day, session_window, expiry_close
+assert is_trading_day('2027-01-30', include_special=True)
+assert session_window('2027-01-26') is None
+assert expiry_close('2027-11-07').strftime('%H:%M') == '14:20'
+assert session_window('2027-11-07')[0].strftime('%H:%M') == '13:20'
+"""
+    subprocess.run([sys.executable, '-c', code], env=env, cwd=ROOT, check=True)
+    script = (docs / 'scripts/trading-sessions.js').read_text()
+    subprocess.run(['node', '-'], input=script + """
+const assert = require('assert/strict');
+assert.equal(TradingSessions.session('2027-01-26'), null);
+assert.equal(TradingSessions.session('2027-01-30').label, 'SPECIAL SESSION');
+assert.equal(TradingSessions.session('2027-11-07').startMins, 800);
+assert.equal(TradingSessions.expiryMillis('2027-11-07'), Date.parse('2027-11-07T14:20:00+05:30'));
+""", text=True, check=True)

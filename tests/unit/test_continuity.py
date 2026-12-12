@@ -121,7 +121,10 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "sessions", lambda day: {"BFO": [], "NFO":[]})
     monkeypatch.setattr(ops, "targets", lambda now: (None, {}))
     monkeypatch.setattr(ops, "replay_audit", lambda *args: (set(), set(), {}))
-    monkeypatch.setattr(ops, "fetch", lambda *args: {"sessions":[]})
+    live = {"sessions": [], "pagesReplayBytes": 256 * 2**20}
+    monkeypatch.setattr(ops, "fetch", lambda url: (
+        {"schema": 1, "years": {}, "verified_through": 2026, "checked_at": NOW.isoformat()}
+        if url.endswith("exchange-calendar.json") else live))
     monkeypatch.setattr(ops.watch, "receipt", lambda group: {})
     def api(path, **kwargs):
         if path.startswith("releases?"):
@@ -155,6 +158,9 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setenv("AFTER_PUBLICATION", "true")
     assert ops.main() == 0
     called.assert_called_once_with(ops.DRIVE, "run", "--ref", "master")
+    live["pagesReplayBytes"] += 1
+    assert ops.main() == 1
+    assert "256 MiB" in (tmp_path / "continuity.json").read_text()
 
 
 def test_stalled_jobs_and_failed_attempts_remain_visible_during_retry():
@@ -247,3 +253,20 @@ def test_optional_token_requires_real_candle_evidence(monkeypatch):
     source.return_value = {"status":"success", "data":{"candles":[]}}
     with pytest.raises(ValueError):
         ops.probe_candles(day, day)
+
+
+def test_calendar_deadline_and_recovery():
+    data = {"schema": 1, "years": {}, "verified_through": 2026, "checked_at": NOW.isoformat()}
+    assert not ops.calendar_alerts(NOW, data)
+    assert "stale" in ops.calendar_alerts(NOW + 37 * ops.HOUR, data)[0]
+    deadline = NOW.replace(day=24, hour=0)
+    data["checked_at"] = deadline.isoformat()
+    assert "2027" in ops.calendar_alerts(deadline, data)[0]
+    data.update(verified_through=2027, years={"2027": {"muhurat": "2027-11-07"}})
+    assert not ops.calendar_alerts(deadline, data)
+    assert "conflict" in ops.calendar_alerts(deadline, dict(data, review_years=[2027]))[0]
+    day = deadline.replace(year=2027, month=11, day=7, hour=10)
+    data["checked_at"] = day.isoformat()
+    assert "Muhurat" in ops.calendar_alerts(day, data)[0]
+    data["dated_nfo"] = {"2027-11-07": [800, 860]}
+    assert not ops.calendar_alerts(day, data)
