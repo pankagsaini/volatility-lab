@@ -14,6 +14,8 @@ IV = "expiry-iv.yml"
 DRIVE = "rolling-drive.yml"
 ACTIVE = (PAGES, IV, DRIVE, watch.ARCHIVE, watch.RECOVERY)
 HOUR = 60 * MINUTE
+MAX_AGE = {PAGES: HOUR, IV: 30 * MINUTE, DRIVE: 5 * HOUR, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR}
+RENEWAL = "Cloudflare scheduler authorization expires within 35 days. Rotate the Worker secret."
 
 
 def command(name, *args):
@@ -22,15 +24,75 @@ def command(name, *args):
     subprocess.run(["gh", "workflow", *args[:1], name, *args[1:]], check=True, timeout=35)
 
 
-def enabled(name):
+def enabled(name, *, repair=True):
     if name not in ACTIVE:
         raise ValueError("Unexpected workflow")
     path = f"actions/workflows/{name}"
     state = watch.api(path)["state"]
-    if state == "disabled_inactivity":
+    if repair and state == "disabled_inactivity":
         command(name, "enable")
         state = watch.api(path)["state"]
     return state == "active"
+
+
+def run_alerts(name, history, now):
+    """Keep the failure visible while the retry is queued or running."""
+    issues = []
+    active = [r for r in history if r["status"] != "completed"]
+    if any(now - datetime.fromisoformat(r["created_at"]) >= MAX_AGE[name] for r in active):
+        issues.append(f"{name} has an overdue queued or running job. Check the runner and concurrency queue.")
+    completed = [r for r in history if r["status"] == "completed" and r["conclusion"] != "skipped"]
+    if completed and completed[0]["conclusion"] in ("timed_out", "startup_failure", "action_required"):
+        issues.append(f"{name} stopped with {completed[0]['conclusion']}. Check runner limits and permissions.")
+    elif len(completed) >= 2 and all(r["conclusion"] != "success" for r in completed[:2]):
+        issues.append(f"Consecutive {name} failures. Review the job logs.")
+    return issues
+
+
+def scheduler_alerts(now, history):
+    # The expiry warning must survive the next native cron or publication check.
+    last = next((r for r in history if r["display_title"].startswith("Cloudflare backup")
+                 and r["status"] == "completed" and r["conclusion"] in ("success", "failure")), None)
+    if not last or datetime.fromisoformat(last["created_at"]) <= now - 4 * HOUR:
+        return ["Cloudflare has not confirmed a dispatch in four hours. Check the Worker and its authorization."]
+    return [RENEWAL] if "renew authorization" in last["display_title"] else []
+
+
+def backlog_pending(history):
+    """Use the latest full sweep. A targeted pass cannot clear older work."""
+    states = {}
+    for status in ("pending", "clear"):
+        receipts = watch.api(f"actions/artifacts?name=upstox-backlog-{status}&per_page=30")
+        for receipt in receipts["artifacts"]:
+            if not receipt["expired"]:
+                states[receipt["workflow_run"]["id"]] = status
+    return next((states[r["id"]] == "pending" for r in history
+                 if r["status"] == "completed" and r["id"] in states), False)
+
+
+def release_alerts(releases):
+    alerts = []
+    for release in releases:
+        tag = release["tag_name"]
+        if not tag.startswith("replay-"):
+            continue
+        assets = release["assets"]
+        if len(assets) >= 800:
+            alerts.append(f"{tag} has reached 800 of 1,000 GitHub release assets. Review replay storage.")
+        if any(a["size"] >= 16 * 2**20 for a in assets):
+            alerts.append(f"{tag} has a replay at or above 16 MiB. The Lab transfer limit is 20 MiB.")
+    return alerts
+
+
+def api_budget():
+    # Check the actual job identity, not an anonymous runner IP or a local PAT.
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return []
+    raw = subprocess.check_output(["gh", "api", "rate_limit"], timeout=25)
+    core = json.loads(raw)["resources"]["core"]
+    if core["remaining"] * 5 <= core["limit"]:
+        return ["GitHub REST has 20% or less of the current hourly allowance left. Check Actions request volume."]
+    return []
 
 
 def due(history, now, since, cooldown):
@@ -78,7 +140,7 @@ def replay_audit(expected, receipts, saved, published):
 def credential_alerts(now, env):
     warnings = []
     if env.get("AUTH_WARNING") == "true":
-        warnings.append("Cloudflare scheduler authorization expires within 35 days. Rotate the Worker secret.")
+        warnings.append(RENEWAL)
     token = env.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
     if token:
         try:
@@ -116,18 +178,25 @@ def probe_candles(day, today):
 def main():
     now = datetime.now(IST)
     alerts = credential_alerts(now, os.environ)
+    # Preserve the publication fallback. Other follow-ups only inspect evidence.
+    after_pages = os.environ.get("AFTER_PUBLICATION") == "true"
+    repair = os.environ.get("GITHUB_EVENT_NAME") != "workflow_run" or after_pages
+    if os.environ.get("ARCHIVE_CATCHUP") == "failure":
+        alerts.append("Archive catch-up failed. Check the session inventory and Actions dispatch permissions.")
     running = {}
     for name in ACTIVE:
         try:
-            if enabled(name):
+            if enabled(name, repair=repair):
                 running[name] = watch.runs(name)
+                alerts.extend(run_alerts(name, running[name], now))
             else:
                 alerts.append(f"{name} is paused. Operator pauses are preserved.")
         except Exception as exc:
             alerts.append(f"Unable to verify {name} ({type(exc).__name__}).")
 
     def start(name, since, cooldown, *args):
-        if name in running and due(running[name], now, since, cooldown):
+        if (repair and not (after_pages and name == PAGES)
+                and name in running and due(running[name], now, since, cooldown)):
             try:
                 command(name, "run", "--ref", "master", *args)
                 print("Dispatched", name)
@@ -144,15 +213,15 @@ def main():
     def storage():
         used = watch.api("actions/cache/usage")["active_caches_size_in_bytes"]
         print("Actions cache MiB", round(used / 2**20))
-        if used >= 8 * 2**30:
-            alerts.append("Actions cache has reached 8 GiB. Verify durable checkpoints before eviction.")
+        if used >= 8_000_000_000:
+            alerts.append("Actions cache has reached 8 GB. Verify durable checkpoints before eviction.")
         backups = watch.api("actions/artifacts?name=verified-publication-backup&per_page=10")["artifacts"]
         if not any(not a["expired"] and a["workflow_run"]["head_branch"] == "master" and
                    datetime.fromisoformat(a["created_at"]) > now - 36 * HOUR for a in backups):
             alerts.append("No verified Drive backup within 36 hours. Check the Pages backup step and Drive access.")
 
         builds = watch.runs(PAGES)
-        last = next((r for r in builds if r["conclusion"] == "success"), None)
+        last = next((r for r in builds if r["conclusion"] in ("success", "failure")), None)
         if last:
             artifacts = watch.api(f"actions/runs/{last['id']}/artifacts")["artifacts"]
             if any(a["name"] == "site-size-alert" for a in artifacts):
@@ -165,6 +234,15 @@ def main():
         windows = sessions(now.date())
         if any(start <= now <= end + HOUR for group in windows.values() for start, end in group):
             start(IV, now - 14 * MINUTE, 10 * MINUTE)
+
+    def archive_backlog():
+        history = running.get(watch.RECOVERY)
+        if history and backlog_pending(history):
+            alerts.append("Older Upstox sessions remain pending after a full pass. Check recovery progress.")
+            # Preserve capacity for live captures. Reuse the writer's lock,
+            # request cap, rolling throttle and settled Drive receipts.
+            if now.hour < 7 or now.hour >= 21:
+                start(watch.RECOVERY, now, 2 * HOUR)
 
     def verify():
         _, expected = targets(now)
@@ -194,22 +272,20 @@ def main():
             start(PAGES, now, HOUR)
 
     def backups():
-        history = watch.runs("capture-health.yml")
-        if not any(r["display_title"].startswith("Cloudflare backup") and
-                   datetime.fromisoformat(r["created_at"]) > now - 4 * HOUR for r in history):
-            alerts.append("Cloudflare has not confirmed a dispatch in four hours. Check the Worker and its authorization.")
+        if os.environ.get("CLOUDFLARE_DISPATCH") != "true":
+            history = watch.api("actions/workflows/capture-health.yml/runs?branch=master&event=workflow_dispatch&per_page=30")
+            alerts.extend(scheduler_alerts(now, history["workflow_runs"]))
 
     start(DRIVE, now - HOUR, 50 * MINUTE)
     start(PAGES, page_cutoff(now), 40 * MINUTE)
     guard("Expiry schedule", market)
     guard("Post-close archive and publication", verify)
+    guard("Older candle recovery", archive_backlog)
     guard("Cache and backup storage", storage)
+    guard("Monthly replay releases", lambda: alerts.extend(release_alerts(watch.api("releases?per_page=3"))))
     guard("Independent scheduler", backups)
-    for name, history in running.items():
-        if name in (PAGES, DRIVE, IV) and len(history) >= 2 and all(
-                r["conclusion"] == "failure" for r in history[:2]):
-            alerts.append(f"Consecutive {name} failures. Review the job logs.")
-    Path(os.environ["RUNNER_TEMP"], "continuity.json").write_text(json.dumps(sorted(alerts)))
+    guard("GitHub API allowance", lambda: alerts.extend(api_budget()))
+    Path(os.environ["RUNNER_TEMP"], "continuity.json").write_text(json.dumps(sorted(set(alerts))))
     print("\n".join(alerts) if alerts else "Production schedule, session and storage checks passed.")
     return int(bool(alerts))
 

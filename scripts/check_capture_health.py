@@ -137,8 +137,8 @@ def assess(documents, now, live, published):
         size_kib = documents["repository"].get("size")
         if type(size_kib) is not int or size_kib < 0:
             alerts.append("GitHub repository storage usage could not be verified")
-        elif size_kib >= 1024 ** 2:
-            alerts.append(f"GitHub reports {size_kib / 1024:.0f} MiB in the repository; review replay storage growth")
+        elif size_kib * 1024 >= 750_000_000:
+            alerts.append(f"GitHub reports {size_kib / 1024:.0f} MiB in the repository. Review replay storage growth.")
     for group, symbols in GROUPS.items():
         status = documents.get(group + " status")
         if status is not None:

@@ -112,6 +112,10 @@ def main():
         print("No overdue archive or recovery to start.")
         return
     workflow, day = action
+    if api(f"actions/workflows/{workflow}")["state"] != "active":
+        # Only continuity.py may re-enable an inactivity suspension.
+        print(f"Skipping inactive {workflow}.")
+        return
     print(f"Dispatching {workflow} for {day}", flush=True)
     subprocess.run(["gh", "workflow", "run", workflow, "--ref", "master", "-f", f"day={day}"],
                    check=True, timeout=40)

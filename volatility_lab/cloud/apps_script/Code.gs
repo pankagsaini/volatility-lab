@@ -1160,8 +1160,9 @@ function checkHostedMonitor_(properties, now) {
     );
     if (result.getResponseCode() === 200) {
       const runs = JSON.parse(result.getContentText()).workflow_runs;
-      const automated = Array.isArray(runs) && runs.find(r => r.event === 'schedule' ||
-        (r.event === 'workflow_dispatch' && r.display_title === 'Cloudflare backup'));
+      const automated = Array.isArray(runs) && runs.find(r =>
+        r.conclusion === 'success' && (r.event === 'schedule' ||
+          (r.event === 'workflow_dispatch' && ['Cloudflare backup', 'Cloudflare backup - renew authorization'].includes(r.display_title))));
       if (automated) stamp = Date.parse(automated.created_at);
     }
   } catch (err) { /* The same grace period covers GitHub API outages. */ }

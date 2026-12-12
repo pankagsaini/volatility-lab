@@ -120,6 +120,12 @@ class TestData(unittest.TestCase):
         self.assertEqual(len(alerts), 4)
         self.assertTrue(any("primary Drive writer" in line for line in alerts))
 
+    def test_repository_warning_precedes_pages_source_recommendation(self):
+        self.docs["repository"] = {"size": 750_000_000 // 1024}
+        self.assertEqual(self.assess(), [])
+        self.docs["repository"]["size"] += 1
+        self.assertIn("replay storage growth", self.assess()[0])
+
     def test_independent_published_freshness(self):
         self.docs["latest-snapshot.json"]["records"].pop()
         self.docs["live_state.json"]["forecasts"]["NIFTY"]["training_through"] = "2026-12-04"

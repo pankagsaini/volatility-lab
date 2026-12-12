@@ -85,3 +85,15 @@ jobs:
           path: ${{ runner.temp }}/checked.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Record whether older sessions need another pass
+        if: ${{ !cancelled() && steps.candles.outputs.backlog }}
+        env:
+          BACKLOG: ${{ steps.candles.outputs.backlog }}
+        run: printf '%s\n' "$BACKLOG" > "$RUNNER_TEMP/backlog.txt"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.candles.outputs.backlog }}
+        with:
+          name: upstox-backlog-${{ steps.candles.outputs.backlog }}
+          path: ${{ runner.temp }}/backlog.txt
+          if-no-files-found: error
+          retention-days: 7

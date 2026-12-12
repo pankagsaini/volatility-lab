@@ -295,7 +295,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     tasks.append((day, group, sym, wanted, receipt["files"], receipt["digest"]))
     latest = max((task[0] for task in tasks), default=None)
     sources = {sym: digest for day, _, sym, _, _, digest in tasks if day == latest}
-    remaining = set(sources)
+    unfinished = {(day, sym) for day, _, sym, *_ in tasks}
     awaiting_history = False
     budget, blocked, problems = [request_limit], set(), []
     with ExitStack() as stack, ThreadPoolExecutor(max_workers=8) as pool:
@@ -314,8 +314,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
             signature = [wanted, digest]
             if store and store.finished(path, signature):
-                if day == latest:
-                    remaining.discard(sym)
+                unfinished.discard((day, sym))
                 continue
             if store and phase != "options":
                 store.restore(path)
@@ -363,20 +362,30 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 historical_pending = any(pending(v, False) for v in values)
                 if store and not historical_pending:
                     store.finish(path, signature)
+                unfinished.discard((day, sym))
                 if day == latest:
-                    remaining.discard(sym)
                     awaiting_history |= historical_pending
             if failures:
                 problems.append(f"{sym} {day}: {', '.join(sorted(failures))}")
             if budget[0] != before:
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
+    remaining = {sym for day, sym in unfinished if day == latest}
+    output = os.getenv("GITHUB_OUTPUT")
     if remaining:
         report += f" Pending for {latest}: {', '.join(sorted(remaining))}."
-    elif latest and (output := os.getenv("GITHUB_OUTPUT")):
+    elif latest and output:
         name = pass_name(latest, sources, not awaiting_history)
         with open(output, "a", encoding="utf8") as out:
             print(f"checked={name}", file=out)
+    # A dated request cannot certify the rest of the archive. Keep the daily
+    # receipt independent so completed latest sessions never need re-fetching.
+    if not explicit_day:
+        older = sum(day != latest for day, _ in unfinished)
+        report += f" Older symbol sessions pending: {older}."
+        if output:
+            with open(output, "a", encoding="utf8") as out:
+                print("backlog=" + ("pending" if older else "clear"), file=out)
     print(report, flush=True)
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf8") as out:
