@@ -189,6 +189,9 @@
   "2026-12-09": {
     "coverage": {
       "FINNIFTY": {
+        "atmBookPairs": 388,
+        "atmTradePairs": 80,
+        "atmTradePairsAt0922": 0,
         "bookAtClose": true,
         "bookMinutes": 389,
         "candleOnlyMinutes": 0,
@@ -202,9 +205,18 @@
           "15:00"
         ],
         "nativeClose": true,
-        "nativeMinutes": 389
+        "nativeMinutes": 389,
+        "nativePoints": 389,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "12:33",
+          "15:00"
+        ]
       },
       "MIDCPNIFTY": {
+        "atmBookPairs": 389,
+        "atmTradePairs": 308,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": true,
         "bookMinutes": 389,
         "candleOnlyMinutes": 0,
@@ -218,9 +230,18 @@
           "15:00"
         ],
         "nativeClose": true,
-        "nativeMinutes": 389
+        "nativeMinutes": 389,
+        "nativePoints": 389,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "12:33",
+          "15:00"
+        ]
       },
       "SENSEX": {
+        "atmBookPairs": 389,
+        "atmTradePairs": 384,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": true,
         "bookMinutes": 389,
         "candleOnlyMinutes": 0,
@@ -234,11 +255,17 @@
           "15:00"
         ],
         "nativeClose": true,
-        "nativeMinutes": 389
+        "nativeMinutes": 389,
+        "nativePoints": 389,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "12:33",
+          "15:00"
+        ]
       }
     },
-    "coverageVersion": 1,
-    "digest": "a3e8ebadb8c2fa57b8c1522789ff8e1d48ac83211aedc3662f05c29942d92396",
+    "coverageVersion": 2,
+    "digest": "83b2f14190a9bcaea83084c2fbfde9c69e7bcc66ce464dd198dddbe4c513ef76",
     "files": 389,
     "missing": [],
     "pendingDailyClose": []
@@ -383,5 +410,10 @@
     "files": 391,
     "missing": [],
     "pendingDailyClose": []
+  },
+  "2026-12-12": {
+    "exchangeClosed": true,
+    "files": 0,
+    "missing": []
   }
 }
