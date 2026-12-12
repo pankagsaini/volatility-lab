@@ -775,6 +775,23 @@ function enrichSnapshotInputs_(report, started, fullDepth) {
   });
 }
 
+// A failed fetchAll can throw before producing any per-request results.
+// Retry only a transient transport failure with room left in the original minute.
+function snapshotBatch_(requests, started) {
+  try {
+    return apiAll_(requests);
+  } catch (error) {
+    const message = String(error?.message || '');
+    const transient = /timeout|timed out|connection (?:reset|closed)|network error|address unavailable|service unavailable|temporarily unavailable/i.test(message);
+    const denied = /quota|limit exceeded|too many|authorization|permission|401|403|429|token/i.test(message);
+    const remaining = Math.min(started + CAPTURE_SAFE_DEADLINE_MS,
+      started - started % 60000 + 60000) - Date.now();
+    if (!transient || denied || remaining < 15000) throw error;
+    Utilities.sleep(250);
+    return apiAll_(requests);
+  }
+}
+
 function capture_(mode) {
   if (!['snapshot', 'test'].includes(mode)) throw new Error('Unsupported capture mode');
   const started = Date.now();
@@ -795,6 +812,7 @@ function capture_(mode) {
     pending: []
   };
 
+  let stage = 'session';
   try {
     if (mode === 'snapshot') {
       const session = marketWindow_(now);
@@ -802,6 +820,7 @@ function capture_(mode) {
       if (session.dated) report.nfo_window = {day:today, startMins:session.startMins, endMins:session.endMins};
       report.nfo_session_validated = true;
     }
+    stage = 'catalogue';
     const catalogue = catalogue_(now);
     if (today >= '2026-12-07' && started >= indexExpiryMillis_(today) && !marketWindow_(now).special) {
       for (const idx of Object.values(catalogue.indices)) {
@@ -834,7 +853,8 @@ function capture_(mode) {
       });
     });
 
-    const responses = apiAll_(requests);
+    stage = 'quotes and chains';
+    const responses = mode === 'snapshot' ? snapshotBatch_(requests, started) : apiAll_(requests);
     for (const res of responses) {
       if (Date.now() - started > CAPTURE_SAFE_DEADLINE_MS) {
         report.errors.push({ item: res.label, reason: 'Runtime budget exhausted' });
@@ -906,9 +926,10 @@ function capture_(mode) {
     }
     report.status = (report.errors.length || report.pending.length) ? 'partial' : 'complete';
   } catch (err) {
-    report.errors.push({ item: 'catalogue', reason: safeError_(err) });
+    report.errors.push({ item: stage, reason: snapshotError_(err) });
   }
 
+  report.started_at = now.toISOString();
   report.fetch_seconds = (Date.now() - started) / 1000;
   // Session gates use the completed capture time; per-instrument event times
   // remain separate and are validated before entry or MTM.
@@ -1023,6 +1044,14 @@ function verifiedBookLegCounts_(report) {
     }
   }
   return books;
+}
+
+function snapshotError_(err) {
+  const message = String(err?.message || '');
+  if (/quota|limit exceeded|too many times/i.test(message)) return 'Service quota exceeded';
+  if (/timeout|timed out/i.test(message)) return 'Service timeout';
+  if (/network error|connection (?:reset|closed)|address unavailable|service unavailable|temporarily unavailable/i.test(message)) return 'Service unavailable';
+  return safeError_(err);
 }
 
 function safeError_(err) {
@@ -1146,12 +1175,29 @@ function checkHostedMonitor_(properties, now) {
   if (due) throw new Error('Volatility Lab: no recent scheduled collector/dashboard health check could be verified. Check the capture-health workflow in GitHub Actions.');
 }
 
-/**
- * Core time-driven capture scheduler (runs every minute).
-  * Quota-optimized:
-   * - Tightened regular market hours: date-specific NSE F&O hours
-    * - Skips PropertiesService writes outside market hours so daily write quota is never wasted.
-     */
+// Use the existing minute trigger. Avoid downloading the instrument master and
+// discovering both option chains during the opening snapshot.
+function prepareCatalogue_(now, today, properties, start, end) {
+  if (properties.getProperty('CATALOGUE_PREP_DAY') === today) return;
+  const limit = snapshotAdmissionLimit_(runtimePolicy_(properties), start, start, end);
+  if (readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now()).ms + 120000 > limit) return;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(100)) return;
+  const started = Date.now();
+  try {
+    if (properties.getProperty('CATALOGUE_PREP_DAY') === today || marketClosed_(now)) return;
+    properties.setProperty('CATALOGUE_PREP_DAY', today);
+    catalogue_(now);
+  } catch (err) {
+    // The opening worker still checks the actual catalogue date and retries if needed.
+    console.warn('Pre-open catalogue: ' + snapshotError_(err));
+  } finally {
+    lock.releaseLock();
+    addRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now() - started);
+  }
+}
+
+// The minute trigger also covers dated evening and weekend sessions.
 function scheduledCapture() {
   const now = new Date();
   const today = day_(now);
@@ -1193,6 +1239,10 @@ function scheduledCapture() {
   if (weekend && !sp) return;
   const snapStart = sp ? sp.startMins : CONFIG.regularStartMins;
   const snapEnd = sp ? sp.endMins : regularCloseMinutes_(today);
+  if (mins >= snapStart - 6 && mins <= snapStart - 4) {
+    prepareCatalogue_(now, today, properties, snapStart, snapEnd);
+    return;
+  }
   if (mins < snapStart || mins > snapEnd) return;
   const mode = 'snapshot';
   const policy = runtimePolicy_(properties);
