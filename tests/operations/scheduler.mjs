@@ -7,7 +7,7 @@ const run=(age,status='completed')=>({status,conclusion:'success',actor:{login:'
 async function check(state,manual,native) {
   const writes=[];
   const result=await tick(now,'dummy',async (url,opts)=>{
-    assert.equal(opts.redirect,'error');
+    assert.equal(opts.redirect,'manual');
     assert.equal(opts.headers.Authorization,'Bearer dummy');
     assert(url.startsWith('https://api.github.com/repos/pankagsaini/volatility-lab/actions/workflows/capture-health.yml'));
     if(opts.method!=='GET') {
@@ -41,9 +41,15 @@ for (const change of [{expires_at:new Date(now).toISOString()},{repositories:[]}
 }
 await assert.rejects(installationToken(now,{VL_ACTIONS_TOKEN:'expired'}),/Missing/);
 await assert.rejects(installationToken(now,env,async()=>new Response('private',{status:401})),/returned 401$/);
+const redirected=async (url,opts)=>{
+  assert.equal(opts.redirect,'manual');
+  return new Response(null,{status:307,headers:{Location:'https://example.invalid/'}});
+};
+await assert.rejects(installationToken(now,env,redirected),/returned 307$/);
+await assert.rejects(tick(now,'dummy',redirected),/returned 307$/);
 let state='disabled_inactivity', offline=true, dispatches=0, enables=0, issued=0, receipt;
 async function simulate(url,opts) {
-  assert.equal(opts.redirect,'error');
+  assert.equal(opts.redirect,'manual');
   if(url==='https://api.github.com/app/installations/456/access_tokens') {
     const [head,data,sig]=opts.headers.Authorization.slice(7).split('.');
     assert(verify('RSA-SHA256',Buffer.from(head+'.'+data),publicKey,Buffer.from(sig,'base64url')));

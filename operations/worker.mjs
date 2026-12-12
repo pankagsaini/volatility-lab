@@ -28,7 +28,8 @@ export async function installationToken(now, env, request = fetch) {
     throw new Error("Scheduler App signing failed");
   }
   const response = await request("https://api.github.com/app/installations/" + installation + "/access_tokens", {
-    method:"POST", redirect:"error", signal:AbortSignal.timeout(15000),
+    // Workers supports manual redirects. Reject every 3xx below without forwarding credentials.
+    method:"POST", redirect:"manual", signal:AbortSignal.timeout(15000),
     headers:headers(payload + "." + signature),
     body:JSON.stringify({repositories:["volatility-lab"], permissions:{actions:"write"}})
   });
@@ -47,7 +48,7 @@ export async function tick(now, token, request = fetch) {
   if (!token) throw new Error("Missing GitHub Actions authorization");
   async function github(path, method = "GET", body) {
     const response = await request(target + path, {
-      method, redirect: "error", signal: AbortSignal.timeout(15000),
+      method, redirect: "manual", signal: AbortSignal.timeout(15000),
       headers: headers(token),
       body: body && JSON.stringify(body)
     });
