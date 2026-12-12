@@ -397,3 +397,60 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   assert.equal(context.marketWindow_(new Date(ms('11:02'))).closed,true);
   assert.equal(queries,2);
 }
+
+// Retry an interrupted batch once inside its minute. Do not multiply successful,
+// rate-limited, auth-failed or late calls.
+{
+  const start = Date.parse('2026-12-14T09:15:42+05:30');
+  let clock = start, calls = 0, naps = 0;
+  const local = vm.createContext({
+    Date:class extends Date {static now(){return clock;}},
+    Utilities:{sleep(ms){clock+=ms; naps++;}}
+  });
+  vm.runInContext(source,local);
+  local.apiAll_=()=>{if (++calls === 1) throw Error('Network error'); return ['ok'];};
+  assert.deepEqual(local.snapshotBatch_([],start),['ok']);
+  assert.equal(calls,2);
+  assert.equal(naps,1);
+  for (const failure of ['Broker HTTP 401','quota exceeded','network error 429','Permission denied']) {
+    calls=0;
+    local.apiAll_=()=>{calls++;throw Error(failure);};
+    assert.throws(()=>local.snapshotBatch_([],start));
+    assert.equal(calls,1);
+  }
+  calls=0;
+  local.apiAll_=()=>{calls++;throw Error('Network error');};
+  clock=start+4000;
+  assert.throws(()=>local.snapshotBatch_([],start));
+  assert.equal(calls,1);
+  clock=start;
+  calls=0;
+  assert.throws(()=>local.snapshotBatch_([],start));
+  assert.equal(calls,2);
+  assert.equal(local.snapshotError_(Error('Network error with sensitive details')),'Service unavailable');
+}
+
+// Prepare the catalogue at most once on an open morning, never on a holiday,
+// and leave the actual minute trigger available after a failed preparation.
+{
+  const day='2026-12-14';
+  const state = new Map([['SCHEDULE_MODE','intraday'],['TRIGGER_CHECK_DAY',day],
+    ['MARKET_CALENDAR',JSON.stringify({year:'2026',checked:day,closed:[],special:{}})]]);
+  const props={getProperty:k=>state.get(k),setProperty:(k,v)=>state.set(k,v)};
+  let open=false, loads=0, minute=549, locked=false;
+  const prep=vm.createContext({Date, console:{warn(){}}, Utilities:{formatDate:()=>1},
+    LockService:{getScriptLock:()=>({tryLock:()=>{locked=true;return true;},releaseLock:()=>{locked=false;}})}});
+  vm.runInContext(source,prep);
+  prep.props_=()=>props;
+  prep.day_=()=>day;
+  prep.minute_=()=>minute;
+  prep.marketClosed_=()=>!open;
+  prep.catalogue_=()=>{loads++;throw Error('timeout');};
+  prep.scheduledCapture();
+  assert.equal(loads,0);
+  open=true;
+  for (minute of [549,550,551,552]) prep.scheduledCapture();
+  assert.equal(loads,1);
+  assert(!locked);
+  assert(!state.has('LAST_SNAPSHOT_SLOT'));
+}
