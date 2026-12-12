@@ -121,6 +121,10 @@ def read_chart_history(reader, folder):
     return load_chart_seed(path.read_bytes(), checksum)
 
 
+class RejectedCapture(ValueError):
+    """The downloaded bytes failed report validation, independent of transport availability."""
+
+
 def archive_reader(reader, folder):
     # A rejected immutable capture may occur in both the 15:15 and closing scans.
     rejected = {}
@@ -128,7 +132,7 @@ def archive_reader(reader, folder):
     def read(item, historical=False):
         identity = (item, historical)
         if identity in rejected:
-            raise ValueError(rejected[identity])
+            raise RejectedCapture(rejected[identity])
         path = folder / item.name
         reader.download(item, path)
         try:
@@ -136,13 +140,102 @@ def archive_reader(reader, folder):
         except ValueError as exc:
             if item.md5 and len(rejected) < 512:
                 rejected[identity] = str(exc)
+                raise RejectedCapture(str(exc)) from exc
             raise
         finally:
             path.unlink()
     return read
 
 
-def publish(bundle_path, archive=None, root=ROOT):
+def _observations(files, read, start, through, as_of, *, marks=True):
+    def historical(item):
+        return read(item, historical=True)
+
+    latest = list(archive_marks(files, read, start, through)) if marks else []
+    surfaces = list(archive_surfaces(files, historical, through, as_of))
+    eod, final = {}, {}
+    closes = list(archive_observations(files, historical, through, as_of, at_close=True,
+                                       eod_marks=eod, final_minute_marks=final))
+    return latest, surfaces, closes, eod, final
+
+
+def _daily_observations(files, read, start, through, as_of, cache):
+    """Cache aggregate marks only. Rebuild seed precedence, candle-dependent fits and norms every run."""
+    from volatility_lab.core.market_calendar import CALENDAR_REVISION
+    from volatility_lab.ingestion import capture_archive, google_archive_sync
+    from volatility_lab.storage import close_forecasts, unified_history, iv_calibration, surface_seed
+    from scripts import close_surface_history, publish_snapshot_history, surface_publication
+    from volatility_lab.core import market_calendar, annual_calendar
+    from volatility_lab.pricing import pricing_policy
+
+    rules = sha256(CALENDAR_REVISION.encode())
+    rules.update(Path(__file__).read_bytes())
+    for module in (capture_archive, google_archive_sync, close_forecasts, unified_history,
+                   iv_calibration, surface_seed, annual_calendar,
+                   close_surface_history, publish_snapshot_history, surface_publication, market_calendar, pricing_policy):
+        rules.update(Path(module.__file__).read_bytes())
+    by_day = defaultdict(list)
+    for item in files:
+        if CAPTURE.fullmatch(item.name) and item.name[:10] <= through and item.size != 0:
+            by_day[item.name[:10]].append(item)
+    if not any(day >= start for day in by_day):
+        raise DriveUnavailable("No completed captures found in the chart history archive")
+
+    latest, surfaces, closes, eod, final = [], [], [], {}, {}
+    saved = {}
+    hits = 0
+    for day, items in sorted(by_day.items()):
+        eligible = (day < through and day < as_of.astimezone(IST).date().isoformat() and
+                    all(i.file_id and i.size and re.fullmatch("[0-9a-f]{32}", i.md5 or "") for i in items))
+        # Include every capture, even a late addition or a replacement with the same filename.
+        digest = rules.copy()
+        if eligible:
+            identity = sorted((i.name, i.file_id, i.size, i.md5) for i in items)
+            digest.update(json.dumps([day >= start, identity], separators=(",", ":")).encode())
+        key = digest.hexdigest()
+        prior = cache.get(day)
+        if (eligible and prior and prior["key"] == key
+                and datetime.fromisoformat(prior["checked"]) <= as_of):
+            obs = prior["rows"]
+            hits += 1
+        else:
+            def checked_read(item, historical=False):
+                nonlocal eligible
+                try:
+                    report = read(item, historical=historical)
+                except RejectedCapture:
+                    # A checksum-verified rejection is deterministic for this validation revision.
+                    raise
+                except ValueError:
+                    eligible = False
+                    raise
+                # Leave validation to the existing readers. Uncertain timestamps only prevent reuse.
+                for field in ("retrieved_at", "available_at"):
+                    if field in report:
+                        try:
+                            if datetime.fromisoformat(report[field]) > as_of:
+                                eligible = False
+                        except (TypeError, ValueError):
+                            eligible = False
+                return report
+
+            obs = _observations(items, checked_read, start, through, as_of, marks=day >= start)
+        if eligible:
+            saved[day] = dict(key=key, checked=as_of.isoformat(), rows=obs)
+        daily_latest, daily_surfaces, daily_closes, daily_eod, daily_final = obs
+        latest.extend(daily_latest)
+        surfaces.extend(daily_surfaces)
+        closes.extend(daily_closes)
+        for target, marks in ((eod, daily_eod), (final, daily_final)):
+            for symbol, values in marks.items():
+                target.setdefault(symbol, {}).update(values)
+    cache.clear()
+    cache.update(saved)
+    print(f"Reused {hits} of {len(by_day)} daily capture summaries")
+    return latest, surfaces, closes, eod, final
+
+
+def publish(bundle_path, archive=None, root=ROOT, capture_days=None):
     html = (root / "docs/index.html").read_text(encoding="utf-8")
     history = json.loads(HISTORY.search(html)[1])
     rows = {sym: {r["d"]: r for r in history[sym]} for sym in SYMBOLS}
@@ -184,19 +277,20 @@ def publish(bundle_path, archive=None, root=ROOT):
             def read(item, historical=False):
                 return read_report(archive / item.name, historical=historical)[0]
 
-        for day, symbol, mark in archive_marks(files, read, start, through):
+        if capture_days is None or archive is not None:
+            observations = _observations(files, read, start, through, as_of)
+        else:
+            observations = _daily_observations(files, read, start, through, as_of, capture_days)
+        latest, captures, close_marks, eod_marks, final_minute_marks = observations
+        for day, symbol, mark in latest:
             existing = row(symbol, day)
             if not existing.get("snapshotId") or timestamp(mark["snapshotId"]) >= timestamp(existing["snapshotId"]):
                 existing.update(mark)
-        captures = list(archive_surfaces(files, lambda item: read(item, historical=True), through, as_of))
         # The verified bundle can be newer than the checkout on a retained-forecast build.
         for symbol in SYMBOLS:
             name = symbol.lower() + "_one_year.csv"
             (Path(tmp) / name).write_text(bundle["files"][name]["csv"], encoding="utf-8")
         surface = publication(seed, captures, Path(tmp), through, as_of)
-        eod_marks, final_minute_marks = {}, {}
-        close_marks = archive_observations(files, lambda item: read(item, historical=True), through, as_of,
-                                           at_close=True, eod_marks=eod_marks, final_minute_marks=final_minute_marks)
         close_history = reconstruct_close_history(close_marks, frames)
         for symbol in surface.keys() & eod_marks.keys():
             surface[symbol]["eod_observations"] = list(eod_marks[symbol].values())
@@ -228,8 +322,13 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
     """Keep integrity failures fatal. Reuse only a trusted build's dated history on outage."""
     checkpoint = folder / "history.json"
     checksum = folder / "history.sha256"
+    capture_days = {}
+    if archive is None and checkpoint.exists() and checksum.exists():
+        raw = checkpoint.read_bytes()
+        if sha256(raw).hexdigest() == checksum.read_text(encoding="ascii").strip():
+            capture_days = json.loads(raw).get("capture_days", {})
     try:
-        publish(bundle, archive, root)
+        publish(bundle, archive, root, capture_days)
     except (DriveUnavailable, requests.exceptions.ConnectionError, requests.exceptions.Timeout) as error:
         print("Archive unavailable:", error.__class__.__name__)
         html = (root / "docs/index.html").read_text(encoding="utf-8")
@@ -253,6 +352,7 @@ def publish_with_checkpoint(bundle, folder, *, archive=None, root=ROOT):
     html = (root / "docs/index.html").read_text(encoding="utf-8")
     state = json.loads((root / "docs/live_state.json").read_bytes())
     raw = json.dumps(dict(history=json.loads(HISTORY.search(html)[1]), surface=state["surface_history"],
+                          capture_days=capture_days,
                           atm_iv_history=state["atm_iv_history"], published=state["surface_published_at"]), separators=(",", ":"), allow_nan=False).encode()
     folder.mkdir(parents=True, exist_ok=True)
     checkpoint.write_bytes(raw)
