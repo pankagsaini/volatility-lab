@@ -398,3 +398,17 @@ def test_daily_archive_keeps_transport_errors_retryable(monkeypatch):
     for error in (ValueError, charts.RejectedCapture, charts.RejectedCapture):
         charts._daily_observations([capture], read, "2026-11-17", "2026-11-18", now, cache)
     assert len(calls) == 2
+
+
+def test_legacy_rejections_do_not_scan_the_entire_session():
+    day = "2026-11-12"
+    names = ["151515", "151420", "150500", "150439", "091500"]
+    items = [desk.Capture(f"{day}_snapshot_{s}_complete.json.gz", "") for s in names]
+    seen = []
+
+    def bad(item):
+        seen.append(item)
+        raise ValueError("No verified receipt")
+
+    assert not list(desk.archive_surfaces(items, bad, day, datetime.fromisoformat(day + "T15:30:00+05:30")))
+    assert seen == items[:3]

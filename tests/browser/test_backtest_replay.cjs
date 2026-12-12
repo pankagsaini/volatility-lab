@@ -23,6 +23,9 @@ const priced=(clock,px,age=0)=>{
   return {...p,quoteEvidence:{100:[event,event]}};
 };
 const verified={priceMode:undefined,end:'09:20',exit:'09:21'};
+const inverted=priced('09:20',100);
+inverted.quoteEvidence[100][0][1]-=133;
+assert(trade([inverted,priced('09:21',105)],verified).incomplete);
 assert(trade([point('09:20',100),point('09:21',105)],verified).incomplete);
 assert(trade([priced('09:20',100,120001),priced('09:21',105)],verified).incomplete);
 assert(trade([priced('09:20',100),priced('09:21',105,-1)],verified).open);

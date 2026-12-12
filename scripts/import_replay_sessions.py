@@ -138,7 +138,9 @@ def paired_coverage(contract):
         ms = int(observed.timestamp()*1000)
         chain = next((row for row in p.get("chain", []) if row[0] == atm), None)
         if chain and all((chain[i] or 0) > 0 for i in (1, 6)) and all(
-                type(ev[0]) is int and 0 <= ms - ev[0] <= 120000 for ev in events):
+                type(ev[0]) is int and 0 <= ms - ev[0] <= 120000
+                and (len(ev) == 1 or (len(ev) == 6 and type(ev[1]) is int and ev[0] <= ev[1] <= ms))
+                for ev in events):
             trades += 1
             if (observed.hour, observed.minute) == (9, 22):
                 entries += 1
@@ -308,6 +310,23 @@ def previous_payload(directory, row, name):
     return payload
 
 
+def reconcile_trade_order(old, point):
+    """Drop only a legacy trade time later than its own unchanged quote."""
+    if old["source"] != point["source"] or old["source"] == CANDLE:
+        return old
+    evidence = old.get("quoteEvidence", {})
+    after = point.get("quoteEvidence", {})
+    cleaned = {}
+    for strike, pair in evidence.items():
+        if strike not in after or pair == after[strike]:
+            continue
+        for side, (prior, event) in enumerate(zip(pair, after[strike], strict=True)):
+            if (prior and len(prior) == 6 and type(prior[0]) is int and type(prior[1]) is int
+                    and prior[0] > prior[1] and event == [None, *prior[1:]]):
+                cleaned.setdefault(strike, pair.copy())[side] = event
+    return dict(old, quoteEvidence={**evidence, **cleaned}) if cleaned else old
+
+
 def trade_upgrade(old, point):
     """Only reconcile undated pilot prices when the same capture attests both values."""
     originals = point.get("chainLtp")
@@ -354,6 +373,8 @@ def merge_expiry(existing, incoming):
     for p in incoming["points"]:
         at = stamp(p["at"])
         old = points.get(at)
+        if old is not None:
+            old = reconcile_trade_order(old, p)
         if old is None:
             points[at] = p
         elif old["source"] == CANDLE:

@@ -4,11 +4,10 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 import json
-import math
 from pathlib import Path
 import re
 
-from volatility_lab.ingestion.capture_archive import CAPTURE, Capture
+from volatility_lab.ingestion.capture_archive import CAPTURE, Capture, archived_surface_report
 from volatility_lab.core.market_calendar import CalendarHorizonError, IST, session_window
 from volatility_lab.services.option_context import enrich_daily_context, history_norms
 from volatility_lab.storage.unified_history import SEED_FIRST, SEED_END, capture_surface, daily_surface
@@ -34,32 +33,6 @@ def read_seed(reader, folder, file_id, checksum):
     path = folder / "surface-seed.json"
     reader.download(Capture(path.name, file_id), path)
     return load_seed(path, checksum)
-
-
-def _archived_surface_report(report, name):
-    """Interpret the first collector's start stamp only for historical surface publication."""
-    if (report.get("schema") != 1 or report.get("status") != "complete"
-            or report.get("source") or "nfo_session_validated" in report
-            or not "2026-10-20" <= report["day"] <= "2026-11-13"):
-        return report
-    start = datetime.fromisoformat(report["retrieved_at"]).astimezone(IST)
-    duration = report.get("fetch_seconds")
-    if (name != start.strftime("%Y-%m-%d_snapshot_%H%M%S_complete.json.gz")
-            or type(duration) not in (float, int) or not math.isfinite(duration) or not 0 < duration <= 600):
-        return report
-    # The legacy collector recorded fetch_seconds after all requests returned.
-    finish = start + timedelta(seconds=duration)
-    receipts = [datetime.fromisoformat(r["retrieved_at"]) for r in report["records"]]
-    if not receipts or max(receipts) <= start:
-        return report
-    if min(receipts) < start or max(receipts) > finish:
-        raise ValueError("Legacy receipt falls outside the recorded fetch")
-    available = datetime.fromisoformat(report.get("available_at", finish.isoformat()))
-    if available.tzinfo is None or available < finish:
-        raise ValueError("Legacy capture availability precedes the completed fetch")
-    # The writer did not record when it had finished assembling the archive.
-    next_day = datetime.combine(start.date() + timedelta(days=1), time.min, IST)
-    return {**report, "retrieved_at": finish.isoformat(), "available_at": max(available, next_day).isoformat()}
 
 
 def _retain_chart_mark(by_symbol, symbol, mark, as_of):
@@ -99,13 +72,19 @@ def archive_observations(files, read, through, as_of, *, at_close=False, eod_mar
             target = window[1]
         first_minute = target - timedelta(minutes=1) if at_close and final_minute_marks is not None else target
         last_start = target.strftime("%H%M") + "59"
+        # A verified legacy fetch lasts at most ten minutes. Include the
+        # preceding second because the collector filename truncates fractions.
+        earliest = (first_minute - timedelta(seconds=601)).strftime("%H%M%S")
         latest = {}
         for name, item in sorted(captures.items(), reverse=True):
-            if CAPTURE.fullmatch(name)[2] > last_start:
+            slot = CAPTURE.fullmatch(name)[2]
+            if slot > last_start:
                 continue
+            if "2026-10-20" <= day <= "2026-11-13" and slot < earliest:
+                break
             try:
                 original = read(item)
-                report = _archived_surface_report(original, name)
+                report = archived_surface_report(original, name)
             except ValueError:
                 print("No accepted daily comparison from", item.name)
                 continue
@@ -129,7 +108,7 @@ def archive_observations(files, read, through, as_of, *, at_close=False, eod_mar
                 at = datetime.fromisoformat(row["available_at"])
                 if at > as_of:
                     continue
-                order = (at, completed if report is not original else at)
+                order = (at, completed if "nfo_session_validated" not in report and report.get("fetch_seconds") else at)
                 if at_close:
                     order = (datetime.fromisoformat(row["Retrieved at"]), completed)
                 if symbol not in latest or order > latest[symbol][0]:

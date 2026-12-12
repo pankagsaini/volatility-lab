@@ -140,7 +140,8 @@
         p.chain.length===1 && p.at.slice(17,19)==='00') return price;
     if (p.source==='Upstox 1-minute candle close')
       return closes.get([at,row[0],kind].join('|'))===price ? price : null;
-    const event=p.quoteEvidence?.[row[0]]?.[side]?.[0];
+    const evidence=p.quoteEvidence?.[row[0]]?.[side], event=evidence?.[0];
+    if (evidence?.length===6 && !(event<=evidence[1] && evidence[1]<=at)) return null;
     return Number.isSafeInteger(event) && event<=at && at-event<=120000 ? price : null;
   }
   function marks(p,chain,legs,mode,s,closes) {

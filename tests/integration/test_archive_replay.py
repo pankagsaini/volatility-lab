@@ -256,3 +256,26 @@ def test_legacy_modeled_daily_row_is_quarantined_until_replayed(tmp_path):
                     ('NIFTY', '2026-11-17', 'cfg', '2026-11-13T10:30:00+05:30',
                      json.dumps({'IV': 99, 'Source': 'Upstox L1 LTP + Black-76 Forward Model'})))
     assert recorded_context(path, 'NIFTY', 'cfg').empty
+
+
+def test_historical_start_stamp_is_normalized_before_receipt_checks(tmp_path):
+    from hashlib import sha256
+    from volatility_lab.ingestion.capture_archive import read_report
+
+    saved = report("2026-11-13T15:15:28+05:30")
+    del saved["nfo_session_validated"]
+    saved.update(retrieved_at="2026-11-13T15:15:25+05:30", fetch_seconds=4)
+    file = tmp_path / "2026-11-13_snapshot_151525_complete.json.gz"
+    raw = json.dumps(saved).encode()
+    file.write_bytes(gzip.compress(raw))
+    rebuilt, digest = read_report(file, historical=True)
+    assert rebuilt["retrieved_at"] == "2026-11-13T15:15:29+05:30"
+    assert rebuilt["available_at"] == "2026-11-14T00:00:00+05:30"
+    assert digest == sha256(raw).hexdigest() and gzip.decompress(file.read_bytes()) == raw
+    with pytest.raises(ValueError):
+        read_report(file)
+    for change in [dict(fetch_seconds=2), dict(nfo_session_validated=True),
+                   dict(available_at="2026-11-13T15:15:27+05:30")]:
+        file.write_bytes(gzip.compress(json.dumps({**saved, **change}).encode()))
+        with pytest.raises(ValueError):
+            read_report(file, historical=True)
