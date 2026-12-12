@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.public_artifact import fetch_json
 from scripts.publish_index_research import KEYS, relay
-from scripts.snapshot_membership import active_chain_times
+from scripts.snapshot_membership import active_chain_times, session_periods
 from volatility_lab.core.market_calendar import IST
 from volatility_lab.pricing.pricing_policy import number, timestamp
 
@@ -33,6 +33,7 @@ def validated(report, now):
     records = {r["label"]: r for r in report["records"]}
     if len(records) != len(report["records"]) or not fresh(records["quotes"]["retrieved_at"]):
         raise ValueError("Duplicate or stale secondary records")
+    quote_receipt = timestamp(records['quotes']['retrieved_at'])
     books = {q["instrument_token"]: q for q in records.pop("quotes")["data"].values()}
     ms = stamp.timestamp() * 1000
     grace = 60000 if report.get("capture_slot") == "close" else 0
@@ -40,8 +41,14 @@ def validated(report, now):
         chains = active_chain_times(report, sym, stamp)
         quote = books[key]
         exchange = session["exchanges"]["BFO" if sym == "SENSEX" else "NFO"]
-        if (not (exchange["start"] <= ms < exchange["end"] + grace and session["start"] <= ms < session["end"] + grace)
-                or not fresh(quote["timestamp"]) or (number(quote["last_price"]) or 0) <= 0):
+        periods = session_periods(exchange, day, primary=False)
+        opened = next((start for start, end in periods
+                       if start <= ms < end + (grace if end == exchange["end"] else 60000)), None)
+        event = timestamp(quote["timestamp"])
+        if (opened is None or not session["start"] <= ms < session["end"] + grace
+                or not fresh(quote["timestamp"]) or event > quote_receipt or event.timestamp()*1000 < opened
+                or any(t.timestamp()*1000 < opened for t in chains.values())
+                or (number(quote["last_price"]) or 0) <= 0):
             raise ValueError(f"Missing eligible {sym} spot")
         meta = catalogue["indices"][sym]
         for expiry in chains:

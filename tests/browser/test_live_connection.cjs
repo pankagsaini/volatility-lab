@@ -668,6 +668,25 @@ async function main() {
   assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad), 'One-lot straddle requires a known lot size');
   books.catalogue = {indices:{NIFTY:{option_lot_sizes:{[expiry]:65}}}};
   assert.equal(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad,22);
+  const late=clone(books);
+  for (const r of late.records) {
+    r.retrieved_at=new Date(Date.parse(late.retrieved_at)-45000).toISOString();
+    if (r.chain_retrieved_at) r.chain_retrieved_at=r.retrieved_at;
+  }
+  const misordered=web.normalizeLiveSnapshot(late).catalog.NIFTY[0];
+  assert(!misordered.spotQuoteAt && !Number.isFinite(misordered.strad));
+  assert(misordered.chain.every(n=>!n.cQuoteAt && !n.pQuoteAt));
+  const opening=clone(books);
+  opening.retrieved_at=opening.day+'T09:15:02+05:30';
+  const before=opening.day+'T09:14:59+05:30';
+  for (const r of opening.records) {
+    r.retrieved_at=opening.retrieved_at;
+    if (r.chain_retrieved_at) r.chain_retrieved_at=r.retrieved_at;
+    if (r.label==='quotes') Object.values(r.data).forEach(q=>q.timestamp=before);
+    else for (const row of r.data) for (const side of ['call_options','put_options']) row[side].market_data.quote_timestamp=before;
+  }
+  const preopen=web.normalizeLiveSnapshot(opening).catalog.NIFTY[0];
+  assert(!preopen.spotQuoteAt && !Number.isFinite(preopen.strad));
   const callDepth = legRows[0].call_options.market_data;
   const forwardCapture = clone(books);
   const forwardRec = forwardCapture.records.find(r=>r.label.startsWith('NIFTY|'));

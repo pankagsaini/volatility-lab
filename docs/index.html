@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-wCoxnSLMQbQ1PFZ8lO7gSrSOejZOQpRnqsvD/hLJcJ8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-hqG6w4LaxuLzDlShXyzNydmaMpA4H36tkbGAs97Zjy8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -41,11 +41,11 @@
   </script>
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261206" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
-  <script src="scripts/trading-sessions.js?v=freeze-3"></script>
+  <script src="scripts/trading-sessions.js?v=freeze-4"></script>
   <script src="scripts/rolling-replay.js?v=freeze-3"></script>
-  <script src="scripts/rolling-workspace.js?v=freeze-3"></script>
+  <script src="scripts/rolling-workspace.js?v=freeze-4"></script>
   <script src="scripts/backtest-workspace.js?v=freeze-3"></script>
-  <script src="scripts/index-pilot.js?v=20261208-expiry"></script>
+  <script src="scripts/index-pilot.js?v=freeze-3"></script>
   <script src="scripts/expiry-chain.js?v=5"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=dated-sessions-1"></script>
@@ -954,7 +954,9 @@
         const midnight = Date.parse(isoDay+'T00:00:00+05:30');
         const session = windowMs === undefined ? TradingSessions.session(isoDay) : windowMs &&
           {startMins:(windowMs.start-midnight)/60000,endMins:(windowMs.end-midnight)/60000};
-        const paused = !!session && mins >= session.breakStart && mins < session.breakEnd;
+        const paused = windowMs?.windows ? !windowMs.windows.some(w=>d.getTime()>=w.start && d.getTime()<w.end)
+          : session?.windows ? !session.windows.some(w=>mins>=w.startMins && mins<w.endMins)
+          : !!session && mins >= session.breakStart && mins < session.breakEnd;
         const open = !!session && !paused && mins >= session.startMins && mins < session.endMins;
         const pre = !!session && mins >= session.startMins - 15 && mins < session.startMins;
         const status = open ? 'LIVE' : pre ? 'PRE-OPEN' :
@@ -2540,15 +2542,29 @@
         if (payload.day && payload.day !== sessionDay) throw new Error('Snapshot session date mismatch');
         const nfo = payload.exchange_session?.exchanges?.NFO;
         const midnight = Date.parse(sessionDay + 'T00:00:00+05:30');
-        const dated = payload.nfo_window || (nfo && {day:sessionDay, startMins:(nfo.start-midnight)/60000, endMins:(nfo.end-midnight)/60000});
+        const minutes = w => ({startMins:(w.start-midnight)/60000, endMins:(w.end-midnight)/60000});
+        const dated = payload.nfo_window || (nfo && {day:sessionDay, ...minutes(nfo),
+          ...(Array.isArray(nfo.windows) ? {windows:nfo.windows.map(minutes)} : {})});
         const observed = TradingSessions.captureHours(dated, asOf);
+        const localHours = observed || TradingSessions.session(sessionDay);
+        const eventOK = (value, receipt, bse) => {
+          const at = liveTimestamp(value), received = liveTimestamp(receipt);
+          if (!(captured - 120000 <= at && at <= received && received <= captured)) return false;
+          const actual = payload.exchange_session?.exchanges?.[bse ? 'BFO' : 'NFO'];
+          if (actual) return (actual.windows || [actual]).some(w=>at >= w.start && captured < w.end+60000);
+          if (!localHours) return false;
+          const periods = localHours.windows || (localHours.breakStart != null
+            ? [{startMins:localHours.startMins,endMins:localHours.breakStart},
+               {startMins:localHours.breakEnd,endMins:localHours.endMins}] : [localHours]);
+          return periods.some(w=>at >= midnight+w.startMins*60000 && captured < midnight+(w.endMins+1)*60000);
+        };
         var catalog = Object.fromEntries(Object.keys(symbols).map(s => [s, []]));
         var quotesRec = payload.records.find(function(r) { return r.label === 'quotes'; });
         const quotes = new Map();
         for (const quote of Object.values(quotesRec && quotesRec.data || {})) {
           if (!quote?.instrument_token || quotes.has(quote.instrument_token)) continue;
-          const age = captured - liveTimestamp(quote.timestamp);
-          if (age >= 0 && age <= 120000) quotes.set(quote.instrument_token, quote);
+          if (eventOK(quote.timestamp, quotesRec.retrieved_at, quote.instrument_token.startsWith('BSE_')))
+            quotes.set(quote.instrument_token, quote);
         }
         const vixQuote = quotes.get('NSE_INDEX|India VIX');
         var seen = {};
@@ -2561,7 +2577,7 @@
           var recordAge = captured - liveTimestamp(rec.retrieved_at);
           if (!isFinite(recordAge) || recordAge < 0 || recordAge > 120000) throw new Error('Stale chain');
           var greeksAge = captured - liveTimestamp(rec.chain_retrieved_at || rec.retrieved_at);
-          if (!isFinite(greeksAge) || greeksAge < 0 || greeksAge > 120000) throw new Error('Stale chain Greeks');
+          if (!isFinite(greeksAge) || greeksAge < recordAge || greeksAge > 120000) throw new Error('Stale chain Greeks');
           var dte = (TradingSessions.expiryMillis(expiry, observed) - captured) / 86400000;
           // Broker observations remain usable beyond the verified market-calendar horizon.
           // A model requiring an exact expiry clock still receives no time to expiry.
@@ -2579,15 +2595,17 @@
               var md = option.market_data || {}, greek = option.option_greeks || {};
               node[prefix + 'Ltp'] = liveNumber(md.ltp);
               node[prefix + 'Key'] = option.instrument_key;
-              node[prefix + 'TradeAt'] = md.last_trade_time || null;
-              node[prefix + 'BookSource'] = md.quote_timestamp ? md.quote_source : null;
+              const validEvent = t => eventOK(t,rec.retrieved_at,sym === 'SENSEX');
+              node[prefix + 'TradeAt'] = validEvent(md.last_trade_time) ? md.last_trade_time : null;
+              const event = md.quote_timestamp || md.feed_timestamp || md.currentTs || md.ts;
+              node[prefix + 'BookSource'] = md.quote_timestamp && validEvent(event) ? md.quote_source : null;
               node[prefix + 'Bid'] = liveNumber(md.bid_price);
               node[prefix + 'Ask'] = liveNumber(md.ask_price);
               node[prefix + 'BidQty'] = liveNumber(md.bid_qty);
               node[prefix + 'AskQty'] = liveNumber(md.ask_qty);
               const oi = liveNumber(md.oi);
               node[prefix + 'Oi'] = Number.isFinite(oi) && oi >= 0 ? oi / 1000 : null;
-              node[prefix + 'QuoteAt'] = md.quote_timestamp || md.feed_timestamp || md.currentTs || md.ts || null;
+              node[prefix + 'QuoteAt'] = validEvent(event) ? event : null;
               node[prefix + 'Iv'] = liveNumber(greek.iv);
               for (const name of ['Gamma','Vega','Theta']) node['broker'+(prefix==='c'?'Call':'Put')+name] = liveNumber(greek[name.toLowerCase()]);
               node[prefix + 'Delta'] = liveNumber(greek.delta);

@@ -41,10 +41,10 @@ def assess_quote(quote,now,max_spread,closing=False):
     try:
         now=timestamp(now);stamp=timestamp(quote.get('timestamp'))
         age=(now-stamp).total_seconds();result['quote_age_seconds']=age
-        if age < -5:return reject('stale_or_future_quote')
+        if age < 0:return reject('stale_or_future_quote')
         if closing:
             if stamp.date()!=now.date() or stamp.hour<15:return reject('wrong_closing_session')
-        elif not -5<=age<=60:return reject('stale_or_future_quote')
+        elif age > 60:return reject('stale_or_future_quote')
     except (ValueError,TypeError):return reject('missing_quote_timestamp')
     depth=quote.get('depth') or {}
     if not isinstance(depth,dict):depth={}

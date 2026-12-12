@@ -24,19 +24,25 @@ for (const file of files) {
     const midnight = Date.parse(day+'T00:00:00+05:30'), dated = report.nfo_window;
     const observed = exchanges ? exchanges[symbol==='SENSEX' ? 'BFO' : 'NFO'] || null :
       dated?.day===day && group==='primary' ? {start:midnight+dated.startMins*60000,end:midnight+dated.endMins*60000} : undefined;
+    if (observed && !exchanges && dated?.windows !== undefined) {
+      if (!Array.isArray(dated.windows)) continue;
+      observed.windows = dated.windows.map(period=>({start:midnight+period.startMins*60000,end:midnight+period.endMins*60000}));
+    }
     const session = calendar.expirySession(day,symbol,observed);
     if (!session || at<session.start || at>=session.segmentEnd+60000) continue;
     windows[symbol]={start:session.start,end:session.segmentEnd};
     const inside = t => {
       const mins = (t-midnight)/60000;
-      return t>=session.start && t<session.end && !(mins>=session.hours.breakStart && mins<session.hours.breakEnd);
+      return t>=session.start && t<session.end &&
+        (!session.hours.windows || session.hours.windows.some(h=>h.startMins<=mins && mins<h.endMins)) &&
+        !(mins>=session.hours.breakStart && mins<session.hours.breakEnd);
     };
     const quote = basisQuote(report,symbol,day);
     if (quote && inside(at) && inside(quote[1]) && (quote[4]===null || inside(quote[4]))) basis[symbol]=quote;
     const recs=report.records.filter(r=>r.label===symbol+'|'+day);
     if (recs.length!==1 || (group==='primary' && report.status!=='complete')) continue;
     const snap=capture(recs[0],symbol,day,report.retrieved_at);
-    if (snap && inside(snap.at)) points[symbol]=[snap.at,snap.atm,snap.iv];
+    if (snap && inside(at) && inside(snap.at)) points[symbol]=[snap.at,snap.atm,snap.iv];
   }
   const verifiedCatalogue=report.status==='complete' && symbols.every(s=>Array.isArray(indices[s]?.option_expiries) && indices[s].option_expiries.length);
   result[path.basename(file)]={outsideExpiry:verifiedCatalogue && listed.length===0,points,basis,windows};

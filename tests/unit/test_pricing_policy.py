@@ -42,12 +42,21 @@ class TestPricingSelection(unittest.TestCase):
         self.assertIsNone(select_model(self.chain, **self.args)['model'])
 
     def test_archive_sources_cannot_look_ahead(self):
-        source=dict(rate_source=dict(source='https://www.rbi.org.in/',sha256='fixture',checked_at=self.stamp,model_rate=.06),
-                    dividend_source=dict(source='https://www.niftyindices.com/Factsheet/ind_nifty50.pdf',sha256='fixture',
+        source=dict(rate_source=dict(source='https://www.rbi.org.in/',sha256='a'*64,checked_at=self.stamp,
+                                     yield_percent=math.expm1(.06*91/365)*365/91*100,model_rate=.06),
+                    dividend_source=dict(source='https://www.niftyindices.com/Factsheet/ind_nifty50.pdf',sha256='b'*64,yield_percent=1.42,
                                          checked_at=self.stamp,as_of='2026-10-30',model_yield=.0142))
         self.assertEqual(recorded_inputs(source,'NIFTY',self.stamp),(.06,.0142))
         self.assertEqual(recorded_inputs(source,'NIFTY','2026-11-12T04:30:00Z'),(None,None))
         self.assertEqual(recorded_inputs({},'NIFTY',self.stamp),(None,None))
+        for field, bad in [('sha256','fake'),('model_rate',.25),('yield_percent',None)]:
+            payload = deepcopy(source)
+            payload['rate_source'][field] = bad
+            self.assertEqual(recorded_inputs(payload,'NIFTY',self.stamp),(None,.0142))
+        for field, bad in [('sha256','fake'),('model_yield',.025),('checked_at','2026-10-29T12:00:00Z')]:
+            payload = deepcopy(source)
+            payload['dividend_source'][field] = bad
+            self.assertEqual(recorded_inputs(payload,'NIFTY',self.stamp),(.06,None))
 
     def test_subday_and_expired(self):
         self.args['years']=.01/365

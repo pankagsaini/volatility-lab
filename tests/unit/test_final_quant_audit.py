@@ -197,10 +197,11 @@ def test_independent_audit_uses_actual_expiry_close_and_recorded_inputs():
     payload = {'spot': 100, 'valuation': observed, 'broker_option_chain': [
         {'expiry': '2026-11-17', 'strike_price': 100}], 'spot_quote': {'timestamp': observed},
         'pricing_inputs': {
-            'rate_source': {'model_rate': .06, 'checked_at': observed, 'sha256': 'test-rate',
+            'rate_source': {'model_rate': .06, 'checked_at': observed, 'sha256': 'a'*64,
+                            'yield_percent': math.expm1(.06*91/365)*365/91*100,
                             'source': 'https://www.rbi.org.in/'},
             'dividend_source': {'model_yield': .01, 'as_of': '2026-10-30', 'checked_at': observed,
-                                'sha256': 'test-dividend',
+                                'sha256': 'b'*64, 'yield_percent': 1.0,
                                 'source': 'https://www.niftyindices.com/Factsheet/ind_nifty50.pdf'}}}
     with patch.object(data_accuracy, 'synthetic_future', return_value={}) as calculate:
         data_accuracy.check_row({'Expiry': '2026-11-17', 'Instrument': 'NIFTY'}, payload, None)

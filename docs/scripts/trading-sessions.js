@@ -58,7 +58,7 @@ const TradingSessions = (() => {
     for (const period of periods) {
       const start = period?.startMins, end = period?.endMins;
       if (!Number.isInteger(start) || !Number.isInteger(end) || start <= previous || end <= start || end >= 1440) return;
-      if (minutes >= start && minutes < end + (end === window.endMins ? 1 : 0)) inSession = true;
+      if (minutes >= start && minutes < end + 1) inSession = true;
       previous = end;
     }
     if (!inSession || window.startMins !== periods[0].startMins || window.endMins !== previous) return;

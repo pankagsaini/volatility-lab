@@ -61,6 +61,19 @@ def test_retain_saved_snapshot_preserves_broker_data_and_rejects_ineligible_repl
     assert restored['nfo_window'] == hours
     assert 'forward_ledger' not in restored
 
+    windows = [{'startMins':555,'endMins':600}, {'startMins':620,'endMins':940}]
+    captured['nfo_window']['windows'] = [dict(w, internal='private') for w in windows]
+    refresh_forecasts.retain_snapshot(output)
+    assert json.loads(output.read_bytes())['nfo_window'] == dict(hours, windows=windows)
+    before = output.read_bytes()
+    for key, value in [('startMins', 590), ('endMins', 929), ('windows', windows[::-1]),
+                       ('windows',[windows[0],dict(windows[1],startMins=690)])]:
+        captured['nfo_window'] = dict(hours, windows=windows)
+        captured['nfo_window'][key] = value
+        with pytest.raises(ValueError, match='session|periods'):
+            refresh_forecasts.retain_snapshot(output)
+        assert output.read_bytes() == before
+    captured['nfo_window'] = hours
     bank['chain_retrieved_at'] = '2026-11-13T10:27:59+05:30'
     with pytest.raises(ValueError, match='capture window'):
         refresh_forecasts.retain_snapshot(output)

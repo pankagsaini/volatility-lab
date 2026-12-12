@@ -21,6 +21,7 @@ assert.equal(expirySession(dated.day,'NIFTY').end,expiryMillis(dated.day));
 assert.equal(expiryMillis(dated.day),stamp('15:30',dated.day));
 const split = {day:'2027-01-06',startMins:555,endMins:750,
   windows:[{startMins:555,endMins:600},{startMins:690,endMins:750}]};
+assert.equal(captureHours(split,'2027-01-06T10:00:31+05:30').endMins,750);
 assert.equal(captureHours(split, '2027-01-06T10:15:00+05:30'),undefined);
 assert.equal(captureHours({...split,startMins:690}, '2027-01-06T11:35:00+05:30'),undefined);
 assert.equal(captureHours({...split,day}, day+'T11:35:00+05:30').breakStart,600);

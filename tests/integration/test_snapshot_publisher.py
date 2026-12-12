@@ -42,3 +42,48 @@ def test_publish_keeps_missing_broker_leg_and_unobserved_close_null(tmp_path, mo
 @pytest.mark.parametrize("leg", [float("inf"), True, float("nan"), -1, None])
 def test_unusable_iv_cannot_become_a_published_average(leg):
     assert publisher.average([16, leg]) is None
+
+
+
+def test_fallback_rolls_after_expiry_and_keeps_unmodelled_contracts(tmp_path,monkeypatch):
+    day, stamp = '2026-12-29', '2026-12-29T15:30:03+05:30'
+    raw = {'schema':1,'provider':'Upstox','mode':'snapshot','status':'complete','day':day,
+           'retrieved_at':stamp,'nfo_session_validated':True,'catalogue':{'indices':{}},
+           'records':[{'label':'quotes','retrieved_at':stamp,'data':{}}]}
+    expiries = [day,'2027-01-05']
+    for symbol,key in [('NIFTY','NSE_INDEX|Nifty 50'),('BANKNIFTY','NSE_INDEX|Nifty Bank')]:
+        raw['catalogue']['indices'][symbol] = {'option_expiries':expiries,'futures':[]}
+        for expiry in expiries:
+            leg = {'option_greeks':{'iv':16},'market_data':{'ltp':100}}
+            row = dict(underlying_key=key,underlying_spot_price=25001,strike_price=25000,expiry=expiry,
+                       call_options=leg,put_options=leg)
+            raw['records'].append({'label':symbol+'|'+expiry,'data':[row],'retrieved_at':stamp})
+    path = tmp_path / (day+'_snapshot_153003_complete.json.gz')
+    path.write_bytes(gzip.compress(json.dumps(raw).encode()))
+    page = tmp_path/'docs/index.html'
+    page.parent.mkdir()
+    page.write_text('var REAL_HISTORICAL_1Y = {"NIFTY":[],"BANKNIFTY":[]};\nvar marketCatalog = {};\n')
+    monkeypatch.setattr(publisher,'ROOT',tmp_path)
+    publisher.build(tmp_path,day)
+    saved = page.read_text()
+    catalog = json.loads(re.search(r'var marketCatalog = (.*);',saved)[1])
+    for symbol in catalog:
+        [item] = catalog[symbol]
+        assert item['expiry'] == '2027-01-05' and item['dte'] is None and item['iv'] == 16
+        assert item['strad'] is None  # LTP alone cannot establish a two-sided mark.
+    raw['records'][-1]['retrieved_at'] = '2026-12-29T15:30:26+05:30'
+    path.write_bytes(gzip.compress(json.dumps(raw).encode()))
+    with pytest.raises(ValueError,match='capture window'):
+        publisher.build(tmp_path,day)
+    assert page.read_text() == saved
+
+
+def test_anchor_event_cannot_postdate_individual_receipt(tmp_path):
+    rec = {'retrieved_at':'2026-12-15T12:00:00+05:30'}
+    raw = {'retrieved_at':'2026-12-15T12:01:00+05:30'}
+    book = dict(quote_timestamp=rec['retrieved_at'], bid_price=199,ask_price=201,bid_qty=75,ask_qty=75)
+    row = dict(expiry='2026-12-15',strike_price=25000,call_options={'market_data':book},
+               put_options={'market_data':book})
+    assert publisher.anchor_point(row,rec,raw,tmp_path)['strad'] == 400
+    book['quote_timestamp'] = '2026-12-15T12:00:45+05:30'
+    assert publisher.anchor_point(row,rec,raw,tmp_path)['strad'] is None

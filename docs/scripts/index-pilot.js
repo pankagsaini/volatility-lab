@@ -72,7 +72,9 @@ window.IndexPilot = (() => {
       const q = quotes.get(keys[symbol]);
       const age = stamp - timestampMillis_(q?.timestamp);
       const window = session.exchanges ? session.exchanges[symbol === 'SENSEX' ? 'BFO' : 'NFO'] : session;
-      if (!window) return false;
+      const quoteTime = timestampMillis_(q?.timestamp), receipt = Date.parse(books[0].retrieved_at);
+      if (!window || !(quoteTime<=receipt && receipt<=stamp) ||
+          !(window.windows || [window]).some(w=>quoteTime>=w.start && stamp<w.end+60000)) return false;
       if (!(q?.last_price > 0 && age >= 0 && age <= 120000 && stamp >= window.start &&
             stamp < window.end + (payload.capture_slot === 'close' ? 60000 : 0))) return false;
       const meta = indices[symbol];

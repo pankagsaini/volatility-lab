@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.publish_live_state import build, verify_forecast_availability, write_state  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
-from scripts.snapshot_membership import active_chain_times  # noqa: E402
+from scripts.snapshot_membership import active_chain_times, public_nfo_window  # noqa: E402
 from volatility_lab.core.market_data import IST, candles_to_frame  # noqa: E402
 from volatility_lab.core.market_calendar import CalendarHorizonError, completed_session, require_sourced  # noqa: E402
 from volatility_lab.ingestion.google_archive_sync import validate_report  # noqa: E402
@@ -99,8 +99,8 @@ def write_public_snapshot(snapshot, output, now):
               'records', 'catalogue', 'risk_metrics', 'exchange_calendar', 'daily_history', 'closing_risk')
     saved = {key: snapshot[key] for key in fields if key in snapshot}
     window = snapshot.get('nfo_window')
-    if isinstance(window, dict) and window.get('day') == snapshot.get('day'):
-        saved['nfo_window'] = {k: window[k] for k in ('day', 'startMins', 'endMins') if k in window}
+    if window is not None:
+        saved['nfo_window'] = public_nfo_window(window, snapshot['day'])
     validate_report(saved)
     captured = pd.Timestamp(saved['retrieved_at'])
     if captured > now:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from typing import Any
-from volatility_lab.core.option_book import book_issue
+from volatility_lab.pricing.pricing_policy import book, fresh
 import numpy as np
 import pandas as pd
 from option_math import (
@@ -18,59 +18,6 @@ from option_math import (
 )
 
 MODEL_NAME = 'Black-76 Forward Model · F = K + e^{rT}(C − P)'
-
-
-def _timestamp_utc(value):
-    """Parse ISO or explicit epoch timestamps without pandas' nanosecond guess."""
-    if value is None or value == '':
-        return None
-    try:
-        if isinstance(value, (int, float)) or str(value).strip().isdigit():
-            numeric = float(value)
-            if not np.isfinite(numeric):
-                return None
-            stamp = pd.to_datetime(numeric, unit='ms' if abs(numeric) > 1e11 else 's', utc=True)
-        else:
-            stamp = pd.Timestamp(value)
-        if pd.isna(stamp) or stamp.tzinfo is None:
-            return None
-        return stamp.tz_convert('UTC')
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def _fresh_quote(value, as_of, max_age_seconds=60.0) -> bool:
-    stamp_value = (value.get('timestamp') or value.get('quote_timestamp')) if hasattr(value, 'get') else None
-    if not stamp_value or as_of is None:
-        return False
-    stamp = _timestamp_utc(stamp_value)
-    reference = _timestamp_utc(as_of)
-    if stamp is None or reference is None:
-        return False
-    try:
-        age = (reference - stamp).total_seconds()
-        return -5.0 <= age <= float(max_age_seconds)
-    except (TypeError, ValueError, OverflowError):
-        return False
-
-
-def _book_mid(value):
-    if not hasattr(value, 'get'):
-        return None
-    depth = value.get('depth') or {}
-    bid_rows = depth.get('buy') or [] if isinstance(depth, dict) else []
-    ask_rows = depth.get('sell') or [] if isinstance(depth, dict) else []
-    bid_row = bid_rows[0] if bid_rows and isinstance(bid_rows[0], dict) else {}
-    ask_row = ask_rows[0] if ask_rows and isinstance(ask_rows[0], dict) else {}
-    bid = bid_row.get('price', value.get('bid', value.get('bid_price', value.get('Bid'))))
-    ask = ask_row.get('price', value.get('ask', value.get('ask_price', value.get('Ask'))))
-    try:
-        bid, ask = float(bid), float(ask)
-    except (TypeError, ValueError):
-        return None
-    if book_issue(bid, ask, bid_row.get("quantity", value.get("bid_qty", value.get("BidQty"))), ask_row.get("quantity", value.get("ask_qty", value.get("AskQty")))):
-        return None
-    return (bid + ask) / 2.0
 
 
 def _same_expiry_month(first, second):
@@ -157,7 +104,7 @@ def calculate(
             'Black-76 ATM IV': None, 'Synthetic status': 'Quote valuation timestamp unavailable',
             'Pricing model': MODEL_NAME,
         }
-    if not _fresh_quote({'timestamp': spot_timestamp}, as_of, max_quote_age_seconds):
+    if not fresh(spot_timestamp, as_of, max_quote_age_seconds):
         return {
             'ATM strike': None, 'ATM call LTP': None, 'ATM put LTP': None,
             'Synthetic future': None, 'Month future LTP': None, 'Basis': None,
@@ -214,9 +161,8 @@ def calculate(
     pe_row = df[(df[strike_col] == atm_k) & (df[type_col].astype(str).str.upper() == 'PE')].iloc[0]
 
     def _px(row):
-        if not _fresh_quote(row, as_of, max_quote_age_seconds):
-            return np.nan
-        return _book_mid(row) or np.nan
+        validated = book(row.to_dict(), as_of, max_quote_age_seconds)
+        return validated['mid'] if validated else np.nan
 
     c_px = _px(ce_row)
     p_px = _px(pe_row)

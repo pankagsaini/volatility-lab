@@ -1,6 +1,7 @@
 """Fast cached pricing inputs; official-source checks never block rendering (Black-76 Forward Model Edition)."""
 from volatility_lab.runtime.settings import data_dir as runtime_data_dir
 from volatility_lab import PACKAGE_ROOT
+from volatility_lab.pricing.pricing_policy import recorded_inputs
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -57,13 +58,10 @@ def _read(name):
 def get_rate():
     ensure_refresh()
     saved = _read('risk_free_rate.json')
-    try:
-        age = (datetime.now(IST) - datetime.fromisoformat(saved['checked_at'])).total_seconds()
-        valid = (saved.get('source') == 'https://www.rbi.org.in/' and saved.get('sha256')
-                 and 0 <= age <= 7 * 86400 and 0 <= float(saved['model_rate']) < .30)
-    except (KeyError, TypeError, ValueError):
-        valid = False
-    if not valid:
+    if not isinstance(saved, dict):
+        saved = {}
+    rate, _ = recorded_inputs({'rate_source': saved}, 'NIFTY', datetime.now(IST))
+    if rate is None:
         saved['model_rate'] = None
         saved['error'] = 'No recent verified RBI rate; background check in progress.'
     if saved:
@@ -75,9 +73,12 @@ def get_rate():
 def get_yields():
     ensure_refresh()
     saved = _read('dividend_yields.json')
-    today = datetime.now(IST).date()
+    if not isinstance(saved, dict):
+        saved = {}
+    now = datetime.now(IST)
+    today = now.date()
     for symbol in ('NIFTY', 'BANKNIFTY'):
-        item = dict(saved.get(symbol, {}))
+        item = dict(saved[symbol]) if isinstance(saved.get(symbol), dict) else {}
         saved[symbol] = item
         try:
             age = (today - datetime.fromisoformat(item.get('as_of', '')).date()).days
@@ -93,15 +94,7 @@ def get_yields():
                 item['error'] = 'No recent verified dividend yield; background check in progress.'
         else:
             item['stale'] = False
-        expected = 'https://www.niftyindices.com/Factsheet/' + ('ind_nifty50.pdf' if symbol == 'NIFTY' else 'ind_nifty_bank.pdf')
-        try:
-            valid_yield = 0 <= float(item['model_yield']) <= .15
-            checked = datetime.fromisoformat(item['checked_at'])
-            valid_yield = valid_yield and checked.tzinfo is not None and checked <= datetime.now(IST)
-        except (ValueError, TypeError, KeyError):
-            valid_yield = False
-        if item.get('source') != expected or not item.get('sha256') or not valid_yield:
-            item['model_yield'] = None
+        _, item['model_yield'] = recorded_inputs({'dividend_source': item}, symbol, now)
     return saved
 
 

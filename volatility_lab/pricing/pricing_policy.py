@@ -5,6 +5,7 @@ Spreads are percentages of each leg's midpoint; both must be strictly below 3%.
 """
 from datetime import datetime, timezone
 import math
+import re
 from volatility_lab.core.option_book import book_issue
 
 
@@ -60,20 +61,31 @@ def book(quote, as_of, max_age=120):
 def recorded_inputs(payload, symbol, as_of):
     """Read only sourced inputs known at the time of an archived broker capture."""
     reference = timestamp(as_of)
-    rate, div = payload.get('rate_source') or {}, payload.get('dividend_source') or {}
-    r, q = number(rate.get('model_rate')), number(div.get('model_yield'))
+    rate = payload.get('rate_source') if isinstance(payload.get('rate_source'), dict) else {}
+    div = payload.get('dividend_source') if isinstance(payload.get('dividend_source'), dict) else {}
+
+    def has_receipt(row):
+        return isinstance(row.get('sha256'), str) and re.fullmatch(r'[a-f0-9]{64}', row['sha256'])
+
+    def numeric(row, field):
+        return number(row.get(field)) if type(row.get(field)) in (int, float) else None
+
+    r, q = numeric(rate, 'model_rate'), numeric(div, 'model_yield')
+    y, pct = numeric(rate, 'yield_percent'), numeric(div, 'yield_percent')
     checked = timestamp(rate.get('checked_at'))
     from volatility_lab.pricing.factsheet_sources import factsheet_url
     expected = factsheet_url(symbol, div.get('as_of'))
     if not (reference and checked and 0 <= (reference-checked).total_seconds() <= 7*86400
-            and rate.get('source') == 'https://www.rbi.org.in/' and rate.get('sha256')
-            and r is not None and 0 <= r < .30):
+            and rate.get('source') == 'https://www.rbi.org.in/' and has_receipt(rate)
+            and y is not None and 0 < y < 30 and r is not None
+            and abs(r - math.log1p(y/100*91/365)*365/91) < 1e-10):
         r = None
     published = timestamp(str(div.get('as_of')) + 'T00:00:00+05:30')
     div_checked = timestamp(div.get('checked_at'))
-    if not (reference and published and div_checked and div_checked <= reference
-            and 0 <= (reference-published).total_seconds() <= 62*86400
-            and expected and div.get('source') == expected and div.get('sha256') and q is not None and 0 <= q <= .15):
+    if not (reference and published and div_checked and published <= div_checked <= reference
+            and (reference-published).total_seconds() <= 62*86400
+            and expected and div.get('source') == expected and has_receipt(div)
+            and q is not None and 0 <= q <= .15 and pct is not None and abs(q-pct/100) < 1e-10):
         q = None
     return r, q
 
