@@ -68,6 +68,16 @@
     "missing": [],
     "pendingDailyClose": []
   },
+  "2026-12-05": {
+    "exchangeClosed": true,
+    "files": 0,
+    "missing": []
+  },
+  "2026-12-06": {
+    "exchangeClosed": true,
+    "files": 0,
+    "missing": []
+  },
   "2026-12-07": {
     "coverage": {
       "FINNIFTY": {
@@ -236,6 +246,9 @@
   "2026-12-10": {
     "coverage": {
       "FINNIFTY": {
+        "atmBookPairs": 381,
+        "atmTradePairs": 88,
+        "atmTradePairsAt0922": 0,
         "bookAtClose": true,
         "bookMinutes": 389,
         "candleOnlyMinutes": 0,
@@ -249,9 +262,18 @@
           "15:17"
         ],
         "nativeClose": true,
-        "nativeMinutes": 389
+        "nativeMinutes": 389,
+        "nativePoints": 390,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "15:06",
+          "15:17"
+        ]
       },
       "MIDCPNIFTY": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 309,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": true,
         "bookMinutes": 389,
         "candleOnlyMinutes": 0,
@@ -265,9 +287,18 @@
           "15:17"
         ],
         "nativeClose": true,
-        "nativeMinutes": 389
+        "nativeMinutes": 389,
+        "nativePoints": 390,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "15:06",
+          "15:17"
+        ]
       },
       "SENSEX": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 382,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": true,
         "bookMinutes": 389,
         "candleOnlyMinutes": 0,
@@ -281,11 +312,17 @@
           "15:17"
         ],
         "nativeClose": true,
-        "nativeMinutes": 389
+        "nativeMinutes": 389,
+        "nativePoints": 390,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "15:06",
+          "15:17"
+        ]
       }
     },
-    "coverageVersion": 1,
-    "digest": "4f935b8d60512cd5a61f9925d86d1670362d0c60788103ec8999de33855fc74f",
+    "coverageVersion": 2,
+    "digest": "64740fa858924b594fe97448443015d6c3334997c53e84c5cfc060a7e7ec2bf9",
     "files": 390,
     "missing": [],
     "pendingDailyClose": []
