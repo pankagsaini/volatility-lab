@@ -1155,12 +1155,14 @@ function checkHostedMonitor_(properties, now) {
   let stamp = 0;
   try {
     const result = UrlFetchApp.fetch(
-      'https://api.github.com/repos/pankagsaini/volatility-lab/actions/workflows/capture-health.yml/runs?branch=master&event=schedule&status=completed&per_page=1',
+      'https://api.github.com/repos/pankagsaini/volatility-lab/actions/workflows/capture-health.yml/runs?branch=master&status=completed&per_page=20',
       {muteHttpExceptions: true, headers: {Accept: 'application/vnd.github+json'}}
     );
     if (result.getResponseCode() === 200) {
       const runs = JSON.parse(result.getContentText()).workflow_runs;
-      if (Array.isArray(runs) && runs.length) stamp = Date.parse(runs[0].created_at);
+      const automated = Array.isArray(runs) && runs.find(r => r.event === 'schedule' ||
+        (r.event === 'workflow_dispatch' && r.display_title === 'Cloudflare backup'));
+      if (automated) stamp = Date.parse(automated.created_at);
     }
   } catch (err) { /* The same grace period covers GitHub API outages. */ }
   if (stamp > 0 && stamp <= current && current - stamp <= grace) {

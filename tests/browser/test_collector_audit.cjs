@@ -340,9 +340,11 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   const start = Date.parse('2027-01-04T12:37:00Z');
   let created;
   const context = vm.createContext({Date, UrlFetchApp:{fetch:url=>{
-    assert.match(url, /event=schedule&status=completed/);
+    assert.match(url, /status=completed&per_page=20/);
     return {getResponseCode:()=>200, getContentText:()=>JSON.stringify({
-      workflow_runs: created ? [{created_at:new Date(created).toISOString()}] : []
+      workflow_runs: [{event:'workflow_run', created_at:new Date(start+3*3600000).toISOString()},
+        ...(created ? [{event:'workflow_dispatch', display_title:'Cloudflare backup',
+          created_at:new Date(created).toISOString()}] : [])]
     })};
   }}});
   vm.runInContext(source,context);

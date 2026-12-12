@@ -110,6 +110,7 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "datetime", Clock)
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setattr(ops, "credential_alerts", lambda *args: [])
+    monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "fixture")
     monkeypatch.setattr(ops, "enabled", lambda name: True)
     monkeypatch.setattr(ops, "sessions", lambda day: {"BFO": [], "NFO":[]})
     monkeypatch.setattr(ops, "targets", lambda now: (None, {}))
@@ -133,3 +134,16 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     assert ops.main() == 0
     assert [call.args[0] for call in called.call_args_list] == [ops.DRIVE, ops.PAGES]
     assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
+
+def test_optional_token_requires_real_candle_evidence(monkeypatch):
+    assert ops.credential_alerts(NOW, {}) == []
+    day = NOW.date()
+    source = Mock(return_value={"status":"success", "data":{"candles":[[NOW.isoformat(), 1, 1, 1, 1, 0, 0]]}})
+    monkeypatch.setattr(ops, "fetch", source)
+    ops.probe_candles(day, day + timedelta(days=1))
+    assert source.call_args.args[0].endswith(f"/minutes/1/{day}/{day}")
+    with pytest.raises(ValueError):
+        ops.probe_candles(day - timedelta(days=1), day)
+    source.return_value = {"status":"success", "data":{"candles":[]}}
+    with pytest.raises(ValueError):
+        ops.probe_candles(day, day)
