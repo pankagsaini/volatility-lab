@@ -1136,6 +1136,7 @@ function scheduledWatchdog() {
   }
   const now = new Date();
   checkHostedMonitor_(properties, now);
+  warnBrokerRenewal_(properties, now.getTime());
   const minute = minute_(now);
   if (minute < 420 || minute > CONFIG.eodEndMins) return;
   const session = marketWindow_(now);
@@ -1558,4 +1559,31 @@ function captureQuoteFresh_(timestamp, referenceTimestamp) {
   if (!Number.isFinite(observed) || !Number.isFinite(reference)) return false;
   const age = reference - observed;
   return age >= 0 && age <= 120000;
+}
+
+// Decode only an expiry hint inside the owner's project. Never log tokens or payloads.
+function warnBrokerRenewal_(properties, now) {
+  const day = 86400000;
+  const token = (properties.getProperty('UPSTOX_TOKEN') || '').trim();
+  if (!token) return;
+  let expires = 0;
+  try {
+    const payload = token.split('.')[1];
+    if (payload) {
+      const bytes = Utilities.base64DecodeWebSafe(payload + '='.repeat((4 - payload.length % 4) % 4));
+      expires = Number(JSON.parse(Utilities.newBlob(bytes).getDataAsString()).exp) * 1000;
+    }
+  } catch (_) { /* An opaque token can use its provider-supplied renewal date. */ }
+  if (!Number.isFinite(expires) || expires <= 0) {
+    const explicit = properties.getProperty('UPSTOX_EXPIRES_ON');
+    if (!explicit) return;
+    expires = Date.parse(explicit + 'T00:00:00+05:30');
+  }
+  if (!Number.isFinite(expires) || expires > now + 35 * day) return;
+  const key = 'BROKER_RENEWAL_NOTICE';
+  const last = Number(properties.getProperty(key) || 0);
+  if (last > 0 && now - last < (expires > now + 7 * day ? 7 : 1) * day) return;
+  properties.setProperty(key, String(now));
+  throw new Error('Volatility Lab: renew Upstox Analytics access by ' +
+    new Date(expires).toISOString().slice(0, 10) + ' UTC. The minute trigger remains enabled.');
 }
