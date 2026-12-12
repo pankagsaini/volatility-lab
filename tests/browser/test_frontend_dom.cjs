@@ -1042,8 +1042,10 @@ const server = http.createServer((request,response) => {
         async function assertFriday() {
           await tab.waitForFunction(() => /20 Nov 2026.*14:16/.test(document.getElementById('snapshotAsOf').textContent));
           assert(await tab.locator('#noResearchExpiry').isHidden());
-          assert(await tab.locator('#activeExpirySelect').isEnabled());
-          assert.match(await tab.locator('#activeExpirySelect option:checked').innerText(), /2026-11-23/);
+          // The only captured contract belongs to Monday's 0DTE view, including offline reloads.
+          assert(await tab.locator('#activeExpirySelect').isHidden());
+          assert.equal(await tab.locator('#activeExpirySelect option').filter({hasText:'2026-11-23'}).count(),0);
+          assert.match(await tab.locator('#zerodteContractBadge').innerText(), /2026-11-23/);
           assert.match(await tab.locator('[data-tab="zerodte"]').innerText(),/active/);
           assert.equal(await tab.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
           assert(await tab.locator('#zerodtePreview').isVisible());
