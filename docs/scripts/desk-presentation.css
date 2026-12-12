@@ -107,21 +107,130 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   #workspaceOptions .relative:has(> canvas) { max-height: clamp(240px, 52svh, 340px); }
 }
 
+.phone-only { display: none; }
 @media (max-width: 640px) {
-  .lab-header { gap: 12px; }
-  .workspace-nav, #researchTabs, #symbolSegmented, .bt-leg {
+  .phone-only { display: inline; }
+  .wide-label, .lab-brand .brand-caption, #refreshButtonLabel, #symbolSegmented { display: none; }
+  .lab-shell { padding-top: max(4px, env(safe-area-inset-top)); }
+  .lab-header {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px;
+    border: 0;
+    padding-bottom: 0;
+  }
+  .header-actions { grid-area: 1 / 2; }
+  .refresh-button { width: 44px; }
+  .workspace-nav, .bt-leg {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
-  .workspace-nav { grid-template-columns: 1fr 1fr auto; }
+  .workspace-nav { grid-column: 1 / -1; grid-template-columns: 1fr 1fr auto; }
   .workspace-nav a { display: grid; place-items: center; padding-inline: 7px; }
-  #symbolSegmented { grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); }
-  #symbolSegmented .seg-btn, #researchTabs .seg-btn { padding-inline: 5px; }
-  #researchTabs { gap: 4px 10px; overflow: visible; }
-  #researchTabs button { white-space: normal; }
-  #tab1Controls, #tab1Controls .seg-group { width: 100%; }
+  .seg-group { padding: 2px; gap: 2px; }
+  .seg-btn { font-size: 13px; }
+  .workspace-intro { padding: 8px 0 0; }
+  .workspace-intro > div:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  #headerOptionsControls { display: grid; grid-template-columns: 2fr 3fr; }
+  #headerOptionsControls select {
+    min-width: 0;
+    padding: 7px 24px 7px 9px;
+    background-position: right 8px center;
+    font-size: clamp(13px, 3.85vw, 16px);
+  }
+  .data-status-bar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    padding: 8px 0;
+    gap: 2px 6px;
+    line-height: 1.45;
+  }
+  .data-status-bar > :has(#headerVixVal) { grid-area: 1 / 2; }
+  #liveCaptureIntegrity, #refreshStatus { grid-column: 1 / -1; font-size: 12px; }
+
+  #workspaceOptions > #optionsKpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 0; }
+  .kpi-card { padding: 8px 10px; border-radius: 9px; line-height: 1.3; }
+  .kpi-card > .text-lg { font-size: 19px; margin-top: 2px; }
+  #kpiHvGarch, #kpiSkew25, #kpiExpMove { font-size: clamp(14px, 4.4vw, 19px); }
+  .kpi-card > :last-child:not(.text-lg) { font-size: 11px; line-height: 1.4; margin-top: 2px; }
+  .phone-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    gap: 9px;
+    padding: 0 8px;
+    font-size: 13px;
+    color: #a1d5ff;
+  }
+  .phone-toggle:not(.chart-help)::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .phone-toggle[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+  .quote-toggle { grid-column: 1 / -1; margin-top: -5px; }
+  #optionsKpis:has(.quote-toggle[aria-expanded=false]) :is(.kpi-card:nth-child(n+5), #kpiForwardSub),
+  .phone-toggle[aria-expanded=false] + :is(#forwardNote, #legNotes),
+  #panel-regime:has(.chart-help[aria-expanded=false]) :is(#regimeCoverage, #regimeExplanation, #regimeDistributionBasis),
+  #panel-regime:has(.chart-help[aria-expanded=true]) #phoneCoverage { display: none; }
+
+  #workspaceOptions > .desk-panel { padding: 0; border: 0; margin-top: 0; background: none; }
+  #workspaceOptions > .desk-panel > :first-child { gap: 7px; border: 0; padding: 0; }
+  #researchTabs {
+    display: grid;
+    width: 100%;
+    grid-template-columns: 1.2fr 1fr 1fr 1.35fr;
+    gap: 0;
+    overflow: visible;
+    border-bottom: 1px solid var(--border);
+  }
+  #researchTabs .seg-btn { font-size: 13px; padding: 3px 0; white-space: normal; }
+  #expiryActivity { font-size: 11px; color: #79ddbc; }
+  #tab1Controls { width: 100%; gap: 6px; }
+  #tab1Controls .seg-group { width: 100%; flex-wrap: nowrap; }
   #tab1Controls .seg-btn { flex: 1 1 0; padding-inline: 4px; }
+  #workspaceOptions [id^=panel-] { min-width: 0; margin-top: 10px; }
+  #workspaceOptions [id^=panel-] > .p-4 { padding: 10px; }
+  #workspaceOptions .relative:has(> canvas) { max-height: clamp(224px, 30svh, 280px); }
+  #panel-term .relative:has(> #termMainCanvas) { min-width: 0 !important; }
+  #panel-regime > div:first-child > div:first-child { flex-wrap: nowrap; margin: -6px -6px 0 0; }
+  #regimeGraphHeading { line-height: 1.3; font-size: 15px !important; }
+  .chart-help { min-width: 44px; border-radius: 50%; }
+  .chart-help[aria-expanded=true] { background: #203249; }
+  #phoneCoverage { display: block; margin-top: 6px; color: #b0c3da; }
+  #phoneCoverage:empty { display: none; }
+  .research-caption, #regimeCoverage, #smileSource { font-size: 12px; line-height: 1.5; }
+  #panel-regime .grid > div > div:first-child { gap: 4px; }
+  .desk-panel table { font-size: 12px !important; }
+  .desk-panel :is(td, th), #expiryComparisonTable td { padding: 9px 8px !important; }
+  #regimeRankTableBody td:first-child { white-space: normal; min-width: 105px; max-width: 116px; }
+  #regimeRankTableBody td:nth-child(2) div { font-size: 11px; }
+  #panel-regime table:has(#regimeRankTableBody) tr > :first-child,
+  #expiryComparisonTable tr > :first-child,
+  #expiryTable th:not([colspan], .call, .put),
+  #panel-smile tr > :nth-child(7) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: #111c2d;
+    box-shadow: 1px 0 var(--border);
+  }
+  #panel-smile tr > :nth-child(7) { right: 0; }
+  #panel-smile thead { z-index: 2; }
+  #expiryChainControls label { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
+  #expiryTable thead button, .expiry-link { min-height: 44px; }
+  #expiryTable thead th { padding-block: 2px !important; }
   .bt-form > label { display: block; }
   .bt-form > label > select, .bt-recordings select, #runBacktestBtn { width: 100%; }
   .bt-leg { padding-bottom: 12px; border-bottom: 1px solid var(--border); }

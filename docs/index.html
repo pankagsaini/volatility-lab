@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yHFTB5MoZF6RpkZDP7vVdnO6AeZ5250NkfeGcZn7Bic='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-6+Es0kMZ29UJarhDrtChahofvLzcu8UBFndGnUjrslQ='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -229,7 +229,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=review-1" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=mobile-1" />
 </head>
 <body class="min-h-screen">
 
@@ -259,6 +259,7 @@
       <div><h1 id="workspaceTitle">Volatility research</h1><p id="workspaceDescription">Indian index option volatility by expiry.</p></div>
       <div id="headerOptionsControls" class="context-controls">
         <div class="seg-group" id="symbolSegmented" aria-label="Market index"><button type="button" data-sym="NIFTY" class="sym-btn seg-btn active">NIFTY 50</button><button type="button" data-sym="BANKNIFTY" class="sym-btn seg-btn">BANKNIFTY</button></div>
+        <select id="phoneSymbol" class="phone-only desk-select" aria-label="Market index"></select>
         <select id="activeExpirySelect" aria-label="Listed Expiry" class="desk-select mono"></select>
       </div>
     </section>
@@ -277,7 +278,7 @@
       <!-- ROW 1: 6 PURE QUANTITATIVE KPI CARDS (Zero Trading Tips) -->
       <div id="optionsKpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <div class="kpi-card border-t-2 border-t-sky-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300">Spot / matched forward</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">Spot / matched forward</span><span class="phone-only">Spot</span></div>
           <div id="kpiSpot" class="text-lg mono font-extrabold text-white mt-0.5">—</div>
           <div id="kpiForwardSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
@@ -289,13 +290,13 @@
         </div>
 
         <div class="kpi-card border-t-2 border-t-emerald-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300">Realized volatility · 10 / 30D</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">Realized volatility · 10 / 30D</span><span class="phone-only">HV10 / HV30</span></div>
           <div id="kpiHvGarch" class="text-lg mono font-extrabold text-emerald-300 mt-0.5">—</div>
           <div id="kpiHvAsOf" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
 
         <div class="kpi-card border-t-2 border-t-emerald-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300">IV − realized volatility</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">IV − realized volatility</span><span class="phone-only">IV − HV30</span></div>
           <div id="kpiVrpSpread" class="text-lg mono font-extrabold text-emerald-400 mt-0.5">—</div>
           <div id="kpiGarchGapSub" class="text-[11px] mono text-sky-300 mt-0.5">—</div>
         </div>
@@ -311,6 +312,8 @@
           <div id="kpiSkew25" class="text-lg mono font-extrabold text-violet-300 mt-0.5">—</div>
           <div id="kpiSkewSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
+        <button type="button" class="phone-only phone-toggle quote-toggle" aria-expanded="false"
+                aria-controls="kpiForwardSub kpiExpMove kpiSafeBandSub kpiSkew25 kpiSkewSub">Forward, move &amp; skew</button>
       </div>
 
       <!-- ROW 2: 5 RESEARCH TABS (Tabs 1-4 Pure Data + Tab 5 Trade Identification) -->
@@ -318,16 +321,16 @@
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#24344d] pb-3">
           <div class="seg-group" id="researchTabs">
             <button type="button" data-tab="regime" class="res-tab-btn seg-btn active">Volatility</button>
-            <button type="button" data-tab="term" class="res-tab-btn seg-btn">Term structure</button>
+            <button type="button" data-tab="term" class="res-tab-btn seg-btn"><span class="wide-label">Term structure</span><span class="phone-only">Term</span></button>
             <button type="button" data-tab="smile" class="res-tab-btn seg-btn">Smile</button>
-            <button type="button" data-tab="zerodte" class="res-tab-btn seg-btn">Expiry day (0DTE)</button>
+            <button type="button" data-tab="zerodte" class="res-tab-btn seg-btn"><span class="wide-label">Expiry day (0DTE)</span><span class="phone-only">0DTE</span><span id="expiryActivity"></span></button>
           </div>
 
           <!-- Context Controls for Tab 1 (Clean Metric & Horizon Selectors) -->
           <div id="tab1Controls" class="flex flex-wrap items-center gap-2">
             <div class="seg-group">
-              <button type="button" data-metric="levels" class="metric-btn seg-btn active">IV, HV10 &amp; HV30 (%)</button>
-              <button type="button" data-metric="spread" class="metric-btn seg-btn">VRP Spread (IV − HV)</button>
+              <button type="button" data-metric="levels" class="metric-btn seg-btn active"><span class="wide-label">IV, HV10 &amp; HV30 (%)</span><span class="phone-only">IV &amp; HV</span></button>
+              <button type="button" data-metric="spread" class="metric-btn seg-btn"><span class="wide-label">VRP Spread (IV − HV)</span><span class="phone-only">VRP spread</span></button>
             </div>
             <div class="seg-group">
               <button type="button" data-range="10D" class="range-btn seg-btn active" title="Last 10 trading sessions">10D</button>
@@ -348,12 +351,17 @@
               <span id="regimeGraphHeading" class="text-xs font-bold uppercase tracking-wider text-slate-200">
                 NIFTY · ATM IV (%) vs. HV10 (%) &amp; HV30 (%)
               </span>
+              <button type="button" class="phone-only phone-toggle chart-help" aria-expanded="false"
+                      aria-controls="regimeCoverage regimeExplanation regimeDistributionBasis" aria-label="Chart notes">
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
+              </button>
             </div>
             <div class="relative" style="height: 410px;">
-              <canvas id="regimeMainCanvas" aria-describedby="regimeCoverage"></canvas>
+              <canvas id="regimeMainCanvas" aria-describedby="phoneCoverage regimeCoverage"></canvas>
             </div>
+            <p id="phoneCoverage" class="phone-only research-caption" aria-live="polite"></p>
             <p id="regimeCoverage" class="mt-2 text-xs text-slate-400" aria-live="polite"></p>
-            <p class="research-caption">HV10 and HV30 measure recent index moves. ATM IV reflects the move priced into options through expiry.</p>
+            <p id="regimeExplanation" class="research-caption">HV10 and HV30 measure recent index moves. ATM IV reflects the move priced into options through expiry.</p>
           </div>
 
           <section id="closeForecastDetails" hidden class="rounded-xl border border-[#24344d] bg-[#080d16] p-4">
@@ -428,7 +436,7 @@
                 ATM IV by listed expiry
               </span>
             </div>
-            <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Term structure chart; scroll horizontally on small screens">
+            <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Term structure chart">
               <div class="relative" style="height: 410px; min-width: 780px;">
                 <canvas id="termMainCanvas"></canvas>
               </div>
@@ -458,7 +466,8 @@
           </section>
           <details class="research-details">
             <summary>Contract details &amp; forward volatility</summary>
-            <p class="research-caption px-4 py-3">Forward volatility is the volatility implied between two expiries by the change in total implied variance. It is not a prediction of future ATM IV.</p>
+            <button type="button" class="phone-only phone-toggle" aria-expanded="false" aria-controls="forwardNote">What is forward volatility?</button>
+            <p id="forwardNote" class="research-caption px-4 py-3">Forward volatility is the volatility implied between two expiries by the change in total implied variance. It is not a prediction of future ATM IV.</p>
           <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
             <table class="w-full text-left border-collapse text-xs mono">
               <thead>
@@ -651,8 +660,11 @@
               <button type="button" class="seg-btn" id="btApplyTemplate">Replace legs with template</button>
             </div>
             <div id="btLegs"></div><button type="button" class="seg-btn" id="btAddLeg">Add an option</button>
-            <p class="research-caption">An offset of 0 picks the nearest strike (ATM). Premium and delta use the closest recorded option within the range available at entry.</p>
-            <p class="research-caption">A leg stop closes that option at its first observed adverse premium move from the entry fill. Other legs keep their own exit rules. Leave the stop blank to hold the leg until a strategy exit.</p>
+            <button type="button" class="phone-only phone-toggle" aria-expanded="false" aria-controls="legNotes">Strike and stop rules</button>
+            <div id="legNotes">
+              <p class="research-caption">An offset of 0 picks the nearest strike (ATM). Premium and delta use the closest recorded option within the range available at entry.</p>
+              <p class="research-caption">A leg stop closes that option at its first observed adverse premium move from the entry fill. Other legs keep their own exit rules. Leave the stop blank to hold the leg until a strategy exit.</p>
+            </div>
           </fieldset>
           <div class="bt-picker"><label>From date<input id="cxFrom" type="date" class="desk-input" required></label>
             <label>To date<input id="cxTo" type="date" class="desk-input" required></label>
@@ -767,14 +779,15 @@
               const raw = ds.data[i];
               return {pt, value: typeof raw === 'object' ? raw?.y : raw};
             }).filter(({pt,value}) => !pt.skip && Number.isFinite(value));
-            const budget = ds.pointValueLabels ? points.length : Math.max(2, Math.floor(area.width / 110));
+            const budget = chart.width <= 600 ? 1 :
+              ds.pointValueLabels ? points.length : Math.max(2, Math.floor(area.width / 110));
             const count = Math.min(budget, points.length);
             ctx.save();
             ctx.font = '12px sans-serif';
             ctx.textAlign = 'center';
             ctx.fillStyle = typeof ds.borderColor === 'string' ? ds.borderColor : '#e2e8f0';
             for (let j=count-1; j>=0; j--) {
-              const {pt,value} = points[Math.round(j*(points.length-1)/Math.max(1,count-1))];
+              const {pt,value} = points[count === 1 ? points.length - 1 : Math.round(j*(points.length-1)/Math.max(1,count-1))];
               const label = unit === '₹' ? '₹'+Math.round(value).toLocaleString('en-IN') : value.toFixed(2)+unit;
               const w = ctx.measureText(label).width/2 + 3;
               const x = Math.max(area.left+w, Math.min(area.right-w,pt.x));
@@ -822,7 +835,12 @@
             legend: {
               position: 'top',
               align: 'start',
-              labels: { color: '#ffffff', font: { family: "'Plus Jakarta Sans', sans-serif", size: 13, weight: '500' }, boxWidth: 14, padding: 18 }
+              labels: {
+                color: '#ffffff',
+                font: ctx => ({family: "'Plus Jakarta Sans', sans-serif", size: ctx.chart.width <= 600 ? 11 : 13, weight: '500'}),
+                boxWidth: ctx => ctx.chart.width <= 600 ? 10 : 14,
+                padding: ctx => ctx.chart.width <= 600 ? 9 : 18
+              }
             },
             tooltip: {
               backgroundColor: '#070b12',
@@ -1482,7 +1500,7 @@
         const choice = researchTabChoices.get(activeSymbol + '/' + deskSessionDay);
         const tab = choice || (expiring ? 'zerodte' : lastResearchTab);
         if (tab !== activeResTab) selectResearchTab(tab);
-        expiryTab.textContent = expiring ? 'Expiry day (0DTE) · active' : 'Expiry day (0DTE)';
+        document.getElementById('expiryActivity').textContent = expiring ? ' · active' : '';
         expiryTab.title = expiring ? activeSymbol + ' · ' + deskSessionDay : 'No listed expiry for ' + deskSessionDay;
         document.getElementById('workspaceOptions').classList.toggle('no-research-expiry', activeExpiryIdx < 0);
         sel.disabled = activeExpiryIdx < 0;
@@ -1490,10 +1508,13 @@
           if (!selectableExpiry(item.expiry,deskSessionDay)) return '';
           const shown = snapshotRow(item);
           var dteLabel = (item.expiry === deskSessionDay || shown.is0Dte || shown.rawCalendarDays === 0) ? '0DTE · expiry day' : Number.isFinite(shown.dte) ? shown.dte.toFixed(0) + ' DTE' : Math.round((Date.parse(item.expiry)-Date.parse(deskSessionDay))/86400000) + ' DTE';
-          return '<option value="' + idx + '"' + (idx === activeExpiryIdx ? ' selected' : '') + '>' + escapeHtml(item.expiry) + ' · ' + escapeHtml(item.kind) + ' (' + dteLabel + ')</option>';
+          const compact = shortDeskDate(item.expiry) + " ’" + item.expiry.slice(2,4) + ' · ' +
+            (item.kind || '').slice(0,1) + ' · ' + dteLabel.split('DTE')[0].trim() + 'D';
+          return '<option value="' + idx + '" data-compact="' + escapeHtml(compact) + '"' + (idx === activeExpiryIdx ? ' selected' : '') + '>' + escapeHtml(item.expiry) + ' · ' + escapeHtml(item.kind) + ' (' + dteLabel + ')</option>';
         }).join('');
 
         if (sel.disabled) sel.innerHTML = '<option>No current listed expiry</option>';
+        syncPhoneSelectors();
       }
 
       function snapshotRow(item, market = getMarketSessionState(undefined, activeSymbol)) {
@@ -1750,8 +1771,9 @@
             [...fullSeries, ...(last ? TradingSessions.history([last,snapshot],true).slice(1) : [snapshot])];
         }
         const slice = regimeLookback(plotSeries, activeRange);
-        const coverage = (window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '') +
-          (sessionDay && slice.at(-1)?.snapshotLabel ? (r.expiry ? shortDeskDate(r.expiry) + ' expiry · ' : '') + slice.at(-1).snapshotLabel + '. ' : '') +
+        const captureSummary = (window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '') +
+          (sessionDay && slice.at(-1)?.snapshotLabel ? (r.expiry ? shortDeskDate(r.expiry) + ' expiry · ' : '') + slice.at(-1).snapshotLabel + '. ' : '');
+        const coverage = captureSummary +
           (activeMetric === 'spread' ? 'ATM IV minus completed daily HV.' : 'Historical IV uses the front expiry.');
 
         var labels = [], ivArr = [], hv10Arr = [], hv30Arr = [], spread30Arr = [], spread10Arr = [];
@@ -1775,6 +1797,9 @@
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
           ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
         const estimated = slice.filter(pt => pt.ivBasis);
+        document.getElementById('phoneCoverage').textContent = captureSummary +
+          (crossesGap ? 'Dotted lines span gaps. ' : '') +
+          (estimated.length ? 'Calculated IV on ' + estimated.length + ' sessions.' : '');
         if (estimated.length) {
           document.getElementById('regimeCoverage').textContent += ' ' + estimated.map(pt => pt.l + ' IV calculated from ' + pt.ivBasis + '.').join(' ');
         }
@@ -2085,13 +2110,29 @@
         });
         const opts = chartOpts('%', false);
         opts.scales.x.type = 'linear';
-        opts.scales.x.ticks.minRotation = window.innerWidth < 900 ? 45 : 0;
-        opts.scales.x.ticks.maxRotation = window.innerWidth < 900 ? 45 : 0;
+        opts.scales.x.ticks.minRotation = 0;
+        opts.scales.x.ticks.maxRotation = 45;
         opts.scales.x.title = {display: true, text: 'Days to expiry', color: '#cbd5e1'};
         opts.scales.x.afterBuildTicks = axis => {
-          axis.ticks = axisDays.filter(Number.isFinite).map(value => ({value}));
+          const days = axisDays.filter(Number.isFinite);
+          // Thin only the axis text. Keep every contract at its true day spacing.
+          if (axis.chart?.width <= 600 && days.length > 2) {
+            const last = days.at(-1);
+            const spacing = (last - days[0]) * 70 / Math.max(1, axis.chart.width - 70);
+            let previous = days[0];
+            axis.ticks = [{value: previous}];
+            for (const day of days.slice(1,-1)) {
+              if (day - previous < spacing || last - day < spacing) continue;
+              axis.ticks.push({value: day});
+              previous = day;
+            }
+            axis.ticks.push({value: last});
+          } else axis.ticks = days.map(value => ({value}));
         };
-        opts.scales.x.ticks.callback = d => list[axisDays.indexOf(d)]?.expiry || '';
+        opts.scales.x.ticks.callback = function(d) {
+          const expiry = list[axisDays.indexOf(d)]?.expiry;
+          return expiry && this.chart?.width <= 600 ? shortDeskDate(expiry) : expiry || '';
+        };
         opts.scales.x.title.text = 'Listed expiry · spaced by days remaining';
         opts.plugins.tooltip.callbacks = {...opts.plugins.tooltip.callbacks, title: items => items[0]?.raw.expiry || ''};
         termChart = updateOrCreateChart(termChart, ctx, 'line', termData, opts);
@@ -2205,6 +2246,30 @@
       }
 
       // --- Header Symbol & Expiry Listeners ---
+      const compactDesk = window.matchMedia('(max-width: 640px)');
+      const phoneSymbol = document.getElementById('phoneSymbol');
+      function syncPhoneSelectors() {
+        const buttons = document.querySelectorAll('#symbolSegmented .sym-btn');
+        if (phoneSymbol.options.length !== buttons.length) {
+          phoneSymbol.replaceChildren(...Array.from(buttons, b => new Option(b.dataset.sym, b.dataset.sym)));
+        }
+        phoneSymbol.value = activeSymbol;
+        for (const option of document.getElementById('activeExpirySelect').options) {
+          if (compactDesk.matches && option.dataset.compact) option.label = option.dataset.compact;
+          else option.removeAttribute('label');
+        }
+      }
+      compactDesk.addEventListener('change', syncPhoneSelectors);
+      phoneSymbol.addEventListener('change', () => {
+        document.querySelectorAll('#symbolSegmented .sym-btn').forEach(button => {
+          if (button.dataset.sym === phoneSymbol.value) button.click();
+        });
+      });
+      document.querySelectorAll('.phone-toggle').forEach(button => {
+        button.addEventListener('click', () => {
+          button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+        });
+      });
       document.getElementById('symbolSegmented').addEventListener('click', function(event) {
           const button = event.target.closest('.sym-btn');
           if (!button) return;
@@ -2904,6 +2969,7 @@
           button.dataset.sym = symbol; button.textContent = symbol;
           document.getElementById('symbolSegmented').appendChild(button);
         }
+        syncPhoneSelectors();
       }
 
       function initVolatilityLabDesk() {
