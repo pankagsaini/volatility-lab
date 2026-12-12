@@ -91,6 +91,16 @@ def test_forecast_reuse_preserves_dates_and_rejects_pre_fix_or_mismatched_fits(m
         run(prior, later)
         assert calls == [symbol]
 
+    old_term = deepcopy(first)
+    old_term[symbol]["history"][0]["models"]["EGARCH"]["version"] = "term-v4-listed-expiry-estimates"
+    calls.clear()
+    rebuilt = run(old_term, later)[symbol]["history"][0]["models"]
+    assert not calls
+    assert rebuilt["GARCH"] == history[0]["models"]["GARCH"]
+    assert rebuilt["EGARCH"]["version"] == close.TERM_VERSION
+    assert rebuilt["EGARCH"]["available_at"] == later.isoformat()
+    assert run(run(old_term, later), later)[symbol]["history"][0]["models"] == rebuilt
+
     legacy = deepcopy(first)
     legacy[symbol]["history"][0]["models"]["GARCH"]["version"] = "expiry-v6-session-close-garch265"
     monkeypatch.setattr(close, "expiry_forecast", lambda *args: {"GARCH status": forecast.GARCH_BOUNDARY})
