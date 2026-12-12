@@ -80,9 +80,7 @@ def credential_alerts(now, env):
     if env.get("AUTH_WARNING") == "true":
         warnings.append("Cloudflare scheduler authorization expires within 35 days. Rotate the Worker secret.")
     token = env.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
-    if not token:
-        warnings.append("The Upstox recovery credential is missing.")
-    else:
+    if token:
         try:
             part = token.split(".")[1]
             # This is an expiry hint only. It never authenticates a request.
@@ -100,6 +98,19 @@ def credential_alerts(now, env):
             except ValueError:
                 warnings.append(f"Invalid {key} date.")
     return warnings
+
+
+def probe_candles(day, today):
+    """Check the same public index route used when the optional recovery secret is absent."""
+    root = "https://api.upstox.com/v3/historical-candle/"
+    key = "NSE_INDEX%7CNifty%2050/minutes/1"
+    url = root + ("intraday/" + key if day == today else f"{key}/{day}/{day}")
+    data = fetch(url)
+    if data.get("status") != "success" or not any(
+            isinstance(row, list) and len(row) == 7 and str(row[0]).startswith(str(day) + "T")
+            for row in data.get("data", {}).get("candles", [])):
+        raise ValueError("No dated index candles")
+    print("Upstox returned dated NIFTY minute candles.")
 
 
 def main():
@@ -157,6 +168,9 @@ def main():
 
     def verify():
         _, expected = targets(now)
+        if not os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip():
+            guard("Upstox candle access without an optional recovery token",
+                  lambda: probe_candles(expected["NFO"].date(), now.date()))
         receipts = {group: watch.receipt(group) for group in GROUPS}
         saved = watch.api("contents/replay/manifest.json?ref=backtest-session-data", raw=True)
         live = fetch("https://volatilitylab.in/backtest-data/replay/manifest.json")
