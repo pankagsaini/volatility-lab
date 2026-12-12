@@ -121,11 +121,15 @@ def plan(state, sym, day, clocks, files, reader):
     state["minutesWithoutContractMap"] = sorted(set(clocks) - option_minutes)
 
 
+def expired(expiry, today):
+    # After-close repairs target upcoming contracts only. A contract that
+    # expires on the recovery date is not an upcoming expiry.
+    return bool(expiry and date.fromisoformat(expiry) <= date.fromisoformat(today))
+
+
 def endpoint(key, expiry, day, today):
-    if expiry and expiry < today:
-        # Upstox's expired key binds the original exchange token to its dated contract.
-        expired = key + "|" + date.fromisoformat(expiry).strftime("%d-%m-%Y")
-        return f"{BASE}/v2/expired-instruments/historical-candle/{quote(expired, safe='')}/1minute/{day}/{day}"
+    if expired(expiry, today):
+        raise ValueError("Only upcoming option expiries are eligible for candle recovery")
     encoded = quote(key, safe="")
     if day == today:
         return f"{BASE}/v3/historical-candle/intraday/{encoded}/minutes/1"
@@ -173,10 +177,24 @@ def save(path, state):
 
 
 def pending(item, same_day):
-    checked = set(item["bars"]) | set(item["empty"])
+    checked = set(item["bars"]) | set(item["empty"]) | set(item.get("skippedExpired", ()))
     if same_day:
         checked.update(item.get("awaitingHistory", []))
     return set(item["wanted"]) - checked
+
+
+def skip_expired(state, today):
+    """Retain previously downloaded bars and distinguish skips from broker empties."""
+    skipped = 0
+    for item in state["instruments"].values():
+        if not expired(item["contract"].get("expiry"), today):
+            continue
+        unresolved = pending(item, False)
+        if unresolved:
+            item["skippedExpired"] = sorted(set(item.get("skippedExpired", ())) | unresolved)
+            item.pop("awaitingHistory", None)
+            skipped += 1
+    return skipped
 
 
 def recover(state, path, today, pool, budget, blocked, deadline, write=save, phase="all"):
@@ -187,27 +205,27 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
         is_index = item["contract"].get("kind") == "index"
         if phase != "all" and is_index != (phase == "index"):
             continue
+        expiry = item["contract"].get("expiry")
+        if expired(expiry, today):
+            continue
         wanted = pending(item, today == day)
         if wanted:
-            family = "expired" if item["contract"].get("expiry", today) < today else "active"
-            queue.append((key, item, wanted, family))
+            queue.append((key, item, wanted))
+    queue.sort(key=lambda row: row[1]["contract"].get("expiry", ""))
     for i in range(0, len(queue), 8):
-        if budget[0] <= 0 or time.monotonic() >= deadline:
+        if budget[0] <= 0 or time.monotonic() >= deadline or "all" in blocked:
             break
-        batch = [(k, v, w, family) for k, v, w, family in queue[i:i+8]
-                 if family not in blocked and "all" not in blocked][:budget[0]]
-        jobs = [(pool.submit(download, k, v, day, today, w), v, w, family) for k, v, w, family in batch]
+        batch = queue[i:i + min(8, budget[0])]
+        jobs = [(pool.submit(download, k, v, day, today, w), v, w) for k, v, w in batch]
         budget[0] -= len(jobs)
-        for job, item, wanted, family in jobs:
+        for job, item, wanted in jobs:
             try:
                 bars = job.result()
             except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
                 response = getattr(exc, "response", None)
                 code = response.status_code if response is not None else None
                 failures.add(str(code or type(exc).__name__))
-                if code in (401, 403):
-                    blocked.add(family)
-                if code == 429:
+                if code in (401, 403, 429):
                     blocked.add("all")
                 continue
             item["bars"].update(bars)
@@ -324,15 +342,22 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 write(path, state)
             if phase == "index":
                 prepared.add(sym)
+            skipped = skip_expired(state, today)
+            if skipped:
+                print(f"{sym} {day}: skipped {skipped} expired contracts", flush=True)
             values = state["instruments"].values()
             before = budget[0]
             failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase)
-            if budget[0] != before:
+            if skipped or budget[0] != before:
                 state["counts"] = {
                     "requestedInstrumentMinutes": sum(len(v["wanted"]) for v in values),
                     "brokerCandles": sum(len(set(v["wanted"]) & v["bars"].keys()) for v in values),
                     "confirmedEmpty": sum(len(set(v["wanted"]).intersection(v["empty"])) for v in values),
                 }
+                excluded = sum(len(set(v["wanted"]).intersection(v.get("skippedExpired", ()))) for v in values)
+                if excluded:
+                    state["counts"]["skippedExpired"] = excluded
+                    state["counts"]["requestedInstrumentMinutes"] -= excluded
                 write(path, state)
             if not any(pending(v, today == day) for v in values):
                 historical_pending = any(pending(v, False) for v in values)

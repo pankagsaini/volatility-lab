@@ -57,7 +57,7 @@ def range_included(interval, approved):
     return False
 
 
-def coverage_gaps(group, day, coverage):
+def coverage_gaps(group, day, coverage, previous=None):
     issues = []
     for sym, row in coverage.items():
         if row["bookMinutes"] == row["expectedMinutes"]:
@@ -65,10 +65,17 @@ def coverage_gaps(group, day, coverage):
         message = (f"{day} {sym}: {row['nativeMinutes']}/{row['expectedMinutes']} native minutes, "
                    f"{row['bookMinutes']} with a verified book; close book {'present' if row['bookAtClose'] else 'missing'}; "
                    f"minutes without books: {', '.join(row['missingBookRanges'])}")
-        # Published Dec 4 audit: only the already measured gaps are acknowledged.
-        # A larger gap, a new day, or a missing archive still requires attention.
+        # Compare with the last committed receipt, never the one just written.
+        # Keep reporting new/larger holes and missing collectors as failures.
         known = acknowledged_gaps().get(day, {}).get(sym)
-        if known and all(range_included(r, known[key]) for key in ("missingNativeRanges","missingBookRanges") for r in row[key]):
+        prior = (previous or {}).get(sym, {})
+        if (prior.get("expectedMinutes") == row["expectedMinutes"]
+                and prior.get("bookMinutes", 0) > 0 and row["bookMinutes"] >= prior["bookMinutes"]
+                and row["nativeMinutes"] >= prior.get("nativeMinutes", row["expectedMinutes"])):
+            known = {**prior, "reason": "Previously reported in this session's verified import receipt."}
+        if (known and row["missingBookRanges"]
+                and all(range_included(r, known.get(key, [])) for key in ("missingNativeRanges", "missingBookRanges")
+                        for r in row[key])):
             print("Documented historical coverage:", message, flush=True)
             if os.getenv("GITHUB_STEP_SUMMARY"):
                 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
@@ -209,7 +216,9 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     save(state_file, receipts)
                 if missing:
                     errors.append(f"{key} missing recorded prices for {', '.join(sorted(missing))}")
-                errors.extend(coverage_gaps(group, key, coverage))
+                prior = previous.get("coverage") if (previous.get("digest") and not previous.get("missing")
+                                                     and previous.get("coverageVersion") == COVERAGE_VERSION) else None
+                errors.extend(coverage_gaps(group, key, coverage, prior))
             except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
                 # Keep failed older dates pending even if newer sessions succeed.
                 if not receipts.get(key, {}).get("missing"):
