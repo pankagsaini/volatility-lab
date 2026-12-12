@@ -21,6 +21,23 @@ function rollingHash_(blob) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,blob.getBytes())
     .map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
 }
+// The no-hedge replay consumes only three minutes. Build maps on first access so
+// the hedged replay and its baseline share the same verified quotes.
+function rollingBars_(encoded) {
+  const minutes=new Map();
+  for (const [t,spot,quotes] of encoded) {
+    if (minutes.has(t)) throw Error('Duplicate replay minute.');
+    minutes.set(t,{spot,raw:quotes});
+  }
+  return {get(t) {
+    const bar=minutes.get(t);
+    if (bar && !bar.quotes) {
+      bar.quotes=new Map(bar.raw.map(([key,close,iv])=>[key,{close,iv}]));
+      delete bar.raw;
+    }
+    return bar;
+  }};
+}
 function rollingReply_(p) {
   const catalog=rollingCatalogue_();
   if (p.action==='catalog') return {schema:1,windows:Object.values(catalog.windows).map(w=>({
@@ -41,7 +58,7 @@ function rollingReply_(p) {
     const day=item.getName().slice(0,10);
     if (item.getName()!==day+'.json.gz' || day<c.from || day>c.to) continue;
     const encoded=JSON.parse(Utilities.ungzip(item.setContentType('application/x-gzip')).getDataAsString());
-    const bars=new Map(encoded.map(([t,spot,quotes])=>[t,{spot,quotes:new Map(quotes.map(([key,close,iv])=>[key,{close,iv}]))}]));
+    const bars=rollingBars_(encoded);
     const hv=RollingReplay.hv30(day,closes,TradingSessions);
     const row=RollingReplay.trade(day,bars,hv,c);
     row.window=w.name;
