@@ -2,50 +2,74 @@
   "2026-12-04": {
     "coverage": {
       "FINNIFTY": {
+        "atmBookPairs": 361,
+        "atmTradePairs": 118,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": false,
         "bookMinutes": 368,
         "candleOnlyMinutes": 18,
-        "expectedMinutes": 386,
+        "expectedMinutes": 391,
         "missingBookRanges": [
-          "15:23\u201315:40"
+          "15:23\u201315:45"
         ],
         "missingNativeRanges": [
-          "15:23\u201315:40"
+          "15:23\u201315:45"
         ],
         "nativeClose": false,
-        "nativeMinutes": 368
+        "nativeMinutes": 368,
+        "nativePoints": 368,
+        "unresolvedMinutes": 5,
+        "unresolvedRanges": [
+          "15:41\u201315:45"
+        ]
       },
       "MIDCPNIFTY": {
+        "atmBookPairs": 368,
+        "atmTradePairs": 334,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": false,
         "bookMinutes": 368,
         "candleOnlyMinutes": 18,
-        "expectedMinutes": 386,
+        "expectedMinutes": 391,
         "missingBookRanges": [
-          "15:23\u201315:40"
+          "15:23\u201315:45"
         ],
         "missingNativeRanges": [
-          "15:23\u201315:40"
+          "15:23\u201315:45"
         ],
         "nativeClose": false,
-        "nativeMinutes": 368
+        "nativeMinutes": 368,
+        "nativePoints": 368,
+        "unresolvedMinutes": 5,
+        "unresolvedRanges": [
+          "15:41\u201315:45"
+        ]
       },
       "SENSEX": {
+        "atmBookPairs": 368,
+        "atmTradePairs": 321,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": false,
         "bookMinutes": 368,
         "candleOnlyMinutes": 18,
-        "expectedMinutes": 386,
+        "expectedMinutes": 391,
         "missingBookRanges": [
-          "15:23\u201315:40"
+          "15:23\u201315:45"
         ],
         "missingNativeRanges": [
-          "15:23\u201315:40"
+          "15:23\u201315:45"
         ],
         "nativeClose": false,
-        "nativeMinutes": 368
+        "nativeMinutes": 368,
+        "nativePoints": 368,
+        "unresolvedMinutes": 5,
+        "unresolvedRanges": [
+          "15:41\u201315:45"
+        ]
       }
     },
-    "coverageVersion": 1,
-    "digest": "13e9efabc2e54b901595460c0c47acb50be2169f7eb638d5f766f659f841dd44",
+    "coverageVersion": 2,
+    "digest": "1db1ba1c43753118309630b48d503e7cc8dda5275801903a4ba9cb0571d558e3",
     "files": 368,
     "missing": [],
     "pendingDailyClose": []
