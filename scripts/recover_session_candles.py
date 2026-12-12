@@ -17,6 +17,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 SOURCE = "https://api.upstox.com/v3/historical-candle"
 LOCK = threading.Lock()
 REQUEST_TIMES = deque()
+WINDOW_LIMIT = 1880
+WINDOW_SECONDS = 1801
 COOLDOWN = 0.0
 
 
@@ -24,10 +26,10 @@ def throttle():
     while True:
         with LOCK:
             now = time.monotonic()
-            while REQUEST_TIMES and now - REQUEST_TIMES[0] >= 1801:
+            while REQUEST_TIMES and now - REQUEST_TIMES[0] >= WINDOW_SECONDS:
                 REQUEST_TIMES.popleft()
             wait = COOLDOWN - now
-            for count, duration in ((15, 1.05), (430, 61), (1880, 1801)):
+            for count, duration in ((15, 1.05), (430, 61), (WINDOW_LIMIT, WINDOW_SECONDS)):
                 if len(REQUEST_TIMES) >= count:
                     wait = max(wait, REQUEST_TIMES[-count] + duration - now)
             if wait <= 0:

@@ -77,7 +77,7 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
     recovery = list_runs(RECOVERY)
     # A green run may have hit the instrument cap. Only a matching receipt
     # proves that every symbol in this pass was checked.
-    if recent(recovery, now - timedelta(minutes=35)):
+    if recent(recovery, now - timedelta(minutes=5)):
         return None
     if recent([r for r in recovery if r["conclusion"] != "success"], now - 2 * HOUR):
         return None
