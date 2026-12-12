@@ -162,6 +162,51 @@ def dated_nfo(day):
     return [t.hour * 60 + t.minute for t in times]
 
 
+def refresh_windows(years, windows, today):
+    """Bridge a late annual release and keep separately confirmed special hours."""
+    through = BASE_YEAR + len(years)
+    first_unknown = date(through + 1, 1, 1)
+    days = set()
+    if today.year > BASE_YEAR:
+        # Check recent dates even after the annual list arrives. An annual
+        # holiday table cannot supply Muhurat hours or identify working weekends.
+        days.update(today - timedelta(days=i) for i in range(3)
+                    if (today - timedelta(days=i)).year > BASE_YEAR)
+    if today.year > through:
+        print('::warning::Annual calendar pending. Reading dated NFO/BFO session timings.')
+        missing = [first_unknown + timedelta(days=i) for i in range((today - first_unknown).days + 1)
+                   if (first_unknown + timedelta(days=i)).isoformat() not in windows]
+        days.update(missing[:5] + missing[-8:])
+    for day in sorted(days):
+        key = day.isoformat()
+        try:
+            hours = dated_nfo(day)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+            print(f'::warning::NFO/BFO timing unavailable for {day}: {type(exc).__name__}')
+            continue
+        if hours or (day < today and day.year > through and not windows.get(key)):
+            windows[key] = hours
+
+    # Avoid invalidating every historical fit on ordinary days. Never override a
+    # listed closure with a normal broker clock. Keep real special sessions even
+    # when their year becomes verified after the session has already happened.
+    retained = {}
+    for key, hours in windows.items():
+        day = date.fromisoformat(key)
+        if day.year > through:
+            retained[key] = hours
+            continue
+        annual = years.get(key[:4])
+        if not annual or not hours or day > today:
+            continue
+        if key == annual['muhurat']:
+            if hours != [555, 945]:
+                retained[key] = hours
+        elif key not in annual['closed'] and (day.weekday() >= 5 or hours != [555, 945]):
+            retained[key] = hours
+    return retained
+
+
 def publish(docs, data):
     years = validate_calendar(data)
     raw = json.dumps(years, sort_keys=True, separators=(',', ':'))
@@ -216,33 +261,25 @@ def main():
                 print(name, year, len(record['closed']), 'weekday holidays')
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'::warning::{name} calendar unavailable: {type(exc).__name__} {str(exc)[:100]}')
+    review = set(previous.get('review_years', []))
     if len(results) == 2:
         for year in sorted(results['NSE'].keys() & results['BSE'].keys()):
             if year >= BASE_YEAR:
                 try:
                     merge(years, (year, results['NSE'][year]), (year, results['BSE'][year]), today)
+                    review.discard(year)
                 except ValueError as exc:
+                    if year > BASE_YEAR:
+                        review.add(year)
                     print('::warning::', exc)
     through = BASE_YEAR + len(years)
     print('Verified exchange calendar through', through)
-    if through < today.year:
-        print('::warning::Annual calendar pending. Reading dated NFO session timings.')
-        first_unknown = date(through + 1, 1, 1)
-        missing = [first_unknown + timedelta(days=i) for i in range((today - first_unknown).days + 1)
-                   if (first_unknown + timedelta(days=i)).isoformat() not in windows]
-        # Recover older holes too after an extended data or publishing outage.
-        days = set(missing[:5] + missing[-8:] + [today, max(first_unknown, today - timedelta(days=1))])
-        for day in sorted(days):
-            try:
-                hours = dated_nfo(day)
-                if hours or (day < today and not windows.get(day.isoformat())):
-                    windows[day.isoformat()] = hours
-            except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
-                print(f'::warning::NFO timing unavailable for {day}: {type(exc).__name__}')
+    windows = refresh_windows(years, windows, today)
     if through == today.year and today.month >= 10:
-        print(f'::warning::Awaiting matching NSE and BSE trading holidays for {through + 1}')
+        prefix = '::warning::' if today >= date(today.year, 12, 24) else ''
+        print(f'{prefix}Awaiting matching NSE and BSE trading holidays for {through + 1}')
     data = {'schema': 1, 'years': years, 'verified_through': through,
-            'dated_nfo': {d: hours for d, hours in windows.items() if int(d[:4]) > through},
+            'dated_nfo': windows, 'review_years': sorted(review),
             'checked_at': checked.isoformat(), 'sources': [NSE, BSE],
             'source_years': {name: max(result) for name, result in results.items()}}
     publish(args.docs, data)

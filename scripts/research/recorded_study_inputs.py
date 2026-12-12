@@ -29,9 +29,13 @@ def materialize(manifest, folder, baseline):
             url = f"https://github.com/pankagsaini/volatility-lab/releases/download/replay-{item['date'][:7]}/{name[:-5]}-{digest}.json.gz"
         else:
             url = "https://volatilitylab.in/backtest-data/replay/"+name
+            if item.get("storage") == "gzip":
+                url += ".gz"
         response = requests.get(url, timeout=90)
         response.raise_for_status()
-        data = gzip.decompress(response.content) if item.get("storage") == "release" else response.content
+        data = response.content
+        if item.get("storage") in ("release", "gzip") and data.startswith(b"\x1f\x8b"):
+            data = gzip.decompress(data)
         if sha256(data).hexdigest() != digest:
             raise ValueError("Replay digest mismatch: "+name)
         (folder/name).write_bytes(data)

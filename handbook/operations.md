@@ -14,6 +14,8 @@ Run `python -m volatility_lab --health` for local JSON diagnostics. Exit 0 means
 
 ## Storage and replay
 
+Pages compresses local replay files of at least 64 KiB when gzip saves space. For a manifest entry with `storage: "gzip"`, append `.gz` to the file name and verify the decompressed JSON against the session SHA-256. The release checksum covers the bytes served for each latest file. A 256 MiB replay warning calls for checking the monthly release handoff and the five recent sessions. Rebuild from the original archives if a digest fails.
+
 New local, test, staging and production stores default to per-profile directories in the user's application state directory. An existing local installation with a recognized database or archive manifest continues using its legacy storage. Set an absolute `VOL_LAB_DATA_DIR` to choose the destination explicitly. Stop writers before switching an existing workstation. Private Drive captures remain at their original location.
 
 The reference manifest records SHA-256 of each bundled text artifact with LF-normalized line endings. Startup checks the bundle and copies only missing files. Reference initialization preserves existing runtime files. Explicit archive replay rebuilds derived observations from their captured broker values. Update the manifest together with an intentional reference release. Daily official-input deployment writes to a separate Pages artifact.
@@ -34,7 +36,7 @@ The scheduled five-index Backtest archive reads both capture folders after each 
 
 ## NSE derivatives calendar
 
-Pages checks both exchanges on every scheduled publication. Matching annual schedules extend the calendar used by the dashboard and forecast jobs. The last verified release survives an exchange outage. When the new annual schedule is pending, dated broker session times can establish individual trading days. An unknown future close stays unknown. The collectors also read dated derivative-market hours, including announced weekend sessions. The primary collector's special-session override is `SPECIAL_SESSIONS_JSON`. [Calendar publisher](../scripts/refresh_exchange_calendar.py) · [Published calendar](https://volatilitylab.in/exchange-calendar.json)
+Pages checks both exchanges on every scheduled publication. Matching annual schedules extend the calendar used by the dashboard and forecast jobs. The last verified release survives an exchange outage. When the new annual schedule is pending, dated broker session times can establish individual trading days. An unknown future close stays unknown. Confirmed special hours survive the annual update. The health check raises an issue for a calendar check older than 36 hours, conflicting schedules, a missing annual match from 24 December, or missing Muhurat hours from 10:00 IST that day. Inspect the published `exchange-calendar.json` and the Pages calendar step. Rerun Pages after both exchanges agree. Keep the previous verified checkpoint during an outage. The collectors also read dated derivative-market hours, including announced weekend sessions. The primary collector's special-session override is `SPECIAL_SESSIONS_JSON`. [Calendar publisher](../scripts/refresh_exchange_calendar.py) · [Published calendar](https://volatilitylab.in/exchange-calendar.json)
 
 ## Collector runtime
 

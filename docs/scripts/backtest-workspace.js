@@ -14,6 +14,13 @@ async function readRecordedSession(item, revision, read, collectorUrl) {
     const zipped = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
     const uncompressed = new Blob([zipped]).stream().pipeThrough(new DecompressionStream('gzip'));
     bytes = await new Response(uncompressed).arrayBuffer();
+  } else if (item.storage === 'gzip') {
+    const body = await (await read(location + '.gz')).arrayBuffer();
+    // Some hosts set Content-Encoding and the browser already decoded the body.
+    const header = new Uint8Array(body, 0, Math.min(2, body.byteLength));
+    bytes = header[0] === 31 && header[1] === 139
+      ? await new Response(new Blob([body]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+      : body;
   } else if (item.storage !== undefined) {
     if (item.storage !== 'archive' || !/^[a-f0-9]{40}$/.test(revision)) throw new Error('Invalid archived session location.');
     location = 'https://raw.githubusercontent.com/pankagsaini/volatility-lab/' + revision + '/' + location;

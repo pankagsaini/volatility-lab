@@ -111,7 +111,7 @@ def session_window(d):
             raise ValueError('A session timestamp must specify its timezone.')
         d = d.astimezone(IST)
     cur = _coerce_date(d)
-    if cur.year > LAST_SOURCED_HOLIDAY_YEAR and cur.isoformat() in _dated:
+    if cur.isoformat() in _dated:
         hours = _dated[cur.isoformat()]
         return tuple(datetime.combine(cur, time(m // 60, m % 60), tzinfo=IST) for m in hours) if hours else None
     if not is_trading_day(cur, include_special=True):
@@ -165,8 +165,8 @@ def require_sourced(d):
 
 def is_trading_day(d, include_special: bool = False, *, allow_provisional=False) -> bool:
     cur = _coerce_date(d)
-    if cur.year > LAST_SOURCED_HOLIDAY_YEAR and cur.isoformat() in _dated:
-        return bool(_dated[cur.isoformat()]) and (include_special or cur.weekday() < 5)
+    if cur.isoformat() in _dated:
+        return bool(_dated[cur.isoformat()]) and (include_special or (cur.weekday() < 5 and cur not in HOLIDAYS))
     if cur.year < MIN_SUPPORTED_YEAR or cur.year > MAX_SUPPORTED_YEAR:
         raise CalendarHorizonError(f"Date {cur} falls outside configured NSE holiday calendar horizon ({MIN_SUPPORTED_YEAR}-{MAX_SUPPORTED_YEAR}).")
     if not allow_provisional:

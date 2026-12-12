@@ -101,9 +101,13 @@ const TradingSessions = (() => {
   }
   function session(day) {
     if (!sourced(day)) return null;
-    if (!annualSourced(day)) {
+    if (Object.hasOwn(dated, day)) {
       const hours = dated[day];
-      return hours.length ? {startMins:hours[0], endMins:hours[1]} : null;
+      if (!hours.length) return null;
+      const result = {startMins:hours[0], endMins:hours[1]};
+      if (hours[0] !== 555 || hours[1] !== regularClose(day) ||
+          [0,6].includes(new Date(day+'T00:00:00Z').getUTCDay())) result.label = 'SPECIAL SESSION';
+      return result;
     }
     if (special.has(day)) return special.get(day);
     const weekday = new Date(day + 'T00:00:00Z').getUTCDay();

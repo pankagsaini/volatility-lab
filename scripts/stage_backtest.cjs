@@ -2,6 +2,7 @@
 // always come from the application checkout, including on repeat staging.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const {gzipSync, gunzipSync} = require('node:zlib');
 const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
@@ -241,7 +242,7 @@ function stage(archive, overlay, destination, revision, recordReceipts = false) 
   if (fetchPaths.length) git(['sparse-checkout', 'add', '--stdin'], {input:fetchPaths.join('\n') + '\n'});
   const nextReceipts = {};
   const entries = new Map();
-  let replayBytes = 0;
+  let replayBytes = 0, originalBytes = 0, compressed = 0;
   fs.mkdirSync(path.dirname(destination), {recursive:true});
   const temp = fs.mkdtempSync(path.join(path.dirname(destination), '.backtest-stage-'));
   const output = path.join(temp, 'next');
@@ -288,6 +289,24 @@ function stage(archive, overlay, destination, revision, recordReceipts = false) 
         entries.set(item.file, published);
       }
     }
+    // Apply overlays to the original JSON first. Only the new Pages tree gets
+    // compressed copies. The public session digest always covers original bytes.
+    originalBytes = replayBytes;
+    for (const item of entries.values()) {
+      if (item.storage) continue;
+      const file = path.join(output, 'replay', item.file);
+      if (fs.statSync(file).size < 64 * 1024) continue;
+      const source = fs.readFileSync(file);
+      const payload = gzipSync(source, {level: 6});
+      if (payload.length >= source.length) continue;
+      assert(gunzipSync(payload).equals(source), 'Replay compression changed ' + item.file);
+      fs.writeFileSync(file + '.gz', payload);
+      fs.unlinkSync(file);
+      item.storage = 'gzip';
+      replayBytes -= source.length - payload.length;
+      compressed++;
+    }
+    manifest.pagesReplayBytes = replayBytes;
     manifest.sessions = [...entries.values()].sort((a, b) => a.date.localeCompare(b.date) || a.symbol.localeCompare(b.symbol));
     manifest.pricingReceipts = pricingReceipts(manifest.pricingReceipts);
     fs.writeFileSync(path.join(output, 'replay', 'manifest.json'), JSON.stringify(manifest));
@@ -313,13 +332,14 @@ function stage(archive, overlay, destination, revision, recordReceipts = false) 
     if (!fs.existsSync(backup) || fs.existsSync(destination)) fs.rmSync(temp, {recursive:true, force:true});
   }
   if (recordReceipts) fs.writeFileSync(receiptFile, JSON.stringify(nextReceipts) + '\n');
-  return {sessions:entries.size, bytes:replayBytes, overlaySessions:delta.sessions.length};
+  return {sessions:entries.size, bytes:replayBytes, overlaySessions:delta.sessions.length, originalBytes, compressed};
 }
 
 function stageProject(recordReceipts = false) {
   const result = stage(path.join(root, 'archive', 'backtest'), path.join(root, '.session-archive'), path.join(root, 'docs', 'backtest-data'), undefined, recordReceipts);
   const mib = result.bytes / (1024 * 1024);
-  const report = 'Backtest replay: ' + result.sessions + ' session files, ' + mib.toFixed(1) + ' MiB uncompressed, ' +
+  const report = 'Backtest replay: ' + result.sessions + ' sessions, ' + mib.toFixed(1) + ' MiB on Pages, ' +
+    result.compressed + ' compressed, ' + (result.originalBytes / 2**20).toFixed(1) + ' MiB before compression, ' +
     result.overlaySessions + ' manifest entries from the persistent archive.';
   console.log(report);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n');
