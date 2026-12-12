@@ -286,3 +286,17 @@ def test_public_recovery_and_paired_evidence_are_distinct(tmp_path, monkeypatch)
     assert not ops.replay_quality({"BFO": NOW}, [row])
     coverage["unresolvedMinutes"] = 0
     assert ops.replay_quality({"BFO": NOW}, [row])
+
+
+@pytest.mark.parametrize("change", [
+    dict(nativeMinutes=1, nativePoints=1, atmTradePairs=1, atmBookPairs=1),
+    dict(nativeMinutes=390, missingNativeRanges=["15:15"]),
+    dict(nativeMinutes=388, missingBookRanges=["15:14-15:16"]),
+    dict(bookAtClose=False),
+])
+def test_replay_lost_schedule_or_protected_snapshot_alerts(change):
+    coverage = dict(expectedMinutes=391, nativeMinutes=391, nativePoints=391, atmTradePairs=391, atmBookPairs=391)
+    row = dict(symbol="NIFTY", date=str(NOW.date()), coverage=coverage)
+    assert not ops.replay_quality({"NFO": NOW}, [row])
+    coverage.update(change)
+    assert ops.replay_quality({"NFO": NOW}, [row])

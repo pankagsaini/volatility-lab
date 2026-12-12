@@ -20,6 +20,11 @@ def regular(day):
 
 def report(symbols, stamp):
     pilot = symbols[0] in health.GROUPS["secondary"]
+    spot = {"label": "quotes", "retrieved_at": stamp.isoformat(),
+            "data": {s: dict(instrument_token=UNDERLYINGS[s], timestamp=stamp.isoformat(), last_price=100)
+                     for s in symbols}}
+    md = dict(bid_price=1, ask_price=2, bid_qty=50, ask_qty=50, quote_timestamp=stamp.isoformat(),
+              quote_source="Upstox /v2/market-quote/quotes")
     return {"status": "complete", "mode": "snapshot", "provider": "Upstox", "schema": 1,
             **({"feed": "index-pilot"} if pilot else {"nfo_session_validated": True}),
             "catalogue": {"day": str(stamp.date()), "indices": {
@@ -28,7 +33,9 @@ def report(symbols, stamp):
             "records": [{"label": f"{s}|2027-01-25", "chain_retrieved_at": stamp.isoformat(),
                          "retrieved_at": stamp.isoformat(),
                          "data": [{"strike_price": 100, "expiry": "2027-01-25", "underlying_spot_price": 100,
-                                   "underlying_key": UNDERLYINGS[s]}]} for s in symbols]}
+                                   "underlying_key": UNDERLYINGS[s],
+                                   "call_options": dict(instrument_key="CE", market_data=md),
+                                   "put_options": dict(instrument_key="PE", market_data=md)}]} for s in symbols] + [spot]}
 
 
 def documents(now, published):
@@ -42,6 +49,7 @@ def documents(now, published):
               "live_state.json": {"forecasts": {}}, "index-research.json": {"indices": {}},
               "eod-chains.json": {"indices": {}}}
     for group, symbols in health.GROUPS.items():
+        result[group + " status"]["watchdog_at_ms"] = int(now.timestamp()*1000)
         result[group + " latest"] = report(symbols, now)
         result["latest-snapshot.json" if group == "primary" else "secondary-latest-snapshot.json"] = report(symbols, published)
         for symbol in symbols:
@@ -120,6 +128,27 @@ class TestData(unittest.TestCase):
             self.docs[group + " status"]["watchdog_at_ms"] = str(int(self.now.timestamp()*1000))
         self.assertEqual(self.assess(), [])
 
+    def test_failure_injections(self):
+        for group, symbols in health.GROUPS.items():
+            for fault, expected in (("no heartbeat", "watchdog"), ("spot", "spot quote"),
+                                    ("order", "spot quote"), ("legs", "ATM option leg"),
+                                    ("books", "timestamped option books")):
+                with self.subTest(group=group, fault=fault):
+                    docs = documents(self.now, self.due["NFO"])
+                    records = docs[group + " latest"]["records"]
+                    if fault == "no heartbeat":
+                        del docs[group + " status"]["watchdog_at_ms"]
+                    elif fault == "spot":
+                        records[-1]["data"][symbols[0]]["timestamp"] = (self.now - 3 * health.MINUTE).isoformat()
+                    elif fault == "order":
+                        records[-1]["retrieved_at"] = (self.now - health.MINUTE).isoformat()
+                    elif fault == "legs":
+                        del records[0]["data"][0]["call_options"]
+                    else:
+                        records[0]["data"][0]["put_options"]["market_data"]["bid_qty"] = 0
+                    alerts = health.assess(docs, self.now, self.live, self.due)
+                    self.assertTrue(any(expected in line for line in alerts))
+
     def test_fresh_envelope_cannot_hide_old_single_chain(self):
         rec = self.docs["primary latest"]["records"][0]
         rec["chain_retrieved_at"] = at("2026-12-08", "11:45").isoformat()
@@ -156,7 +185,7 @@ class TestData(unittest.TestCase):
         self.assertIn("replay storage growth", self.assess()[0])
 
     def test_independent_published_freshness(self):
-        self.docs["latest-snapshot.json"]["records"].pop()
+        self.docs["latest-snapshot.json"]["records"].pop(1)
         self.docs["live_state.json"]["forecasts"]["NIFTY"]["training_through"] = "2026-12-04"
         self.docs["index-research.json"]["indices"]["SENSEX"]["forecast"]["training_through"] = "2055-01-01"
         self.docs["eod-chains.json"]["indices"]["FINNIFTY"] = {"day": "bad"}
@@ -167,9 +196,9 @@ class TestData(unittest.TestCase):
         self.live["BFO"] = self.due["BFO"] - 8 * health.MINUTE
         latest = self.docs["secondary latest"]
         latest.update(feed="index-pilot", status="partial")
-        sensex, finnifty, midcap = latest["records"]
+        sensex, finnifty, midcap, quotes = latest["records"]
         midcap["data"][0].pop("underlying_spot_price")
-        latest["records"] = [finnifty]
+        latest["records"] = [finnifty, quotes]
         latest["option_only"] = {"records": [midcap], "indices": {
             "MIDCPNIFTY": latest["catalogue"]["indices"].pop("MIDCPNIFTY")}}
         self.docs["last SENSEX"] = report(["SENSEX"], self.due["BFO"])

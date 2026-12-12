@@ -2,6 +2,7 @@
 
 import argparse
 import gzip
+from math import isfinite
 import os
 import subprocess
 import json
@@ -15,7 +16,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.snapshot_membership import active_chain_times  # noqa: E402
+from scripts.snapshot_membership import UNDERLYINGS, active_chain_times  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 MINUTE = timedelta(minutes=1)
@@ -112,6 +113,49 @@ def endpoints():
             "repository": "https://api.github.com/repos/pankagsaini/volatility-lab"}
 
 
+def quote_issue(report, symbol, expiry, stamp):
+    """A fresh envelope does not prove that the spot or the option books advanced."""
+    if symbol not in report["catalogue"]["indices"]:
+        # Deliberate cash halt. The independently validated option-only receipt
+        # is allowed for monitoring, never for a spot-based valuation.
+        return None
+
+    def positive(v):
+        return type(v) in (int, float) and isfinite(v) and v > 0
+
+    def recent(value, receipt):
+        event = timestamp(value)
+        return event and receipt and stamp - 2 * MINUTE <= event <= receipt <= stamp and event.date() == stamp.date()
+
+    records = report["records"]
+    quotes = [r for r in records if r["label"] == "quotes"]
+    if len(quotes) != 1:
+        return "has no unique spot receipt"
+    spot = [q for q in quotes[0]["data"].values() if q.get("instrument_token") == UNDERLYINGS[symbol]]
+    if (len(spot) != 1 or not positive(spot[0].get("last_price"))
+            or not recent(spot[0].get("timestamp"), timestamp(quotes[0].get("retrieved_at")))):
+        return "has a missing, stale or out-of-order spot quote"
+    rec = next(r for r in records if r["label"] == f"{symbol}|{expiry}")
+    atm = min(rec["data"], key=lambda x: (abs(x["strike_price"] - spot[0]["last_price"]), x["strike_price"]))
+    sides = ("call_options", "put_options")
+    if not all((atm.get(k) or {}).get("instrument_key") and (atm[k].get("market_data") or
+               atm[k].get("option_greeks")) for k in sides):
+        return "is missing an ATM option leg"
+    receipt = timestamp(rec["retrieved_at"])
+
+    def usable(md):
+        return (md.get("quote_source") == "Upstox /v2/market-quote/quotes"
+                and recent(md.get("quote_timestamp"), receipt)
+                and all(positive(md.get(k)) for k in ("bid_price", "ask_price", "bid_qty", "ask_qty"))
+                and md["ask_price"] > md["bid_price"])
+
+    if (report.get("enrichment_status") == "failed"
+            or (report.get("option_book_coverage") or {}).get(symbol, {}).get("usable_legs") == 0
+            or not any(usable((row.get(k) or {}).get("market_data") or {}) for row in rec["data"] for k in sides)):
+        return "has no usable timestamped option books on the front expiry"
+    return None
+
+
 def check_snapshot(label, report, cutoffs, now, alerts, live=False):
     stamp = timestamp(report.get("retrieved_at"))
     secondary = report.get("feed") == "index-pilot"
@@ -126,11 +170,14 @@ def check_snapshot(label, report, cutoffs, now, alerts, live=False):
         try:
             times = active_chain_times(report, symbol, stamp, allow_option_only=live and secondary)
             oldest = min(times.values())
+            issue = quote_issue(report, symbol, min(times), stamp)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             oldest = None
         if not oldest or oldest < cutoff:
             observed = oldest.strftime("%Y-%m-%d %H:%M IST") if oldest else "no usable chain for every listed expiry"
             alerts.append(f"{label} {symbol} has {observed}; expected {cutoff:%Y-%m-%d %H:%M} IST or later")
+        elif issue:
+            alerts.append(f"{label} {symbol} {issue}")
 
 
 def assess(documents, now, live, published):
@@ -158,10 +205,9 @@ def assess(documents, now, live, published):
                 write_stamp = timestamp(writer.get("at"))
             if not configured:
                 alerts.append(f"{group} minute capture or recovery trigger is unavailable")
-            if "watchdog_at_ms" in status:
-                beat = timestamp(status["watchdog_at_ms"])
-                if not beat or not now - 100 * MINUTE <= beat <= now + MINUTE:
-                    alerts.append(f"{group} watchdog has no recent execution receipt")
+            beat = timestamp(status.get("watchdog_at_ms"))
+            if not beat or not now - 100 * MINUTE <= beat <= now + MINUTE:
+                alerts.append(f"{group} watchdog has no recent execution receipt")
             if status.get("archive_storage") != "ok":
                 alerts.append(f"{group} archive storage is low or unverified")
         exchanges = {s: "BFO" if s == "SENSEX" else "NFO" for s in symbols}

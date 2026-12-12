@@ -58,6 +58,12 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
   assert.equal(elements.integrity,'Last recorded broker capture');
   assert.match(elements.snapshotAsOf.textContent,/13 Nov 2026/);
   assert.match(elements.marketClockText.textContent,/quotes not live/);
+  clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:false});
+  clock.snapshotSource='cloud';
+  clock.liveSnapshotAccepted=true;
+  clock.updateMarketClock();
+  assert.match(elements.integrity,/ATM option evidence incomplete/);
+  assert.match(elements.marketClockText.textContent,/quotes not live/);
 }
 vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/eod-desk.js'),'utf8'),web);
 web.eod = vm.runInContext('createEodDesk({clock:expiryClock})',web);
@@ -706,6 +712,9 @@ async function main() {
   callDepth.quote_timestamp = books.retrieved_at;
   for (const row of legRows) row.put_options.market_data.quote_timestamp=new Date(Date.parse(books.retrieved_at)-31000).toISOString();
   assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad), 'Straddle requires a synchronized pair of quotes');
+  const noLegs = clone(books);
+  for (const row of noLegs.records.find(r=>r.label.startsWith('NIFTY|')).data) delete row.call_options;
+  assert.equal(web.normalizeLiveSnapshot(noLegs).catalog.NIFTY[0].atmEvidence,false);
   const savedCatalog = web.marketCatalog, savedHistory = web.REAL_HISTORICAL_1Y;
   const bad = clone(next); bad.retrieved_at = new Date(now + 1000).toISOString();
   bad.records = bad.records.filter(r => !r.label.startsWith('BANKNIFTY|'));
