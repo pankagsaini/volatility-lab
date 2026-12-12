@@ -556,6 +556,56 @@ def _solve_black76_iv_scalar(price, forward, strike, years, rate=0.0, kind='CE',
         return float(np.nan)
 
 
+def _batch_iv(p, f, k, t, r, kind):
+    """Default bounds and tolerance only. Keep the scalar solver for poorly conditioned quotes."""
+    out = np.full(p.shape, np.nan)
+    kind = np.char.upper(np.char.strip(kind))
+    call = np.isin(kind, _VALID_CALL_KINDS)
+    valid = ((call | np.isin(kind, _VALID_PUT_KINDS)) & np.isfinite(p) & np.isfinite(f)
+             & np.isfinite(k) & np.isfinite(t) & np.isfinite(r) & (p > 0) & (k > 0) & (f > 0) & (t > 0))
+    with np.errstate(all="ignore"):
+        discount = np.exp(-r * t)
+        intrinsic = np.maximum(0., discount * np.where(call, f - k, k - f))
+        upper = discount * np.where(call, f, k)
+        valid &= np.isfinite(upper) & (intrinsic < p) & (p < upper)
+        # Near intrinsic, rounding a premium by even one ulp can move the implied vol considerably.
+        fragile = valid & ((p - intrinsic < 1e-5) | (upper - p < 1e-5))
+    for i in np.flatnonzero(fragile):
+        out[i] = _solve_black76_iv_scalar(p[i], f[i], k[i], t[i], r[i], kind[i])
+    idx = np.flatnonzero(valid & ~fragile)
+    if not len(idx):
+        return out
+    forward, strike, price, df = f[idx], k[idx], p[idx], discount[idx]
+    sign = np.where(call[idx], 1., -1.)
+    log_fk = np.log(forward) - np.log(strike)
+    root_t = np.sqrt(t[idx])
+    atm = forward == strike
+
+    def residual(vol):
+        width = vol * root_t
+        d1 = log_fk / width + .5 * width
+        premium = df * (sign * (forward * ndtr(sign * d1) - strike * ndtr(sign * (d1 - width))))
+        premium[atm] = df[atm] * forward[atm] * erf(width[atm] / (2 * np.sqrt(2.)))
+        return np.maximum(0., premium) - price
+
+    low, high = np.full(len(idx), 1e-4), np.full(len(idx), 5.)
+    left, right = residual(low), residual(high)
+    finite = np.isfinite(left) & np.isfinite(right)
+    at_low = finite & (np.abs(left) <= 1e-8)
+    at_high = finite & ~at_low & (np.abs(right) <= 1e-8)
+    out[idx[at_low]], out[idx[at_high]] = low[at_low], high[at_high]
+    inside = finite & ~at_low & ~at_high & (left < 0) & (right > 0)
+    if inside.any():
+        # 31 halvings of [0.0001, 5] leave < 2.4e-9 in volatility units.
+        for _ in range(31):
+            mid = (low + high) * .5
+            below = residual(mid) < 0
+            low = np.where(below, mid, low)
+            high = np.where(below, high, mid)
+        out[idx[inside]] = (low[inside] + high[inside]) * .5
+    return out
+
+
 def solve_black76_iv_vec(price, forward=None, strike=None, years=None, rate=0.0, kind='CE', bounds=(1e-4, 5.0), tol=1e-8, *, is_call=None, spot=None, div_yield=0.0, cost_of_carry=None, dividend=None):
     if is_call is not None:
         kind = np.where(is_call, 'CE', 'PE')
@@ -574,6 +624,12 @@ def solve_black76_iv_vec(price, forward=None, strike=None, years=None, rate=0.0,
 
     p_b, f_b, k_b, t_b, r_b, kind_b = np.broadcast_arrays(p_arr, f_arr, k_arr, t_arr, r_arr, kind_arr)
     out = np.full(p_b.shape, np.nan, dtype=float)
+    if out.size >= 32 and type(bounds) is tuple and bounds == (1e-4, 5.0) and tol == 1e-8:
+        # Slice flat iterators to limit temporary storage even with broadcast inputs.
+        for start in range(0, out.size, 8192):
+            block = slice(start, start + 8192)
+            out.flat[block] = _batch_iv(*(a.flat[block] for a in (p_b, f_b, k_b, t_b, r_b, kind_b)))
+        return out
     for idx in np.ndindex(p_b.shape):
         out[idx] = _solve_black76_iv_scalar(
             p_b[idx], f_b[idx], k_b[idx], t_b[idx], r_b[idx], kind_b[idx], bounds=bounds, tol=tol
