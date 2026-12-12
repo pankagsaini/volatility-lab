@@ -108,3 +108,23 @@ def test_weekend_without_captures_does_not_create_sessions(tmp_path, monkeypatch
     errors = []
     job.process_group("secondary", tmp_path, None, None, now, errors, set(), now.date())
     assert not errors and not list(tmp_path.iterdir())
+
+
+def test_previous_receipt_suppresses_only_known_gaps(tmp_path, monkeypatch):
+    summary = tmp_path / "log"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    row = dict(expectedMinutes=391, nativeMinutes=389, bookMinutes=389, bookAtClose=True,
+               missingNativeRanges=["10:38", "12:34"], missingBookRanges=["10:38", "12:34"])
+    previous = {"NIFTY": row}
+    def report(current, prior=previous):
+        return job.coverage_gaps("primary", "2026-12-10", {"NIFTY": current}, prior)
+    assert report(row, None)
+    assert not report(row)
+    assert "10:38" in summary.read_text() and "Previously reported" in summary.read_text()
+    assert not report(dict(row, nativeMinutes=390, bookMinutes=390,
+                           missingNativeRanges=["10:38"], missingBookRanges=["10:38"]))
+    assert report(dict(row, missingBookRanges=["10:38", "14:15"]))
+    assert report(dict(row, missingNativeRanges=["10:38", "14:15"]))
+    assert report(dict(row, bookMinutes=388))
+    assert report(dict(row, expectedMinutes=392))
+    assert report(dict(row, bookMinutes=0))

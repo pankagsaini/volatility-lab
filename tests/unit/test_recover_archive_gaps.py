@@ -28,8 +28,9 @@ def test_dated_requests_and_no_reused_exchange_id():
     key = 'NSE_FO|123'
     assert '/intraday/NSE_FO%7C123/' in job.endpoint(key, '2026-12-15', '2026-12-10', '2026-12-10')
     assert job.endpoint(key, '2026-12-15', '2026-12-10', '2026-12-11').endswith('/minutes/1/2026-12-10/2026-12-10')
-    assert '/expired-instruments/historical-candle/NSE_FO%7C123%7C15-12-2026/1minute/' in job.endpoint(
-        key, '2026-12-15', '2026-12-10', '2026-12-16')
+    for today in ('2026-12-15', '2026-12-16'):
+        with pytest.raises(ValueError, match='upcoming'):
+            job.endpoint(key, '2026-12-15', '2026-12-10', today)
 
 
 def test_automatic_run_batches_missing_minutes_and_resumes_without_new_api_calls(tmp_path, monkeypatch):
@@ -194,3 +195,52 @@ def test_completed_runs_reserve_their_allowance_until_the_window_expires():
     assert samples(300, 1801) == [4700] * 1650
     assert samples(1000, 1200, 300) == [4000] * 230 + [4700] * 1650
     assert samples(-2) == [5000] * 1650
+
+def test_old_checkpoint_skips_expired_without_losing_bars_or_spending_budget(tmp_path, monkeypatch):
+    day = "2026-12-10"
+    clocks = ["15:06", "15:17"]
+    expired_day = "2026-12-10"
+    next_expiry = "2099-01-01"
+    coverage = {"SENSEX": {"missingNativeRanges": clocks}}
+    receipt = {"digest": "saved", "files": 1, "coverage": coverage}
+    (tmp_path / "secondary-imports.json").write_text(json.dumps({day: receipt}))
+    (tmp_path / "primary-imports.json").write_text("{}")
+    path = tmp_path / "gap-candles" / f"SENSEX-{day}.json.gz"
+    def option(expiry):
+        return {"contract": {"kind": "CE", "expiry": expiry}, "bars": {}, "empty": [], "wanted": clocks}
+    items = {"old": option(expired_day), "later": option("2099-02-02"), "next": option(next_expiry)}
+    items["old"].update(bars={"15:06": [1]}, awaitingHistory=["15:17"])
+    job.save(path, {"day": day, "plan": [clocks, "saved"], "instruments": items})
+    requests_seen = []
+    def download(key, *args):
+        requests_seen.append(key)
+        return {}
+    monkeypatch.setattr(job, "download", download)
+    job.run(tmp_path, request_limit=1)
+    assert requests_seen == ["next"]
+    job.run(tmp_path, request_limit=1)
+    before = path.read_bytes()
+    job.run(tmp_path)
+    assert path.read_bytes() == before
+    assert requests_seen == ["next", "later"]
+    result = json.loads(gzip.decompress(before))
+    old = result["instruments"]["old"]
+    assert old["bars"] == {"15:06": [1]} and old["empty"] == []
+    assert old["skippedExpired"] == ["15:17"] and "awaitingHistory" not in old
+    assert not job.pending(old, False)
+    assert result["counts"] == dict(requestedInstrumentMinutes=5, brokerCandles=1, confirmedEmpty=4, skippedExpired=1)
+
+
+def test_expired_only_does_not_call_broker_or_stay_pending(monkeypatch, tmp_path):
+    state = {"day": "2026-12-10", "instruments": {"old": {
+        "contract": {"expiry": "2026-12-10"}, "wanted": ["15:06"], "bars": {}, "empty": []}}}
+    budget = [100]
+    def no_call(*args):
+        pytest.fail("unexpected broker request")
+    monkeypatch.setattr(job, "download", no_call)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert not job.recover(state, tmp_path / "state", "2026-12-12", pool, budget, set(), time.monotonic()+10)
+    assert budget == [100]
+    assert job.skip_expired(state, "2026-12-12") == 1
+    assert job.skip_expired(state, "2026-12-12") == 0
+    assert not job.pending(state["instruments"]["old"], False)
