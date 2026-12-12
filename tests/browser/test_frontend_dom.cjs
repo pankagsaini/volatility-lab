@@ -231,6 +231,13 @@ const server = http.createServer((request,response) => {
         assert(await page.locator('#phoneCoverage').isVisible());
         assert(await page.locator('#regimeExplanation').isHidden());
         assert(await page.locator('#kpiExpMove').isHidden());
+        if (width===390) {
+          const chart = await page.locator('#regimeMainCanvas').boundingBox();
+          assert(chart.y + chart.height < 810, 'Full volatility chart must fit the phone fixture');
+          await page.selectOption('#phoneMetric','spread');
+          assert.match(await page.locator('#regimeGraphHeading').innerText(),/risk premium/);
+          await page.selectOption('#phoneMetric','levels');
+        }
       }
       await page.locator('.chart-help').click();
       assert(await page.locator('#regimeExplanation').isVisible());
@@ -926,7 +933,7 @@ const server = http.createServer((request,response) => {
       await pilotPage.waitForFunction(()=>window.IndexPilot?.feed.kind==='updated');
       assert.equal(await pilotPage.locator('.sym-btn.active').getAttribute('data-sym'),'NIFTY');
       for (const sym of Object.keys(keys)) {
-        await pilotPage.locator('[data-sym="'+sym+'"]').click();
+        await pilotPage.selectOption('#phoneSymbol',sym);
         assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Pilot capture.*09:17/);
         const detail = await pilotPage.evaluate(s => {const item=window.marketCatalog[s][0];
           return [item.kind,item.lotSize,item.riskAsOf,window.REAL_HISTORICAL_1Y[s].some(r=>r.hvCloseDate==='2026-12-03')];},sym);
@@ -945,7 +952,7 @@ const server = http.createServer((request,response) => {
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('MIDCPNIFTY').verified),true);
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('FINNIFTY').verified),false);
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('SENSEX').stamp),stamp);
-      await pilotPage.locator('[data-sym="NIFTY"]').click();
+      await pilotPage.selectOption('#phoneSymbol','NIFTY');
       await pilotPage.evaluate(()=>window.syncLiveCloudSnapshot(true));
       // Select the live contract rather than the nearer published closing chain.
       const option=pilotPage.locator('#activeExpirySelect option').filter({hasText:expiry});
@@ -964,7 +971,7 @@ const server = http.createServer((request,response) => {
             assert.equal(await pilotPage.locator('.sym-btn.active').getAttribute('data-sym'),symbol);
           }
           await pilotPage.locator('#activeExpirySelect').selectOption(await option.getAttribute('value'));
-          if (process.env.FRONTEND_SCREENSHOT_DIR) await pilotPage.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-smile.png'),fullPage:true});
+          if (process.env.FRONTEND_SCREENSHOT_DIR) await pilotPage.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-smile.png'),fullPage:true,scale:'css'});
         }
         const targets = pilotPage.locator('.workspace-nav a, #phoneSymbol:visible, #symbolSegmented button:visible, #researchTabs button, #activeExpirySelect');
         const missed = await targets.evaluateAll((elements, width) => elements.filter(element => {
@@ -976,6 +983,10 @@ const server = http.createServer((request,response) => {
       }
       await pilotPage.setViewportSize({width:390,height:844});
       await pilotPage.locator('[data-tab="regime"]').tap();
+      if (process.env.FRONTEND_SCREENSHOT_DIR) {
+        await pilotPage.evaluate(()=>window.scrollTo(0,0));
+        await pilotPage.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'iphone-live.png'),fullPage:true,scale:'css'});
+      }
       const canvas = pilotPage.locator('#regimeMainCanvas');
       const positions = await canvas.evaluate(el => {
         const chart = Chart.getChart(el), area = chart.chartArea;

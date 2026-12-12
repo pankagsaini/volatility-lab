@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-6+Es0kMZ29UJarhDrtChahofvLzcu8UBFndGnUjrslQ='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PkRnnJ2SsA7EWE2ey6Uw+RBZd06DY8gVw4PXEhuR25A='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=review-1"></script>
   <script src="scripts/backtest-workspace.js?v=review-1"></script>
   <script src="scripts/index-pilot.js?v=20261208-expiry"></script>
-  <script src="scripts/expiry-chain.js?v=4"></script>
+  <script src="scripts/expiry-chain.js?v=5"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=dated-sessions-1"></script>
   <script src="scripts/eod-desk.js?v=20261210-rates"></script>
@@ -280,6 +280,9 @@
         <div class="kpi-card border-t-2 border-t-sky-400">
           <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">Spot / matched forward</span><span class="phone-only">Spot</span></div>
           <div id="kpiSpot" class="text-lg mono font-extrabold text-white mt-0.5">—</div>
+          <button type="button" class="phone-only phone-toggle quote-toggle" aria-expanded="false"
+                  aria-controls="kpiForwardSub kpiExpMove kpiSafeBandSub kpiSkew25 kpiSkewSub"
+                  aria-label="Forward, expected move and skew">Forward &amp; more</button>
           <div id="kpiForwardSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
 
@@ -312,8 +315,8 @@
           <div id="kpiSkew25" class="text-lg mono font-extrabold text-violet-300 mt-0.5">—</div>
           <div id="kpiSkewSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
-        <button type="button" class="phone-only phone-toggle quote-toggle" aria-expanded="false"
-                aria-controls="kpiForwardSub kpiExpMove kpiSafeBandSub kpiSkew25 kpiSkewSub">Forward, move &amp; skew</button>
+
+
       </div>
 
       <!-- ROW 2: 5 RESEARCH TABS (Tabs 1-4 Pure Data + Tab 5 Trade Identification) -->
@@ -328,6 +331,9 @@
 
           <!-- Context Controls for Tab 1 (Clean Metric & Horizon Selectors) -->
           <div id="tab1Controls" class="flex flex-wrap items-center gap-2">
+            <select id="phoneMetric" class="desk-select" aria-label="Chart metric">
+              <option value="levels">IV &amp; HV</option><option value="spread">VRP</option>
+            </select>
             <div class="seg-group">
               <button type="button" data-metric="levels" class="metric-btn seg-btn active"><span class="wide-label">IV, HV10 &amp; HV30 (%)</span><span class="phone-only">IV &amp; HV</span></button>
               <button type="button" data-metric="spread" class="metric-btn seg-btn"><span class="wide-label">VRP Spread (IV − HV)</span><span class="phone-only">VRP spread</span></button>
@@ -455,7 +461,7 @@
                 <thead class="bg-[#111c2d] text-slate-300"><tr>
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
                   <th class="py-3 px-3 text-sky-300" scope="col">Broker ATM IV</th>
-                  <th class="py-3 px-3 text-violet-300" scope="col">DTE-matched EGARCH</th>
+                  <th class="py-3 px-3 text-violet-300" scope="col"><span class="wide-label">DTE-matched EGARCH</span><span class="phone-only">EGARCH</span></th>
                   <th class="py-3 px-3 text-left" scope="col">Forecast trained through</th>
                   <th class="py-3 px-3 text-left" scope="col">Option books at capture</th>
                 </tr></thead>
@@ -1799,7 +1805,7 @@
         const estimated = slice.filter(pt => pt.ivBasis);
         document.getElementById('phoneCoverage').textContent = captureSummary +
           (crossesGap ? 'Dotted lines span gaps. ' : '') +
-          (estimated.length ? 'Calculated IV on ' + estimated.length + ' sessions.' : '');
+          (estimated.length ? 'Calculated IV on ' + estimated.length + (estimated.length === 1 ? ' session.' : ' sessions.') : '');
         if (estimated.length) {
           document.getElementById('regimeCoverage').textContent += ' ' + estimated.map(pt => pt.l + ' IV calculated from ' + pt.ivBasis + '.').join(' ');
         }
@@ -2310,9 +2316,14 @@
         });
       });
 
+      const phoneMetric = document.getElementById('phoneMetric');
+      phoneMetric.addEventListener('change', () => {
+        document.querySelector('[data-metric="' + phoneMetric.value + '"]').click();
+      });
       document.querySelectorAll('.metric-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
           activeMetric = this.getAttribute('data-metric');
+          phoneMetric.value = activeMetric;
           document.querySelectorAll('.metric-btn').forEach(function(b) {
             b.classList.toggle('active', b.getAttribute('data-metric') === activeMetric);
           });
