@@ -217,6 +217,40 @@ const server = http.createServer((request,response) => {
     await openLinkedPage(guide, book);
     await openLinkedPage(guide, guide.getByRole('link', {name:'Backtest',exact:true}));
     await guideContext.close();
+    for (const width of [320,390,430]) {
+      await page.setViewportSize({width,height:844});
+      await page.waitForFunction(()=>Chart.getChart('regimeMainCanvas')?.width<=innerWidth);
+      await page.evaluate(()=>window.scrollTo(0,0));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      assert((await page.locator('#regimeMainCanvas').boundingBox()).y < 700,'Chart must start in the first phone viewport');
+      assert(await page.locator('#liveCaptureIntegrity').isVisible());
+      assert(await page.locator('#phoneCoverage').isVisible());
+      assert(await page.locator('#regimeExplanation').isHidden());
+      assert(await page.locator('#kpiExpMove').isHidden());
+      if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-regime-'+width+'.png'),fullPage:true});
+      if (width===390) {
+        const chart = await page.locator('#regimeMainCanvas').boundingBox();
+        assert(await page.evaluate(()=>Chart.getChart('regimeMainCanvas').scales.x.ticks.length <= 4));
+        assert(chart.y + chart.height < 810, 'Full volatility chart must fit the phone fixture');
+        await page.selectOption('#phoneMetric','spread');
+        assert.match(await page.locator('#regimeGraphHeading').innerText(),/risk premium/);
+        await page.selectOption('#phoneMetric','levels');
+      }
+    }
+    await page.locator('.chart-help').click();
+    assert(await page.locator('#regimeExplanation').isVisible());
+    assert(await page.locator('#regimeCoverage').isVisible());
+    await page.locator('.chart-help').click();
+    await page.locator('.quote-toggle').click();
+    assert(await page.locator('#kpiExpMove').isVisible());
+    assert(await page.locator('#kpiForwardSub').isVisible());
+    await page.locator('.quote-toggle').click();
+    await page.setViewportSize({width:1440,height:1000});
+    assert(await page.locator('#regimeExplanation').isVisible());
+    assert(await page.locator('#kpiExpMove').isVisible());
+    assert(await page.locator('#phoneSymbol').isHidden());
+    await page.waitForFunction(()=>Chart.getChart('regimeMainCanvas').scales.x.ticks.length > 4);
+    assert.equal(await page.locator('#activeExpirySelect option:checked').getAttribute('label'),null);
     const captured=await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].brokerAtmIv);
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
     await page.locator('#syncDesk').click();
@@ -769,6 +803,9 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-tab="term"]').click();
     await page.setViewportSize({width:390,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'Expiry comparison must scroll inside its panel on mobile');
+    await page.waitForFunction(()=>Chart.getChart('termMainCanvas').width < innerWidth);
+    assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets[0].data.length),7,
+      'Compact date labels must keep every expiry in the curve');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-term.png'),fullPage:true});
     await page.locator('[data-tab="zerodte"]').click();
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'0DTE desk must not overflow on mobile');
@@ -897,7 +934,7 @@ const server = http.createServer((request,response) => {
       await pilotPage.waitForFunction(()=>window.IndexPilot?.feed.kind==='updated');
       assert.equal(await pilotPage.locator('.sym-btn.active').getAttribute('data-sym'),'NIFTY');
       for (const sym of Object.keys(keys)) {
-        await pilotPage.locator('[data-sym="'+sym+'"]').click();
+        await pilotPage.selectOption('#phoneSymbol',sym);
         assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Pilot capture.*09:17/);
         const detail = await pilotPage.evaluate(s => {const item=window.marketCatalog[s][0];
           return [item.kind,item.lotSize,item.riskAsOf,window.REAL_HISTORICAL_1Y[s].some(r=>r.hvCloseDate==='2026-12-03')];},sym);
@@ -916,7 +953,7 @@ const server = http.createServer((request,response) => {
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('MIDCPNIFTY').verified),true);
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('FINNIFTY').verified),false);
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('SENSEX').stamp),stamp);
-      await pilotPage.locator('[data-sym="NIFTY"]').click();
+      await pilotPage.selectOption('#phoneSymbol','NIFTY');
       await pilotPage.evaluate(()=>window.syncLiveCloudSnapshot(true));
       // Select the live contract rather than the nearer published closing chain.
       const option=pilotPage.locator('#activeExpirySelect option').filter({hasText:expiry});
@@ -928,7 +965,15 @@ const server = http.createServer((request,response) => {
         await pilotPage.setViewportSize(viewport);
         await pilotPage.locator('[data-tab="smile"]').tap();
         assert(await pilotPage.locator('#panel-smile').isVisible());
-        const targets = pilotPage.locator('.workspace-nav a, #symbolSegmented button, #researchTabs button');
+        if (viewport.width === 390) {
+          assert.equal(await pilotPage.locator('#phoneSymbol option').count(),5);
+          for (const symbol of ['BANKNIFTY','FINNIFTY','SENSEX','MIDCPNIFTY','NIFTY']) {
+            await pilotPage.selectOption('#phoneSymbol',symbol);
+            assert.equal(await pilotPage.locator('.sym-btn.active').getAttribute('data-sym'),symbol);
+          }
+          await pilotPage.locator('#activeExpirySelect').selectOption(await option.getAttribute('value'));
+        }
+        const targets = pilotPage.locator('.workspace-nav a, #phoneSymbol:visible, #symbolSegmented button:visible, #researchTabs button, #activeExpirySelect');
         const missed = await targets.evaluateAll((elements, width) => elements.filter(element => {
           const box = element.getBoundingClientRect();
           return box.width < 44 || box.height < 44 || box.left < 0 || box.right > width;

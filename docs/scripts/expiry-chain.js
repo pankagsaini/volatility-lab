@@ -264,8 +264,14 @@ const ExpiryChain = (() => {
       } else {
         chart = new ChartClass(el('expiryIvCanvas'),{type:'line',data,options:{
           animation:false,responsive:true,maintainAspectRatio:false,parsing:false,
-          scales:{x:{type:'linear',...limits,ticks:{maxTicksLimit:7,callback:v=>ist(v).slice(0,5)}},
-            y:{title:{display:true,text:'ATM IV (%)'}}},
+          scales:{x:{type:'linear',...limits,ticks:{
+              color:'#cbd5e1',maxTicksLimit:7,
+              callback:(v,i,ticks) => {
+                const label=ist(v).slice(0,5);
+                return i && label===ist(ticks[i-1].value).slice(0,5) ? null : label;
+              }
+            }},
+            y:{ticks:{color:'#cbd5e1'},title:{display:true,color:'#cbd5e1',text:'ATM IV (%)'}}},
           plugins:{legend:{display:false},tooltip:{callbacks:{
             title:items => items.length ? ist(items[0].raw.at)+' IST' : '',
             label:ctx => ctx.raw.y.toFixed(2)+'% · ATM '+ctx.raw.k.toLocaleString('en-IN')
