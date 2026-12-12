@@ -237,7 +237,8 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 surface["eod_observations"] = [v["eod"][sym] for v in marks.values() if sym in v.get("eod", {})]
                 prior_close = entry.get("surface", {}).get("close_history")
                 if closes:
-                    fitted = reconstruct_close_history(closes, {sym: frame}, previous={sym: prior_close or {}})
+                    fitted = reconstruct_close_history(closes, {sym: frame}, previous={sym: prior_close or {}},
+                                                       training_limit=751)
                     if sym in fitted:
                         surface["close_history"] = fitted[sym]
                 entry["surface"] = surface
