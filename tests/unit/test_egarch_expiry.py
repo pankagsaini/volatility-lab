@@ -32,6 +32,9 @@ def test_actual_egarch_one_step_matches_analytic_and_seed_repeats(monkeypatch):
     egarch._fit.cache_clear()
     repeated, _, _ = egarch.fit_egarch(frame)
     np.testing.assert_array_equal(variance, repeated)
+    repeated[0] = -1
+    cached, _, _ = egarch.fit_egarch(frame)
+    np.testing.assert_array_equal(variance, cached)
     egarch._fit.cache_clear()
 
 
@@ -92,3 +95,61 @@ def test_estimated_horizon_counts_verified_days_then_weekdays_only():
     from volatility_lab.forecasting.expiry_forecast import estimated_session_count
     # Dec 25 is a confirmed holiday. Jan 1, 4 and 5 are provisional weekdays.
     assert estimated_session_count('2026-12-24', '2027-01-05') == 7
+
+
+@pytest.mark.parametrize("horizon", [1, 7, 265])
+def test_project_matches_seeded_arch_simulation(horizon):
+    frame = history()
+    returns = 100 * np.log(frame.Close / frame.Close.shift()).dropna().to_numpy()
+    fitted = arch_model(returns, mean="Zero", vol="EGARCH", p=1, o=1, q=1,
+                        dist="normal", rescale=False).fit(disp="off", options={"maxiter": 2000})
+    draws = np.random.default_rng(egarch.SEED).standard_normal((512, horizon))
+    original = draws.copy()
+    expected = fitted.forecast(horizon=horizon, method="simulation", simulations=len(draws),
+                               rng=np.random.default_rng(egarch.SEED).standard_normal,
+                               reindex=False).variance.iloc[-1].to_numpy() / 10000
+    actual = egarch._project(fitted, draws)
+    np.testing.assert_allclose(actual, expected, atol=1e-15, rtol=1e-12)
+    np.testing.assert_array_equal(draws, original)
+    # The last draw would only affect a forecast beyond the requested horizon.
+    draws[:, -1] = 100.
+    np.testing.assert_array_equal(actual, egarch._project(fitted, draws))
+
+
+def test_projection_asymmetry_and_variance_before_annualization():
+    from types import SimpleNamespace
+
+    p = {"omega": -.2, "alpha[1]": .13, "gamma[1]": -.25, "beta[1]": .999999}
+    fitted = SimpleNamespace(params=p, conditional_volatility=[2.], resid=[-3.])
+    draws = np.array([[1., 0.], [-2., 0.]])
+    center = np.sqrt(2 / np.pi)
+    first = -.2 + .13*(1.5-center) + .375 + .999999*np.log(4)
+    next_log = -.2 + .13*(abs(draws[:, 0])-center) - .25*draws[:, 0] + .999999*first
+    expected = np.array([np.exp(first), np.exp(next_log).mean()]) / 10000
+    np.testing.assert_allclose(egarch._project(fitted, draws), expected, rtol=1e-14)
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"convergence_flag": 1}, "converge"),
+    ({"beta": 1.}, "stability"),
+    ({"beta": -1e-5}, "stability"),
+    ({"sigma": 0.}, "final state"),
+    ({"sigma": np.nan}, "final state"),
+    ({"residual": np.inf}, "final state"),
+    ({"omega": 1000.}, "invalid variance"),
+    ({"omega": -1000.}, "invalid variance"),
+])
+def test_invalid_projection_is_withheld(monkeypatch, change, reason):
+    from types import SimpleNamespace
+
+    fake = SimpleNamespace(convergence_flag=change.get("convergence_flag", 0),
+                           params=pd.Series({"omega": change.get("omega", .1), "alpha[1]": .1,
+                                             "gamma[1]": -.2, "beta[1]": change.get("beta", .97)}),
+                           conditional_volatility=[change.get("sigma", 1.)],
+                           resid=[change.get("residual", .2)])
+    monkeypatch.setattr(egarch, "arch_model", lambda *a, **kw: SimpleNamespace(fit=lambda **kw: fake))
+    monkeypatch.setattr(egarch, "SIMULATIONS", 8)
+    egarch._fit.cache_clear()
+    with pytest.raises(ValueError, match=reason):
+        egarch._fit(np.arange(500, dtype=float).tobytes())
+    assert not egarch._fit.cache_info().currsize
