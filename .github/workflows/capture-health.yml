@@ -23,6 +23,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  archive-catchup:
+    # Do not feed archive completion back into its own dispatcher.
+    if: >-
+      github.ref == 'refs/heads/master' && !inputs.test_notification &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.name != 'Update five-index Backtest archive'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/archive_watchdog.py
+            /scripts/check_capture_health.py
+      - name: Catch up an overdue archive or Upstox recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.archive_watchdog
+
   inspect:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest

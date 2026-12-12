@@ -1,0 +1,104 @@
+from datetime import datetime, timedelta
+from unittest.mock import Mock
+
+import pytest
+
+from scripts import archive_watchdog as job
+
+
+FRIDAY = "2026-12-11"
+SATURDAY = "2026-12-12"
+
+
+def at(day, hm):
+    return datetime.fromisoformat(f"{day}T{hm}:00+05:30")
+
+
+def market(day):
+    hours = [(at(day, "09:15"), at(day, "15:45"))] if day.isoformat() == FRIDAY else []
+    return {"NFO": hours, "BFO": hours}
+
+
+def receipt(group):
+    coverage = {s: {"missingNativeRanges": []} for s in job.GROUPS[group]}
+    return {FRIDAY: {"digest": "verified", "coverage": coverage, "missing": []}}
+
+
+def with_gap(group):
+    saved = receipt(group)
+    if group == "primary":
+        saved[FRIDAY]["coverage"]["NIFTY"]["missingNativeRanges"] = ["10:34"]
+    return saved
+
+
+def run(when, status="completed", conclusion="success"):
+    return dict(status=status, conclusion=conclusion, created_at=when.isoformat(), updated_at=when.isoformat())
+
+
+def test_missed_schedule_after_close_and_next_morning():
+    history = [run(at(FRIDAY, "09:52"), conclusion="failure")]
+    for now in (at(FRIDAY, "17:15"), at(SATURDAY, "00:09"), at(SATURDAY, "08:00")):
+        assert job.decide(now, lambda g: {}, lambda w: history, market) == (job.ARCHIVE, FRIDAY)
+    for now in (at(FRIDAY, "15:45"), at(FRIDAY, "17:14")):
+        assert job.decide(now, lambda g: {}, lambda w: [], market) is None
+
+
+def test_late_bfo_only_special_session():
+    def hours(day):
+        return {"BFO": [(at(day, "18:00"), at(day, "19:00"))] if str(day) == SATURDAY else [], "NFO": []}
+    assert job.latest_session(at(SATURDAY, "20:14"), hours) is None
+    assert job.latest_session(at(SATURDAY, "20:15"), hours)[2] == {"SENSEX"}
+    def read(group):
+        assert group == "secondary"
+        return {SATURDAY: {"digest": "verified", "coverage": {"SENSEX": {"missingNativeRanges": []}}}}
+    assert job.decide(at(SATURDAY, "20:15"), read, Mock(side_effect=AssertionError), hours) is None
+
+
+@pytest.mark.parametrize("change", [
+    lambda row: row.update(digest=None),
+    lambda row: row.update(missing=["SENSEX"]),
+    lambda row: row["coverage"].pop("FINNIFTY"),
+])
+def test_partial_collector_needs_a_dated_import(change):
+    def read(group):
+        rows = receipt(group)
+        if group == "secondary":
+            change(rows[FRIDAY])
+        return rows
+    assert job.decide(at(SATURDAY, "07:00"), read, lambda w: [], market) == (job.ARCHIVE, FRIDAY)
+
+
+def test_active_or_recent_attempt_prevents_duplicate_dispatch():
+    now = at(SATURDAY, "07:00")
+    for event in (run(now - timedelta(hours=3), "queued"), run(now - timedelta(hours=3), "in_progress"),
+                  run(now - timedelta(minutes=12), conclusion="failure")):
+        assert job.decide(now, lambda g: {}, lambda w: [event], market) is None
+        assert job.decide(now, with_gap, lambda w: [event], market) is None
+        assert job.decide(now, with_gap, lambda w: [] if w == job.ARCHIVE else [event], market) is None
+
+
+def test_saved_archive_with_native_gaps_only_catches_up_recovery():
+    now = at(SATURDAY, "07:00")
+    history = {job.ARCHIVE: [run(at(FRIDAY, "17:22"), conclusion="failure")], job.RECOVERY: []}
+    def check(when):
+        return job.decide(when, with_gap, history.__getitem__, market)
+    assert check(at(FRIDAY, "17:30")) is None
+    assert check(at(FRIDAY, "18:00")) == (job.RECOVERY, FRIDAY)
+    history[job.RECOVERY] = [run(at(FRIDAY, "18:05"))]
+    assert check(at(FRIDAY, "21:00")) is None
+    assert check(at(SATURDAY, "02:59")) is None
+    assert check(now) == (job.RECOVERY, FRIDAY)
+    history[job.RECOVERY].insert(0, run(at(SATURDAY, "03:01")))
+    assert check(now) is None
+    assert job.decide(now, receipt, Mock(side_effect=AssertionError), market) is None
+
+
+def test_dispatch_is_pinned_to_master_and_scoped_to_the_session(monkeypatch):
+    dispatch = Mock()
+    monkeypatch.setattr(job.subprocess, "run", dispatch)
+    monkeypatch.setattr(job, "decide", lambda *args: (job.ARCHIVE, FRIDAY))
+    job.main()
+    dispatch.assert_called_once_with(
+        ["gh", "workflow", "run", job.ARCHIVE, "--ref", "master", "-f", f"day={FRIDAY}"],
+        check=True, timeout=40,
+    )
