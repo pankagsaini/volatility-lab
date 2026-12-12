@@ -213,8 +213,8 @@
     return {gross:round(gross),cost:round(cost),net:round(gross-cost)};
   }
   function adverseFill(mark,side,c) {
-    const adjustment=c.slipUnit==='percent' ? mark*c.slip/100 : c.slip*.05;
-    return Math.max(0,mark+side*adjustment);
+    const adjustment=c.slipUnit==='percent' ? mark*c.slip/100 : c.slip/20;
+    return mark+side*adjustment;
   }
   function legExitFill(leg,mark,c) {
     return adverseFill(mark,-leg.side,c);
@@ -269,7 +269,15 @@
     if (!Number.isSafeInteger(s.lot) || s.lot<=0 ||
       !['opt_exch','ipft_opt','opt_stt','sebi','opt_stamp'].every(k=>finite(s.rates?.[k]) && s.rates[k]>=0))
       throw new Error('The session has an invalid contract size or fee schedule.');
-    const points=s.points.slice().sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+    if (s.date>s.expiry) return {skip:'The contract has already expired',incomplete:true};
+    let points=s.points;
+    if (s.date===s.expiry) {
+      const hours=typeof TradingSessions!=='undefined' && TradingSessions.expirySession(s.expiry,s.symbol);
+      if (!finite(hours?.end)) return {skip:'The expiry cutoff could not be verified',incomplete:true};
+      // Keep the five-minute grace and post-stop diagnostics inside the contract's life.
+      points=points.filter(p=>Date.parse(p.at)<hours.end);
+    }
+    points=points.slice().sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
     const priceMode=c.priceMode ?? 'verified', closes=closingBars(s);
     const first=clock(c.start), last=clock(c.end), exit=clock(c.exit);
     let previousSlot=first-1;
@@ -317,13 +325,13 @@
       return {skip:'No qualifying entry'};
     }
     if (unknownEntry) return {skip:'An earlier entry could not be evaluated from the recorded data',incomplete:true};
+    if (entry.legs.some(leg=>!(leg.entryFill>0)))
+      return {skip:'Slippage leaves no positive sale price at entry',incomplete:true};
     const {i,p,legs,m}=entry,cap=capital(legs,p.spot,s.symbol)*c.lots;
     if (!(cap>0)) return {skip:'Capital unavailable',incomplete:true};
     const risk=entryRisk(s,p,legs,c,receipts), stops=[];
     const unresolved=skip=>({skip,open:true,risk,stops});
     const legStops=legs.some(leg=>leg.stopPct!==null);
-    if (legStops && legs.some(leg=>leg.stopPct!==null && !(leg.entryFill>0)))
-      return {skip:'A leg premium stop requires a positive entry fill',incomplete:true};
     let scalePaise=c.lots*100, premiumBasis=0;
     const percentExit=c.exitUnit==='premiumPercent' && [c.stop,c.target,c.trail].some(v=>v!==null);
     if (percentExit) {
@@ -356,11 +364,19 @@
           if (mark===null) return unresolved('Missing contract price while a leg premium stop was active');
           const loss=(leg.entryFill-mark)*leg.side*100, trigger=leg.entryFill*leg.stopPct;
           if (loss>0 && (loss>=trigger || Math.abs(loss-trigger)<=Number.EPSILON*Math.max(1,leg.entryFill*100)*2)) {
+            if (!(legExitFill(leg,mark,c)>0)) return unresolved('Slippage leaves no positive sale price at the leg stop');
             leg.closed={mark,at:q.at,source:q.source,reason:leg.stopPct+'% leg stop'};
             const threshold=leg.entryFill*(1-leg.side*leg.stopPct/100);
             stops.push(stopEvidence(s,points,qi,[leg],[mark],leg.closed.reason,threshold,mark,'premium',c,closes));
           }
         }
+      }
+      // Do not invent a zero-price sale or wait for a more favourable exit mark.
+      // Unused intermediate observations need no simulated fill.
+      if (legs.some((leg,j)=>values[j]!==null && !(legExitFill(leg,values[j],c)>0))) {
+        if (conditional || minute(q.at)>=deadline)
+          return unresolved('Slippage leaves no positive sale price at exit');
+        continue;
       }
       if (values.includes(null)) {
         if (conditional)
@@ -397,7 +413,7 @@
       }
       const legText=legs.map((l,j)=>{
         const label=(l.side>0?'Buy ':'Sell ')+l.ratio+'× '+l.strike+l.kind;
-        if (!legStops && c.slipUnit!=='percent') return label+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')';
+        if (!legStops && !c.slip && c.slipUnit!=='percent') return label+' ('+l.entry.toFixed(2)+'→'+values[j].toFixed(2)+')';
         const when=(l.closed?.at ?? q.at).slice(11,-6);
         return label+' (fills '+fillLabel(l.entryFill)+'→'+fillLabel(legExitFill(l,values[j],c))+
           ' at '+when+' IST, '+(l.closed?.reason ?? reasons.join(' + '))+')';
@@ -405,7 +421,7 @@
       if (!allStopped && legStops && legs.some(leg=>leg.closed)) reasons.unshift('Leg premium stop');
       const candle='Upstox 1-minute candle close';
       const exitSources=legs.map(l=>l.closed?.source ?? q.source);
-      const usedCandle=q.source===candle || (legStops && (p.source===candle || exitSources.includes(candle)));
+      const usedCandle=p.source===candle || exitSources.includes(candle);
       return {row:{...m,...result,risk,stops,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,priceMode,
         ...(entry.selections.length ? {strikeSelection:entry.selections.join(' / ')} : {}),
         ...(percentExit ? {entryPremiumBasis:premiumBasis} : {}),

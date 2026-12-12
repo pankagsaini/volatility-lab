@@ -17,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.build_replay_data import build  # noqa: E402
 from scripts.rebuild_backtest_archive import PRIMARY, SECONDARY, SPOT_TOKENS, published_closes  # noqa: E402
-from volatility_lab.core.market_calendar import CalendarHorizonError, IST, session_window, last_trading_day_on_or_before  # noqa: E402
+from volatility_lab.core.market_calendar import (  # noqa: E402
+    CalendarHorizonError, IST, SPLIT_SESSIONS, last_trading_day_on_or_before, session_window,
+)
 from volatility_lab.core.option_book import book_issue  # noqa: E402
 
 GROUPS = {"primary": PRIMARY, "secondary": SECONDARY}
@@ -65,9 +67,32 @@ def minute_ranges(minutes):
     return [start.strftime("%H:%M") + ("–" + end.strftime("%H:%M") if start != end else "") for start, end in ranges]
 
 
+def trading_periods(window):
+    """Normalize both a single dated pair and broker rows for a split session."""
+    if not isinstance(window, (list, tuple)) or not window:
+        raise ValueError("Missing or undated exchange session window")
+    rows = [window] if isinstance(window[0], datetime) else window
+    periods = []
+    for pair in rows:
+        if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or any(not isinstance(t, datetime) or t.utcoffset() is None for t in pair)):
+            raise ValueError("Missing or undated exchange session window")
+        start, end = (t.astimezone(IST) for t in pair)
+        if end <= start or start.date() != end.date():
+            raise ValueError("Invalid derivative session timing")
+        periods.append((start, end))
+    periods = sorted(set(periods))
+    if any(end > following for (_, end), (following, _) in zip(periods, periods[1:])):
+        raise ValueError("Overlapping derivative session timings")
+    return tuple(periods)
+
+
 def minute_coverage(window, native, books, candle_points):
-    start, end = [t.astimezone(IST).replace(second=0, microsecond=0) for t in window]
-    expected = {start + timedelta(minutes=i) for i in range(int((end-start).total_seconds()//60)+1)}
+    expected = set()
+    for period in trading_periods(window):
+        start, end = [t.replace(second=0, microsecond=0) for t in period]
+        expected.update(start + timedelta(minutes=i) for i in range(int((end-start).total_seconds()//60)+1))
+    end = max(expected)
     candles = {stamp(p["at"]).replace(second=0, microsecond=0) for p in candle_points if p["source"] == CANDLE}
     native = expected & native
     books = native & books
@@ -76,6 +101,23 @@ def minute_coverage(window, native, books, candle_points):
             "unresolvedMinutes": len(expected - native - candles),
             "unresolvedRanges": minute_ranges(expected - native - candles),
             "missingNativeRanges": minute_ranges(expected-native), "missingBookRanges": minute_ranges(expected-books)}
+
+
+def archived_periods(bounds, day, *, primary):
+    """Interpret the collector's dated windows independently of the importer calendar."""
+    if primary:
+        if bounds["day"] != day:
+            raise ValueError("Mismatched archived exchange date")
+        midnight = datetime.combine(date.fromisoformat(day), time(), IST)
+        pairs = [tuple(midnight + timedelta(minutes=row[key]) for key in ("startMins", "endMins"))
+                 for row in bounds.get("windows", [bounds])]
+    else:
+        pairs = [tuple(datetime.fromtimestamp(row[key] / 1000, IST) for key in ("start", "end"))
+                 for row in bounds.get("windows", [bounds])]
+    periods = trading_periods(pairs)
+    if any(start.date().isoformat() != day for start, _ in periods):
+        raise ValueError("Mismatched archived exchange date")
+    return periods
 
 
 def paired_coverage(contract):
@@ -143,11 +185,13 @@ def inspect_capture(path, day, group, market_windows, now, observations=None):
     if group == "secondary":
         if doc.get("feed") != "index-pilot" or doc["exchange_session"]["day"] != day:
             raise ValueError("Missing secondary feed identity")
-        windows = doc["exchange_session"]["exchanges"]
+        windows = {exchange: archived_periods(bounds, day, primary=False)
+                   for exchange, bounds in doc["exchange_session"]["exchanges"].items()
+                   if exchange in ("NFO", "BFO")}
     else:
         if doc.get("feed") or doc.get("nfo_session_validated") is not True:
             raise ValueError("Missing primary exchange validation")
-        windows = {}
+        windows = {"NFO": archived_periods(doc["nfo_window"], day, primary=True)} if doc.get("nfo_window") else {}
     labels = set()
     for book in [doc, doc.get("option_only", {})]:
         indices = book.get("catalogue", {}).get("indices", {}) if book is doc else book.get("indices", {})
@@ -169,25 +213,18 @@ def inspect_capture(path, day, group, market_windows, now, observations=None):
             labels.add(label)
             if sym not in market_windows:
                 raise ValueError("Chain for an index whose exchange is closed")
-            start, end = market_windows[sym]
-            if group == "secondary":
-                bounds = windows["BFO" if sym == "SENSEX" else "NFO"]
-                observed_start, observed_end = [
-                    datetime.fromtimestamp(bounds[key] / 1000, IST) for key in ("start", "end")
-                ]
-                if not observed_start <= at < observed_end + timedelta(minutes=1):
+            periods = market_windows[sym]
+            if group == "secondary" or windows:
+                archived = windows["BFO" if sym == "SENSEX" else "NFO"]
+                if not any(start <= at < end + timedelta(minutes=1) for start, end in archived):
                     raise ValueError("Capture outside its archived exchange session")
-            if (
-                start.date().isoformat() != day
-                or end.date().isoformat() != day
-                or end <= start
-                or not start <= at < end + timedelta(minutes=1)
-                or now < end + timedelta(minutes=1)
-            ):
+            active = next(((start, end) for start, end in periods
+                           if start <= at < end + timedelta(minutes=1)), None)
+            if not active or now < active[1] + timedelta(minutes=1):
                 raise ValueError("Capture outside confirmed exchange session")
             # A primary chain without book enrichment has only its original retrieval time.
             captured = stamp(rec.get("chain_retrieved_at") or rec["retrieved_at"])
-            if not start <= captured <= at or at - captured > timedelta(minutes=1):
+            if not active[0] <= captured <= at or at - captured > timedelta(minutes=1):
                 raise ValueError("Option chain time does not match capture")
             strikes = set()
             minute = at.replace(second=0, microsecond=0)
@@ -396,7 +433,8 @@ def atomic_bytes(path, data):
             Path(handle.name).unlink(missing_ok=True)
 
 
-def import_sessions(day, group, archive, output, baseline, candles, research, *, now=None, market_windows=None):
+def import_sessions(day, group, archive, output, baseline, candles, research, *, now=None, market_windows=None,
+                    required_symbols=()):
     """Return verified group coverage. The caller commits this local overlay only on success."""
     target = date.fromisoformat(day)
     now = now or datetime.now(IST)
@@ -404,18 +442,18 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
         raise ValueError("Invalid date or current time")
     group_symbols = GROUPS[group]
     if market_windows is None:
-        market_windows = dict.fromkeys(group_symbols, session_window(target))
+        hours = session_window(target)
+        if target in SPLIT_SESSIONS:
+            hours = [tuple(datetime.combine(target, t, IST) for t in pair) for pair in SPLIT_SESSIONS[target]]
+        market_windows = dict.fromkeys(group_symbols, hours)
     if not market_windows or set(market_windows).difference(group_symbols):
         raise ValueError("Exchange windows must identify open indices in this collector group")
     cutoff = datetime.combine(target, time(16, 30), IST)
-    for window in market_windows.values():
-        if (
-            not window
-            or len(window) != 2
-            or any(t.utcoffset() is None or t.astimezone(IST).date() != target for t in window)
-        ):
+    market_windows = {s: trading_periods(window) for s, window in market_windows.items()}
+    for periods in market_windows.values():
+        if any(start.date() != target for start, _ in periods):
             raise ValueError("Missing or undated exchange session window")
-        if window[0] >= window[1] or now < max(window[1] + timedelta(minutes=30), cutoff):
+        if now < max(periods[-1][1] + timedelta(minutes=30), cutoff):
             raise ValueError("Requested trading session has not closed")
     # All indices on the same exchange share the same trading session.
     nfo = set(group_symbols) - {"SENSEX"}
@@ -504,6 +542,9 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
             updates[output / name] = data
             overlay[key] = entry
             changed.append(sym)
+    lost = set(required_symbols).difference(available)
+    if lost:
+        raise ValueError("Previously verified symbols missing from repair: " + ", ".join(sorted(lost)))
     history_path = output.parent / "historical-prices.json"
     history = read(history_path) if history_path.exists() else {}
     base_history = baseline.parent / "historical-prices.json"

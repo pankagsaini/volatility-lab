@@ -281,12 +281,16 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     today = datetime.now(IST).date().isoformat()
     deadline = time.monotonic() + (45 if REQUEST_TIMES else 20) * 60
     tasks = []
+    latest_archive = None
     for group in GROUPS:
         receipts = directory / (group + "-imports.json")
         for day, receipt in json.loads(receipts.read_bytes()).items():
             if explicit_day and day != explicit_day or not receipt.get("digest"):
                 continue
             date.fromisoformat(day)
+            # A clean latest import still advances the backlog boundary.
+            if latest_archive is None or day > latest_archive:
+                latest_archive = day
             for sym, coverage in receipt.get("coverage", {}).items():
                 if sym not in GROUPS[group]:
                     raise ValueError("Invalid symbol in collector receipt")
@@ -381,7 +385,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     # A dated request cannot certify the rest of the archive. Keep the daily
     # receipt independent so completed latest sessions never need re-fetching.
     if not explicit_day:
-        older = sum(day != latest for day, _ in unfinished)
+        older = sum(day != latest_archive for day, _ in unfinished)
         report += f" Older symbol sessions pending: {older}."
         if output:
             with open(output, "a", encoding="utf8") as out:

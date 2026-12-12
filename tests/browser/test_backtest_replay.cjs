@@ -32,6 +32,11 @@ const receipt={expiry:'2026-11-24',priceTime:'bar end',instruments:['CE','PE'].m
 const entry=priced('09:20',100), close=point('09:21',105,{source:'Upstox 1-minute candle close'});
 const recovered=(points,backfill)=>engine.sessionTrade({...session(points),backfill},'S2',geometry,{...config,...verified});
 assert.equal(recovered([entry,close],receipt).row.net,5.6);
+assert.equal(recovered([entry,close],receipt).row.source,'upstox_snapshot_and_minute_close');
+const firstBar=point('09:20',100,{source:close.source});
+const bothBars={...receipt,instruments:receipt.instruments.map(i=>({...i,bars:[['09:19',100,1,40],...i.bars]}))};
+assert.equal(recovered([firstBar,priced('09:21',105)],bothBars).row.source,'upstox_snapshot_and_minute_close');
+assert.equal(recovered([firstBar,close],bothBars).row.source,'upstox_minute_close');
 assert(recovered([entry,{...close,at:point('09:22',105).at}],receipt).open);
 assert(recovered([entry,close],undefined).open);
 const pairedDhan={...session([point('09:20',100,{source:'Dhan.zip'}),point('09:21',105,{source:'Dhan.zip'})]),
@@ -96,6 +101,18 @@ assert.equal(out.row.lotSize,10);
 assert.throws(()=>engine.sessionTrade({...session([]),rates:{}},'S2',geometry,config),/fee schedule/);
 assert.equal(trade([point('09:20',100),point('15:15',120)],{lots:2}).row.cost,94.4,'Brokerage is per leg order, not per lot');
 assert.equal(trade([point('09:20',100),point('15:15',120)],{slip:1}).row.cost,96.4);
+assert.match(trade([point('09:20',100),point('15:15',120)],{slip:1}).row.legs,/fills 100\.05→119\.95/);
+const lowPremium=(side,entryPrice,exitPrice,opts={})=>engine.sessionTrade(
+  session([point('09:20',entryPrice),point('09:21',exitPrice),point('09:22',1)]),
+  'CUSTOM',[[side,'CE',0,1,'offset',opts.legStop ?? null]],{...config,end:'09:20',exit:'09:21',slip:10,...opts});
+for (const px of [.45,.5]) {
+  assert(lowPremium(-1,px,1).incomplete,'No short entry at a zero or negative simulated price');
+  assert(lowPremium(1,1,px).open,'A better later price cannot replace the impossible scheduled sale');
+  assert(lowPremium(1,1,px,{exit:'09:22',legStop:25}).open,'A stopped long leg cannot be sold at zero');
+  assert(lowPremium(1,1,px,{exit:'09:22',stop:500}).open,'A conditional exit needs a valid mark');
+}
+assert.match(lowPremium(-1,.55,1).row.legs,/fills 0\.05→1\.50/);
+assert.equal(lowPremium(1,1,.45,{exit:'09:22'}).row.exitAt,'09:22:00','Unused intermediate marks need no sale');
 const percentSlip={slipUnit:'percent',slip:0.5};
 const slippedLong=trade([point('09:20',100),point('15:15',120)],percentSlip).row;
 assert.equal(slippedLong.gross,400);
@@ -120,7 +137,18 @@ for (const name of ['normPdf','normCdf','black76Greeks','black76Price']) {
   const start=html.indexOf('      function '+name+'(');
   vm.runInNewContext(html.slice(start,html.indexOf('\n      }',start)+8),context);
 }
+function expiring(exit,expiry='2026-12-08',day=expiry) {
+  const points=['15:27',exit].map(t=>({...point(t,100),at:day+'T'+t+':00+05:30'}));
+  const contract={...session(points),date:day,expiry};
+  return engine.sessionTrade(contract,'S2',geometry,{...config,start:'15:27',end:'15:27',exit:'15:28'});
+}
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8'),context);
+assert(expiring('15:29','2099-12-08').incomplete,'An unknown expiry clock must fail closed');
+assert.equal(expiring('15:29').row.exitAt,'15:29:00','Grace remains available before expiry');
+assert(expiring('15:30').open,'The contract cutoff is exclusive for native observations');
+assert(expiring('15:33').open,'Grace cannot extend past expiry');
+assert(expiring('15:29','2026-12-08','2026-12-09').incomplete);
+assert.equal(expiring('15:33','2026-12-01').row.exitAt,'15:33:00','Original CAS cutoff permits this observation');
 const stamp='2026-11-13T06:34:25Z';
 const receiptAtEntry={rate:{source:'https://www.rbi.org.in/',sha256:'a'.repeat(64),yield_percent:5.8681,model_rate:Math.log1p(.058681*91/365)*365/91,checked_at:stamp},
   dividends:{NIFTY:{source:'https://www.niftyindices.com/Factsheet/ind_nifty50.pdf',sha256:'b'.repeat(64),
@@ -395,6 +423,10 @@ const sessions=published.sessions.map(item=>{
   }
   return s;
 });
+const pennyTrade=slip=>engine.replay(sessions,published,{...config,structure:'CUSTOM',
+  from:'2026-12-04',to:'2026-12-04',start:'09:22',end:'09:22',legs:[[-1,'CE',28700,1,'fixed']],slip});
+assert.match(pennyTrade(8).rows[0].legs,/fills 0\.05→0\.85/);
+assert.match(pennyTrade(10).skips[0].reason,/no positive sale price at entry/);
 for(const symbol of ['NIFTY','BANKNIFTY']) {
   const result=engine.replay(sessions,published,{...config,symbol,structure:'ANY'});
   assert(result.rows.length>25,'Real capture paths produce usable trades');

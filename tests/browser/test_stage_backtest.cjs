@@ -33,6 +33,42 @@ function publish(dir, sessions, extras={}) {
   write(path.join(dir,'replay','manifest.json'), {schema:1,sessions:entries,...extras});
 }
 async function test() {
+  // Shared with test_import_replay_sessions.py so imports and publication accept
+  // exactly the same secondary correction, including nested alternate contracts.
+  const {old:pilot,new:corrected}=read(path.join(__dirname,'../fixtures/recorded_trade_upgrade.json'));
+  const checkUpgrade=(old,next)=>preserveSession(old,next,'secondary.json');
+  checkUpgrade(pilot,corrected);
+  const nested=contract=>({...pilot,expiry:'2026-12-17',otherExpiries:{[pilot.expiry]:contract}});
+  checkUpgrade(nested(pilot),nested(corrected));
+  checkUpgrade(corrected,corrected);
+  for (const symbol of ['NIFTY','BANKNIFTY'])
+    assert.throws(()=>checkUpgrade({...pilot,symbol},{...corrected,symbol}),/Recorded point/);
+  const eventAt=Date.parse(pilot.points[0].at);
+  for (const change of [
+    p=>{delete p.chainLtp;}, p=>p.chainLtp[100][0]=14, p=>p.source='other',
+    p=>p.chain[0][1]=0, p=>p.chain[0][2]=13, p=>p.spot=99,
+    p=>p.quoteEvidence[100][0][0]=eventAt+1, p=>p.quoteEvidence[100][0][0]=eventAt-120001,
+    p=>p.quoteEvidence[100][0][0]=null, p=>p.quoteEvidence[100][0][2]=8,
+    p=>p.quoteEvidence[100][1][0]=eventAt-1, p=>p.quoteEvidence[100][1]=null,
+    p=>p.chain[0][6]=9
+  ]) {
+    const bad=structuredClone(corrected);
+    change(bad.points[0]);
+    assert.throws(()=>checkUpgrade(nested(pilot),nested(bad)),/Recorded point/);
+  }
+  const dated=structuredClone(pilot);
+  dated.points[0].quoteEvidence[100][0][0]=eventAt;
+  assert.throws(()=>checkUpgrade(dated,corrected),/Recorded point/);
+  const secondChange=structuredClone(corrected);
+  secondChange.points[0].chain[0][1]=12;
+  assert.throws(()=>checkUpgrade(corrected,secondChange),/Recorded point/);
+  publish(archive,[pilot]);
+  const upgradeDir=path.join(temp,'upgrade');
+  publish(upgradeDir,[corrected]);
+  for(const name of ['backtest-replay.js','ledger.json','research-v1-replay.csv']) fs.writeFileSync(path.join(archive,name),'baseline');
+  write(path.join(archive,'historical-prices.json'),{});
+  stage(archive,upgradeDir,destination,revision);
+  assert.deepEqual(read(path.join(destination,'replay','SENSEX-2026-12-04.json')),corrected);
   const original=payload('2026-12-01');
   original.otherExpiries={'2026-12-22':{...payload(original.date),expiry:'2026-12-22'}};
   const unpriced={...payload(original.date),expiry:'2026-12-29'};
@@ -41,7 +77,6 @@ async function test() {
   original.otherExpiries[unpriced.expiry]=unpriced;
   original.otherExpiries['2026-12-22'].points[0].chain[0][1]=null; // A recorded put alone qualifies.
   publish(archive,[original],{geometry:{NIFTY:{S2:[]}}});
-  for(const name of ['backtest-replay.js','ledger.json','research-v1-replay.csv']) fs.writeFileSync(path.join(archive,name),'baseline');
   write(path.join(archive,'historical-prices.json'),{NIFTY:{[original.date]:{marks:{'09:25':[15500,101,99]},indexClose:15501}}});
   stage(archive,overlay,destination);
   const manifest=()=>read(path.join(destination,'replay','manifest.json'));
