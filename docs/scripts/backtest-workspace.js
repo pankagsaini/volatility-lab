@@ -369,7 +369,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
   }
   function drawEquity() {
     const rows=lastRun?.rows || [];
-    const visible=rows.length && !lastRun.skips.some(s=>s.incomplete) && document.querySelector('.bt-trade-details')?.open && typeof Chart!=='undefined';
+    const visible=rows.length>1 && !lastRun.skips.some(s=>s.incomplete) && typeof Chart!=='undefined';
     el('btChartFrame').hidden=!visible;
     if(!visible)return;
     let net=0;
@@ -711,7 +711,6 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
     } catch(error){el('btLoadStatus').textContent=manifest?'Archive refresh failed. Showing the last loaded recordings.':error.message;el('btRetry').hidden=false;}
     finally{loading=false;}
   }
-  document.querySelector('.bt-trade-details')?.addEventListener('toggle',drawEquity);
   el('btGroupBy').addEventListener('change', showPeriods);
   el('btForm').addEventListener('submit',run);
   el('btRetryMarks').addEventListener('click',()=>{

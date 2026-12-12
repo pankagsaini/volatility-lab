@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const docs = path.resolve(__dirname,'../../docs');
 const web = vm.createContext({});
 for (const script of ['trading-sessions','forward-bands'])
-  vm.runInContext(fs.readFileSync(path.join(docs,'scripts',script+'.js'),'utf8'),web);
+  vm.runInContext(fs.readFileSync(path.join(docs,script==='trading-sessions'?'scripts':'../scripts/research',script+'.js'),'utf8'),web);
 const forward = vm.runInContext('ForwardBands',web);
 const captured = Date.parse('2026-12-10T10:15:00+05:30');
 const stamp = (offset=0) => new Date(captured+offset).toISOString();
@@ -104,14 +104,4 @@ for (const key of ['catalogueOnly','eod']) {
   result = forward.inspect(Object.assign(row(),{[key]:true}));
   assert.equal(result.bands.length,0);
 }
-const elements = {};
-const doc = {getElementById(id) { return elements[id] ||= {}; }};
-data = row();
-forward.render(doc,data);
-assert.match(elements.forwardBandSummary.textContent,/Common forward interval/);
-assert.match(elements.forwardBandRows.innerHTML,/Overlaps 1 strike/);
-assert.equal(elements.forwardBandTable.hidden,false);
-forward.render(doc,null);
-assert.equal(elements.forwardBandRows.innerHTML,'');
-assert.equal(elements.forwardBandTable.hidden,true);
 console.log('Forward bands passed: prices, point-in-time inputs, one-lot depth, synchronized comparisons and missing coverage.');

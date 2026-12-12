@@ -21,8 +21,7 @@ function rollingHash_(blob) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,blob.getBytes())
     .map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
 }
-// The no-hedge replay consumes only three minutes. Build maps on first access so
-// the hedged replay and its baseline share the same verified quotes.
+// Decode only the signal, entry and exit minutes requested by the fixed pair.
 function rollingBars_(encoded) {
   const minutes=new Map();
   for (const [t,spot,quotes] of encoded) {
@@ -62,10 +61,6 @@ function rollingReply_(p) {
     const hv=RollingReplay.hv30(day,closes,TradingSessions);
     const row=RollingReplay.trade(day,bars,hv,c);
     row.window=w.name;
-    if (c.loss!==null) {
-      const baseline=RollingReplay.trade(day,bars,hv,Object.assign({},c,{loss:null}));
-      row.unhedged=baseline.net ?? null;row.unhedgedStatus=baseline.status;
-    }
     rows.push(row);
   }
   return {schema:1,window:w.name,revision:w.revision,rows};

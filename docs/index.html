@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-aoTLifjphNvCMBEPM1pfd9Y0zrmKNPgdHsEzhKM0Vpg='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yHFTB5MoZF6RpkZDP7vVdnO6AeZ5250NkfeGcZn7Bic='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -42,14 +42,11 @@
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261206" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js?v=dated-sessions-2"></script>
-  <script src="scripts/forward-bands.js?v=3"></script>
-  <script src="scripts/option-move.js?v=1"></script>
-  <script src="scripts/rolling-replay.js?v=2"></script>
-  <script src="scripts/rolling-workspace.js?v=drive-5"></script>
-  <script src="scripts/backtest-workspace.js?v=replay-gzip-1"></script>
+  <script src="scripts/rolling-replay.js?v=review-1"></script>
+  <script src="scripts/rolling-workspace.js?v=review-1"></script>
+  <script src="scripts/backtest-workspace.js?v=review-1"></script>
   <script src="scripts/index-pilot.js?v=20261208-expiry"></script>
   <script src="scripts/expiry-chain.js?v=4"></script>
-  <script src="scripts/expiry-settlement.js?v=2"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=dated-sessions-1"></script>
   <script src="scripts/eod-desk.js?v=20261210-rates"></script>
@@ -168,7 +165,7 @@
     #noResearchExpiry, .no-research-expiry #optionsKpis, .no-research-expiry #panel-smile > * { display:none; }
     .no-research-expiry #noResearchExpiry { display:block; }
     #workspaceOptions:has(#panel-zerodte:not(.hidden)) #optionsKpis { display:none; }
-    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview):not(#expiryBasisPanel) { display:none; }
+    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview) { display:none; }
     #expiryTable { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
     #expiryTable th, #expiryTable td { text-align:right; padding:6px 8px; border-bottom:1px solid #24344d; }
     #expiryTable thead th { color:#cbd5e1; }
@@ -232,7 +229,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=guide-1" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=review-1" />
 </head>
 <body class="min-h-screen">
 
@@ -459,26 +456,6 @@
             </div>
             <p id="expiryComparisonTiming" class="research-caption mt-2"></p>
           </section>
-          <section class="bg-[#080d16] border border-[#24344d] rounded-xl p-4" aria-labelledby="forwardBandHeading">
-            <h2 id="forwardBandHeading" class="research-heading">Executable forward interval</h2>
-            <p id="forwardBandSummary" class="text-sm text-slate-200 mt-2"></p>
-            <details class="research-details mt-3">
-              <summary>Strike intervals and quote quality</summary>
-              <p class="research-caption px-4 py-2">Each bound uses the strike plus the call–put price difference grown to expiry at the dated RBI rate. The lower bound sells the call bid and buys the put ask. The upper bound buys the call ask and sells the put bid. Values are in index points before costs.</p>
-              <p class="research-caption px-4 py-2">Each side needs one dated contract lot and a full quote at most 120 seconds old at capture. Every quote in a comparison must fall within five seconds of the others. Disjoint intervals flag inconsistent quotes.</p>
-              <p id="forwardBandCoverage" class="research-caption px-4 py-2"></p>
-              <div id="forwardBandTable" class="overflow-auto max-h-[520px]" hidden>
-                <table class="w-full text-left text-xs mono">
-                  <thead class="bg-[#111c2d] text-slate-300"><tr>
-                    <th scope="col" class="px-3 py-2">Strike</th><th scope="col" class="px-3 py-2">Lower (pts)</th>
-                    <th scope="col" class="px-3 py-2">Upper (pts)</th><th scope="col" class="px-3 py-2">Other strikes</th>
-                    <th scope="col" class="px-3 py-2">Matched future</th>
-                  </tr></thead>
-                  <tbody id="forwardBandRows" class="divide-y divide-[#1a2639]"></tbody>
-                </table>
-              </div>
-            </details>
-          </section>
           <details class="research-details">
             <summary>Contract details &amp; forward volatility</summary>
             <p class="research-caption px-4 py-3">Forward volatility is the volatility implied between two expiries by the change in total implied variance. It is not a prediction of future ATM IV.</p>
@@ -521,18 +498,7 @@
             </div>
             <div id="smileSource" class="text-xs text-slate-300 mt-2">
             </div>
-            <p id="smileForwardQuality" class="research-caption mt-2"></p>
           </div>
-
-          <details class="research-details" id="optionMovePanel">
-            <summary>Why did this option move?</summary>
-            <div class="px-4 py-3 space-y-2">
-              <label>Strike <select id="moveStrike" class="desk-input"></select></label>
-              <label>Side <select id="moveSide" class="desk-input"><option value="c">Call</option><option value="p">Put</option></select></label>
-              <p id="moveStatus" aria-live="polite"></p>
-              <table id="moveTable" class="w-full text-sm" hidden><thead><tr><th>Contribution</th><th>Premium points</th></tr></thead><tbody id="moveRows"></tbody></table>
-            </div>
-          </details>
 
           <details class="research-details">
             <summary>Option chain &amp; Greeks</summary><p class="research-caption px-4 py-3" id="chainSource">Gamma per underlying point · vega per volatility point · theta per calendar day.</p>
@@ -577,23 +543,6 @@
             <p id="zerodtePriorCapture" class="text-xs mono text-slate-300"></p>
           </div>
 
-          <section id="expiryBasisPanel" aria-labelledby="expiryBasisTitle" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 id="expiryBasisTitle" class="text-sm font-bold text-white">Expiry forward basis</h3>
-              <label class="text-xs">Review expiry date <input id="expiryBasisDate" type="date" class="desk-input"></label>
-            </div>
-            <p id="expiryBasisRegime" class="text-xs text-slate-300"></p>
-            <dl class="space-y-2 text-sm"><div><dt>Latest intraday basis to spot</dt><dd id="expiryBasisLive" class="mono"></dd></div>
-              <div><dt>Official final settlement · post-session</dt><dd><span id="expiryBasisOfficial" class="mono"></span>
-                <a id="expiryBasisReceipt" class="guide-link" hidden target="_blank" rel="noopener">Exchange file</a></dd></div></dl>
-            <details id="expiryBasisMinutes"><summary id="expiryBasisCount" class="text-xs">Minute observations</summary>
-              <p class="research-caption">Each basis is 10,000 × (forward − reference) / reference. Intraday uses a spot quote from the same minute. The post-session column uses the published final settlement. Missing minutes remain gaps.</p>
-              <div class="overflow-x-auto"><table class="w-full text-xs" aria-label="Expiry forward observations by minute">
-                <thead><tr><th>Forward time (IST)</th><th>Forward</th><th>Spot · time (IST)</th><th>Intraday (bp)</th><th>Post-session (bp)</th></tr></thead><tbody id="expiryBasisRows"></tbody>
-              </table></div>
-            </details>
-          </section>
-
           <section class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
             <h3 class="text-sm font-bold text-white">Intraday ATM IV · 1 minute</h3>
             <div class="relative" style="height:250px"><canvas id="expiryIvCanvas" role="img" aria-label="One-minute expiry-day ATM implied volatility in percent"></canvas></div>
@@ -621,14 +570,13 @@
     </main>
 
     <main id="workspaceBacktest" class="space-y-3.5" hidden aria-labelledby="workspaceTitle">
-      <a class="guide-link research-caption" href="documentation.html#paired-exits" target="_blank" rel="noopener">Compare exit and adjustment study results</a>
-      <a class="guide-link research-caption" href="documentation.html#backtests" target="_blank" rel="noopener" title="Opens in a new tab or window">How to interpret a backtest result</a>
       <div class="bt-picker" aria-label="Backtest data source">
         <button type="button" id="rollingMode" class="seg-btn" aria-pressed="true">Rolling options</button>
         <button type="button" id="recordedMode" class="seg-btn" aria-pressed="false">Recorded chains</button>
       </div>
       <section id="rollingPanel" class="space-y-3.5">
         <form id="rollingForm" class="desk-panel bt-form">
+          <p class="research-caption">Test a short pair at fixed strikes using minute closes. For custom legs and estimated charges in rupees, choose Recorded chains.</p>
           <fieldset><legend>Rolling options archive</legend>
             <p class="research-caption" id="rollingSource" role="status">Loading verified windows from the first Drive…</p>
             <button type="button" id="rollingRefresh" class="seg-btn">Refresh coverage</button>
@@ -643,25 +591,36 @@
             <label>From date<input type="date" class="desk-input" id="rollingFrom" required></label><label>To date<input type="date" class="desk-input" id="rollingTo" required></label>
             <label>Entry signal (IST)<input type="time" class="desk-input" id="rollingStart" value="09:25" required></label><label>Close at (IST)<input type="time" class="desk-input" id="rollingExit" value="15:15" required></label>
           </div>
-          <fieldset><legend>Adjust the trade</legend>
-            <label><input type="checkbox" id="rollingHedge"> Buy protective wings if the short pair loses money</label>
-            <div id="rollingHedgeFields" hidden><div class="bt-picker">
-              <label>Loss trigger (% of opening credit)<input type="number" class="desk-input" min="0.01" step="any" id="rollingLoss" value="25" required></label>
-              <label>Wing distance beyond each short (steps)<input type="number" class="desk-input" min="1" max="10" id="rollingWidth" value="2" required></label>
-            </div><p class="research-caption">Both wings open one minute after the trigger. The original shorts stay open. This creates an iron fly from a straddle or an iron condor from a strangle.</p></div>
-          </fieldset>
           <details class="research-details bt-more"><summary>Volatility filters and slippage</summary><div class="bt-picker">
             <label>HV30 min (%)<input type="number" min="0" step="any" id="rollingHvMin" class="desk-input"></label><label>HV30 max (%)<input type="number" min="0" step="any" id="rollingHvMax" class="desk-input"></label>
             <label>ATM IV − HV30 min (pp)<input type="number" step="any" id="rollingSpreadMin" class="desk-input"></label><label>ATM IV − HV30 max (pp)<input type="number" step="any" id="rollingSpreadMax" class="desk-input"></label>
             <label>Slippage per fill (premium points)<input type="number" min="0" step="0.01" id="rollingSlip" value="0" class="desk-input" required></label>
           </div><p class="research-caption">HV30 uses 30 prior session returns and 245 trading days per year. Blank bounds allow any value.</p></details>
-          <p class="research-caption">Entry uses the next traded minute close after the signal. Each leg keeps its original strike and expiry series through the same-day exit.</p>
+          <p class="research-caption">The signal fixes both strikes. Entry uses the close one minute later. Exit uses the scheduled close. These prices cannot confirm a bid or ask fill.</p>
           <button class="seg-btn" type="submit" id="rollingRun" disabled>Run rolling backtest</button>
           <p id="rollingStatus" role="status" aria-live="polite"></p>
         </form>
         <section class="desk-panel bt-outcome" id="rollingResults" hidden aria-label="Rolling backtest results">
-          <h2>What happened?</h2><strong id="rollingAmount" tabindex="-1"></strong><p id="rollingCounts"></p><p id="rollingStats"></p><p id="rollingComparison"></p>
-          <details><summary>Trades and skipped days</summary><div class="overflow-x-auto"><table class="w-full"><thead><tr><th>Date</th><th>Status</th><th>Legs and fills (IST)</th><th>Hedge signal</th><th>Points</th><th>Reason</th></tr></thead><tbody id="rollingLedger"></tbody></table></div></details>
+          <h2>Result after slippage, before fees</h2>
+          <strong id="rollingAmount" tabindex="-1"></strong>
+          <p id="rollingCounts"></p>
+          <p id="rollingIssues" class="research-caption" hidden></p>
+          <dl class="bt-performance" id="rollingStats" hidden>
+            <div><dt>Average trade</dt><dd id="rollingAverage"></dd></div>
+            <div><dt>Win rate</dt><dd id="rollingWins"></dd></div>
+            <div><dt>Worst trade</dt><dd id="rollingWorst"></dd></div>
+            <div><dt>Max drawdown at trade close</dt><dd id="rollingDrawdown"></dd></div>
+          </dl>
+          <p id="rollingCosts" class="research-caption" hidden></p>
+          <section id="rollingComparison" hidden>
+            <h3 class="font-semibold mt-4">What did the filters change?</h3>
+            <div class="overflow-x-auto"><table class="bt-days" aria-label="Same dates with and without volatility filters">
+              <thead><tr><th scope="col">Entry filters</th><th scope="col">Closed</th><th scope="col">Missing</th><th scope="col">Total points</th><th scope="col">Drawdown</th></tr></thead>
+              <tbody id="rollingComparisonRows"></tbody>
+            </table></div>
+            <p id="rollingChange" class="research-caption"></p>
+          </section>
+          <details><summary>Trades and skipped days</summary><div class="overflow-x-auto"><table class="w-full"><thead><tr><th>Date</th><th>Status</th><th>Legs and fills (IST)</th><th>Points</th><th>Reason</th></tr></thead><tbody id="rollingLedger"></tbody></table></div></details>
           <button type="button" id="rollingCsv" class="seg-btn">Download results (CSV)</button>
         </section>
       </section>
@@ -720,7 +679,8 @@
           <p id="cxReplayStatus" role="status" aria-live="polite" class="research-caption"></p>
         </form>
         <section class="desk-panel bt-outcome" id="btResults" hidden aria-labelledby="btResultTitle">
-          <h2 id="btResultTitle">What happened?</h2><strong id="btSimpleAmount" tabindex="-1"></strong><p id="btSimpleTrades"></p>
+            <h2 id="btResultTitle">Result after estimated costs</h2><strong id="btSimpleAmount" tabindex="-1"></strong><p id="btSimpleTrades"></p>
+            <p id="btTotals" class="research-caption"></p>
           <p id="btCoverageReason" class="research-caption" hidden></p>
           <button type="button" id="btRetryMarks" class="seg-btn" hidden>Rerun with historical marks (trade times may be unknown)</button>
           <section id="btRuleComparison" hidden aria-labelledby="btComparisonTitle">
@@ -732,8 +692,6 @@
             </table></div>
             <p id="btComparisonChange" class="research-caption"></p>
           </section>
-          <div id="btRecent"></div>
-          <details class="bt-trade-details"><summary>See trades, costs and skipped days</summary>
             <dl id="btPerformance" class="bt-performance" hidden>
               <div><dt>Average trade after costs</dt><dd id="btAvgTrade"></dd></div>
               <div><dt>Max drawdown at trade close</dt><dd id="btDrawdown"></dd></div>
@@ -742,7 +700,9 @@
               <div><dt>Worst net trade</dt><dd id="btWorstTrade"></dd></div>
               <div><dt>Longest win / loss streak</dt><dd id="btStreaks"></dd></div>
             </dl>
-            <p id="btTotals" class="research-caption"></p><div id="btChartFrame" style="position:relative;height:220px" hidden><canvas id="btEquity" role="img" aria-label="Cumulative profit or loss after costs"></canvas></div>
+            <div id="btChartFrame" style="position:relative;height:220px" hidden><canvas id="btEquity" role="img" aria-label="Cumulative profit or loss after estimated costs"></canvas></div>
+            <details class="bt-trade-details"><summary>Trades, costs and skipped days</summary>
+            <div id="btRecent"></div>
             <section id="btPeriods" hidden aria-labelledby="btPeriodTitle">
               <h3 id="btPeriodTitle" class="font-semibold mt-4">Performance by period</h3>
               <label>Group trades by <select class="desk-select" id="btGroupBy"><option value="month">Calendar month</option><option value="weekday">Weekday</option></select></label>
@@ -1224,10 +1184,6 @@
           ? liveNumber(div.model_yield) : NaN;
         return {rate: (!secondary || liveTimestamp(rate.checked_at) <= captured) && Number.isFinite(r) && r >= 0 && r < .30 ? r : NaN,
           dividend: Number.isFinite(q) && q >= 0 && q <= .15 ? q : NaN};
-      }
-
-      function forwardRateReceipts() {
-        return [pricingInputs?.rate, ...eod.rateObservations];
       }
 
       function loadPricingInputs() {
@@ -2021,7 +1977,6 @@
 
       function renderTab2Term() {
         var selected = currentRow();
-        ForwardBands.render(document,{...selected,symbol:activeSymbol},forwardRateReceipts());
         var list = researchExpiries(activeSymbol).map(item => snapshotRow(item))
           .sort((a, b) => a.expiry.localeCompare(b.expiry));
         var labels = [], ivArr = [];
@@ -2147,8 +2102,6 @@
       // ===================================================================
       function renderTab3Smile() {
         var r = currentRow();
-        OptionMove.render(document,r,forwardRateReceipts(),black76Greeks);
-        document.getElementById('smileForwardQuality').textContent = 'Forward quote quality · '+ForwardBands.summary(ForwardBands.inspect(r,forwardRateReceipts()));
         if (!r) return;
         var allStrikes = (r.chain && r.chain.length) ? r.chain : [];
         var chain = allStrikes;
@@ -2204,7 +2157,6 @@
         const observedWindow = listedWindow === undefined ? r?.exchangeWindow : listedWindow;
         const session = r && TradingSessions.expirySession(r.expiry,activeSymbol,observedWindow);
         const {hours,start,end} = session || {};
-        window.expiryBasisDesk?.show(activeSymbol,deskSessionDay,r,observedWindow,forwardRateReceipts());
         const onBreak = t => { const mins=(t/60000+330)%1440; return mins>=hours?.breakStart && mins<hours?.breakEnd; };
         const inSession = start <= Date.now() && Date.now() < end && !onBreak(Date.now());
         const ready = !!hours && !r.eod && !r.catalogueOnly && r.sessionDate === deskSessionDay &&
@@ -2349,13 +2301,6 @@
       function liveNumber(value) {
         return value !== null && value !== undefined && value !== '' && isFinite(Number(value)) ? Number(value) : NaN;
       }
-
-      function refreshOptionMove() {
-        OptionMove.render(document,currentRow(),forwardRateReceipts(),black76Greeks);
-      }
-      document.getElementById('optionMovePanel').addEventListener('toggle',refreshOptionMove);
-      document.getElementById('moveStrike').addEventListener('change',refreshOptionMove);
-      document.getElementById('moveSide').addEventListener('change',refreshOptionMove);
 
       function liveTimestamp(value) {
         if (/^\d{10,13}$/.test(String(value))) return Number(value) * (Number(value) < 1e11 ? 1000 : 1);
@@ -2593,12 +2538,10 @@
             item.bfly25 = (p25 + c25) / 2 - liveNumber(item.iv);
           }
           catalog[sym].push(item);
-          item.movePrior = OptionMove.earlier(item,(marketCatalog[sym] || []).find(last=>last.expiry===expiry));
           if (expiry !== sessionDay) return;
           const previous = (marketCatalog[sym] || []).find(x => x.expiry === expiry &&
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
           item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf);
-          item.basisQuote = ExpiryChain.basisQuote(payload,sym,expiry);
           const history = payload.expiry_iv_history, snap = item.expiryChain;
           item.expiryIvMinutes = ExpiryChain.sessionMinutes(expiry,captured,previous?.expiryIvMinutes,
             history?.day === expiry ? history.series?.[sym] : null, snap ? [[snap.at,snap.atm,snap.iv]] : null);
@@ -2968,7 +2911,6 @@
         window._vlDeskInitialized = true;
         window.remainingVolDesk = RemainingVolatility.createDesk(document,ExpiryChain.keys);
         window.expiryIvDesk = ExpiryChain.createDesk(document,window.Chart,() => Date.now());
-        window.expiryBasisDesk = ExpirySettlement.createDesk(document);
         window.VL_PUBLIC_STATE = JSON.parse(document.getElementById('deskPublicState').textContent);
         window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
         try { restoreMarketSnapshot(JSON.parse(localStorage.getItem('vl.market.snapshot.v1'))); } catch (_) {}
@@ -3062,7 +3004,6 @@
           updateMarketClock();
           if (visibleOptions() && activeResTab === 'zerodte') {
             window.expiryIvDesk.tick();
-            window.expiryBasisDesk.tick();
             window.remainingVolDesk.tick();
           }
         }, 15000);

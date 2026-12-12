@@ -127,26 +127,5 @@ const ForwardBands = (() => {
     if (check.bands.some(b=>b.future === 'Disjoint')) parts.push('Quote-quality flag · disjoint from matched future');
     return parts.join(' · ');
   }
-
-  function render(doc, row, receipts) {
-    const check = inspect(row,receipts), stamp = liveTimestamp(row?.snapshotId);
-    const at = Number.isFinite(stamp) ? ist(stamp) : '';
-    doc.getElementById('forwardBandSummary').textContent = [row?.symbol,row?.expiry,at,summary(check)].filter(Boolean).join(' · ');
-    const future = check.future ? 'Matched future bid–ask '+fmt(check.future.lower)+'–'+fmt(check.future.upper)+' pts' :
-      check.futureIssue && 'Matched future · '+check.futureIssue;
-    doc.getElementById('forwardBandCoverage').textContent = [
-      check.lot && 'Dated lot '+fmt(check.lot),
-      Number.isFinite(check.rate) && 'RBI rate '+fmt(check.rate*100)+'% checked '+ist(liveTimestamp(check.receipt.checked_at)),
-      Number.isFinite(check.cutoff) && 'Expiry cutoff '+ist(check.cutoff),
-      ...Object.entries(check.excluded).map(([reason,count])=>reason+' ('+count+')'),future
-    ].filter(Boolean).join(' · ');
-    doc.getElementById('forwardBandRows').innerHTML = check.bands.map(b => {
-      const peers = b.conflicts ? 'Disjoint with '+fmt(b.conflictingStrike)+(b.conflicts > 1 ? ' and '+(b.conflicts-1)+' more' : '') :
-        b.compared ? 'Overlaps '+b.compared+' strike'+(b.compared===1?'':'s') : 'Awaiting peer';
-      const cells = [fmt(b.strike),fmt(b.lower),fmt(b.upper),peers,b.future || '—'];
-      return '<tr>'+cells.map(v=>'<td class="px-3 py-2">'+v+'</td>').join('')+'</tr>';
-    }).join('');
-    doc.getElementById('forwardBandTable').hidden = !check.bands.length;
-  }
-  return {inspect, summary, render, bookIssue, rateAtCapture, liveTimestamp};
+  return {inspect, summary, bookIssue, rateAtCapture, liveTimestamp};
 })();

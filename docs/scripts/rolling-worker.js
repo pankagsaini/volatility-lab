@@ -69,7 +69,7 @@ async function readWindow(file,c,closes,days,spotOnly) {
   readSpot(spot,symbol,from,to,closes,(day,t,sec,price)=>{
     if (spotOnly || day<c.from || day>c.to) return;
     if (!days.has(day)) days.set(day,new Map());
-    if (t<first || t>last || (c.loss===null && t!==first && t!==first+1 && t!==last)) return;
+    if (t<first || t>last || (!c.allMinutes && t!==first && t!==first+1 && t!==last)) return;
     const bars=days.get(day);
     if (!bars.has(t)) bars.set(t,{spot:price,quotes:new Map()});
     else if (bars.get(t).spot!==price) bars.get(t).spot=null;
@@ -79,7 +79,7 @@ async function readWindow(file,c,closes,days,spotOnly) {
   for (const [day,bars] of days) {
     const midnight=Date.parse(day+'T00:00:00+05:30')/1000;
     for (let t=first;t<=last;t++) {
-      if (c.loss===null && t!==first && t!==first+1 && t!==last) continue;
+      if (!c.allMinutes && t!==first && t!==first+1 && t!==last) continue;
       if (!bars.has(t)) bars.set(t,{spot:null,quotes:new Map()});
       stamps.set(midnight+(t-1)*60,bars.get(t));
     }
@@ -139,11 +139,6 @@ async function run(files,c,notify,spotFiles=[]) {
       const hv=RollingReplay.hv30(day,closes,TradingSessions);
       const row=RollingReplay.trade(day,bars,hv,c);
       row.window=file.name;
-      if (c.loss!==null) {
-        const hold=RollingReplay.trade(day,bars,hv,{...c,loss:null});
-        row.unhedged=hold.net ?? null;
-        row.unhedgedStatus=hold.status;
-      }
       results.set(day,row);
     }
   }

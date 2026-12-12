@@ -33,7 +33,7 @@ async function build(input,output) {
   const dates=new Set();
   for (const cycle of cycles) {
     const days=new Map(),members={};
-    await context.readWindow({name,arrayBuffer:async()=>bytes},{symbol,cycle,from,to,start:'00:00',exit:'23:59',loss:1},new Map(),days,false);
+    await context.readWindow({name,arrayBuffer:async()=>bytes},{symbol,cycle,from,to,start:'00:00',exit:'23:59',allMinutes:true},new Map(),days,false);
     for (const [day,bars] of days) {
       const encoded=[];
       for (const [t,bar] of bars) {

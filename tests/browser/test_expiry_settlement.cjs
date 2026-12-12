@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const read = name => fs.readFileSync(path.join(__dirname,'../../docs/scripts',name+'.js'),'utf8');
+const read = name => fs.readFileSync(path.join(__dirname,name==='expiry-settlement'?'../../scripts/research':'../../docs/scripts',name+'.js'),'utf8');
 const {expirySession} = vm.runInNewContext(read('trading-sessions')+';TradingSessions');
 const {observations,official} = vm.runInNewContext(read('expiry-settlement')+';ExpirySettlement');
 const {basisQuote} = vm.runInNewContext(read('expiry-chain')+';ExpiryChain');
@@ -67,22 +67,4 @@ for (const change of [{symbol:'BANKNIFTY'},{expiry:'2026-12-15'},{field:'Undrlyg
   {source:'https://example.com/'},{observed_at:new Date(stamp('15:31')).toISOString()}]) {
   assert.equal(check({...receipt,...change}),null);
 }
-const {createDesk}=vm.runInNewContext(read('trading-sessions')+';'+read('expiry-settlement')+';ExpirySettlement');
-const fields={};
-const doc={getElementById:id=>fields[id]??={addEventListener(){},removeAttribute(){}}};
-let now=t+2000;
-const desk=createDesk(doc,()=>Promise.resolve({day,schema:1,series:{NIFTY:[]}}),()=>now);
-desk.show('NIFTY',day,{basisQuote:[now,t-60000,25002,'mid',t-60000,25000]});
-assert.match(fields.expiryBasisLive.textContent,/^0.80 bp/);
-now+=60000;
-desk.tick();
-assert.match(fields.expiryBasisLive.textContent,/^Stale/);
-desk.show('BANKNIFTY',day,undefined);
-assert.match(fields.expiryBasisLive.textContent,/^Unavailable/);
-assert.equal(fields.expiryBasisReceipt.hidden,true);
-now=t+2000;
-desk.show('NIFTY',day,{basisQuote:parity},undefined,[{...rate,checked_at:new Date(t+1).toISOString()}]);
-assert.match(fields.expiryBasisLive.textContent,/^Unavailable/);
-desk.show('NIFTY',day,{},undefined,[rate]);
-assert.match(fields.expiryBasisLive.textContent,/ATM parity midpoint/,'A later publication can supply the verified rate for a stored quote');
 console.log('Expiry settlement verified across session regimes, listed and synthetic marks, and post-close receipts.');

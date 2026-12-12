@@ -66,7 +66,7 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .bt-picker label,.bt-recordings label{display:block;margin-bottom:6px;font-weight:650}
 .bt-picker select{width:100%;min-height:44px}.bt-picker p{grid-column:1/-1;margin:0}
 .bt-outcome h2,.bt-recordings h2{font-size:18px;font-weight:650;margin:0 0 8px}
-#btSimpleAmount{display:block;font-size:clamp(24px,4vw,38px);line-height:1.3;font-variant-numeric:tabular-nums}
+#rollingAmount,#btSimpleAmount{display:block;font-size:clamp(24px,4vw,38px);line-height:1.3;font-variant-numeric:tabular-nums}
 .bt-outcome p,.bt-recordings p{margin:6px 0}#workspaceBacktest .bt-days{width:100%;min-width:0;max-width:600px;margin-top:14px;border-collapse:collapse}
 .bt-performance:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:12px 0}
 .bt-performance dt{font-size:13px;color:#a6b4c8}

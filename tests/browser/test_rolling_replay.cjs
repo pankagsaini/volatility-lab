@@ -7,8 +7,39 @@ const dir=path.resolve(__dirname,'../../docs/scripts');
 const ctx=vm.createContext({TextDecoder,Uint8Array,crypto:crypto.webcrypto,fflate:{unzipSync},importScripts(){},onmessage:null});
 for (const name of ['trading-sessions.js','rolling-replay.js','rolling-worker.js']) vm.runInContext(fs.readFileSync(path.join(dir,name),'utf8'),ctx);
 const engine=vm.runInContext('RollingReplay',ctx);
-const c={symbol:'NIFTY',cycle:'WEEK',distance:0,width:1,loss:25,slip:.25,from:'2026-11-18',to:'2026-11-18',
+const c={symbol:'NIFTY',cycle:'WEEK',distance:0,loss:null,slip:.25,from:'2026-11-18',to:'2026-11-18',
   start:'09:25',exit:'09:30',hvMin:null,hvMax:null,spreadMin:null,spreadMax:null};
+const review=vm.runInContext(fs.readFileSync(path.join(dir,'rolling-workspace.js'),'utf8')
+  .split('function initRollingWorkspace()')[0]+';rollingReview',ctx);
+{
+  const closed=(day,hv,spread,net)=>({day,hv,spread,net,slippage:1,status:'Closed'});
+  const source=[closed('2026-11-16',15,2,10),closed('2026-11-17',14,-1,-15),closed('2026-11-18',15,0,1)];
+  const comparison=review(source,{...c,spreadMin:0},false);
+  assert.equal(comparison.baseline.net,-4);
+  assert.equal(comparison.baseline.drawdown,15);
+  assert.equal(comparison.selected.net,11);
+  assert.equal(comparison.selected.drawdown,0);
+  assert.equal(comparison.selected.slippage,2);
+  assert.equal(comparison.selected.worst.day,'2026-11-18');
+  assert.equal(comparison.rows[1].net,undefined,'A skipped trade is never a fill');
+  assert.equal(comparison.rows[1].status,'Filtered');
+  assert.equal(source[1].status,'Closed');
+  const missing=review([closed('2026-11-19',15,null,1)],{...c,spreadMax:0},false);
+  assert.equal(missing.selected.incomplete,true);
+  assert.equal(missing.baseline.net,1);
+  assert.equal(missing.selected.drawdown,null);
+  const noExit={day:'2026-11-19',status:'Unresolved',hv:22,spread:5,reason:'No exit'};
+  const filtered=review([...source,noExit],{...c,hvMax:20},false);
+  assert.equal(filtered.baseline.incomplete,true);
+  assert.equal(filtered.selected.incomplete,false);
+  const special=review([{day:'2026-11-08',status:'Incomplete'},...source],c,false);
+  assert.equal(special.selected.outside,1);
+  assert.equal(special.selected.missing,0);
+  const open=review([{day:'2026-11-08',status:'Unresolved'}],c,false);
+  assert.equal(open.selected.missing,1);
+  assert.equal(review(source,c,true).selected.drawdown,null);
+  assert.equal(review(source,c,false).baseline,null);
+}
 const bars=new Map();
 for (let t=565;t<=570;t++) {
   const quotes=new Map();
@@ -19,19 +50,12 @@ for (let t=565;t<=570;t++) {
   bars.set(t,{spot:t<567?100:150,quotes});
 }
 const row=engine.trade(c.from,bars,15,c);
-assert.equal(row.status,'Closed');assert.equal(row.trigger,'09:27');
-assert.equal(row.legs[2].at,'09:28');assert.equal(row.net,-4);assert.equal(row.credit,20);assert.equal(row.spread,5);
+assert.equal(row.status,'Closed');assert.equal(row.legs.length,2);
+assert.equal(row.legs[0].at,'09:26');assert.equal(row.net,-9);assert.equal(row.credit,20);assert.equal(row.spread,5);
+assert.equal(row.slippage,1);
+assert.throws(()=>engine.validate({...c,loss:25,width:2}),/Automatic adjustments/);
 assert.equal(row.risk.shortCallPerUnit,100);
 assert.equal(row.risk.shortPutPerUnit,100);
-assert.equal(row.hedgeEvidence.thresholdLoss,5);
-assert.equal(row.hedgeEvidence.observedLoss,10);
-assert.equal(row.hedgeEvidence.nextClose.at,'09:28');
-assert.equal(row.hedgeEvidence.nextClose.loss,10,'Observe the original short pair after the trigger, independently of the protective wings');
-const missingNext=new Map(bars);
-missingNext.set(568,{...bars.get(568),quotes:new Map(bars.get(568).quotes)});
-missingNext.get(568).quotes.delete('100CE');
-const gap=engine.trade(c.from,missingNext,15,c);
-assert.equal(gap.hedgeEvidence.nextClose.at,'09:29');
 const noSpot=new Map(bars);
 noSpot.set(566,{...bars.get(566),spot:null});
 assert.equal(engine.trade(c.from,noSpot,15,c).risk.shortCallPerUnit,null);
@@ -40,13 +64,13 @@ assert.equal(engine.trade(c.from,bars,15,{...c,spreadMin:5.1}).status,'Filtered'
 assert.equal(engine.trade(c.from,bars,null,{...c,hvMax:20}).status,'Incomplete');
 assert.equal(engine.trade(c.from,bars,15,{...c,distance:1,loss:null}).legs[0].strike,50);
 const early=engine.trade(c.from,bars,15,{...c,exit:'09:28'});
-assert.equal(early.legs.length,2);assert.equal(early.trigger,'09:27');
+assert.equal(early.legs.length,2);
 bars.get(568).quotes.delete('150CE');
-assert.equal(engine.trade(c.from,bars,15,c).status,'Unresolved');
 bars.delete(567);
+assert.equal(engine.trade(c.from,bars,15,c).status,'Closed','Intervening bars are irrelevant to a fixed exit');
+bars.get(570).quotes.delete('100CE');
 assert.equal(engine.trade(c.from,bars,15,c).status,'Unresolved');
-assert.equal(engine.trade(c.from,bars,15,{...c,loss:null}).status,'Closed');
-assert.throws(()=>engine.validate({...c,distance:10,width:1}));
+assert.throws(()=>engine.validate({...c,distance:11}));
 const past=new Map(Array.from({length:31},(_,i)=>[i+1,100+i]));
 const hv=engine.hv30(32,past,{previous:day=>day-1});
 past.set(32,10000);assert.equal(engine.hv30(32,past,{previous:day=>day-1}),hv);
@@ -120,9 +144,7 @@ async function verify() {
   assert.equal(missing.status,'Unresolved');
   await assert.rejects(ctx.run([fixture({badHash:true})],options,()=>{}),/Checksum/);
   await assert.rejects(ctx.run([fixture(),fixture()],options,()=>{}),/Overlapping/);
-  const [withRule]=await ctx.run([fixture()],{...options,loss:5},()=>{});
-  assert.equal(withRule.status,'Unresolved');
-  assert.equal(withRule.unhedged,-6,'Preserve the hedge-free comparison even if its matched adjustment is unknowable');
+  await assert.rejects(ctx.run([fixture()],{...options,loss:5},()=>{}),/Automatic adjustments/);
   const chunks=unzipSync(new Uint8Array(await fixture().arrayBuffer())),spot=JSON.parse(Buffer.from(chunks['spot.json']));
   spot.response={timestamp:[Date.parse(c.from+'T15:29:00+05:30')/1000],close:[130]};
   const raw=Buffer.from(JSON.stringify(spot)), hash=crypto.createHash('sha256').update(raw).digest('hex');
@@ -142,8 +164,8 @@ async function verify() {
   assert.throws(()=>drive.bars([[565,100,[]],[565,101,[]]]),/Duplicate replay minute/);
   const summary=drive.reply({action:'catalog'});
   assert.deepEqual(summary.windows,[{name:drive.file.name,revision:drive.revision,cycles:['WEEK','MONTH'],first:c.from,last:c.to}]);
-  for (const [cycle,loss,net] of [['WEEK',null,-6],['MONTH',null,-4],['WEEK',5,undefined]]) {
-    const config={...options,cycle,loss};
+  for (const [cycle,net] of [['WEEK',-6],['MONTH',-4]]) {
+    const config={...options,cycle};
     const expected=await ctx.run([drive.file],config,()=>{});
     const params={action:'replay',window:drive.file.name,revision:drive.revision,config:JSON.stringify(config)};
     const answer=drive.reply(params);
