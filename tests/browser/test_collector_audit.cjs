@@ -456,3 +456,22 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   assert(!locked);
   assert(!state.has('LAST_SNAPSHOT_SLOT'));
 }
+
+// Independent notification, expiry hint only, no external calls or token output.
+for (const script of [source,fs.readFileSync(path.join(__dirname,'../../volatility_lab/cloud/index_pilot/Code.gs'),'utf8')]) {
+  const start=Date.parse('2027-01-02T00:00:00Z'), day=86400000;
+  const ctx=vm.createContext({Date,Utilities:{
+    base64DecodeWebSafe:s=>Buffer.from(s,'base64url'),newBlob:bytes=>({getDataAsString:()=>bytes.toString()})}});
+  vm.runInContext(script,ctx);
+  const values=new Map();
+  const props={getProperty:k=>values.get(k),setProperty:(k,v)=>values.set(k,v)};
+  values.set('UPSTOX_TOKEN','private.'+Buffer.from(JSON.stringify({exp:(start+36*day)/1000})).toString('base64url')+'.private');
+  ctx.warnBrokerRenewal_(props,start);
+  assert.throws(()=>ctx.warnBrokerRenewal_(props,start+day), /renew Upstox Analytics access by 2027-02-07/);
+  ctx.warnBrokerRenewal_(props,start+2*day);
+  assert.throws(()=>ctx.warnBrokerRenewal_(props,start+8*day), /renew Upstox/);
+  values.set('UPSTOX_TOKEN','opaque');
+  ctx.warnBrokerRenewal_(props,start+16*day);
+  values.set('UPSTOX_EXPIRES_ON','2027-02-01');
+  assert.throws(()=>ctx.warnBrokerRenewal_(props,start+17*day), /renew Upstox/);
+}
