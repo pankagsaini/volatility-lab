@@ -1,5 +1,8 @@
 """Test whether fixed-strike wing repricing adds to ATM IV at 10:00 IST."""
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from io import BytesIO
+from tempfile import NamedTemporaryFile
 from collections import Counter
 import csv
 from datetime import date, datetime, timedelta, timezone
@@ -70,10 +73,58 @@ def candle_study(bars, step):
     return observe({m: v[0] for m, v in by_minute.items()}, atm, wings, marks, atm_iv)
 
 
-def dhan_rows(directory, *, study=candle_study, requested_cycle=None):
+def _study_window(job):
+    directory, key, ref, step, study, cache, revision = job
+    name = ref["name"]
+    raw = (directory / name).read_bytes()
+    if sha256(raw).hexdigest() != ref["sha256"]:
+        raise ValueError(f"Pack checksum mismatch: {name}")
+    # Cache only the study's dated observations, never prices as executable fills or final P&L.
+    if cache is not None:
+        identity = sha256(f"{revision}:{step}:{name}".encode()).hexdigest()
+        path = cache / (identity + ".json")
+        if path.exists():
+            digest, _, payload = path.read_bytes().partition(b"\n")
+            if digest == sha256(identity.encode() + payload).hexdigest().encode():
+                return json.loads(payload)
+
+    rows = {}
+    with ZipFile(BytesIO(raw)) as archive:
+        members = archive.namelist()
+        if len(members) != len(set(members)):
+            raise ValueError(f"Duplicate day in {name}")
+        for member in members:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json\.gz", member):
+                raise ValueError(f"Invalid day member: {member}")
+            day = member[:10]
+            if not key.split("_")[1] <= day < key.split("_")[2][:10]:
+                raise ValueError(f"Day outside window: {member}")
+            rows[day] = study(json.loads(gzip.decompress(archive.read(member))), step)
+    if cache is not None:
+        payload = json.dumps(rows, allow_nan=False, separators=(",", ":")).encode()
+        digest = sha256(identity.encode() + payload).hexdigest().encode()
+        with NamedTemporaryFile(dir=cache, delete=False) as f:
+            f.write(digest + b"\n" + payload)
+        Path(f.name).replace(path)
+    return rows
+
+
+def dhan_rows(directory, *, study=candle_study, requested_cycle=None, workers=1, cache=None):
     catalogue = json.loads((directory / "catalog.json").read_bytes())
     if catalogue["schema"] != 1:
         raise ValueError("Unknown rolling catalogue")
+    if workers < 1:
+        raise ValueError("workers must be positive")
+    jobs = []
+    revision = None
+    if cache is not None:
+        # Both built-in studies depend on this reader and their defining module.
+        if study is not candle_study and (Path(study.__code__.co_filename).resolve() != Path(__file__).with_name("paired_exits.py").resolve()
+                                          or study.__name__ != "simulate"):
+            raise ValueError("Caching requires a built-in pack study")
+        cache.mkdir(exist_ok=True, parents=True)
+        revision = sha256(Path(__file__).read_bytes() + Path(study.__code__.co_filename).read_bytes()
+                          + study.__name__.encode()).hexdigest()
     sessions = {}
     for key, item in sorted(catalogue["windows"].items()):
         symbol = item["symbol"]
@@ -86,27 +137,23 @@ def dhan_rows(directory, *, study=candle_study, requested_cycle=None):
                 or item["name"] != key or not re.fullmatch("[0-9a-f]{64}", ref["sha256"])
                 or name != f"{key[:-4]}_{cycle}_{ref['sha256']}.zip"):
             raise ValueError("Invalid rolling catalogue identity")
-        with (directory / name).open("rb") as source:
-            if sha256(source.read()).hexdigest() != ref["sha256"]:
-                raise ValueError(f"Pack checksum mismatch: {name}")
-            source.seek(0)
-            with ZipFile(source) as archive:
-                if len(archive.namelist()) != len(set(archive.namelist())):
-                    raise ValueError(f"Duplicate day in {name}")
-                for member in archive.namelist():
-                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}\.json\.gz", member):
-                        raise ValueError(f"Invalid day member: {member}")
-                    day = member[:10]
-                    if not key.split("_")[1] <= day < key.split("_")[2][:10]:
-                        raise ValueError(f"Day outside window: {member}")
-                    row = study(json.loads(gzip.decompress(archive.read(member))), STEPS[symbol])
-                    session = symbol, day
-                    if session in sessions:
-                        # Conflicting revisions cannot contribute a convenient result.
-                        if sessions[session] != row:
-                            sessions[session] = {"status": "conflicting published day"}
-                    else:
-                        sessions[session] = row
+        jobs.append((directory, key, ref, STEPS[symbol], study, cache, revision))
+
+    def collect(results):
+        for job, rows in zip(jobs, results, strict=True):
+            symbol = catalogue["windows"][job[1]]["symbol"]
+            for day, row in rows.items():
+                session = symbol, day
+                if session in sessions and sessions[session] != row:
+                    sessions[session] = {"status": "conflicting published day"}
+                else:
+                    sessions[session] = row
+
+    if workers == 1:
+        collect(map(_study_window, jobs))
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            collect(pool.map(_study_window, jobs))
     for symbol in STEPS:
         # Independently recorded spot closes identify sessions with no option pack.
         days = sorted(d for s, d in sessions if s == symbol)
@@ -276,8 +323,10 @@ def main():
     sources.add_argument("--packs", type=Path, help="Verified rolling Drive directory with catalog.json")
     sources.add_argument("--replay", type=Path, help="Local capture replay directory with manifest.json and session files")
     parser.add_argument("--sessions", type=Path, help="Optional output CSV of observations and exclusions")
+    parser.add_argument("--workers", type=int, default=1, help="Local pack reader processes")
+    parser.add_argument("--cache", type=Path, help="Private local directory for checksummed study results")
     args = parser.parse_args()
-    rows = dhan_rows(args.packs) if args.packs else recorded_rows(args.replay)
+    rows = dhan_rows(args.packs, workers=args.workers, cache=args.cache) if args.packs else recorded_rows(args.replay)
     if args.sessions:
         fields = dict.fromkeys(["symbol", "day", "status", *(k for r in rows for k in r)])
         with args.sessions.open("w", encoding="utf-8", newline="") as out:
