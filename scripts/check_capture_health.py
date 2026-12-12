@@ -156,6 +156,10 @@ def assess(documents, now, live, published):
                 write_stamp = timestamp(writer.get("at"))
             if not configured:
                 alerts.append(f"{group} minute capture or recovery trigger is unavailable")
+            if "watchdog_at_ms" in status:
+                beat = timestamp(status["watchdog_at_ms"])
+                if not beat or not now - 100 * MINUTE <= beat <= now + MINUTE:
+                    alerts.append(f"{group} watchdog has no recent execution receipt")
             if status.get("archive_storage") != "ok":
                 alerts.append(f"{group} archive storage is low or unverified")
         exchanges = {s: "BFO" if s == "SENSEX" else "NFO" for s in symbols}

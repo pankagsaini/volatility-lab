@@ -204,7 +204,9 @@ cloud.DriveApp.getRootFolder = originalRoot;
 cloud.DriveApp.getStorageUsed=()=>1e9;
 cloud.DriveApp.getStorageLimit=()=>2e9;
 assert.equal(cloud.archiveStorage_(),'low');
-cloud.DriveApp.getStorageLimit=()=>5e9;
+cloud.DriveApp.getStorageLimit=()=>40e9;
+assert.equal(cloud.archiveStorage_(),'low');
+cloud.DriveApp.getStorageLimit=()=>41e9;
 assert.equal(cloud.archiveStorage_(),'ok');
 blankPages = 21;
 assert.deepEqual(response({action: 'list_days'}).days, ['2026-11-25', '2026-11-18']);
@@ -329,6 +331,7 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   cloud.minute_=()=>570;
   cloud.marketWindow_=()=>({closed:false,startMins:555,endMins:945});
   cloud.scheduledWatchdog(); cloud.scheduledWatchdog();
+  assert(Number(values.get('WATCHDOG_AT_MS'))>0);
   assert.deepEqual(created,[['scheduledWatchdog',30],['scheduledCapture',1]]);
   assert.match(values.get('COLLECTOR_STATUS'),/stale/,'a day without any successful capture produces an alert');
 }
@@ -345,7 +348,10 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
       workflow_runs: [{event:'workflow_run', conclusion:'success', created_at:new Date(start+3*3600000).toISOString()},
         {event:'schedule', conclusion:'cancelled', created_at:new Date(start+3*3600000).toISOString()},
         {event:'schedule', conclusion:'failure', created_at:new Date(start+3*3600000).toISOString()},
+        {event:'workflow_dispatch', conclusion:'success', display_title:'Cloudflare backup', actor:{login:'manual'},
+          run_attempt:1,created_at:new Date(start+3*3600000).toISOString()},
         ...(created ? [{event:'workflow_dispatch', conclusion:'success', display_title:'Cloudflare backup',
+          actor:{login:'volatility-lab-scheduler[bot]'},run_attempt:1,
           created_at:new Date(created).toISOString()}] : [])]
     })};
   }}});

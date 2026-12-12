@@ -104,6 +104,15 @@ class TestData(unittest.TestCase):
     def test_healthy_market(self):
         self.assertEqual(self.assess(), [])
 
+    def test_watchdog_receipts_required_even_outside_market_hours(self):
+        self.live = {}
+        self.docs["primary status"]["watchdog_at_ms"] = None
+        self.docs["secondary status"]["watchdog_at_ms"] = (self.now - timedelta(hours=2)).isoformat()
+        self.assertEqual(len([a for a in self.assess() if "execution receipt" in a]), 2)
+        for group in health.GROUPS:
+            self.docs[group + " status"]["watchdog_at_ms"] = str(int(self.now.timestamp()*1000))
+        self.assertEqual(self.assess(), [])
+
     def test_fresh_envelope_cannot_hide_old_single_chain(self):
         rec = self.docs["primary latest"]["records"][0]
         rec["chain_retrieved_at"] = at("2026-12-08", "11:45").isoformat()

@@ -1,6 +1,6 @@
 name: Capture and published data health
 
-run-name: ${{ inputs.cloudflare && (inputs.credential_warning && 'Cloudflare backup - renew authorization' || 'Cloudflare backup') || 'Capture and published data health' }}
+run-name: ${{ inputs.cloudflare && github.actor == 'volatility-lab-scheduler[bot]' && 'Cloudflare backup' || 'Capture and published data health' }}
 
 on:
   schedule:
@@ -13,10 +13,6 @@ on:
     inputs:
       cloudflare:
         description: Scheduled Cloudflare dispatch
-        type: boolean
-        default: false
-      credential_warning:
-        description: Worker credential near expiration
         type: boolean
         default: false
       test_notification:
@@ -106,11 +102,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_CATCHUP: ${{ needs.archive-catchup.result }}
           AFTER_PUBLICATION: ${{ github.event.workflow_run.name == 'Publish website and daily forecasts' }}
-          CLOUDFLARE_DISPATCH: ${{ inputs.cloudflare }}
+          CLOUDFLARE_DISPATCH: ${{ inputs.cloudflare && github.actor == 'volatility-lab-scheduler[bot]' && github.run_attempt == '1' }}
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           UPSTOX_EXPIRES_ON: ${{ vars.UPSTOX_EXPIRES_ON }}
           DRIVE_EXPIRES_ON: ${{ vars.DRIVE_EXPIRES_ON }}
-          AUTH_WARNING: ${{ inputs.credential_warning }}
         run: python3 -m scripts.continuity
       - name: Reconcile the owner automation incident
         if: ${{ !cancelled() && !inputs.test_notification }}

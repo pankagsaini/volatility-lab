@@ -153,7 +153,8 @@ function folder_() {
 function archiveStorage_() {
   try {
     const limit = DriveApp.getStorageLimit(), used = DriveApp.getStorageUsed();
-    if (limit > 0 && used >= 0) return limit-used < 2e9 ? 'low' : 'ok';
+    // Both archives normally land here. Allow a year of snapshots plus checkpoints.
+    if (limit > 0 && used >= 0) return limit-used < 40e9 ? 'low' : 'ok';
   } catch (_) {}
   return 'unknown';
 }
@@ -1135,7 +1136,11 @@ function scheduledWatchdog() {
     properties.setProperty('COLLECTOR_STATUS', 'recovered missing scheduledCapture trigger ' + new Date().toISOString());
   }
   const now = new Date();
-  checkHostedMonitor_(properties, now);
+  try {
+    checkHostedMonitor_(properties, now);
+  } finally {
+    properties.setProperty('WATCHDOG_AT_MS', String(now.getTime()));
+  }
   warnBrokerRenewal_(properties, now.getTime());
   const minute = minute_(now);
   if (minute < 420 || minute > CONFIG.eodEndMins) return;
@@ -1163,7 +1168,8 @@ function checkHostedMonitor_(properties, now) {
       const runs = JSON.parse(result.getContentText()).workflow_runs;
       const automated = Array.isArray(runs) && runs.find(r =>
         r.conclusion === 'success' && (r.event === 'schedule' ||
-          (r.event === 'workflow_dispatch' && ['Cloudflare backup', 'Cloudflare backup - renew authorization'].includes(r.display_title))));
+          (r.event === 'workflow_dispatch' && r.display_title === 'Cloudflare backup' &&
+            r.actor?.login === 'volatility-lab-scheduler[bot]' && r.run_attempt === 1)));
       if (automated) stamp = Date.parse(automated.created_at);
     }
   } catch (err) { /* The same grace period covers GitHub API outages. */ }
@@ -1455,6 +1461,7 @@ function doGet(e) {
       } catch (err) { }
       const statusJson = JSON.stringify({
         archive_storage: archiveStorage_(),
+        watchdog_at_ms: properties.getProperty('WATCHDOG_AT_MS'),
         status: properties.getProperty('COLLECTOR_STATUS'),
         last_snapshot: JSON.stringify(marketFieldsOnly_(readJsonProperty_(properties, 'LAST_SNAPSHOT', null))),
         last_snapshot_slot: properties.getProperty('LAST_SNAPSHOT_SLOT'),
