@@ -14,9 +14,44 @@ def test_scheduled_scan_is_bounded_and_explicit_history_remains_repairable():
     days = job.scan_days({first.isoformat(): receipt}, today)
     assert days == [first + timedelta(days=i) for i in range(1, 8)]
     current = {first.isoformat(): receipt, today.isoformat(): receipt}
-    assert job.scan_days(current, today) == [today - timedelta(days=i) for i in range(6, -1, -1)]
+    assert job.scan_days(current, today) == days  # A targeted latest import cannot jump a hole.
     assert job.scan_days(current, today, first) == [first]
     assert job.scan_days({}, today)[0] == first
+    all_days = {(first + timedelta(days=i)).isoformat(): receipt for i in range(201)}
+    assert job.scan_days(all_days, today) == [today - timedelta(days=i) for i in range(6, -1, -1)]
+
+
+def test_limit_scheduled_legacy_upgrades_and_allow_targeted_repair():
+    first = job.FIRST_SESSION
+    today = first + timedelta(days=8)
+    old = {"digest": "v1", "coverageVersion": 1}
+    state = {(first + timedelta(days=i)).isoformat(): old for i in range(8)}
+    assert job.scan_days(state, today) == [today - timedelta(days=1), today]
+    state[(today - timedelta(days=1)).isoformat()] = dict(old, coverageVersion=job.COVERAGE_VERSION)
+    assert job.scan_days(state, today) == [today - timedelta(days=i) for i in (2, 1, 0)]
+    assert job.scan_days(state, today, first) == [first]
+
+
+def test_dated_split_session_changes_digest_and_excludes_break(monkeypatch):
+    start = datetime(2026, 12, 11, 9, 15, tzinfo=job.IST)
+    def at(n):
+        return start + timedelta(minutes=n)
+    rows = [(135, 195), (0, 45)]
+    class Response:
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return dict(status="success", data=[dict(exchange="NFO", start_time=at(a).timestamp()*1000,
+                                                      end_time=at(b).timestamp()*1000) for a,b in rows])
+    monkeypatch.setattr(job.requests, "get", lambda *args, **kwargs: Response())
+    date = start.date().isoformat()
+    windows = job.exchange_windows.__wrapped__(date)
+    assert windows["NFO"] == ((at(0), at(45)), (at(135), at(195)))
+    native = {at(k) for a,b in rows for k in range(a,b+1)}
+    row = importer.minute_coverage(windows["NFO"], native, native, [])
+    assert row["expectedMinutes"] == row["bookMinutes"] == 107
+    assert row["missingNativeRanges"] == [] and row["bookAtClose"]
+    assert job.receipt_digest([], {}, date, windows) != job.receipt_digest([], {}, date, {"NFO": [(at(0), at(195))]})
 
 
 def test_earlier_candle_only_tail_never_proves_a_live_book_or_close(tmp_path, monkeypatch):
@@ -67,7 +102,9 @@ def test_after_close_retry_private_folders_and_skip_unchanged(tmp_path, monkeypa
     def convert(key, group, raw, output, baseline, candles, research, **kwargs):
         calls.append((key, group))
         coverage = {sym: {"expectedMinutes":2, "nativeMinutes":2, "bookMinutes":2,
-                          "bookAtClose":True, "missingBookRanges":[]} for sym in ("NIFTY","BANKNIFTY")}
+                          "bookAtClose":True, "missingNativeRanges":[], "missingBookRanges":[],
+                          "nativePoints":2, "atmTradePairs":2, "atmBookPairs":2, "atmTradePairsAt0922":0}
+                    for sym in ("NIFTY","BANKNIFTY")}
         return dict(availableSymbols=list(available), writtenSymbols=list(available), rejectedCaptures=[], coverage=coverage)
 
     monkeypatch.setattr(job, "session_sources", sources)
@@ -91,8 +128,18 @@ def test_after_close_retry_private_folders_and_skip_unchanged(tmp_path, monkeypa
     original = receipt.read_bytes()
     assert json.loads(original)[str(day)]["files"] == 2
     assert run(now) == [] and len(calls) == 2 and receipt.read_bytes() == original
+    state = json.loads(original)
+    state[str(day)]["coverageVersion"] = 1
+    job.save(receipt, state)
+    assert run(now) == [] and len(calls) == 3 and receipt.read_bytes() == original
+    assert run(now) == [] and len(calls) == 3
+    state = json.loads(original)
+    del state[str(day)]["coverage"]["NIFTY"]["atmTradePairs"]
+    job.save(receipt, state)
+    assert run(now) == [] and len(calls) == 4 and receipt.read_bytes() == original
     files.clear()
     assert "Previously recorded" in run(now)[0]
+    assert receipt.read_bytes() == original
 
 
 def test_weekend_without_captures_does_not_create_sessions(tmp_path, monkeypatch):
@@ -109,6 +156,9 @@ def test_weekend_without_captures_does_not_create_sessions(tmp_path, monkeypatch
     errors = []
     job.process_group("secondary", tmp_path, None, None, now, errors, set(), now.date())
     assert not errors and not list(tmp_path.iterdir())
+    job.process_group("secondary", tmp_path, None, None, now + timedelta(days=2), errors, set())
+    saved = json.loads((tmp_path / "secondary-imports.json").read_bytes())
+    assert saved["2026-12-05"]["exchangeClosed"] and saved["2026-12-06"]["exchangeClosed"]
 
 
 def test_previous_receipt_suppresses_only_known_gaps(tmp_path, monkeypatch):
@@ -129,3 +179,5 @@ def test_previous_receipt_suppresses_only_known_gaps(tmp_path, monkeypatch):
     assert report(dict(row, bookMinutes=388))
     assert report(dict(row, expectedMinutes=392))
     assert report(dict(row, bookMinutes=0))
+    for severe in [dict(row, bookAtClose=False), dict(row, bookMinutes=1, nativeMinutes=1)]:
+        assert report(severe, {"NIFTY": severe})

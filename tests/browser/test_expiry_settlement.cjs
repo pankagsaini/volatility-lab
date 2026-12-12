@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname,name==='expiry-settlement'?'../../scripts/research':'../../docs/scripts',name+'.js'),'utf8');
-const {expirySession} = vm.runInNewContext(read('trading-sessions')+';TradingSessions');
+const {expirySession, expiryMillis, captureHours, applyDated, session:hoursFor} = vm.runInNewContext(read('trading-sessions')+';TradingSessions');
 const {observations,official} = vm.runInNewContext(read('expiry-settlement')+';ExpirySettlement');
 const {basisQuote} = vm.runInNewContext(read('expiry-chain')+';ExpiryChain');
 const day='2026-12-08', stamp=(time,date=day)=>Date.parse(date+'T'+time+'+05:30');
@@ -14,6 +14,28 @@ assert.equal(session.end,stamp('15:30'));
 assert.equal(session.segmentEnd,stamp('15:45'));
 assert.equal(expirySession(day,'SENSEX',null),null);
 assert.equal(expirySession('2026-11-08','NIFTY').start,stamp('14:20','2026-11-08'));
+
+const dated = {day:'2027-01-05',startMins:555,endMins:940};
+applyDated(dated,'2027-01-05T12:00:00+05:30');
+assert.equal(expirySession(dated.day,'NIFTY').end,expiryMillis(dated.day));
+assert.equal(expiryMillis(dated.day),stamp('15:30',dated.day));
+const split = {day:'2027-01-06',startMins:555,endMins:750,
+  windows:[{startMins:555,endMins:600},{startMins:690,endMins:750}]};
+assert.equal(captureHours(split, '2027-01-06T10:15:00+05:30'),undefined);
+assert.equal(captureHours({...split,startMins:690}, '2027-01-06T11:35:00+05:30'),undefined);
+assert.equal(captureHours({...split,day}, day+'T11:35:00+05:30').breakStart,600);
+const observedSplit={start:stamp('09:15'),end:stamp('12:30'),
+  windows:[{start:stamp('09:15'),end:stamp('10:00')},{start:stamp('11:30'),end:stamp('12:30')}]};
+assert.equal(expirySession(day,'SENSEX',observedSplit).hours.breakEnd,690);
+assert.equal(expirySession(day,'SENSEX',{...observedSplit,end:stamp('13:00')}),null);
+assert.equal(captureHours({...split,windows:split.windows.slice().reverse()}, '2027-01-06T11:35:00+05:30'),undefined);
+applyDated(split,'2027-01-06T11:35:00+05:30');
+const splitHours=hoursFor(split.day);
+assert.equal(splitHours.startMins,555);
+assert.equal(splitHours.breakStart,600);
+assert.equal(splitHours.breakEnd,690);
+assert.equal(splitHours.windows.length,2);
+assert.equal(expirySession(split.day,'NIFTY').end,stamp('12:30',split.day));
 
 const t=stamp('15:28:10'), spot='NSE_INDEX|Nifty 50';
 const spec={option_expiries:[day],option_lot_sizes:{[day]:65},futures:[{expiry:day,instrument_key:'NSE_FO|1'}]};

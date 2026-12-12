@@ -44,17 +44,34 @@ const TradingSessions = (() => {
     return day < '2026-08-03' ? 930 : day < '2026-12-07' ? 940 : 945;
   }
   function sourced(day) { return annualSourced(day) || Object.hasOwn(dated, day); }
+  const datedWindows = new Map();
   function captureHours(window, captureAt) {
     const day = window?.day, stamp = Date.parse(captureAt);
+    const split = Array.isArray(window?.windows) && window.windows.length > 1;
     if (typeof day !== 'string' || !Number.isFinite(stamp) ||
-        new Date(stamp + 19800000).toISOString().slice(0, 10) !== day || sourced(day) || holidays.has(day)) return;
-    const {startMins:start, endMins:end} = window, midnight = Date.parse(day+'T00:00:00+05:30');
-    if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end > start && end < 1440 &&
-        stamp >= midnight + start*60000 && stamp < midnight + (end+1)*60000) return window;
+        new Date(stamp + 19800000).toISOString().slice(0, 10) !== day || (!split && (sourced(day) || holidays.has(day)))) return;
+    const midnight = Date.parse(day+'T00:00:00+05:30');
+    const periods = window.windows === undefined ? [window] : window.windows;
+    if (!Array.isArray(periods) || !periods.length) return;
+    const minutes = (stamp-midnight)/60000;
+    let previous = -1, inSession = false;
+    for (const period of periods) {
+      const start = period?.startMins, end = period?.endMins;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start <= previous || end <= start || end >= 1440) return;
+      if (minutes >= start && minutes < end + (end === window.endMins ? 1 : 0)) inSession = true;
+      previous = end;
+    }
+    if (!inSession || window.startMins !== periods[0].startMins || window.endMins !== previous) return;
+    if (window.windows === undefined) return window;
+    const hours = {day, startMins:periods[0].startMins, endMins:previous,
+      windows:periods.map(({startMins,endMins}) => ({startMins,endMins}))};
+    if (periods.length === 2) Object.assign(hours, {breakStart:periods[0].endMins, breakEnd:periods[1].startMins});
+    return hours;
   }
   function applyDated(window, captureAt) {
     const observed = captureHours(window, captureAt);
     if (observed) dated[observed.day] = [observed.startMins, observed.endMins];
+    if (observed?.windows) datedWindows.set(observed.day, observed);
   }
   function expiryMillis(day, observed) {
     const hours = observed?.day === day ? observed : session(day);
@@ -72,6 +89,23 @@ const TradingSessions = (() => {
       if (!Number.isInteger(startMins) || !Number.isInteger(endMins) ||
           startMins < 0 || endMins <= startMins || endMins >= 1440) return null;
       hours = {...calendar,startMins,endMins};
+      if (exchangeWindow.windows !== undefined) {
+        const periods = exchangeWindow.windows;
+        if (!Array.isArray(periods) || !periods.length || periods[0]?.start !== exchangeWindow.start ||
+            periods[periods.length-1]?.end !== exchangeWindow.end) return null;
+        let prior = -1;
+        hours.windows = [];
+        for (const period of periods) {
+          const start = (period?.start-midnight)/60000, end = (period?.end-midnight)/60000;
+          if (!Number.isInteger(start) || !Number.isInteger(end) || start <= prior || end <= start || end >= 1440) return null;
+          hours.windows.push({startMins:start,endMins:end});
+          prior = end;
+        }
+        if (hours.windows.length === 2) {
+          hours.breakStart = hours.windows[0].endMins;
+          hours.breakEnd = hours.windows[1].startMins;
+        }
+      }
     } else if (symbol === 'SENSEX' && (!annualSourced(day) || calendar?.label)) {
       // A dated NSE exception alone cannot verify BFO's session.
       return null;
@@ -80,7 +114,7 @@ const TradingSessions = (() => {
     const regular = !hours.label && hours.startMins === 555 && hours.endMins === regularClose(day);
     const segmentEnd = midnight + hours.endMins*60000;
     return {start:midnight + hours.startMins*60000, segmentEnd, hours,
-      end:regular && day >= '2026-12-07' ? midnight + 930*60000 : segmentEnd,
+      end:symbol === 'SENSEX' && !regular ? segmentEnd : expiryMillis(day, {...hours,day}),
       regime:day < '2026-08-03' ? 'Pre-CAS' : day < '2026-12-07' ? 'Original CAS' : 'Revised CAS'};
   }
   function apply(calendar) {
@@ -104,8 +138,8 @@ const TradingSessions = (() => {
     if (Object.hasOwn(dated, day)) {
       const hours = dated[day];
       if (!hours.length) return null;
-      const result = {startMins:hours[0], endMins:hours[1]};
-      if (hours[0] !== 555 || hours[1] !== regularClose(day) ||
+      const result = {...datedWindows.get(day),startMins:hours[0], endMins:hours[1]};
+      if (result.windows?.length > 1 || hours[0] !== 555 || hours[1] !== regularClose(day) ||
           [0,6].includes(new Date(day+'T00:00:00Z').getUTCDay())) result.label = 'SPECIAL SESSION';
       return result;
     }

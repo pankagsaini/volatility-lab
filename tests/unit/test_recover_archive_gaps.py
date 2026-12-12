@@ -175,6 +175,21 @@ def test_latest_receipt_does_not_hide_older_capped_sessions(tmp_path, monkeypatc
     assert "backlog=clear" in output.read_text()
 
 
+def test_clean_latest_session_does_not_hide_older_unfinished_recovery(tmp_path, monkeypatch):
+    old, latest = "2026-12-09", "2026-12-10"
+    def receipt(gaps):
+        return {"digest": "verified", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": gaps}}}
+    (tmp_path / "primary-imports.json").write_text(json.dumps({old: receipt(["10:38"]), latest: receipt([])}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    job.run(tmp_path, request_limit=0)
+    assert output.read_text().strip() == "backlog=pending"
+    output.write_text("")
+    job.run(tmp_path, explicit_day=old, request_limit=0)
+    assert not output.read_text()
+
+
 def test_empty_intraday_pass_issues_only_an_intraday_receipt(tmp_path, monkeypatch):
     day = job.datetime.now(job.IST).date().isoformat()
     data = {"digest": "verified", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": ["09:15"]}}}

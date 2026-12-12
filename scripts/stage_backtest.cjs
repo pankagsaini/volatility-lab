@@ -132,11 +132,46 @@ function validateContract(session, item) {
   }
 }
 
+// Mirror import_replay_sessions.trade_upgrade. The first timestamped trade can
+// replace a secondary pilot LTP only if the same capture retains the old chain.
+function tradeUpgrade(old, next) {
+  const {chain:priorChain, quoteEvidence:before={}, ...previous} = old;
+  const {chain, chainLtp, quoteEvidence:after={}, ...current} = next;
+  if (!isObject(chainLtp) || !Object.keys(chainLtp).length || !isDeepStrictEqual(previous,current)) return false;
+  const restored = chain.map(cell=>cell.slice());
+  const byStrike = new Map(restored.map(cell=>[String(cell[0]),cell]));
+  if (byStrike.size !== restored.length) return false;
+  const time = Date.parse(next.at);
+  for (const [strike, prices] of Object.entries(chainLtp)) {
+    const row = byStrike.get(strike);
+    if (!row || !Array.isArray(prices) || prices.length !== 2 || !after[strike]) return false;
+    for (const [side, column] of [1,6].entries()) {
+      if (prices[side] === row[column]) continue;
+      const trade = after[strike][side]?.[0];
+      if (!(row[column]>0) || before[strike]?.[side]?.[0] != null ||
+          !Number.isSafeInteger(trade) || !(trade<=time && time-trade<=120000)) return false;
+      row[column] = prices[side];
+    }
+  }
+  for (const [strike, pair] of Object.entries(before)) {
+    if (!after[strike]) return false;
+    for (const [side, prior] of pair.entries()) {
+      if (prior === null) continue;
+      const event = after[strike][side];
+      if (!event || !isDeepStrictEqual(prior.slice(1),event.slice(1)) ||
+          (prior[0] !== null && prior[0] !== event[0])) return false;
+    }
+  }
+  return isDeepStrictEqual(restored,priorChain);
+}
+
 function preserveSession(old, updated, filename) {
+  const secondary = ['SENSEX','FINNIFTY','MIDCPNIFTY'].includes(old.symbol);
   const byTime = new Map(updated.points.map(point => [point.at, point]));
   for (const point of old.points) {
     const next = byTime.get(point.at);
     assert(next, 'Recorded point removed or changed in ' + filename + ' at ' + point.at);
+    if (secondary && next.chainLtp && !point.chainLtp && tradeUpgrade(point,next)) continue;
     const {quoteEvidence:before, ...oldPoint}=point, {quoteEvidence:after, ...newPoint}=next;
     assert(isDeepStrictEqual(oldPoint, newPoint), 'Recorded point removed or changed in ' + filename + ' at ' + point.at);
     for (const [strike, events] of Object.entries(before || {})) {

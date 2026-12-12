@@ -15,7 +15,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.import_replay_sessions import import_sessions, minute_coverage  # noqa: E402
+from scripts.import_replay_sessions import import_sessions, minute_coverage, trading_periods  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
 from scripts.rebuild_backtest_archive import IST, PRIMARY, SECONDARY, published_closes  # noqa: E402
 from scripts.replay_capture_source import fetch_captures, session_sources  # noqa: E402
@@ -24,7 +24,7 @@ GROUPS = {"primary": PRIMARY, "secondary": SECONDARY}
 FIRST_SESSION = date(2026, 12, 4)  # The five-index manual archive was closed on this date.
 BASE = ROOT / "archive/backtest/replay"
 SESSION_GRACE = timedelta(minutes=30)
-COVERAGE_VERSION = 1
+COVERAGE_VERSION = 2
 SCAN_DAYS = 7
 
 
@@ -32,15 +32,32 @@ def scan_days(receipts, today, explicit_day=None):
     if explicit_day:
         return [explicit_day]
     recent = max(FIRST_SESSION, today - timedelta(days=SCAN_DAYS - 1))
-    last = max((date.fromisoformat(d) for d in receipts), default=FIRST_SESSION - timedelta(days=1))
-    # Catch up sequentially after an outage. Keep old gap receipts for explicit day repairs.
-    start = min(last + timedelta(days=1), recent)
-    end = min(today, start + timedelta(days=SCAN_DAYS - 1))
-    return [start + timedelta(days=n) for n in range((end - start).days + 1)]
+    # A targeted watchdog import proves nothing about earlier days. Each verified
+    # closure also gets a receipt so the next sweep advances past weekends.
+    days = []
+    day = FIRST_SESSION
+    while day < recent and len(days) < SCAN_DAYS:
+        if day.isoformat() not in receipts:
+            days.append(day)
+        day += timedelta(days=1)
+    # Upgrade at most one recent legacy inventory per group per run, newest
+    # first. Older successful receipts are left for an explicit --day repair.
+    upgrading = False
+    day = today
+    while day >= recent and len(days) < SCAN_DAYS:
+        receipt = receipts.get(day.isoformat(), {})
+        if receipt.get("digest") and receipt.get("coverageVersion") != COVERAGE_VERSION:
+            if upgrading:
+                day -= timedelta(days=1)
+                continue
+            upgrading = True
+        days.append(day)
+        day -= timedelta(days=1)
+    return sorted(days)
 
 
 def needs_coverage_retry(receipt):
-    return any(row["bookMinutes"] < row["expectedMinutes"] for row in receipt.get("coverage", {}).values())
+    return any(row.get("bookMinutes", 0) < row.get("expectedMinutes", 1) for row in receipt.get("coverage", {}).values())
 
 
 @lru_cache(maxsize=1)
@@ -69,7 +86,8 @@ def coverage_gaps(group, day, coverage, previous=None):
         # Keep reporting new/larger holes and missing collectors as failures.
         known = acknowledged_gaps().get(day, {}).get(sym)
         prior = (previous or {}).get(sym, {})
-        if (prior.get("expectedMinutes") == row["expectedMinutes"]
+        if (row["bookAtClose"] and row["bookMinutes"] * 2 >= row["expectedMinutes"]
+                and prior.get("expectedMinutes") == row["expectedMinutes"]
                 and prior.get("bookMinutes", 0) > 0 and row["bookMinutes"] >= prior["bookMinutes"]
                 and row["nativeMinutes"] >= prior.get("nativeMinutes", row["expectedMinutes"])):
             known = {**prior, "reason": "Previously reported in this session's verified import receipt."}
@@ -124,16 +142,33 @@ def exchange_windows(day):
             end = datetime.fromtimestamp(row["end_time"] / 1000, IST)
             if start.date().isoformat() != day or end.date() != start.date() or end <= start:
                 raise ValueError("Invalid derivative session timing")
-            old_start, old_end = windows.get(exchange, (start, end))
-            windows[exchange] = (min(old_start, start), max(old_end, end))
-    return windows
+            windows.setdefault(exchange, []).append((start, end))
+    return {exchange: trading_periods(periods) for exchange, periods in windows.items()}
 
 
-def receipt_digest(files, closes, day):
+def receipt_digest(files, closes, day, windows):
     items = sorted((f["name"], f["size"], f["md5Checksum"]) for f in files)
     # Revisit the session when a daily close becomes available after the minute archive.
     marks = {s: [row for row in values if row[0] <= day][-31:] for s, values in closes.items()}
-    return sha256(json.dumps(["quote-evidence-v1", items, marks], sort_keys=True).encode()).hexdigest()
+    periods = {s: [[start.isoformat(), end.isoformat()] for start, end in hours] for s, hours in windows.items()}
+    payload = [f"quote-evidence-v{COVERAGE_VERSION}", items, marks, periods]
+    return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def current_receipt(receipt, signature, symbols):
+    """Do not let a matching digest hide an incomplete coverage migration."""
+    coverage = receipt.get("coverage")
+    if (receipt.get("digest") != signature or receipt.get("coverageVersion") != COVERAGE_VERSION
+            or not isinstance(coverage, dict) or set(coverage) != symbols
+            or not isinstance(receipt.get("missing"), list)
+            or not isinstance(receipt.get("pendingDailyClose"), list)):
+        return False
+    required = {"nativeMinutes", "expectedMinutes", "bookMinutes", "bookAtClose",
+                "missingNativeRanges", "missingBookRanges"}
+    paired = {"nativePoints", "atmTradePairs", "atmBookPairs", "atmTradePairsAt0922"}
+    return all(isinstance(row, dict) and required <= row.keys()
+               and (symbol in receipt["missing"] or paired <= row.keys())
+               for symbol, row in coverage.items())
 
 
 def process_group(group, directory, candles, research, now, errors, touched, explicit_day=None):
@@ -161,27 +196,26 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
             key = day.isoformat()
             try:
                 times = exchange_windows(key)
-                windows = {s: times[ex] for s in GROUPS[group]
+                windows = {s: trading_periods(times[ex]) for s in GROUPS[group]
                            if (ex := "BFO" if s == "SENSEX" else "NFO") in times}
                 symbols = set(windows)
                 files = listings.get(key, [])
+                previous = receipts.get(key, {})
                 if not symbols:
-                    if files:
+                    if files or previous.get("digest"):
                         raise ValueError("Captured files on a day without verified derivative timings")
-                    if not explicit_day and day == days[-1] and day < today:
-                        # Also advance through a catch-up window containing only exchange holidays.
+                    if not explicit_day and day < today and not previous.get("exchangeClosed"):
                         receipts[key] = {"files": 0, "missing": [], "exchangeClosed": True}
                         save(state_file, receipts)
                     continue
-                ready = max(max(end for _, end in windows.values()) + SESSION_GRACE,
+                ready = max(max(hours[-1][1] for hours in windows.values()) + SESSION_GRACE,
                             datetime.combine(day, time(16, 30), IST))
                 if now < ready:
                     continue
-                previous = receipts.get(key, {})
                 if len(files) < previous.get("files", 0):
                     raise ValueError("Previously recorded captures missing from folder inventory")
-                signature = receipt_digest(files, references, key)
-                unchanged = previous.get("digest") == signature and previous.get("coverageVersion") == COVERAGE_VERSION
+                signature = receipt_digest(files, references, key, windows)
+                unchanged = current_receipt(previous, signature, symbols)
                 if unchanged:
                     print(group, key, "unchanged", previous["files"], "verified source files", flush=True)
                     missing = set(previous["missing"])
@@ -194,8 +228,10 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     with TemporaryDirectory() as temp:
                         raw = Path(temp)
                         fetch_captures(reader, key, raw, files)
+                        verified = set(previous.get("coverage") or {}).difference(previous.get("missing") or [])
                         result = import_sessions(key, group, raw, directory / "replay", BASE,
-                                                 candles, research, now=now, market_windows=windows)
+                                                 candles, research, now=now, market_windows=windows,
+                                                 required_symbols=verified)
                     if result.get("rejectedCaptures"):
                         raise ValueError("Import rejected one or more source captures")
                     available = set(result["availableSymbols"])
@@ -220,8 +256,8 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                                                      and previous.get("coverageVersion") == COVERAGE_VERSION) else None
                 errors.extend(coverage_gaps(group, key, coverage, prior))
             except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
-                # Keep failed older dates pending even if newer sessions succeed.
-                if not receipts.get(key, {}).get("missing"):
+                # A failed repair does not revoke evidence from an earlier verified import.
+                if not receipts.get(key, {}).get("digest") and not receipts.get(key, {}).get("missing"):
                     receipts[key] = {**receipts.get(key, {}), "digest": None, "missing": list(GROUPS[group])}
                     save(state_file, receipts)
                 errors.append(f"{key} {group} import failed ({type(exc).__name__}: {exc})")

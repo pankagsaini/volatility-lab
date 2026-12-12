@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import MagicMock
 import gzip
 import json
@@ -280,6 +281,56 @@ def test_exact_atm_evidence_and_original_trade_upgrade():
                     dict(point, quoteEvidence={"100": [[ms, *depth], [ms-1, *depth]]})]:
         with pytest.raises(ValueError, match="Conflicting"):
             importer.merge_expiry(contract, dict(contract, points=[invalid]))
+
+
+def test_same_secondary_trade_upgrade_as_pages_staging():
+    pair = importer.read(Path(__file__).parents[1] / "fixtures/recorded_trade_upgrade.json")
+    assert importer.merge_expiry(pair["old"], pair["new"]) == pair["new"]
+
+
+def test_repair_cannot_erase_verified_symbols(tmp_path):
+    _, out, raw, run = setup(tmp_path)
+    path = snapshot(raw, "09:20:05")
+    run()
+    prior = {p.name: p.read_bytes() for p in out.iterdir()}
+    path.unlink()
+    snapshot(raw, "09:21:05", symbols=("SENSEX",))
+    with pytest.raises(ValueError, match="Previously verified"):
+        run(required_symbols=importer.SECONDARY)
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == prior
+
+
+def test_split_session_requires_confirmed_and_archived_period(tmp_path):
+    _, out, raw, run = setup(tmp_path)
+    local = lambda t: datetime.fromisoformat(DAY + "T" + t + ":00+05:30")
+    periods = [(local("09:15"), local("10:00")), (local("11:30"), local("12:30"))]
+    windows = dict.fromkeys(importer.SECONDARY, periods)
+    for clock in ("09:20:05", "12:30:20"):
+        path = snapshot(raw, clock)
+        doc = json.loads(gzip.decompress(path.read_bytes()))
+        for entry in doc["exchange_session"]["exchanges"].values():
+            entry["windows"] = [dict(start=int(a.timestamp()*1000), end=int(b.timestamp()*1000)) for a,b in periods]
+        path.write_bytes(gzip.compress(importer.encode(doc)))
+    report = run(market_windows=windows)
+    for row in report["coverage"].values():
+        assert row["nativeMinutes"] == 2 and row["nativeClose"] and row["expectedMinutes"] == 107
+    for detail in importer.read(out / "manifest.json")["sessions"]:
+        assert all(row["expectedMinutes"] == 107 for row in detail["coverageByExpiry"].values())
+    snapshot(raw, "11:00:00")
+    with pytest.raises(ValueError, match="invalid or duplicate") as error:
+        run(market_windows=windows)
+    assert "outside confirmed exchange" in str(error.value.__cause__)
+    path = snapshot(raw, "11:00:00")
+    doc = json.loads(gzip.decompress(path.read_bytes()))
+    for entry in doc["exchange_session"]["exchanges"].values():
+        entry["windows"] = [dict(start=int(a.timestamp()*1000), end=int(b.timestamp()*1000)) for a,b in periods]
+    path.write_bytes(gzip.compress(importer.encode(doc)))
+    with pytest.raises(ValueError, match="invalid or duplicate") as error:
+        run(market_windows=dict.fromkeys(importer.SECONDARY, (local("09:15"), local("15:40"))))
+    assert "outside its archived exchange" in str(error.value.__cause__)
+    bounds = {"day": DAY, "startMins": 555, "endMins": 750,
+              "windows": [{"startMins": 555, "endMins": 600}, {"startMins": 690, "endMins": 750}]}
+    assert importer.archived_periods(bounds, DAY, primary=True) == tuple(periods)
 
 
 def test_candle_recovery_is_never_trade_or_depth():
