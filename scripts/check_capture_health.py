@@ -2,6 +2,8 @@
 
 import argparse
 import gzip
+import os
+import subprocess
 import json
 import re
 import time
@@ -205,12 +207,26 @@ def check_day(name, symbol, value, expected, now, alerts):
         alerts.append(f"{name} {symbol} is dated {observed or 'unknown'}; expected {expected:%Y-%m-%d} or later")
 
 
+def read_document(name, url):
+    # Public runner IPs share a small anonymous GitHub request budget.
+    # Keep credentials in gh and never pass them to broker, Drive or dashboard URLs.
+    if name == "repository" and os.environ.get("GH_TOKEN"):
+        try:
+            size = subprocess.check_output(
+                ["gh", "api", "repos/pankagsaini/volatility-lab", "--jq", ".size"],
+                timeout=25, stderr=subprocess.DEVNULL)
+            return {"size": int(size)}
+        except (subprocess.SubprocessError, OSError, ValueError):
+            pass
+    return fetch(url)
+
+
 def run():
     now = datetime.now(IST)
     urls = endpoints()
     alerts, documents = [], {}
     with ThreadPoolExecutor(max_workers=len(urls) + 1) as pool:
-        jobs = {name: pool.submit(fetch, url) for name, url in urls.items()}
+        jobs = {name: pool.submit(read_document, name, url) for name, url in urls.items()}
         timing = pool.submit(targets, now)
         try:
             live, published = timing.result()

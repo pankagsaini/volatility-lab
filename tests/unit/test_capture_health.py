@@ -149,6 +149,20 @@ class TestData(unittest.TestCase):
         self.assertTrue(any("session timings unavailable" in line for line in alerts))
 
 
+class TestRepositoryRead(unittest.TestCase):
+    @patch.dict(health.os.environ, {"GH_TOKEN": "fixture"})
+    def test_authenticated_metadata_and_fallback(self):
+        with patch.object(health, "fetch", return_value={"fallback":True}) as fetch, \
+                patch.object(health.subprocess, "check_output", return_value=b"1234") as gh:
+            self.assertEqual(health.read_document("repository", "url"), {"size":1234})
+            self.assertEqual(gh.call_args.args[0][2], "repos/pankagsaini/volatility-lab")
+            self.assertNotIn("fixture", str(gh.call_args))
+            fetch.assert_not_called()
+            self.assertEqual(health.read_document("secondary status", "url"), {"fallback":True})
+            gh.side_effect = OSError
+            self.assertEqual(health.read_document("repository", "url"), {"fallback":True})
+
+
 class TestIssues(unittest.TestCase):
     def test_dedup_update_recover_and_isolated_notification_test(self):
         issues, writes = [], []

@@ -83,6 +83,8 @@ jobs:
             /docs/scripts/index-pilot.js
       - name: Check live collectors and published data
         if: ${{ !inputs.test_notification }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_capture_health.py --report "$RUNNER_TEMP/capture-health.json"
       - name: Notify owner or close recovered incident
         if: ${{ !cancelled() && !inputs.test_notification }}
@@ -96,7 +98,7 @@ jobs:
         run: python3 scripts/capture_health_issue.py --report "$RUNNER_TEMP/capture-health.json" --test-notification
 
       - name: Verify checkpoints and repair overdue workflows
-        if: ${{ !cancelled() && !inputs.test_notification && github.event_name != 'workflow_run' }}
+        if: ${{ !cancelled() && !inputs.test_notification && (github.event_name != 'workflow_run' || (github.event.workflow_run.name == 'Publish website and daily forecasts' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
@@ -105,7 +107,7 @@ jobs:
           AUTH_WARNING: ${{ inputs.credential_warning }}
         run: python3 -m scripts.continuity
       - name: Reconcile the owner automation incident
-        if: ${{ !cancelled() && !inputs.test_notification && github.event_name != 'workflow_run' }}
+        if: ${{ !cancelled() && !inputs.test_notification && (github.event_name != 'workflow_run' || (github.event.workflow_run.name == 'Publish website and daily forecasts' && github.event.workflow_run.head_repository.full_name == github.repository)) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/capture_health_issue.py --continuity --report "$RUNNER_TEMP/continuity.json"
