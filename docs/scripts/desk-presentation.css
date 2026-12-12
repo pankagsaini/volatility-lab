@@ -221,7 +221,7 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   .desk-panel :is(td, th), #expiryComparisonTable td { padding: 9px 8px !important; }
   #expiryComparisonTable { min-width: 650px; table-layout: fixed; }
   #expiryComparisonTable th:first-child { width: 96px; }
-  #expiryComparisonTable th:nth-child(2) { width: 120px; }
+  #expiryComparisonTable th:nth-child(2) { width: 134px; }
   #expiryComparisonTable th:nth-child(3) { width: 114px; }
   #expiryComparisonTable :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
   #expiryComparisonTable td:nth-child(2) div { font-size: 11px; }

@@ -153,15 +153,7 @@ jobs:
 
       - name: Exercise the published desk in Chrome
         run: |
-          mkdir -p "$RUNNER_TEMP/desk-previews"
-          FRONTEND_SCREENSHOT_DIR="$RUNNER_TEMP/desk-previews" CHROME_PATH="$(command -v google-chrome)" node tests/browser/test_frontend_dom.cjs
-      - name: Inspect responsive layouts on the test fixtures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: desk-previews
-          path: ${{ runner.temp }}/desk-previews/
-          retention-days: 1
+          CHROME_PATH="$(command -v google-chrome)" node tests/browser/test_frontend_dom.cjs
 
       - name: Check development and preview servers against the published dashboard
         run: |
