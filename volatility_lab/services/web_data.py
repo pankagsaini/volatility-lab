@@ -27,6 +27,28 @@ def observed_count(value):
     return int(value) if value is not None and value >= 0 and value.is_integer() else None
 
 
+def _active_expiry(day, now):
+    """Keep later broker listings even if the annual expiry calendar is pending."""
+    try:
+        expiry = date.fromisoformat(day)
+        if expiry < now.date():
+            return False
+        return now < expiry_close(expiry)
+    except CalendarHorizonError:
+        return expiry > now.date()
+    except (TypeError, ValueError):
+        return False
+
+
+def _front_row(rows, symbol, now):
+    candidates = [row for row in rows if row.get('Instrument') == symbol]
+    listed = [row for row in candidates if _active_expiry(row.get('Expiry'), now)]
+    if listed:
+        return min(listed, key=lambda row: row['Expiry'])
+    # Legacy spot-only summaries carry no option contract.
+    return next((row for row in candidates if not row.get('Expiry')), {})
+
+
 def get_market_summary(now=None) -> Dict[str, Any]:
     """Return live market session status, IST time, NIFTY, BANKNIFTY, and INDIA VIX."""
     now = now or datetime.now(IST)
@@ -57,8 +79,8 @@ def get_market_summary(now=None) -> Dict[str, Any]:
 
     snap = load_snapshot(None, allow_saved=True) or {}
     rows = snap.get('rows', [])
-    nifty = next((r for r in rows if r.get('Instrument') == 'NIFTY'), {})
-    bn = next((r for r in rows if r.get('Instrument') == 'BANKNIFTY'), {})
+    nifty = _front_row(rows, 'NIFTY', now)
+    bn = _front_row(rows, 'BANKNIFTY', now)
     vix_obj = snap.get('india_vix', {})
     vix_val = positive(vix_obj.get('value')) if isinstance(vix_obj, dict) else None
 
@@ -126,26 +148,25 @@ def get_market_summary(now=None) -> Dict[str, Any]:
 def get_available_expiries(symbol: str) -> List[Dict[str, Any]]:
     """Return all active listed expiries for a symbol with DTE and contract type."""
     now = datetime.now(IST)
-    today = now.date()
     files = sorted(DATA.glob(f'{symbol.lower()}_option_quotes_*.json'))
 
     expiries = []
     for f in files:
         exp_str = f.stem.replace(f'{symbol.lower()}_option_quotes_', '')
-        try:
-            exp_date = datetime.strptime(exp_str, '%Y-%m-%d').date()
-            if exp_date >= today:
-                dte = max(0.0, (expiry_close(exp_date) - now).total_seconds() / 86400)
-                expiries.append({
-                    'expiry': exp_str,
-                    'expiry_date': str(exp_date),
-                    'dte': dte,
-                    'label': f"{exp_date.strftime('%d %b %Y')} ({dte:.1f}d)"
-                })
-        except ValueError:
+        if not _active_expiry(exp_str, now):
             continue
+        exp_date = date.fromisoformat(exp_str)
+        try:
+            dte = (expiry_close(exp_date) - now).total_seconds() / 86400
+        except CalendarHorizonError:
+            dte = None
+        label = exp_date.strftime('%d %b %Y')
+        expiries.append({
+            'expiry': exp_str, 'expiry_date': str(exp_date), 'dte': dte,
+            'label': f"{label} ({dte:.1f}d)" if dte is not None else f"{label} (expiry clock pending)"
+        })
 
-    expiries.sort(key=lambda x: x['dte'])
+    expiries.sort(key=lambda x: x['expiry'])
     return expiries
 
 
@@ -269,7 +290,7 @@ def get_option_chain_table(symbol: str, expiry: Optional[str] = None) -> Dict[st
     pcr = round(total_put_oi / total_call_oi, 2) if total_call_oi and total_put_oi is not None else None
 
     matched_exp = next((e for e in available if e['expiry'] == expiry), None)
-    dte_val = float(matched_exp['dte']) if matched_exp else 0.0
+    dte_val = number(matched_exp.get('dte')) if matched_exp else None
 
     def same_expiry(left, right):
         try:
@@ -301,7 +322,7 @@ def get_option_chain_table(symbol: str, expiry: Optional[str] = None) -> Dict[st
     # Valuation/retrieval time is not an instrument event time.  Without an
     # explicit spot timestamp, observed forwards are deliberately withheld.
     spot_timestamp = spot_quote.get('timestamp')
-    dte_for_pricing = dte_val
+    dte_for_pricing = None
     if valuation is not None:
         try:
             dte_for_pricing = max(0.0, (expiry_close(expiry) - valuation).total_seconds() / 86400.0)
@@ -311,7 +332,7 @@ def get_option_chain_table(symbol: str, expiry: Optional[str] = None) -> Dict[st
     from pricing_policy import recorded_inputs
     rate, dividend = recorded_inputs(content.get('pricing_inputs') or {}, symbol, valuation)
     fwd_res = determine_forward(
-        raw_chain, spot, future_quote=future_quote, dte_days=dte_for_pricing,
+        raw_chain, spot, future_quote=future_quote, dte_days=dte_for_pricing, years=None,
         expiry=expiry, as_of=valuation, spot_timestamp=spot_timestamp,
         rate=rate, dividend=dividend,
     )
@@ -463,16 +484,17 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
     from volatility_lab.services.option_context import load_daily_context, prior_surface_context, recorded_forecast_context
     snap = load_snapshot(None, allow_saved=True) or {}
     rows = snap.get('rows', [])
+    now = datetime.now(IST)
     selected_rows = [r for r in rows if r.get('Instrument') == symbol]
     if expiry:
         row = next((r for r in selected_rows if r.get('Expiry') == expiry), None)
     else:
-        row = selected_rows[0] if selected_rows else None
+        row = _front_row(selected_rows, symbol, now)
 
     spot = positive(row.get('Price')) if row else None
     iv = positive(row.get('IV')) if row else None
     if spot is None or iv is None:
-        return {'symbol': symbol, 'error': f'Live quotes not available for {symbol}'}
+        return {'symbol': symbol, 'error': f'Live quotes not available for {symbol}', 'bias_action': 'Withheld'}
 
     spread = row.get('IV-RV Spread')
     spread_val = number(spread)
@@ -482,11 +504,13 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
         captured = pd.Timestamp(row.get('As of'))
         if pd.isna(captured) or captured.tzinfo is None:
             raise ValueError('Undated snapshot')
-        dte = max(0.0, (expiry_close(exp) - captured).total_seconds() / 86400)
+        contract_close = expiry_close(exp)
+        if captured >= contract_close or now >= contract_close:
+            return {'symbol': symbol, 'expiry': exp, 'error': 'Contract has expired', 'bias_action': 'Withheld'}
+        dte = (contract_close - captured).total_seconds() / 86400
     except (ValueError, TypeError):
-        return {'symbol': symbol, 'expiry': exp, 'error': 'Expiry or capture time is unavailable'}
+        return {'symbol': symbol, 'expiry': exp, 'error': 'Expiry or capture time is unavailable', 'bias_action': 'Withheld'}
 
-    now = datetime.now(IST)
     try:
         window = session_window(now)
     except CalendarHorizonError:

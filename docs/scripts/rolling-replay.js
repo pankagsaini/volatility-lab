@@ -1,5 +1,7 @@
 // Intraday, one unit of each leg. Marks are completed bars from the same expiry series.
 const RollingReplay = (() => {
+  // Bump for any change to execution, filter, or aggregate calculations.
+  const version = 'fixed-pair-2';
   const steps = {NIFTY:50, BANKNIFTY:100, SENSEX:100, FINNIFTY:50, MIDCPNIFTY:25};
   const minute = value => {
     if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) throw Error('Choose a valid time.');
@@ -70,5 +72,5 @@ const RollingReplay = (() => {
     return {day,status:'Closed',atm,iv,hv,spread,credit:round(credit),legs,risk,
       gross:round(gross),slippage:round(slippage),net:round(gross-slippage),exit:fmt(end)};
   }
-  return {steps,minute,fmt,positive,validate,hv30,entryStatus,trade};
+  return {version,steps,minute,fmt,positive,validate,hv30,entryStatus,trade};
 })();

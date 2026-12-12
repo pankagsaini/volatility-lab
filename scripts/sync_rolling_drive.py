@@ -23,15 +23,37 @@ def digest(path, algorithm):
         return hashlib.file_digest(handle, algorithm).hexdigest()
 
 
+def valid_digest(value, length):
+    return isinstance(value, str) and len(value) == length and bool(re.fullmatch("[a-f0-9]+", value))
+
+
 def accepted(name, item, receipt, primary):
     match = OPTION.fullmatch(name)
-    if not match or match[2] >= match[3] or (match[1] in SYMBOLS[:2]) != primary:
+    if not match or match[2] >= match[3] or (match[1] in SYMBOLS[:2]) != primary or not isinstance(receipt, dict):
         return False
-    if not re.fullmatch("[a-f0-9]{32}", item.get("md5Checksum", "")):
+    if not valid_digest(item.get("md5Checksum"), 32):
         return False
     if primary:
-        return bool(re.fullmatch("[a-f0-9]{64}", receipt.get("sha256", "")) and not receipt.get("corrupt_members"))
-    return receipt.get("md5") == item["md5Checksum"] and int(item["size"]) == receipt.get("bytes")
+        return valid_digest(receipt.get("sha256"), 64) and receipt.get("corrupt_members") == {}
+    size = receipt.get("bytes")
+    return (receipt.get("md5") == item["md5Checksum"] and type(size) is int and size > 0
+            and str(size) == str(item.get("size")))
+
+
+def close_source(symbol, receipt, files, primary):
+    """A missing receipt must revoke the previous close series, even when the option ZIP is unchanged."""
+    if not isinstance(receipt, dict):
+        raise ValueError("Missing underlying verification")
+    name = receipt.get("file")
+    if not isinstance(name, str) or not re.fullmatch(symbol + r"_[a-zA-Z0-9_-]+\.csv\.zip", name) or name not in files:
+        raise ValueError("Missing verified underlying ZIP")
+    md5 = files[name].get("md5Checksum")
+    signature = receipt.get("sha256" if primary else "md5")
+    if not valid_digest(md5, 32) or not valid_digest(signature, 64 if primary else 32):
+        raise ValueError("Missing underlying checksum")
+    if not primary and signature != md5:
+        raise ValueError("Underlying MD5 mismatch")
+    return name, [signature, md5]
 
 
 def drive_retry(operation):
@@ -104,43 +126,66 @@ def sync(root, credentials, temp, *, mount=None, limit=None):
         dhan.write_atomic(path, json.dumps(state, separators=(",", ":"), allow_nan=False).encode())
         upload(path, "application/json")
 
+    def verified_receipts(folder, name):
+        try:
+            data = read(folder, name)
+            if not isinstance(data, dict):
+                raise ValueError("Invalid receipt")
+            return data
+        except (KeyError, ValueError, FileNotFoundError) as error:
+            problems.append(f"{name}: {type(error).__name__}")
+            return {}
+
+    problems = []
     changed = False
     for primary, folder in [(True, "index-candles-1m"), (False, HISTORY + "/index-candles-1m")]:
-        receipts = read(folder, "verification.json" if primary else "spot-coverage.json")
+        receipts = verified_receipts(folder, "verification.json" if primary else "spot-coverage.json")
         for sym in SYMBOLS[:2] if primary else SYMBOLS[2:]:
-            receipt = receipts.get(sym, {})
-            name = receipt.get("file", "")
-            if not re.fullmatch(sym + r"_[a-zA-Z0-9_-]+\.csv\.zip", name) or name not in children(folder):
-                continue
-            signature = receipt.get("sha256" if primary else "md5")
-            md5 = children(folder)[name]["md5Checksum"]
-            if not signature or (not primary and md5 != signature):
-                raise ValueError(f"Unverified underlying ZIP for {sym}")
-            if state["closeSources"].get(sym) == [signature, md5]:
-                continue
-            path = fetch(folder, name)
-            if primary and digest(path, "sha256") != signature:
-                raise ValueError(f"Underlying SHA-256 mismatch for {sym}")
-            state["closes"][sym] = json.loads(subprocess.check_output(["node", str(BUILDER), "closes", str(path)]))
-            state["closeSources"][sym] = [signature, md5]
-            changed = True
+            try:
+                name, source = close_source(sym, receipts.get(sym), children(folder), primary)
+                if state["closeSources"].get(sym) == source and state["closes"].get(sym):
+                    continue
+                path = fetch(folder, name)
+                if primary and digest(path, "sha256") != source[0]:
+                    raise ValueError("Underlying SHA-256 mismatch")
+                closes = json.loads(subprocess.check_output(["node", str(BUILDER), "closes", str(path)]))
+                if not isinstance(closes, dict) or not closes:
+                    raise ValueError("No verified underlying closes")
+                state["closes"][sym] = closes
+                state["closeSources"][sym] = source
+                changed = True
+            except (KeyError, ValueError, FileNotFoundError, subprocess.CalledProcessError) as error:
+                problems.append(f"{sym}: {error}")
+                for field in ("closes", "closeSources"):
+                    if sym in state[field]:
+                        del state[field][sym]
+                        changed = True
 
     verified = {}
     for primary, folder in [(True, PRIMARY), (False, HISTORY)]:
-        receipts = read("", "offline-integrity-summary.json") if primary else read(folder, "progress.json")
-        for name, raw in children(folder).items():
+        receipts = verified_receipts("", "offline-integrity-summary.json") if primary else verified_receipts(folder, "progress.json")
+        if not receipts:
+            continue
+        try:
+            raw_files = children(folder)
+        except KeyError:
+            problems.append(f"{folder}: missing option folder")
+            continue
+        for name, raw in raw_files.items():
             receipt = receipts.get(name, {})
             if accepted(name, raw, receipt, primary):
                 verified[name] = (folder, raw["md5Checksum"], receipt.get("sha256") if primary else None)
     old = state["windows"]
     for name in list(old):
-        if name not in verified or old[name]["revision"] != verified[name][1] or old[name].get("sourceSha") != verified[name][2]:
+        if (name not in verified or old[name]["revision"] != verified[name][1]
+                or old[name].get("sourceSha") != verified[name][2] or not old[name].get("cycles")
+                or any(children(DEST).get(pack["name"], {}).get("md5Checksum") != pack["md5"]
+                       for pack in old[name]["cycles"].values())):
             del old[name]
             changed = True
     if changed:
         publish()
-    outstanding = [n for n in verified if n not in old or any(
-        children(DEST).get(pack["name"], {}).get("md5Checksum") != pack["md5"] for pack in old[n]["cycles"].values())]
+    outstanding = [n for n in verified if n not in old]
     # Publish a recent window for each index before filling earlier history.
     groups = [sorted((n for n in outstanding if n.startswith(sym + "_")), reverse=True) for sym in SYMBOLS]
     ordered = [g[i] for i in range(max(map(len, groups))) for g in groups if i < len(g)]
@@ -166,6 +211,8 @@ def sync(root, credentials, temp, *, mount=None, limit=None):
         if mount is None:
             path.unlink()
     print("Ready windows", {s: sum(e["symbol"] == s for e in old.values()) for s in SYMBOLS}, flush=True)
+    if problems:
+        raise ValueError("Rolling input verification failed: " + "; ".join(problems))
 
 
 if __name__ == "__main__":

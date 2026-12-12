@@ -486,6 +486,15 @@ function captureSessionMinute() {
   }
 }
 
+// Option chains have no trade event time. Only the matching full quote can
+// supply a dated LTP. A valid book does not imply a recent trade.
+function pilotTrade_(quote, stamp) {
+  if (!Number.isFinite(quote?.last_price) || quote.last_price <= 0 ||
+      !captureQuoteFresh_(quote.timestamp, stamp) || !captureQuoteFresh_(quote.last_trade_time, stamp) ||
+      timestampMillis_(quote.last_trade_time) > timestampMillis_(quote.timestamp)) return null;
+  return {ltp:quote.last_price, last_trade_time:quote.last_trade_time};
+}
+
 function pilotSnapshot_(session) {
   const indices = {}, chains = [], started = Date.now();
   for (const [sym, scope] of Object.entries(pilotCatalogue_(session.day).indices)) {
@@ -573,7 +582,11 @@ function pilotSnapshot_(session) {
   if (batch.length) batches.push(batch);
   const blocks = brokerBatch_(batches.map(group => ({path:'market-quote/quotes', params:{instrument_key:group.join(',')}})), true);
   const quotes = Object.assign({}, ...blocks);
-  const byKey = new Map(Object.values(quotes).map(q => [q.instrument_token,q]));
+  const byKey = new Map();
+  for (const q of Object.values(quotes)) {
+    const token = q?.instrument_token;
+    if (token) byKey.set(token, byKey.has(token) ? null : q);
+  }
   const stamp = new Date().toISOString();
   const now = Date.parse(stamp);
   const optionOnly = {indices:{}, records:[]};
@@ -595,10 +608,10 @@ function pilotSnapshot_(session) {
           if (!quote || !captureQuoteFresh_(quote.timestamp, stamp)) continue;
           const bid = quote.depth?.buy?.[0], ask = quote.depth?.sell?.[0];
           const book = bid?.price > 0 && ask?.price > bid.price && bid.quantity > 0 && ask.quantity > 0;
-          const traded = quote.last_price > 0 && captureQuoteFresh_(quote.last_trade_time, stamp);
+          const traded = pilotTrade_(quote, stamp);
           if (!book && !traded) continue;
           mark[side] = {instrument_key:key, market_data:{
-            ltp:traded ? quote.last_price : null, last_trade_time:quote.last_trade_time || null,
+            ltp:traded?.ltp ?? null, last_trade_time:traded?.last_trade_time ?? null,
             quote_timestamp:quote.timestamp, quote_source:'Upstox /v2/market-quote/quotes',
             bid_price:book ? bid.price : null, bid_qty:book ? bid.quantity : null,
             ask_price:book ? ask.price : null, ask_qty:book ? ask.quantity : null
@@ -626,7 +639,10 @@ function pilotSnapshot_(session) {
       if (!leg || !q?.timestamp) continue;
       const bid = q.depth?.buy?.[0], ask = q.depth?.sell?.[0];
       leg.chain_market_data = leg.market_data;
-      leg.market_data = Object.assign({}, leg.market_data, {bid_price:bid?.price, bid_qty:bid?.quantity,
+      const trade = pilotTrade_(q, stamp);
+      leg.market_data = Object.assign({}, leg.chain_market_data, {
+        ltp:trade?.ltp ?? leg.chain_market_data?.ltp ?? null, last_trade_time:trade?.last_trade_time ?? null,
+        bid_price:bid?.price, bid_qty:bid?.quantity,
         ask_price:ask?.price, ask_qty:ask?.quantity, quote_timestamp:q.timestamp, quote_source:'Upstox /v2/market-quote/quotes'});
     }
     if (rec.straddle_anchor_strike) {

@@ -315,14 +315,15 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#workspaceBacktest').isHidden());
     const archive=await require('./test_rolling_replay.cjs').driveFixture();
     const endpoint=fs.readFileSync(path.join(root,'docs/scripts/rolling-workspace.js'),'utf8').match(/const endpoint='([^']+)'/)[1];
-    let addWindow=false, correctedWindow=false;
+    let addWindow=false, correctedWindow=false, staleReply=false;
     const rollingRequests=[];
     await page.route(endpoint+'*',route=>{
       const params=Object.fromEntries(new URL(route.request().url()).searchParams);
       if (params.action==='replay') rollingRequests.push(JSON.parse(params.config));
       const json=archive.reply(params);
+      if (params.action==='replay' && staleReply) json.generation='1'.repeat(64);
       if (params.action==='catalog') {
-        if (correctedWindow) json.windows[0].revision='b'.repeat(32);
+        if (correctedWindow) json.generation='b'.repeat(64);
         if (addWindow) json.windows.push({...json.windows[0],name:'NIFTY_2026-11-19_2026-11-20.zip',
           first:'2026-11-19',last:'2026-11-19'});
       }
@@ -365,11 +366,22 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#rollingStats').isHidden());
     const csvDownload=page.waitForEvent('download');
     await page.locator('#rollingCsv').click();
-    assert.equal((await csvDownload).suggestedFilename(),'rolling-options-replay.csv');
+    const exported=await csvDownload;
+    assert.equal(exported.suggestedFilename(),'rolling-options-replay.csv');
+    const rollingCsv=fs.readFileSync(await exported.path(),'utf8');
+    assert(rollingCsv.includes(archive.reply({action:'catalog'}).generation));
+    assert(rollingCsv.includes(archive.reader.version));
     correctedWindow=true;
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await page.waitForFunction(()=>document.getElementById('rollingStatus').textContent.includes('archive changed'));
+    assert(await page.locator('#rollingResults').isHidden());
     assert.equal(await page.locator('#rollingFrom').inputValue(),'2026-11-17');
+    correctedWindow=false;
+    staleReply=true;
+    await page.locator('#rollingRun').click();
+    await page.waitForFunction(()=>document.getElementById('rollingStatus').textContent.includes('replay version changed'));
+    assert(await page.locator('#rollingResults').isHidden());
+    staleReply=false;
 
     await page.route('**/backtest-data/historical-prices.json',route=>route.abort());
     await page.locator('#recordedMode').click();
@@ -666,8 +678,8 @@ const server = http.createServer((request,response) => {
     assert.match(await front.locator('option:checked').innerText(),/2026-11-17/);
     await page.clock.setFixedTime(new Date('2026-11-16T15:40:00+05:30'));
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-    assert.equal(await front.inputValue(),'0');
-    assert.equal(await front.locator('option[value="0"]').count(),1);
+    assert.equal(await front.inputValue(),'1');
+    assert.equal(await front.locator('option[value="0"]').count(),0);
     assert.match(await page.locator('[data-tab="zerodte"]').innerText(),/active/);
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
     assert(await page.locator('#zerodtePreview').isVisible());
@@ -675,9 +687,9 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-tab="term"]').click();
     await page.locator('[data-sym="NIFTY"]').click();
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'term');
-    assert((await page.locator('#termMainTableBody').textContent()).includes('2026-11-17'));
+    assert(!(await page.locator('#termMainTableBody').textContent()).includes('2026-11-17'));
     assert.equal(await page.locator('#forwardBandHeading,#optionMovePanel,#expiryBasisPanel,#smileForwardQuality').count(),0);
-    assert((await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
+    assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · active/);
     assert(await page.locator('#expiryIvCanvas').isHidden());
@@ -1030,8 +1042,10 @@ const server = http.createServer((request,response) => {
         async function assertFriday() {
           await tab.waitForFunction(() => /20 Nov 2026.*14:16/.test(document.getElementById('snapshotAsOf').textContent));
           assert(await tab.locator('#noResearchExpiry').isHidden());
-          assert(await tab.locator('#activeExpirySelect').isEnabled());
-          assert.match(await tab.locator('#activeExpirySelect option:checked').innerText(), /2026-11-23/);
+          // The only captured contract belongs to Monday's 0DTE view, including offline reloads.
+          assert(await tab.locator('#activeExpirySelect').isHidden());
+          assert.equal(await tab.locator('#activeExpirySelect option').filter({hasText:'2026-11-23'}).count(),0);
+          assert.match(await tab.locator('#zerodteContractBadge').innerText(), /2026-11-23/);
           assert.match(await tab.locator('[data-tab="zerodte"]').innerText(),/active/);
           assert.equal(await tab.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
           assert(await tab.locator('#zerodtePreview').isVisible());

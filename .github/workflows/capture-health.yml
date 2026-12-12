@@ -51,6 +51,9 @@ jobs:
           sparse-checkout: |
             /scripts/archive_watchdog.py
             /scripts/check_capture_health.py
+            /scripts/snapshot_membership.py
+            /volatility_lab/core/market_calendar.py
+            /volatility_lab/core/annual_calendar.py
       - name: Catch up an overdue archive or Upstox recovery
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,6 +78,9 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/check_capture_health.py
+            /scripts/snapshot_membership.py
+            /volatility_lab/core/market_calendar.py
+            /volatility_lab/core/annual_calendar.py
             /scripts/capture_health_issue.py
             /scripts/continuity.py
             /scripts/archive_watchdog.py

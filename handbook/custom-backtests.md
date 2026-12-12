@@ -2,7 +2,9 @@
 
 The default **Rolling options** workspace uses completed Dhan windows from Pankaj1’s historical Drive for all five indices. Choose the index, dates and trade, then select **Run rolling backtest**. The page checks the catalogue again on each run. **Recorded chains** opens the separate custom-leg replay.
 
-After the downloader saves its window checksum and progress receipt, it requests a sync. An hourly reconciliation also picks up missed notifications. The sync matches secondary ZIPs to Drive checksums and primary ZIPs to the offline integrity report. It builds private, checksum-verified packs keyed by expiry series, then updates the private catalogue. The website receives window coverage and computed trade outcomes. Partial downloads and unverified prices remain unavailable.
+After the downloader saves its window checksum and progress receipt, it requests a sync. An hourly reconciliation also picks up missed notifications. The sync matches secondary ZIPs to Drive checksums and primary ZIPs to the offline integrity report. It builds private, checksum-verified packs keyed by expiry series, then updates the private catalogue. An index with a missing or invalid close receipt stays unavailable until verification succeeds.
+
+Each run uses one archive generation. This identifier covers the source receipts, underlying closes, option packs, reader calendar and calculation version. The page rejects mismatched responses and clears previous results when the catalogue changes. Run the backtest again after a change. Keep the exported CSV with its generation and calculation version. A saved identifier lets you compare runs but cannot retrieve an older catalogue.
 
 ## Rolling short premium
 
@@ -24,7 +26,9 @@ The capture health check also runs on its own schedule and after website publish
 
 Each import verifies source checksums and preserves previously published observations. The importer uploads new or revised public session files to a monthly GitHub release under their SHA-256 digest. It downloads and verifies the original data before committing a small pointer to `backtest-session-data`. Pages includes the most recent session for each index. The Backtest tab can also read older Git sessions and release assets, and verifies each session against the published digest. An incomplete session retains its recorded prices and gaps. [Archive update runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)
 
-On a recorded day with coverage information, the Backtest tab shows how many minutes have a capture, a recent two-sided book, or only a recovered candle. The expiry label identifies the contract counted. A minute with a book can still lack a usable price for your chosen strike.
+The Backtest tab separates recording coverage from your strategy’s results. A book minute can have a two-sided quote at any strike. A candle-only minute has a recovered close without a native capture. Unresolved minutes have neither. Where the archive records both legs at the moving ATM strike, the summary counts snapshots with recent trades on both sides and snapshots with synchronized one-lot books. Multiple snapshots can fall in a single minute. The 09:22 figure counts recordings with at least one recent ATM trade on each side at that time.
+
+Run the strategy to check the exact legs and prices. Eligible days exclude entry windows outside trading hours and dates after a chosen expiry. Days with no qualifying entry are separate from days with missing evidence. The entry count includes trades that opened and lacked an exit. Treat results from completed trades as a partial sample whenever an eligible day is incomplete. The CSV records the requested expiry, day eligibility, archive revision and recording digest when available.
 
 In **Backtest → Recorded chains**, choose an index and build the legs manually with **Add an option**, or select a leg template and choose **Replace legs with template**. Templates replace only the legs. You can edit the side, call or put, quantity, strike rule and optional stop for each leg. An offset of zero selects the nearest strike. The other strike rules use an exact strike, target premium or absolute delta. Set the dates and times, then select **Run my backtest**. **Saved setups on this device** stores the legs, dates, expiry, pricing and rules in this browser.
 
@@ -56,7 +60,7 @@ In **Recorded chains**, expand a trade to see each short side's spot notional an
 
 The 15 entry scenarios move spot by −10%, −5%, 0%, +5% or +10% and each leg's IV by 0, 10 or 20 percentage points. The desk subtracts the original model value from the shocked model value at the same instant. It keeps time, rate and dividend yield fixed. Costs, time decay, jumps in spreads and changing skew are outside this calculation. Missing dated inputs leave the grid unavailable.
 
-The stop comparison separates the trigger from later marks, traded closes and sized exit quotes. A later snapshot can repeat an old trade. The comparison leaves the original modeled exit in replay P&L. In **Rolling options**, Dhan marks support per-unit notional and the hedge trigger comparison only. Publish the updated rolling reader separately to return those fields from Drive.
+The stop comparison separates the trigger from later marks, traded closes and sized exit quotes. A later snapshot can repeat an old trade. The comparison leaves the original modeled exit in replay P&L. **Rolling options** holds two short legs at the original strikes and reports exposure per unit. Use **Recorded chains** for custom combinations of long and short legs.
 
 ## Does wing repricing help forecast the next half hour?
 

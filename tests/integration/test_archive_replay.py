@@ -40,6 +40,7 @@ def test_retain_saved_snapshot_preserves_broker_data_and_rejects_ineligible_repl
     from scripts import refresh_forecasts
 
     captured = report()
+    captured['catalogue']['day'] = captured['day']
     bank = copy.deepcopy(captured['records'][1])
     bank['label'] = 'BANKNIFTY|2026-11-17'
     for row in bank['data']:

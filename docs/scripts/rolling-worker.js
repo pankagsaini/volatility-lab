@@ -1,5 +1,5 @@
 /* Read private ZIPs locally, one window and one verified member at a time. */
-importScripts('../vendor/fflate.js','trading-sessions.js','rolling-replay.js');
+importScripts('../vendor/fflate.js','trading-sessions.js?v=audit-2','rolling-replay.js?v=audit-2');
 const ids={NIFTY:13,BANKNIFTY:25,SENSEX:51,FINNIFTY:27,MIDCPNIFTY:442};
 const positive=RollingReplay.positive;
 const decoder=new TextDecoder();

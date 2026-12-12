@@ -4,6 +4,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 import json
+import math
 from pathlib import Path
 import sys
 from zipfile import BadZipFile
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.exchange_bhavcopy import SYMBOLS, exchange_file
 from scripts.public_artifact import fetch_json
-from scripts.refresh_pricing_inputs import rate_check_time, source_dates
+from scripts.refresh_pricing_inputs import checked_source_time, rate_check_time, source_dates
 from volatility_lab.core.market_calendar import IST, completed_session, session_window
 from volatility_lab.pricing.factsheet_sources import factsheet_url
 from volatility_lab.pricing.pricing_policy import number
@@ -118,6 +119,32 @@ def closing_rate(archives, current, cutoff, now):
     return [observations[checked] for checked in ordered], selected
 
 
+def closing_dividends(symbol, candidates, cutoff, now):
+    """Keep original evidence across builds, including checks made after this close."""
+    observations = {}
+    for row in candidates:
+        try:
+            checked = checked_source_time(row)
+            dated = date.fromisoformat(row["as_of"])
+            percent, model = number(row.get("yield_percent")), row.get("model_yield")
+            if (checked > now or dated > checked.astimezone(IST).date()
+                    or cutoff.date() - dated > timedelta(days=62)
+                    or row.get("source") != factsheet_url(symbol, row["as_of"])
+                    or percent is None or type(model) not in (int, float) or not 0 <= model <= .15
+                    or not math.isclose(model, percent / 100)):
+                continue
+        except (ValueError, KeyError, TypeError):
+            continue
+        if checked in observations and any(
+                observations[checked].get(k) != row.get(k) for k in ("as_of", "sha256", "model_yield")):
+            raise ValueError(f"Conflicting {symbol} dividend evidence at {checked}")
+        observations[checked] = row
+    ordered = sorted(observations)
+    eligible = [observations[t] for t in ordered if t <= cutoff and
+                cutoff - datetime.fromisoformat(observations[t]["as_of"]).replace(tzinfo=IST) <= timedelta(days=62)]
+    return [observations[t] for t in ordered], eligible[-1] if eligible else {}
+
+
 def build(output, inputs, research, day, checkpoint=None):
     now = datetime.now(IST)
     prior = json.loads(output.read_bytes()) if output.is_file() else {"schema": 1, "indices": {}}
@@ -158,8 +185,21 @@ def build(output, inputs, research, day, checkpoint=None):
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             print(filename, "forecast receipts retained:", type(exc).__name__)
     source_dates(inputs, now)
+    cutoff = session_window(day)[1]
+    receipt_file = checkpoint.with_name("replay-pricing.json") if checkpoint else None
+    receipts = json.loads(receipt_file.read_bytes()) if receipt_file and receipt_file.is_file() else []
+    archives = [prior, *retained]
     prior["rate_observations"], rate = closing_rate(
-        [prior, *retained], inputs["rate"], session_window(day)[1], now)
+        [*archives, {"rate_observations": [r["rate"] for r in receipts if "rate" in r]}],
+        inputs["rate"], cutoff, now)
+    dividends, selected = {}, {}
+    for symbol in sorted(set.union(*SYMBOLS.values())):
+        candidates = [row for source in archives
+                      for row in source.get("dividend_observations", {}).get(symbol, [])]
+        candidates.extend(r["dividends"][symbol] for r in receipts if symbol in r.get("dividends", {}))
+        candidates.extend((inputs["dividends"].get(symbol), research["indices"].get(symbol, {}).get("dividend")))
+        dividends[symbol], selected[symbol] = closing_dividends(symbol, candidates, cutoff, now)
+    prior["dividend_observations"] = dividends
     with ThreadPoolExecutor(max_workers=2) as pool:
         fetched = {ex: pool.submit(exchange_file, ex, day) for ex in SYMBOLS}
         for exchange, names in SYMBOLS.items():
@@ -174,21 +214,17 @@ def build(output, inputs, research, day, checkpoint=None):
                 except ValueError as exc:
                     print(s, exc)
                     continue
-                div = inputs["dividends"].get(s) or research["indices"][s].get("dividend", {})
-                q = div.get("model_yield") if (div.get("as_of") and
-                    0 <= (day-date.fromisoformat(div["as_of"])).days <= 62 and
-                    div.get("source") == factsheet_url(s, div["as_of"]) and len(div.get("sha256", "")) == 64) else None
-                previous = prior["indices"].get(s, {})
-                if previous.get("day", "") > str(day):
+                if prior["indices"].get(s, {}).get("day", "") > str(day):
                     continue
-                same = previous if previous.get("day") == str(day) else {}
-                e.update(exchange=exchange, source=url, sha256=digest,
-                         dividend=q if q is not None else same.get("dividend"),
-                         dividend_source=div.get("source") if q is not None else same.get("dividend_source"))
+                e.update(exchange=exchange, source=url, sha256=digest)
                 prior["indices"][s] = e
     # Apply the same as-of rate even if an exchange file was retained during an outage.
     for symbol, entry in prior["indices"].items():
         if entry["day"] == str(day):
+            div = selected[symbol]
+            entry.update(dividend=div.get("model_yield"), dividend_source=div.get("source"),
+                         dividend_checked_at=div.get("checked_at"), dividend_sha256=div.get("sha256"),
+                         dividend_as_of=div.get("as_of"))
             entry.update(rate=rate.get("model_rate"), rate_source=rate.get("source"),
                          rate_checked_at=rate.get("checked_at"), rate_sha256=rate.get("sha256"))
             remember_atm_close(closes, symbol, entry, now)

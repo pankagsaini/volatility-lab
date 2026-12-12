@@ -253,3 +253,40 @@ def test_coverage_keeps_expiries_separate_and_counts_only_fresh_books():
     assert liquid["expectedMinutes"] == 3 and liquid["bookMinutes"] == liquid["candleOnlyMinutes"] == 1
     assert liquid["missingNativeRanges"] == ["15:39–15:40"] and not liquid["bookAtClose"]
     assert other["bookMinutes"] == other["candleOnlyMinutes"] == 0
+
+
+def test_exact_atm_evidence_and_original_trade_upgrade():
+    at = datetime.fromisoformat("2026-12-04T09:22:13+05:30")
+    ms = int(at.timestamp()*1000)
+    depth = [ms, 9, 11, 25, 25]
+    chain = [100, 15, 12, .5, 5, 1, 8, 13, -.5, 4, 2]
+    old = dict(at=at.isoformat(), source="capture", atm=100, chain=[chain],
+               quoteEvidence={"100": [[None, *depth], [ms, *depth]]})
+    point = dict(old, chain=[[100, 10, *chain[2:]]], chainLtp={"100": [15, 8]},
+                 quoteEvidence={"100": [[ms, *depth], [ms, *depth]]})
+    contract = dict(symbol="SENSEX", date=DAY, expiry=OTHER, lot=25,
+                    rates=dict.fromkeys(("opt_exch", "ipft_opt", "opt_stt", "sebi", "opt_stamp"), 0),
+                    points=[old])
+    before = importer.paired_coverage(contract)
+    assert before["atmTradePairs"] == 0 and before["atmBookPairs"] == 1
+    new = importer.merge_expiry(contract, dict(contract, points=[point]))
+    assert new["points"] == [point] and old["chain"][0][1] == 15
+    after = importer.paired_coverage(new)
+    assert after["atmTradePairsAt0922"] == after["atmTradePairs"] == after["nativePoints"] == 1
+    assert importer.paired_coverage(dict(new, lot=26))["atmBookPairs"] == 0
+    assert importer.merge_expiry(new, new) == new
+    for invalid in [dict(point, chainLtp={"100": [14, 8]}), dict(point, source="other"),
+                    dict(point, quoteEvidence={"100": [[ms+1, *depth], [ms, *depth]]}),
+                    dict(point, quoteEvidence={"100": [[ms, *depth], [ms-1, *depth]]})]:
+        with pytest.raises(ValueError, match="Conflicting"):
+            importer.merge_expiry(contract, dict(contract, points=[invalid]))
+
+
+def test_candle_recovery_is_never_trade_or_depth():
+    start = datetime.fromisoformat("2026-12-04T09:22:00+05:30")
+    end = start.replace(minute=24)
+    point = dict(source=importer.CANDLE, at=start.isoformat())
+    coverage = importer.expiry_coverage({"points": [point]}, (start, end))
+    assert coverage["unresolvedMinutes"] == 2
+    assert coverage["nativePoints"] == coverage["atmBookPairs"] == coverage["atmTradePairs"] == 0
+    assert coverage["candleOnlyMinutes"] == 1

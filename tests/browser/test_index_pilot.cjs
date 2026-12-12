@@ -36,7 +36,7 @@ function reply(url) {
     queried.push([key,p.searchParams.get('expiry_date')]);
     const strike = monthlyTest && key===keys.MIDCPNIFTY ? 200 : 100;
     return [{expiry:p.searchParams.get('expiry_date'),underlying_key:key,strike_price:strike,underlying_spot_price:strike,
-      call_options:{instrument_key:'call-'+key,market_data:{},option_greeks:{iv:monthlyTest && key===keys.FINNIFTY ? 18 : 14}},put_options:{instrument_key:'put-'+key,market_data:{},option_greeks:{iv:16}}}];
+      call_options:{instrument_key:'call-'+key,market_data:{ltp:97,oi:42},option_greeks:{iv:monthlyTest && key===keys.FINNIFTY ? 18 : 14}},put_options:{instrument_key:'put-'+key,market_data:{},option_greeks:{iv:16}}}];
   }
   assert(p.pathname.endsWith('/market-quote/quotes'));
   return Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,
@@ -108,6 +108,19 @@ assert.deepEqual(Object.keys(latest.catalogue.indices).sort(),Object.keys(keys).
 assert.equal(latest.catalogue.indices.SENSEX.option_expiries.length,2);
 assert.equal(latest.catalogue.indices.FINNIFTY.option_expiries.length,1);
 assert.equal(latest.records.length,5);
+const currentCall = latest.records[0].data[0].call_options;
+assert.deepEqual(currentCall.chain_market_data, {ltp:97,oi:42});
+assert.equal(currentCall.market_data.ltp,100);
+assert.equal(currentCall.market_data.oi,42);
+assert.equal(currentCall.market_data.last_trade_time,new Date(now-1000).toISOString());
+staleOptionTrades=true;
+const oldCall=context.pilotSnapshot_(latest.exchange_session).records[0].data[0].call_options;
+assert.equal(oldCall.market_data.ltp,97);
+assert.equal(oldCall.market_data.last_trade_time,null);
+assert.equal(oldCall.market_data.bid_price,10);
+staleOptionTrades=false;
+assert.equal(context.pilotTrade_({last_price:12,last_trade_time:now,timestamp:now-1},now),null);
+assert.equal(context.pilotTrade_({last_price:12,last_trade_time:now,timestamp:now+1},now),null);
 assert.equal(context.doGet({parameter:{since:latest.retrieved_at}}).unchanged,true);
 assert(!JSON.stringify(status()).includes('trigger-'));
 assert.equal(status().minute_schedule,'enabled');

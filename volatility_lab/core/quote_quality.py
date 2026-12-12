@@ -60,7 +60,7 @@ def assess_quote(quote,now,max_spread,closing=False):
     if book_reason is None:
         mid = (a + b) / 2
         spread = 100 * (a - b) / mid
-        result.update(mid=mid, spread_pct=spread)
+        result.update(mid=mid, spread_pct=spread, bid_qty=number(bid['quantity']), ask_qty=number(ask['quantity']))
         if spread <= max_spread:
             result.update(accepted=True, premium=mid, source="Bid/ask midpoint",
                           reason="closing_midpoint_estimate" if closing else "valid_midpoint")

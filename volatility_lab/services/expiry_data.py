@@ -19,7 +19,8 @@ except ImportError:  # Support existing standalone script entrypoints.
     import market_table as base
 
 from collector_support import serialized,atomic_csv,atomic_json
-from volatility_lab.core.market_calendar import expiry_close
+from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, session_window
+from volatility_lab.pricing.pricing_policy import fresh, timestamp
 
 from market_data import IST, MarketDataError
 
@@ -43,7 +44,14 @@ def listed_expiries(master,symbol,now):
 
     sub=master[master.name==symbol]
 
-    options={d for d in sub.loc[sub.instrument_type.isin(['CE','PE']),'expiry'] if pd.notna(d) and expiry_close(d)>now}
+    today = now.astimezone(IST).date()
+    options = {d for d in sub.loc[sub.instrument_type.isin(['CE','PE']), 'expiry'] if pd.notna(d) and d >= today}
+    if today in options:
+        try:
+            if now >= expiry_close(today):
+                options.remove(today)
+        except ValueError:
+            options.remove(today)
 
     monthly=sorted(options.intersection(set(sub.loc[sub.instrument_type=='FUT','expiry'])))[:3]
 
@@ -51,7 +59,18 @@ def listed_expiries(master,symbol,now):
 
     dates=sorted(d for d in options if d<=monthly[-1]) if symbol=='NIFTY' else monthly
 
-    return [{'date':str(d),'kind':'Monthly' if d in monthly else 'Weekly'} for d in dates]
+    entries = []
+    for day in dates:
+        try:
+            close = expiry_close(day)
+        except CalendarHorizonError:
+            # Keep the broker listing and IV even when the expiry clock is not yet sourced.
+            close = None
+        except ValueError:
+            continue  # A confirmed closure cannot be an expiry session.
+        if close is None or close > now:
+            entries.append({'date':str(day),'kind':'Monthly' if day in monthly else 'Weekly'})
+    return entries
 
 def month_future_contract(futures,expiry):
     """Return the actual monthly future for this expiry's calendar month.
@@ -178,8 +197,7 @@ def _aligned_snapshot(raw,history_revision):
 
 class ExpiryMonitor(base.Monitor):
 
-    @serialized
-
+    @serialized()
     def refresh_all(self,client,rate,dividend,max_spread,progress=None):
 
         register(DATA/'monitor.sqlite',rate,dividend,max_spread)
@@ -231,7 +249,12 @@ class ExpiryMonitor(base.Monitor):
 
                 change=(spot/previous-1)*100 if previous>0 else np.nan
 
-                valuation,closing=base.valuation_time(spotq,datetime.now(IST))
+                valuation = timestamp(spotq.get('timestamp'))
+                window = session_window(now)
+                if valuation is None or not window or not window[0] <= valuation < window[1] + pd.Timedelta(minutes=1):
+                    raise MarketDataError('No current-session spot quote.')
+                valuation = valuation.astimezone(IST)
+                closing = valuation >= window[1]
 
                 dates=[pd.Timestamp(e['date']).date() for e in entries]
 
@@ -247,12 +270,6 @@ class ExpiryMonitor(base.Monitor):
 
                     quotes.update(self.request(client,'/quote',params=[('i',s) for s in wanted[start:start+batch_size]]))
 
-                if not closing:
-
-                    if not base.fresh(spotq,datetime.now(IST)):raise MarketDataError('Spot quote became stale; refresh again.')
-
-                    valuation=datetime.now(IST)
-
                 for entry in entries:
 
                     expiry=pd.Timestamp(entry['date']).date()
@@ -266,6 +283,15 @@ class ExpiryMonitor(base.Monitor):
                     broker_raw=client.chain(broker_indices[symbol],str(expiry))
                     chain=chain_from_response(broker_raw,expiry)
                     received=datetime.now(IST)
+                    if not fresh(valuation, received, max_age=60):
+                        raise MarketDataError('Spot quote became stale; refresh again.')
+                    try:
+                        contract_close = expiry_close(expiry)
+                    except CalendarHorizonError:
+                        contract_close = None
+                    if contract_close and received >= contract_close:
+                        continue
+                    atm = min(sub.strike.unique(), key=lambda k: (abs(k - spot), k))
                     future_contract,future_reference=future_by_expiry.get(expiry,(None,'No listed monthly future for expiry month'))
                     future_quote=quotes.get('NFO:'+future_contract['tradingsymbol'],{}) if future_contract else None
                     from synthetic_future import calculate as synthetic_future
@@ -273,7 +299,7 @@ class ExpiryMonitor(base.Monitor):
                     synthetic_rows=[]
                     contract_symbols={str(item['instrument_key']):str(item['tradingsymbol']) for item in sub.to_dict('records')}
                     for chain_row in broker_raw:
-                        if str(chain_row.get('expiry'))!=str(expiry):
+                        if str(chain_row.get('expiry'))!=str(expiry) or float(chain_row['strike_price']) != atm:
                             continue
                         for side,kind in (('call_options','CE'),('put_options','PE')):
                             leg=chain_row.get(side) or {}
@@ -284,6 +310,7 @@ class ExpiryMonitor(base.Monitor):
                                 synthetic_rows.append({
                                     'expiry':str(expiry),'strike':chain_row['strike_price'],'option_type':kind,
                                     'bid':quality['bid'],'ask':quality['ask'],'timestamp':quality['quote_timestamp'],
+                                    'bid_qty':quality['bid_qty'],'ask_qty':quality['ask_qty'],
                                 })
                     validated_future=None
                     if future_contract and future_quote:
@@ -292,17 +319,18 @@ class ExpiryMonitor(base.Monitor):
                             validated_future={
                                 'expiry':str(future_contract['expiry']),'bid':future_quality['bid'],
                                 'ask':future_quality['ask'],'timestamp':future_quality['quote_timestamp'],
+                                'bid_qty':future_quality['bid_qty'],'ask_qty':future_quality['ask_qty'],
                             }
-                    contract_close=expiry_close(expiry)
-                    valuation_dt=pd.Timestamp(valuation).to_pydatetime()
-                    years_to_expiry=(contract_close-valuation_dt).total_seconds()/(365.0*86400.0)
+                    years_to_expiry = (contract_close - received).total_seconds() / (365 * 86400) if contract_close else None
                     parity=synthetic_future(
                         synthetic_rows,spot,rate=rate,years=years_to_expiry,dividend=dividend,
                         future_quote=validated_future,expiry=str(expiry),as_of=received,
                         spot_timestamp=spotq.get('timestamp'),
                         future_contract=future_contract,
                     )
-                    parity.update({'Future reference':future_reference})
+                    if contract_close is None:
+                        parity.update({'Synthetic status':'Expiry clock unavailable', 'Pricing model':'Broker IV only'})
+                    parity.update({'Future reference':future_reference, 'ATM strike':float(atm)})
 
                     audit=chain.attrs.get('quote_quality',[])
 
@@ -326,7 +354,7 @@ class ExpiryMonitor(base.Monitor):
                     values.update({'Retrieved at':received.isoformat(),'Timestamp note':'Option-chain API has no per-Greek exchange timestamp; As of is the underlying valuation reference', 'IV method':'Lab arithmetic mean of broker ATM call and put IV', 'Greeks source':'Upstox supplied Greeks'})
                     rows.append(values)
 
-                    missing=[c for c in base.COLUMNS if not np.isfinite(values[c])]
+                    missing=[c for c in base.COLUMNS if pd.isna(values.get(c))]
 
                     reasons={}
 
@@ -357,7 +385,7 @@ class ExpiryMonitor(base.Monitor):
 
                     if any(r['Instrument']==symbol and r['Expiry']==entry['date'] for r in rows):continue
 
-                    rows.append({'Instrument':symbol,'Expiry':entry['date'],'Type':entry['kind'],**{c:np.nan for c in base.COLUMNS},'Price':spot,'% change':change,'As of':None,'Source':'Unavailable'})
+                    rows.append({**{c:np.nan for c in base.COLUMNS},'Instrument':symbol,'Expiry':entry['date'],'Type':entry['kind'],'Price':spot,'% change':change,'As of':None,'Source':'Unavailable'})
 
                     details.append({'Instrument':symbol,'Expiry':entry['date'],'Status':message})
 

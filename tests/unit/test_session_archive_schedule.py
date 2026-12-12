@@ -26,6 +26,7 @@ def test_earlier_candle_only_tail_never_proves_a_live_book_or_close(tmp_path, mo
     candles = [{"at":(op+timedelta(minutes=n)).isoformat(),"source":importer.CANDLE} for n in range(368,386)]
     row = importer.minute_coverage((op,close),native,native,candles)
     assert row == {"expectedMinutes":386,"nativeMinutes":368,"bookMinutes":368,"candleOnlyMinutes":18,
+                   "unresolvedMinutes":0,"unresolvedRanges":[],
                    "nativeClose":False,"bookAtClose":False,"missingBookRanges":["15:23–15:40"],"missingNativeRanges":["15:23–15:40"]}
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))

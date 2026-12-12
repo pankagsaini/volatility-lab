@@ -46,7 +46,7 @@ def verify(archive_dir):
             times = [b.get("quote_timestamp") for b in books]
             assert times == [point["cQuoteAt"],point["pQuoteAt"]]
             valid = all(t and 0 <= (datetime.fromisoformat(retrieved) - datetime.fromisoformat(t)).total_seconds() <= 120
-                        and b["ask_price"] >= b["bid_price"] > 0 and min(b["bid_qty"], b["ask_qty"]) > 0
+                        and b["ask_price"] > b["bid_price"] > 0 and min(b["bid_qty"], b["ask_qty"]) > 0
                         for t,b in zip(times,books))
             if valid and abs((datetime.fromisoformat(times[0])-datetime.fromisoformat(times[1])).total_seconds()) <= 30:
                 assert point["markSource"] == "paired_book_mid"

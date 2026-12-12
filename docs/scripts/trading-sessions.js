@@ -136,5 +136,19 @@ const TradingSessions = (() => {
     }
     return result;
   }
-  return {apply, applyDated, captureHours, session, previous, history, expiryMillis, expirySession, sourced, annualSourced};
+  // Freeze the reader's effective calendar, including closed days and session breaks.
+  // An absent date is unverified, which differs from an exchange-confirmed closure.
+  function rollingCalendar() {
+    const result = {};
+    function add(day) {
+      const h = session(day);
+      result[day] = !h ? null : h.breakStart == null ? [h.startMins,h.endMins]
+        : [h.startMins,h.endMins,h.breakStart,h.breakEnd];
+    }
+    const end = Date.UTC(lastSourcedYear+1,0,1);
+    for (let t=Date.UTC(2022,0,1); t<end; t+=86400000) add(new Date(t).toISOString().slice(0,10));
+    Object.keys(dated).sort().forEach(add);
+    return result;
+  }
+  return {apply, applyDated, captureHours, session, previous, history, expiryMillis, expirySession, sourced, annualSourced, rollingCalendar};
 })();

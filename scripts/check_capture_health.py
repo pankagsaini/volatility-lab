@@ -6,6 +6,7 @@ import os
 import subprocess
 import json
 import re
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as clock, timedelta, timezone
@@ -13,6 +14,9 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.snapshot_membership import active_chain_times  # noqa: E402
+
 IST = timezone(timedelta(hours=5, minutes=30))
 MINUTE = timedelta(minutes=1)
 LIVE_GRACE = 8 * MINUTE
@@ -110,24 +114,22 @@ def endpoints():
 
 def check_snapshot(label, report, cutoffs, now, alerts, live=False):
     stamp = timestamp(report.get("retrieved_at"))
-    if (report.get("provider") != "Upstox" or report.get("mode") != "snapshot"
-            or report.get("status") not in (("complete", "partial") if live else ("complete",))
-            or not stamp or stamp > now + MINUTE or report.get("day") != stamp.date().isoformat()):
+    secondary = report.get("feed") == "index-pilot"
+    if (report.get("provider") != "Upstox" or report.get("mode") != "snapshot" or report.get("schema") != 1
+            or any(secondary != (sym in GROUPS["secondary"]) for sym in cutoffs)
+            or (not secondary and report.get("nfo_session_validated") is not True)
+            or report.get("status") not in (("complete", "partial") if live and secondary else ("complete",))
+            or not stamp or stamp > now or report.get("day") != stamp.date().isoformat()):
         alerts.append(f"{label} has no valid dated capture")
         return
-    records = report.get("records", [])
-    if live and report.get("feed") == "index-pilot":
-        records = [*records, *report.get("option_only", {}).get("records", [])]
     for symbol, cutoff in cutoffs.items():
-        stamps = []
-        for record in records:
-            prefix, _, expiry = record.get("label", "").partition("|")
-            if prefix == symbol and expiry >= stamp.date().isoformat() and record.get("data"):
-                when = timestamp(record.get("chain_retrieved_at") or record.get("retrieved_at"))
-                if when and when.date() == stamp.date() and abs(stamp - when) <= 2 * MINUTE:
-                    stamps.append(when)
-        if not stamps or max(stamps) < cutoff or max(stamps) > now + MINUTE:
-            observed = max(stamps).strftime("%Y-%m-%d %H:%M IST") if stamps else "no usable chain"
+        try:
+            times = active_chain_times(report, symbol, stamp, allow_option_only=live and secondary)
+            oldest = min(times.values())
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            oldest = None
+        if not oldest or oldest < cutoff:
+            observed = oldest.strftime("%Y-%m-%d %H:%M IST") if oldest else "no usable chain for every listed expiry"
             alerts.append(f"{label} {symbol} has {observed}; expected {cutoff:%Y-%m-%d %H:%M} IST or later")
 
 
@@ -246,7 +248,8 @@ def run():
                 documents[name] = job.result()
             except Exception as exc:
                 alerts.append(f"{name} unreadable ({type(exc).__name__})")
-    return sorted(alerts + assess(documents, now, live, published))
+    # A broker capture can finish while the requests are in flight.
+    return sorted(alerts + assess(documents, datetime.now(IST), live, published))
 
 
 if __name__ == "__main__":

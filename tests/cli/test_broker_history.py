@@ -150,6 +150,9 @@ class BrokerHistoryTests(unittest.TestCase):
         self.quote("CE", 120, book=T + 1, capture=T + 65)
         self.quote("CE", 130, book=T + 1, bid=5, ask=4)
         self.quote("CE", 140)
+        self.quote("CE", 150, book=T + 1, bid=4, ask=4)
+        self.quote("CE", 160, bid=4, ask=4)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM upstox_chain_observations WHERE bid=ask").fetchone(), (2,))
         self.assertEqual(self.db.execute("SELECT strike FROM upstox_minute_books").fetchall(), [(100,)])
         self.assertEqual(self.db.execute("SELECT strike FROM upstox_capture_books").fetchall(), [(140,)])
 

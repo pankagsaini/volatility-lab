@@ -61,8 +61,8 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
 }
 vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/eod-desk.js'),'utf8'),web);
 web.eod = vm.runInContext('createEodDesk({clock:expiryClock})',web);
-web.pricingInputs = {schema:1,rate:{model_rate:.066,source:'https://www.rbi.org.in/',sha256:'fixture',checked_at:new Date(now).toISOString()},
-  dividends:Object.fromEntries(['NIFTY','BANKNIFTY'].map((s,i)=>[s,{model_yield:.0142,as_of:'2026-10-30',sha256:'fixture',source:'https://www.niftyindices.com/Factsheet/'+(i?'ind_nifty_bank.pdf':'ind_nifty50.pdf')}]))};
+web.pricingInputs = {schema:1,rate:{model_rate:.066,source:'https://www.rbi.org.in/',sha256:'a'.repeat(64),yield_percent:100*Math.expm1(0.066*91/365)*365/91,checked_at:new Date(now).toISOString()},
+  dividends:Object.fromEntries(['NIFTY','BANKNIFTY'].map((s,i)=>[s,{model_yield:.0142,sha256:'b'.repeat(64),yield_percent:1.42,checked_at:new Date(now).toISOString(),as_of:'2026-10-30',source:'https://www.niftyindices.com/Factsheet/'+(i?'ind_nifty_bank.pdf':'ind_nifty50.pdf')}]))};
 // Compile every inline script, including the large generated data section.
 for (const [, attributes, script] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
   if (/application\/(?:ld\+)?json/.test(attributes)) JSON.parse(script);
@@ -168,7 +168,7 @@ cloud.apiAll_ = requests => requests.map(req => {
   const initialWindow = {windowStartMs: midnight, windowEndMs: midnight + 86400000, ms: 0};
   const budgetAt = minutes => settings.set('RUNTIME_BUDGET', JSON.stringify({...initialWindow, ms: minutes * 60000}));
   const scheduler = vm.createContext({Date: SchedulerClock, Utilities: {formatDate: () => '5'},
-    LockService: {getScriptLock: () => ({tryLock() {
+    LockService: {getUserLock:()=>({waitLock(){},releaseLock(){}}), getScriptLock: () => ({tryLock() {
       lockCalls++;
       if (lockedUsage !== null) budgetAt(lockedUsage);
       return true;
@@ -292,6 +292,28 @@ cloud.apiAll_ = requests => requests.map(req => {
   assert.equal(policy().total_minutes, 355);
   settings.set('COLLECTOR_QUOTA_TIER', 'workspace');
   assert.equal(policy().total_minutes, 85);
+
+  // A fixed daily reset would lose yesterday afternoon's runtime at today's open.
+  reset();
+  const prior = midnight - 86400000;
+  settings.set('RUNTIME_BUDGET', JSON.stringify({buckets:[[prior + 550*60000, 3000], [prior + 900*60000, 82*60000]]}));
+  tick(555);
+  assert.deepEqual(attempts, []);
+  assert.equal(JSON.parse(settings.get('RUNTIME_BUDGET')).ms, 82*60000);
+  tick(905);
+  assert.deepEqual(attempts, [905]);
+  assert.equal(JSON.parse(settings.get('RUNTIME_BUDGET')).ms, captureMs);
+
+  reset();
+  budgetAt(82);
+  scheduler.minute_ = () => { stamp += 200; return minute; };
+  tick(914); // Paused ticks are still trigger executions.
+  scheduler.watchdogWorker_ = () => { stamp += 1200; throw Error('monitor failed'); };
+  assert.throws(() => scheduler.scheduledWatchdog(), /monitor failed/);
+  assert.equal(JSON.parse(settings.get('RUNTIME_BUDGET')).ms, 82*60000 + 1400);
+  tick(915);
+  assert.deepEqual(attempts,[915]);
+  assert.equal(JSON.parse(settings.get('RUNTIME_BUDGET')).ms, 82*60000 + 1600 + captureMs);
 }
 // The exchange schedule wins during a broker outage. An unlisted weekend can recover
 // from a failed premarket lookup without treating ordinary weekends as open.
@@ -306,6 +328,7 @@ cloud.apiAll_ = requests => requests.map(req => {
   const sessionDate = '2026-11-21';
   const start = Date.parse(sessionDate + 'T14:20:00+05:30'), end = Date.parse(sessionDate + 'T15:40:00+05:30');
   const calendar = vm.createContext({Date:CalendarClock, console:{log(){}}, LockService:{
+    getUserLock:()=>({waitLock(){},releaseLock(){}}),
     getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})}, Utilities:{formatDate(d,tz,f) {
       const ist = new Date(d.getTime()+19800000);
       if (f === 'u') return String(ist.getUTCDay() || 7);

@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-x72irMH5CIFjaD09KmbsiK2jnYSvwBv9uacRunxkoDg='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qgvdcOoLcRnH0AygsC/ydrsjmCxkUVTU8NwfDQNAs2A='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -41,15 +41,15 @@
   </script>
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261206" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
-  <script src="scripts/trading-sessions.js?v=dated-sessions-2"></script>
-  <script src="scripts/rolling-replay.js?v=review-1"></script>
-  <script src="scripts/rolling-workspace.js?v=review-1"></script>
-  <script src="scripts/backtest-workspace.js?v=review-1"></script>
+  <script src="scripts/trading-sessions.js?v=audit-2"></script>
+  <script src="scripts/rolling-replay.js?v=audit-2"></script>
+  <script src="scripts/rolling-workspace.js?v=audit-2"></script>
+  <script src="scripts/backtest-workspace.js?v=audit-2"></script>
   <script src="scripts/index-pilot.js?v=20261208-expiry"></script>
   <script src="scripts/expiry-chain.js?v=5"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=dated-sessions-1"></script>
-  <script src="scripts/eod-desk.js?v=20261210-rates"></script>
+  <script src="scripts/eod-desk.js?v=audit-2"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="vendor/chart.umd.js?v=4.4.1"></script>
   <style>
@@ -164,7 +164,8 @@
     #regimeHistoryDates { white-space: nowrap; font-size: 11px; }
     #noResearchExpiry, .no-research-expiry #optionsKpis, .no-research-expiry #panel-smile > * { display:none; }
     .no-research-expiry #noResearchExpiry { display:block; }
-    #workspaceOptions:has(#panel-zerodte:not(.hidden)) #optionsKpis { display:none; }
+    #workspaceOptions:has(#panel-zerodte:not(.hidden)) :is(#optionsKpis, #noResearchExpiry),
+    body:has(#panel-zerodte:not(.hidden)) #activeExpirySelect { display:none; }
     #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview) { display:none; }
     #expiryTable { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
     #expiryTable th, #expiryTable td { text-align:right; padding:6px 8px; border-bottom:1px solid #24344d; }
@@ -229,7 +230,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=mobile-1" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=audit-2" />
 </head>
 <body class="min-h-screen">
 
@@ -777,13 +778,29 @@
           const area = chart.chartArea;
           if (!area || area.width < 1) return;
           const unit = chart.options.plugins.directLabelsPlugin.unit || '';
+        // Keep the last prices clear of the curves, including a neighbouring series.
+        const compact = chart.width <= 600 || window.matchMedia?.('(max-height: 500px)')?.matches;
+        const paths = compact ? chart.data.datasets.flatMap((_,i) => {
+          if (!chart.isDatasetVisible(i)) return [];
+          const nodes = chart.getDatasetMeta(i).data;
+          return nodes.flatMap((p,j) => p.skip ? [] : [[!j || nodes[j-1].skip ? p : nodes[j-1],p]]);
+        }) : [];
+        function clearOfLines(x,y,w) {
+          return !paths.some(([a,b]) => {
+            if (Math.max(a.x,b.x) < x-w || Math.min(a.x,b.x) > x+w) return false;
+            const clamp = t => Math.min(1,Math.max(0,t));
+            const at = left => a.y + (b.y-a.y)*clamp((left-a.x)/(b.x-a.x));
+            const [lo,hi] = a.x===b.x ? [a.y,b.y] : [at(x-w),at(x+w)];
+            return Math.max(lo,hi) >= y-14 && Math.min(lo,hi) <= y+4;
+          });
+        }
           chart.data.datasets.forEach((ds, dsIdx) => {
             if (!chart.isDatasetVisible(dsIdx)) return;
             const points = chart.getDatasetMeta(dsIdx).data.map((pt,i) => {
               const raw = ds.data[i];
               return {pt, value: typeof raw === 'object' ? raw?.y : raw};
             }).filter(({pt,value}) => !pt.skip && Number.isFinite(value));
-            const budget = chart.width <= 600 ? 1 :
+            const budget = compact ? 1 :
               ds.pointValueLabels ? points.length : Math.max(2, Math.floor(area.width / 110));
             const count = Math.min(budget, points.length);
             ctx.save();
@@ -796,7 +813,7 @@
               const w = ctx.measureText(label).width/2 + 3;
               const x = Math.max(area.left+w, Math.min(area.right-w,pt.x));
               const y = [-10,18,-27,35,-44,52].map(offset => Math.max(area.top+13, Math.min(area.bottom-2,pt.y+offset)))
-                .find(y => occupiedLabels.every(r => Math.abs(x-r.x)>=w+r.w || Math.abs(y-r.y)>=15));
+                .find(y => clearOfLines(x,y,w) && occupiedLabels.every(r => Math.abs(x-r.x)>=w+r.w || Math.abs(y-r.y)>=15));
               if (y === undefined) continue;
               ctx.fillText(label,x,y);
               occupiedLabels.push({x,y,w});
@@ -956,7 +973,9 @@
         var txt = document.getElementById('marketClockText');
         if (!pill || !txt) return st;
         const pilot = window.IndexPilot?.keys[activeSymbol] ? window.IndexPilot.statusFor(activeSymbol) : null;
-        const selected = currentRow();
+        const selected = typeof activeResTab !== 'undefined' && activeResTab === 'zerodte'
+          ? (marketCatalog[activeSymbol] || []).find(item => item.expiry === deskSessionDay)
+          : currentRow();
         const stamp = selected?.ivCapturedAt;
         var age = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - Date.parse(stamp)) / 1000;
         const spotStamp = liveTimestamp(selected?.spotQuoteAt);
@@ -1019,6 +1038,7 @@
           const selected = currentRow()?.expiry;
           if (!eod.setChains(data)) return false;
           for (const symbol of Object.keys(data.indices || {})) {
+            refreshCapturedPricing(symbol);
             marketCatalog[symbol] = eod.withContractMonths(symbol, marketCatalog[symbol] || [], researchSessionDay());
           }
           showIndexSelectors(Object.fromEntries(Object.entries(marketCatalog).filter(([,rows]) => rows.length)));
@@ -1188,24 +1208,39 @@
 
 
       function currentPricingInputs(symbol, asOf) {
-        const missing = {rate: NaN, dividend: NaN};
-        if (!pricingInputs || pricingInputs.schema !== 1) return missing;
-        const now = Math.max(liveTimestamp(asOf), Date.now()), rate = pricingInputs.rate || {}, div = (pricingInputs.dividends || {})[symbol] || window.IndexPilot?.research?.indices?.[symbol]?.dividend || {};
-        const age = (now - liveTimestamp(rate.checked_at)) / 86400000;
-        const divAge = (now - Date.parse((div.as_of || '') + 'T00:00:00+05:30')) / 86400000;
-        const r = rate.source === 'https://www.rbi.org.in/' && rate.sha256 && age >= -120/86400 && age <= 7
-          ? liveNumber(rate.model_rate) : NaN;
-        const pdf = {NIFTY:'ind_nifty50.pdf', BANKNIFTY:'ind_nifty_bank.pdf', FINNIFTY:'ind_Nifty_Financial_Services.pdf', MIDCPNIFTY:'Factsheet_NiftyMidcapSelect.pdf'}[symbol];
-        const date = new Date(div.as_of + 'T00:00:00Z');
-        const expected = pdf ? 'https://www.niftyindices.com/Factsheet/' + pdf : symbol === 'SENSEX' && Number.isFinite(+date)
-          ? 'https://www.bseindices.com/Downloads/Factsheet/Factsheet_BSESENSEX_' + date.toLocaleString('en-US',{month:'short',timeZone:'UTC'}) + date.getUTCFullYear() + '.pdf' : null;
-        const secondary = Object.hasOwn(globalThis.IndexPilot?.keys || {},symbol);
+        // A saved capture must price the same way after the next publication.
         const captured = liveTimestamp(asOf);
-        const verifiedByCapture = !secondary || (liveTimestamp(div.checked_at) <= captured && liveTimestamp(rate.checked_at) <= captured);
-        const q = verifiedByCapture && expected && div.source === expected && div.sha256 && divAge >= 0 && divAge <= 62
-          ? liveNumber(div.model_yield) : NaN;
-        return {rate: (!secondary || liveTimestamp(rate.checked_at) <= captured) && Number.isFinite(r) && r >= 0 && r < .30 ? r : NaN,
-          dividend: Number.isFinite(q) && q >= 0 && q <= .15 ? q : NaN};
+        const latest = pricingInputs?.schema === 1 ? pricingInputs : {};
+        const archive = typeof eod === 'undefined' ? null : eod;
+        const pick = (rows, valid) => rows.filter(row => row && /^[a-f0-9]{64}$/.test(row.sha256) &&
+          liveTimestamp(row.checked_at) <= captured && valid(row))
+          .sort((a,b) => liveTimestamp(b.checked_at) - liveTimestamp(a.checked_at))[0];
+        const rate = pick([latest.rate, ...(archive?.rateObservations || [])], row =>
+          captured - liveTimestamp(row.checked_at) <= 7*86400000 && row.source === 'https://www.rbi.org.in/' &&
+          Number.isFinite(row.yield_percent) && row.yield_percent > 0 && row.yield_percent < 30 &&
+          Number.isFinite(row.model_rate) && Math.abs(row.model_rate - Math.log1p(row.yield_percent/100*91/365)*365/91) < 1e-10);
+        const pdf = {NIFTY:'ind_nifty50.pdf', BANKNIFTY:'ind_nifty_bank.pdf', FINNIFTY:'ind_Nifty_Financial_Services.pdf', MIDCPNIFTY:'Factsheet_NiftyMidcapSelect.pdf'}[symbol];
+        const div = pick([latest.dividends?.[symbol], globalThis.IndexPilot?.research?.indices?.[symbol]?.dividend,
+          ...(archive?.dividendObservations?.[symbol] || [])], row => {
+          const dated = Date.parse(row.as_of + 'T00:00:00+05:30');
+          if (!(dated <= liveTimestamp(row.checked_at) && captured - dated <= 62*86400000)) return false;
+          const date = new Date(row.as_of + 'T00:00:00Z');
+          const expected = pdf ? 'https://www.niftyindices.com/Factsheet/' + pdf : symbol === 'SENSEX'
+            ? 'https://www.bseindices.com/Downloads/Factsheet/Factsheet_BSESENSEX_' + date.toLocaleString('en-US',{month:'short',timeZone:'UTC'}) + date.getUTCFullYear() + '.pdf' : null;
+          return expected && row.source === expected && Number.isFinite(row.model_yield) && row.model_yield >= 0 &&
+            row.model_yield <= .15 && Number.isFinite(row.yield_percent) && Math.abs(row.model_yield-row.yield_percent/100)<1e-10;
+        });
+        return {rate:rate?.model_rate ?? NaN, dividend:div?.model_yield ?? NaN};
+      }
+
+      function refreshCapturedPricing(symbol) {
+        for (const row of marketCatalog[symbol] || []) {
+          if (row.catalogueOnly || !row.snapshotId) continue;
+          const inputs = currentPricingInputs(symbol, row.snapshotId);
+          if (Object.is(inputs.rate,row.rate) && Object.is(inputs.dividend,row.dividend)) continue;
+          Object.assign(row,inputs);
+          enrichItemWithBlack76(row);
+        }
       }
 
       function loadPricingInputs() {
@@ -1219,6 +1254,7 @@
           if (data.schema !== 1) throw new Error('Invalid pricing inputs schema');
           pricingInputs = data;
           pricingInputsLoadedAt = Date.now();
+          Object.keys(marketCatalog).forEach(refreshCapturedPricing);
           if (['term','smile','zerodte'].includes(activeResTab)) renderActiveOptionsTab();
         }).catch(() => {}).finally(() => { pricingInputsRequest = null; }); // Keep dated inputs within their maximum age.
         return pricingInputsRequest;
@@ -1338,10 +1374,8 @@
       function selectableExpiry(expiry, session, asOf = Date.now()) {
         // Keep listed future contracts accessible while the next open day is unknown.
         if (!session) return !!expiry && expiry > istDayAndMinute(asOf)?.day;
-        if (!expiry || expiry < session) return false;
-        if (expiry > session) return true;
-        const cutoff = TradingSessions.expiryMillis(expiry);
-        return !Number.isFinite(cutoff) || asOf < cutoff;
+        // The current research session's expiry belongs to the dedicated 0DTE desk.
+        return !!expiry && expiry > session;
       }
 
       function researchExpiries(sym) {
@@ -2179,6 +2213,8 @@
           borderColor:'#38bdf8', pointRadius:5, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0}]};
         const opts = chartOpts('%', false);
         document.getElementById('chainSource').textContent = 'Broker prices and IV · model Greeks where eligible, otherwise broker Greeks · Gamma per underlying point · vega per volatility point · theta per calendar day.';
+        const quality = eod.closingQuality(activeSymbol,r.expiry);
+        if (quality) document.getElementById('chainSource').textContent += ' '+quality;
         document.getElementById('smileSource').textContent = r.catalogueOnly ? r.expiry + ' · awaiting first option capture' : r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
           ' · Captured broker IV';
         if (!r.catalogueOnly && !marks[2]) document.getElementById('smileSource').textContent += ' · '+missingAtmIv(r)+'.';
@@ -2254,7 +2290,7 @@
       }
 
       // --- Header Symbol & Expiry Listeners ---
-      const compactDesk = window.matchMedia('(max-width: 640px)');
+      const compactDesk = window.matchMedia('(max-width: 640px), (max-width: 900px) and (max-height: 500px)');
       const phoneSymbol = document.getElementById('phoneSymbol');
       function syncPhoneSelectors() {
         const buttons = document.querySelectorAll('#symbolSegmented .sym-btn');
@@ -2315,6 +2351,7 @@
           if (tab !== 'zerodte') lastResearchTab = tab;
           selectResearchTab(tab);
           renderActiveOptionsTab();
+          updateMarketClock();
         });
       });
 
@@ -3009,14 +3046,7 @@
             for (const [day, ...values] of entry.series) (closing[day] ||= {})[sym] = values;
             mergeResearchListings(sym, entry);
             marketCatalog[sym] = eod.withContractMonths(sym,marketCatalog[sym] || [],researchSessionDay());
-            for (const row of marketCatalog[sym] || []) {
-              if (row.catalogueOnly || !row.snapshotId || Number.isFinite(row.dividend)) continue;
-              const inputs = currentPricingInputs(sym,row.snapshotId);
-              if (Number.isFinite(inputs.dividend)) {
-                row.dividend = inputs.dividend; row.rate = inputs.rate;
-                enrichItemWithBlack76(row);
-              }
-            }
+            refreshCapturedPricing(sym);
           }
           applyClosingRisk(REAL_HISTORICAL_1Y, closing);
           showIndexSelectors(keys);

@@ -24,7 +24,8 @@ const cloud = vm.createContext({
     createTextOutput: text => ({setMimeType: mime => ({text, mime})}),
   },
   Utilities: {formatDate: date => date.toISOString().slice(0, 10)},
-  LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock: () => {}})},
+  LockService: {getUserLock:()=>({waitLock(){},releaseLock(){}}),
+    getScriptLock: () => ({tryLock: () => true, releaseLock: () => {}})},
 });
 assert.doesNotMatch(source, /(?:\|\||&&|\?\?)=/, 'The Apps Script deployment parser rejects logical assignment');
 vm.runInContext(source, cloud);
@@ -449,7 +450,8 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   const props={getProperty:k=>state.get(k),setProperty:(k,v)=>state.set(k,v)};
   let open=false, loads=0, minute=549, locked=false;
   const prep=vm.createContext({Date, console:{warn(){}}, Utilities:{formatDate:()=>1},
-    LockService:{getScriptLock:()=>({tryLock:()=>{locked=true;return true;},releaseLock:()=>{locked=false;}})}});
+    LockService:{getUserLock:()=>({waitLock(){},releaseLock(){}}),
+      getScriptLock:()=>({tryLock:()=>{locked=true;return true;},releaseLock:()=>{locked=false;}})}});
   vm.runInContext(source,prep);
   prep.props_=()=>props;
   prep.day_=()=>day;

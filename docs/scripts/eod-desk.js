@@ -1,12 +1,13 @@
 // Official traded closing prices. Derived IV stays separate from broker observations.
 function createEodDesk(math) {
   let files = {}, seed = {}, historicalCloses = {}, forecasts = {}, cache = new Map();
-  let publishedAt, rateObservations = [];
+  let publishedAt, rateObservations = [], dividendObservations = {};
   function setChains(data) {
     if (data?.schema !== 1 || !data.indices) return false;
     const stamp = Date.parse(data.published_at);
     if ((data.published_at && !(stamp <= Date.now())) || (publishedAt && !(stamp >= publishedAt))) return false;
     if (Number.isFinite(stamp)) publishedAt = stamp;
+    dividendObservations = Object.fromEntries(Object.entries(data.dividend_observations || {}).filter(([,rows])=>Array.isArray(rows)));
     rateObservations = Array.isArray(data.rate_observations) ? data.rate_observations : [];
     for (const [sym, e] of Object.entries(data.indices)) {
       if (!e.contracts || !Number.isFinite(e.spot) || e.spot <= 0 || !(Date.parse(e.as_of) <= Date.now()) ||
@@ -103,6 +104,34 @@ function createEodDesk(math) {
     cache.set(key,row);
     return row;
   }
+  function closingQuality(sym, expiry) {
+    const e = files[sym], spec = e?.contracts[expiry];
+    if (!spec || expiry <= e.day) return '';
+    const t = math.clock(expiry,e.as_of)?.tCal;
+    const future = spec.future > 0 ? spec.future : null;
+    const forward = future || (Number.isFinite(e.dividend) ? e.spot * Math.exp((e.rate-e.dividend)*t) : NaN);
+    const eligible = t > 0 && Number.isFinite(e.rate) && forward > 0;
+    const discount = Math.exp(-e.rate*t);
+    let missing = 0, invalid = 0, nearest;
+    for (const strike of spec.strikes) {
+      const [k,call,,put] = strike;
+      if (!nearest || Math.abs(k-e.spot) < Math.abs(nearest[0]-e.spot)) nearest = strike;
+      for (const [price,sign] of [[call,1],[put,-1]]) {
+        if (price == null) missing++;
+        else if (eligible && (price <= discount*Math.max(sign*(forward-k),0) ||
+            price >= discount*(sign === 1 ? forward : k))) invalid++;
+      }
+    }
+    const notes = [];
+    if (missing) notes.push(missing+' missing closes');
+    if (invalid) notes.push(invalid+' outside IV bounds');
+    if (!eligible) notes.push('valuation inputs or expiry time unverified');
+    if (eligible && future && nearest && nearest[1]>0 && nearest[3]>0) {
+      const implied = nearest[0] + (nearest[1]-nearest[3])/discount;
+      if (Math.abs(implied/future - 1) > .005) notes.push('ATM parity differs from futures by over 0.5%');
+    }
+    return notes.length ? 'Exchange data, '+e.day+' · '+notes.join(' · ')+'.' : '';
+  }
   function comparison(sym, item) {
     const row = closingRow(sym,item);
     const iv = row?.eod ? row.eodAtmIv : row?.brokerAtmIv;
@@ -124,6 +153,7 @@ function createEodDesk(math) {
       return closingRow(sym,item) || item;
     return item;
   }
-  return {setChains,withContractMonths,setHistory,history,closingRow,displayRow,isClose,comparison,
+  return {setChains,withContractMonths,setHistory,history,closingRow,closingQuality,displayRow,isClose,comparison,
+    get dividendObservations() { return dividendObservations; },
     get rateObservations() { return rateObservations; }};
 }

@@ -86,3 +86,28 @@ def test_first_release_can_ship_during_total_secondary_outage(tmp_path, monkeypa
     snapshot.publish(output, cache)
     assert json.loads(output.read_bytes()) == {"schema": 1, "feed": "index-pilot", "status": "unavailable"}
     assert not cache.exists()
+
+
+def test_newer_protected_mark_beats_valid_checkpoint_when_latest_is_partial(tmp_path, monkeypatch):
+    output, cache = tmp_path / "secondary-latest-snapshot.json", tmp_path / "snapshot.json"
+    old = report(AT - timedelta(days=3))
+    good = dict(report(AT.replace(hour=15, minute=15)), capture_slot="1515")
+    cache.write_text(json.dumps(old))
+    monkeypatch.setattr(snapshot, "fetch_json", lambda *_: old)
+    calls = []
+
+    def relay(action, **params):
+        if action == "marks":
+            return {"feed": "index-pilot", "marks": {"2025-12-08_1515": good["retrieved_at"],
+                                                      "2025-12-05_1515": old["retrieved_at"]}}
+        if action == "mark":
+            calls.append(params["key"])
+            return good
+        return {"status": "partial"}
+
+    monkeypatch.setattr(snapshot, "relay", relay)
+    snapshot.publish(output, cache)
+    assert calls == ["2025-12-08_1515"]
+    assert json.loads(output.read_bytes()) == json.loads(cache.read_bytes()) == good
+    snapshot.publish(output, cache)
+    assert calls == ["2025-12-08_1515"]  # Repeated outage does not download older marks.

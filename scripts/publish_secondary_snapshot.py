@@ -1,7 +1,7 @@
 """Publish the most recent complete secondary capture for a first visit during a relay outage."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import datetime
 import json
 from pathlib import Path
 import sys
@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.public_artifact import fetch_json
 from scripts.publish_index_research import KEYS, relay
+from scripts.snapshot_membership import active_chain_times
 from volatility_lab.core.market_calendar import IST
 from volatility_lab.pricing.pricing_policy import number, timestamp
 
@@ -36,29 +37,18 @@ def validated(report, now):
     ms = stamp.timestamp() * 1000
     grace = 60000 if report.get("capture_slot") == "close" else 0
     for sym, key in KEYS.items():
+        chains = active_chain_times(report, sym, stamp)
         quote = books[key]
         exchange = session["exchanges"]["BFO" if sym == "SENSEX" else "NFO"]
         if (not (exchange["start"] <= ms < exchange["end"] + grace and session["start"] <= ms < session["end"] + grace)
                 or not fresh(quote["timestamp"]) or (number(quote["last_price"]) or 0) <= 0):
             raise ValueError(f"Missing eligible {sym} spot")
         meta = catalogue["indices"][sym]
-        expiries = meta["option_expiries"]
-        if not expiries or expiries != sorted(set(expiries)):
-            raise ValueError(f"Invalid {sym} expiries")
-        for expiry in expiries:
+        for expiry in chains:
             spec = meta["contracts"][expiry]
-            rec = records.pop(f"{sym}|{expiry}")
-            if (date.fromisoformat(expiry).isoformat() != expiry or expiry < day or (number(spec["lot_size"]) or 0) <= 0
-                    or type(spec["weekly"]) is not bool or not fresh(rec["retrieved_at"])
-                    or not fresh(rec["chain_retrieved_at"]) or not rec["data"]):
-                raise ValueError(f"Invalid {sym} chain")
-            strikes = set()
-            for row in rec["data"]:
-                strike = number(row["strike_price"])
-                if (row["underlying_key"] != key or row["expiry"] != expiry or not strike or strike <= 0
-                        or strike in strikes or (number(row["underlying_spot_price"]) or 0) <= 0):
-                    raise ValueError(f"Invalid {sym} option row")
-                strikes.add(strike)
+            records.pop(f"{sym}|{expiry}")
+            if (number(spec["lot_size"]) or 0) <= 0 or type(spec["weekly"]) is not bool:
+                raise ValueError(f"Invalid {sym} contract")
     if records:
         raise ValueError("Unlisted secondary chain")
     allowed = (*fields, "day", "retrieved_at", "catalogue", "exchange_session", "records", "capture_slot")
@@ -78,14 +68,18 @@ def publish(output, checkpoint):
                 candidates.append((validated(job.result(), datetime.now(IST)), name))
             except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError) as exc:
                 print(f"Secondary snapshot {name} unavailable ({type(exc).__name__})")
-    if not candidates:
+    if not any(source == "relay" for _, source in candidates):
         # A session can end with only some indices updating. The last protected
         # minute also carries the original complete report under its dated key.
+        best_prior = max((timestamp(row["retrieved_at"]) for row, _ in candidates), default=None)
         try:
             index = relay("marks")
             marks = index.get("marks") if index.get("feed") == "index-pilot" else None
             if isinstance(marks, dict):
-                for key, expected in sorted(marks.items(), key=lambda item: str(item[1]), reverse=True)[:3]:
+                newer = [(at, key, expected) for key, expected in marks.items()
+                         if (at := timestamp(expected)) and at <= datetime.now(IST)
+                         and (best_prior is None or at > best_prior)]
+                for _, key, expected in sorted(newer, reverse=True)[:3]:
                     try:
                         saved = validated(relay("mark", key=key), datetime.now(IST))
                         if saved["retrieved_at"] == expected and key[:10] == saved["day"]:

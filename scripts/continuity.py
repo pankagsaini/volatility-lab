@@ -180,6 +180,49 @@ def page_cutoff(now):
                if (t := datetime.combine(now.date() - timedelta(days=offset), time(h, 30), IST)) <= now - 15 * MINUTE)
 
 
+def replay_quality(expected, published):
+    """Expose the public default contract's evidence even after a private recovery pass."""
+    alerts, lines = [], []
+    for row in published:
+        sym = row["symbol"]
+        close = expected.get("BFO" if sym == "SENSEX" else "NFO")
+        if not close or row["date"] != close.date().isoformat():
+            continue
+        by_expiry = row.get("coverageByExpiry", {})
+        data = by_expiry.get(row.get("expiry")) or row.get("coverage")
+        if not data:
+            alerts.append(f"{sym} {row['date']} has no public replay coverage receipt.")
+            continue
+        native, total = data["nativeMinutes"], data["expectedMinutes"]
+        recovered = data.get("candleOnlyMinutes", 0)
+        unresolved = total - native - recovered
+        points = data.get("nativePoints")
+        trades, books = data.get("atmTradePairs"), data.get("atmBookPairs")
+        label = f"{sym} {row['date']} {row.get('expiry', '')}"
+        line = (f"{label} · {native}/{total} native minutes, {recovered} candle-only, "
+                f"{unresolved} unresolved")
+        if unresolved < 0 or unresolved != data.get("unresolvedMinutes", unresolved):
+            alerts.append(f"{label} inconsistent replay minute totals.")
+        if points is None:
+            line += " · legacy receipt, paired evidence unknown"
+        else:
+            line += (f" · fresh ATM trade pairs {trades}/{points}, sized book pairs {books}/{points}, "
+                     f"09:22 trade pairs {data.get('atmTradePairsAt0922', 0)}")
+            # A broad coverage failure is distinct from an individual illiquid leg.
+            if not points or min(trades, books)*2 < points:
+                alerts.append(f"{label} fewer than half of snapshots usable for paired trades or books. {line}")
+        if unresolved > 0:
+            print(f"::warning::{line}")
+        lines.append(line)
+    if lines:
+        print("\n".join(lines))
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
+                report.write("\n### Public replay coverage by default expiry\n\n")
+                report.writelines(f"- {line}\n" for line in lines)
+    return alerts
+
+
 def replay_audit(expected, receipts, saved, published):
     """Only a matching dated, verified session counts as published."""
     def catalog(rows):
@@ -198,7 +241,7 @@ def replay_audit(expected, receipts, saved, published):
                 missing.add((day, symbol))
                 continue
             published_row = live.get((symbol, day), {})
-            if any(published_row.get(k) != row.get(k) for k in ("sha256", "points", "first", "last")):
+            if any(published_row.get(k) != row.get(k) for k in ("sha256", "points", "first", "last", "coverage", "coverageByExpiry")):
                 stale.add((day, symbol))
             if coverage["missingNativeRanges"]:
                 gaps.setdefault(day, {})[symbol] = entry["digest"]
@@ -321,6 +364,7 @@ def main():
         if live.get("pagesReplayBytes", 0) > 256 * 2**20:
             alerts.append("Pages replay exceeds 256 MiB. Check compression and monthly release storage.")
         missing, stale, gaps = replay_audit(expected, receipts, saved["sessions"], live["sessions"])
+        alerts.extend(replay_quality(expected, live["sessions"]))
         if missing:
             alerts.append("Archive incomplete for " + ", ".join(d + " " + s for d, s in sorted(missing)))
             start(watch.ARCHIVE, now, 2 * HOUR, "-f", "day=" + min(missing)[0])

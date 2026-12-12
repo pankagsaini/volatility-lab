@@ -87,32 +87,51 @@ function snapshotAdmissionLimit_(policy, minute, open, close) {
 
 function readRuntimeBudget_(properties, key, nowMs) {
   const stored = readJsonProperty_(properties, key, {});
-  const startMs = Number(stored.windowStartMs);
-  const endMs = Number(stored.windowEndMs);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
-    // Preserve the prior calendar-day counter during migration to the rolling window.
-    return {
-      windowStartMs: nowMs,
-      windowEndMs: nowMs + RUNTIME_BUDGET_WINDOW_MS,
-      ms: Math.max(0, Number(stored.ms) || 0)
-    };
+  // Include the entire oldest five-minute bucket. At most 289 entries fit
+  // comfortably within a single script property even for a 24-hour schedule.
+  const bucket = runtimeBucket_(nowMs);
+  const oldest = bucket - RUNTIME_BUDGET_WINDOW_MS;
+  const buckets = (Array.isArray(stored.buckets) ? stored.buckets : [])
+    .filter(([at]) => at >= oldest && at <= bucket);
+  if (!Array.isArray(stored.buckets) && stored.ms > 0) {
+    // Preserve the prior calendar-day counter during migration. Without per-run
+    // times, charge the old fixed window at the latest possible execution.
+    const last = Math.min(nowMs, Number(stored.windowEndMs) || nowMs);
+    if (last >= oldest) buckets.push([runtimeBucket_(last), Number(stored.ms)]);
   }
-  if (startMs > nowMs || endMs <= nowMs) {
-    return { windowStartMs: nowMs, windowEndMs: nowMs + RUNTIME_BUDGET_WINDOW_MS, ms: 0 };
-  }
-  return {
-    windowStartMs: startMs,
-    windowEndMs: endMs,
-    ms: Math.max(0, Number(stored.ms) || 0)
-  };
+  return {buckets, ms:buckets.reduce((sum, entry) => sum + entry[1], 0)};
 }
 
-function addRuntimeBudget_(properties, key, elapsedMs) {
-  const ended = Date.now();
-  const budget = readRuntimeBudget_(properties, key, ended);
-  budget.ms += Math.max(0, Number(elapsedMs) || 0);
-  properties.setProperty(key, JSON.stringify(budget));
-  return budget;
+function runtimeBucket_(ms) {
+  return Math.floor(ms / 300000) * 300000;
+}
+
+function addRuntimeBudget_(properties, key, started) {
+  // Both triggers can finish together. Serialize only the counter update,
+  // never a network request or the minute worker's full critical section.
+  const lock = LockService.getUserLock();
+  lock.waitLock(20000);
+  try {
+    const budget = readRuntimeBudget_(properties, key, Date.now());
+    const ended = Date.now(), bucket = runtimeBucket_(ended);
+    const elapsed = Math.max(0, ended - started);
+    const last = budget.buckets[budget.buckets.length - 1];
+    if (last && last[0] === bucket) last[1] += elapsed;
+    else if (elapsed) budget.buckets.push([bucket, elapsed]);
+    budget.ms += elapsed;
+    properties.setProperty(key, JSON.stringify(budget));
+  } finally { lock.releaseLock(); }
+}
+
+function runScheduled_(worker) {
+  const started = Date.now();
+  const properties = props_();
+  if (properties.getProperty('SCHEDULE_MODE') !== 'intraday') return;
+  try {
+    return worker(properties, started);
+  } finally {
+    addRuntimeBudget_(properties, 'RUNTIME_BUDGET', started);
+  }
 }
 
 function scriptCache_() {
@@ -1128,8 +1147,10 @@ function ensureCaptureTriggers_() {
 }
 
 function scheduledWatchdog() {
-  const properties = props_();
-  if (properties.getProperty('SCHEDULE_MODE') !== 'intraday') return;
+  return runScheduled_(watchdogWorker_);
+}
+
+function watchdogWorker_(properties) {
   const handlers = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
   if (!handlers.includes('scheduledCapture')) {
     ScriptApp.newTrigger('scheduledCapture').timeBased().everyMinutes(1).create();
@@ -1187,13 +1208,12 @@ function checkHostedMonitor_(properties, now) {
 
 // Use the existing minute trigger. Avoid downloading the instrument master and
 // discovering both option chains during the opening snapshot.
-function prepareCatalogue_(now, today, properties, start, end) {
+function prepareCatalogue_(now, today, properties, start, end, started) {
   if (properties.getProperty('CATALOGUE_PREP_DAY') === today) return;
   const limit = snapshotAdmissionLimit_(runtimePolicy_(properties), start, start, end);
-  if (readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now()).ms + 120000 > limit) return;
+  if (readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now()).ms + (Date.now() - started) + 120000 > limit) return;
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(100)) return;
-  const started = Date.now();
   try {
     if (properties.getProperty('CATALOGUE_PREP_DAY') === today || marketClosed_(now)) return;
     properties.setProperty('CATALOGUE_PREP_DAY', today);
@@ -1203,21 +1223,19 @@ function prepareCatalogue_(now, today, properties, start, end) {
     console.warn('Pre-open catalogue: ' + snapshotError_(err));
   } finally {
     lock.releaseLock();
-    addRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now() - started);
   }
 }
 
 // The minute trigger also covers dated evening and weekend sessions.
 function scheduledCapture() {
-  const now = new Date();
+  return runScheduled_(captureWorker_);
+}
+
+function captureWorker_(properties, started) {
+  const now = new Date(started);
   const today = day_(now);
   const weekday = Number(Utilities.formatDate(now, CONFIG.timeZone, 'u'));
   const mins = minute_(now);
-  const properties = props_();
-
-  if (properties.getProperty('SCHEDULE_MODE') !== 'intraday') {
-    return;
-  }
 
   // Existing installations acquire their recovery trigger on upgrade.
   if (properties.getProperty('TRIGGER_CHECK_DAY') !== today) {
@@ -1250,7 +1268,7 @@ function scheduledCapture() {
   const snapStart = sp ? sp.startMins : CONFIG.regularStartMins;
   const snapEnd = sp ? sp.endMins : regularCloseMinutes_(today);
   if (mins >= snapStart - 6 && mins <= snapStart - 4) {
-    prepareCatalogue_(now, today, properties, snapStart, snapEnd);
+    prepareCatalogue_(now, today, properties, snapStart, snapEnd, started);
     return;
   }
   if (mins < snapStart || mins > snapEnd) return;
@@ -1261,31 +1279,19 @@ function scheduledCapture() {
     ? 'snapshot paused to preserve runtime for later session captures (' + limit / 60000 + ' minutes). ' + today
     : mode + ' runtime admission limit reached (' + limit / 60000 + ' minutes). ' + today;
   let budget = readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now());
+  budget.ms += Date.now() - started;
   if (budget.ms >= limit) {
     if (properties.getProperty('COLLECTOR_STATUS') !== pauseMessage) properties.setProperty('COLLECTOR_STATUS', pauseMessage);
     return;
 
   }
 
-  const started = Date.now();
-  let closed;
-  try {
-    closed = marketClosed_(now);
-  } catch (err) {
-    addRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now() - started);
-    throw err;
-  }
-
   // Avoid capture work and status writes on known closed holidays.
-  if (closed) {
-    addRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now() - started);
-    return;
-  }
+  if (marketClosed_(now)) return;
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(100)) {
     properties.setProperty('COLLECTOR_STATUS', 'capture overlap; retrying next minute ' + new Date().toISOString());
-    addRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now() - started);
     return;
   }
 
@@ -1306,6 +1312,7 @@ function scheduledCapture() {
     }
 
     budget = readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now());
+    budget.ms += Date.now() - started;
     if (budget.ms >= limit) {
       properties.setProperty('COLLECTOR_STATUS', pauseMessage);
       return;
@@ -1343,10 +1350,6 @@ function scheduledCapture() {
     properties.setProperty('COLLECTOR_STATUS', 'failed ' + mode + ' ' + new Date().toISOString() + ' · ' + message);
     throw err;
   } finally {
-    const ended = Date.now();
-    const b = readRuntimeBudget_(properties, 'RUNTIME_BUDGET', ended);
-    b.ms += ended - started;
-    properties.setProperty('RUNTIME_BUDGET', JSON.stringify(b));
     lock.releaseLock();
   }
 }
@@ -1470,7 +1473,7 @@ function doGet(e) {
         regular_window_ist: regularWindowLabel_(day_(new Date())),
         triggers: triggers,
         calendar: properties.getProperty('MARKET_CALENDAR'),
-        budget: properties.getProperty('RUNTIME_BUDGET'),
+        budget: JSON.stringify(readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now())),
         runtime_policy: runtimePolicy_(properties),
         last_snapshot_at_ms: properties.getProperty('LAST_SNAPSHOT_AT_MS'),
         snapshot_gap: properties.getProperty('SNAPSHOT_GAP'),

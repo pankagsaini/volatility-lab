@@ -357,7 +357,7 @@ assert.equal(web.expiryClock('2026-12-29','2026-12-29T15:30:01+05:30').tVol,0);
 web.deskSessionDay='2026-11-17';
 web.Date = class extends Date {static now(){return Date.parse('2026-11-17T10:00:00+05:30')}};
 
-// The main term curve and comparison tables include the expiry-day contract.
+// The dedicated expiry desk keeps the current contract. Research has already rolled.
 web.window.VL_PUBLIC_STATE={forecasts:{}};
 web.marketCatalog={NIFTY:[
   {expiry:'2026-11-17',kind:'Weekly',sessionDate:'2026-11-17',ivCapturedAt:'2026-11-17T09:16:00+05:30',dte:.05,spot:25000,atm:25000,syn:25000,
@@ -365,10 +365,10 @@ web.marketCatalog={NIFTY:[
   {expiry:'2026-11-24',kind:'Weekly',sessionDate:'2026-11-17',ivCapturedAt:'2026-11-17T09:16:00+05:30',dte:6,spot:25000,atm:25000,syn:25000,
     brokerAtmIv:14,chain:[],iv:14}]};
 web.renderTab2Term();
-assert.deepEqual(Array.from(web.termChart.data.datasets[0].data,p=>p.y),[24,14]);
+assert.deepEqual(Array.from(web.termChart.data.datasets[0].data,p=>p.y),[14]);
 assert.equal(web.termChart.data.datasets.length,2);
 for (const id of ['termMainTableBody','expiryComparisonBody']) {
-  assert(element(id).innerHTML.includes('2026-11-17'));
+  assert(!element(id).innerHTML.includes('2026-11-17'));
   assert(element(id).innerHTML.includes('2026-11-24'));
 }
 
@@ -526,6 +526,18 @@ const repairedIv = {NIFTY:13.6443540611, BANKNIFTY:16.9861869422};
     assert.equal(desk.history(symbol,{eod_observations:[capture]}).find(row=>row[0]===day)[2],'upstox_close');
   }
   web.Date=previousClock;
+}
+{
+  const desk = vm.runInContext('createEodDesk({clock:()=>({tCal:1/365}),blackIv:()=>NaN})',web);
+  const expiry = '2026-11-24';
+  desk.setChains({schema:1,indices:{NIFTY:{day:'2026-11-13',as_of:'2026-11-13T15:40:00+05:30',
+    rate:.06,spot:25000,contracts:{[expiry]:{future:25000,strikes:[[24000,500,1,null,0],[25000,250,3,50,2]]}}}}});
+  const message=desk.closingQuality('NIFTY',expiry);
+  assert.match(message,/1 missing closes/);
+  assert.match(message,/1 outside IV bounds/);
+  assert.match(message,/parity differs/);
+  assert.equal(desk.closingRow('NIFTY',{expiry}).chain[0].closeCallIv,undefined);
+  assert.equal(desk.closingQuality('NIFTY','2026-12-29'),'');
 }
 const tooltip = web.chartOpts('%',false).plugins.tooltip.callbacks.label;
 assert.equal(tooltip({dataset:{label:'Captured IV (%)'},parsed:{y:15.725}}),'IV: 15.72%');
