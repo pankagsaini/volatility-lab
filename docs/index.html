@@ -980,9 +980,11 @@
         var age = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - Date.parse(stamp)) / 1000;
         const spotStamp = liveTimestamp(selected?.spotQuoteAt);
         const spotAge = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - spotStamp) / 1000;
-        var fresh = !!selected?.ivCapturedAt && st.isOpen && (pilot ? pilot.verified : liveSnapshotAccepted) &&
+        const legsMissing = selected?.atmEvidence === false;
+        var fresh = !legsMissing && !!selected?.ivCapturedAt && st.isOpen && (pilot ? pilot.verified : liveSnapshotAccepted) &&
           age >= 0 && age <= 120 && spotAge >= 0 && spotAge <= 120;
         if (!stamp) setLiveCaptureIntegrity('Awaiting option capture for this expiry', 'text-slate-300', true);
+        else if (legsMissing) setLiveCaptureIntegrity('ATM option evidence incomplete · quotes not live', 'text-violet-300', true);
         else if (pilot) setLiveCaptureIntegrity(fresh ? 'Latest broker capture' : 'Last recorded pilot capture', 'text-slate-300', true);
         else if (lastCloudRefresh.kind === 'unavailable') setLiveCaptureIntegrity('Connection unavailable · showing the dated snapshot', 'text-violet-300');
         else if (snapshotSource === 'cloud') showCaptureState(lastCloudIntegrity, st.isOpen, fresh);
@@ -2643,6 +2645,8 @@
             vix: vixQuote ? liveNumber(vixQuote.last_price) : NaN, pcr: completeOi && callOi > 0 ? putOi / callOi : NaN,
             quoteIntegrity: liveBookValid(atm, 'c', asOf) && liveBookValid(atm, 'p', asOf)
               ? 'VALIDATED_EVENT_TIME_TWO_SIDED_BOOK' : 'UNVALIDATED_BROKER_GREEKS' };
+          item.atmEvidence = ['c','p'].every(side => !!atm[side+'Key'] &&
+            (atm[side+'Iv'] > 0 || liveBookValid(atm,side,asOf)));
           item.brokerAtmIv = atm.uCallIv > 0 && atm.uPutIv > 0 ? (atm.uCallIv + atm.uPutIv) / 2 : null;
           item.ivCapturedAt = rec.chain_retrieved_at || rec.retrieved_at;
           item.bookCoverage = optionBookCoverage_(rec, lot);

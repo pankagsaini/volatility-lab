@@ -201,6 +201,13 @@ def replay_quality(expected, published):
         label = f"{sym} {row['date']} {row.get('expiry', '')}"
         line = (f"{label} · {native}/{total} native minutes, {recovered} candle-only, "
                 f"{unresolved} unresolved")
+        # Count scheduled minutes, not just the observations that survived.
+        missing = data.get("missingNativeRanges", []) + data.get("missingBookRanges", [])
+        protected = any(interval[:5] <= "15:15" <= interval[-5:] for interval in missing)
+        if total <= 0 or not 0 <= native <= total or recovered < 0 or native * 100 < 95 * total:
+            alerts.append(f"{label} below 95% scheduled native coverage. {line}")
+        if data.get("nativeClose") is False or data.get("bookAtClose") is False or protected:
+            alerts.append(f"{label} missing protected exit or closing evidence. {line}")
         if unresolved < 0 or unresolved != data.get("unresolvedMinutes", unresolved):
             alerts.append(f"{label} inconsistent replay minute totals.")
         if points is None:
@@ -209,7 +216,8 @@ def replay_quality(expected, published):
             line += (f" · fresh ATM trade pairs {trades}/{points}, sized book pairs {books}/{points}, "
                      f"09:22 trade pairs {data.get('atmTradePairsAt0922', 0)}")
             # A broad coverage failure is distinct from an individual illiquid leg.
-            if not points or min(trades, books)*2 < points:
+            if (not points or min(trades, books)*2 < max(points, total)
+                    or max(trades, books) > points):
                 alerts.append(f"{label} fewer than half of snapshots usable for paired trades or books. {line}")
         if unresolved > 0:
             print(f"::warning::{line}")
