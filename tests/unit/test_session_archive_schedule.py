@@ -32,6 +32,37 @@ def test_limit_scheduled_legacy_upgrades_and_allow_targeted_repair():
     assert job.scan_days(state, today, first) == [first]
 
 
+def test_reimport_preserves_original_close_before_cas_revision(monkeypatch):
+    def sessions(day, spans):
+        def millis(t):
+            return datetime.fromisoformat(day + "T" + t + ":00+05:30").timestamp() * 1000
+
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"status": "success", "data": [
+                    dict(exchange=ex, start_time=millis(start), end_time=millis(end))
+                    for ex, start, end in spans]}
+
+        monkeypatch.setattr(job.requests, "get", lambda *a, **kw: Response())
+        return job.exchange_windows.__wrapped__(day)
+
+    regular = [(ex, "09:15", "15:45") for ex in ("BFO", "NFO")]
+    for day, expected in (("2026-12-04", 386), ("2026-12-07", 391)):
+        rows = sessions(day, regular)
+        assert set(rows) == {"NFO", "BFO"}
+        for periods in rows.values():
+            assert importer.minute_coverage(periods, set(), set(), ())["expectedMinutes"] == expected
+            assert periods[0] == job.session_window(day)
+    assert sessions("2026-12-04", []) == {}
+    split = sessions("2026-12-04", [("BFO", "09:15", "10:00"), ("BFO", "14:00", "15:45")])
+    assert set(split) == {"BFO"} and len(split["BFO"]) == 2 and split["BFO"][-1][1].minute == 45
+    special = sessions("2026-12-04", [("NFO", "14:00", "15:45")])
+    assert special["NFO"][0][1].minute == 45
+
+
 def test_dated_split_session_changes_digest_and_excludes_break(monkeypatch):
     start = datetime(2026, 12, 11, 9, 15, tzinfo=job.IST)
     def at(n):

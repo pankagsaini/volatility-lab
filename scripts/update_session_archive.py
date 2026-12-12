@@ -19,6 +19,7 @@ from scripts.import_replay_sessions import import_sessions, minute_coverage, tra
 from scripts.public_artifact import fetch_json  # noqa: E402
 from scripts.rebuild_backtest_archive import IST, PRIMARY, SECONDARY, published_closes  # noqa: E402
 from scripts.replay_capture_source import fetch_captures, session_sources  # noqa: E402
+from volatility_lab.core.market_calendar import session_window  # noqa: E402
 
 GROUPS = {"primary": PRIMARY, "secondary": SECONDARY}
 FIRST_SESSION = date(2026, 12, 4)  # The five-index manual archive was closed on this date.
@@ -143,7 +144,18 @@ def exchange_windows(day):
             if start.date().isoformat() != day or end.date() != start.date() or end <= start:
                 raise ValueError("Invalid derivative session timing")
             windows.setdefault(exchange, []).append((start, end))
-    return {exchange: trading_periods(periods) for exchange, periods in windows.items()}
+    result = {exchange: trading_periods(periods) for exchange, periods in windows.items()}
+    # Upstox can apply the revised regular close retroactively. Both archived
+    # exchanges had a 15:40 close before 7 Dec. Never infer a missing exchange
+    # or replace a special or split schedule with regular hours.
+    if FIRST_SESSION.isoformat() <= day < "2026-12-07":
+        dated = session_window(day)
+        for exchange, periods in result.items():
+            if (dated and len(periods) == 1 and periods[0][0] == dated[0]
+                    and dated[0].time() == time(9, 15) and dated[1].time() == time(15, 40)
+                    and periods[0][1].time() == time(15, 45)):
+                result[exchange] = trading_periods(dated)
+    return result
 
 
 def receipt_digest(files, closes, day, windows):
