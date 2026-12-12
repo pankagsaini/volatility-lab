@@ -138,6 +138,9 @@
   "2026-12-08": {
     "coverage": {
       "FINNIFTY": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 141,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": true,
         "bookMinutes": 390,
         "candleOnlyMinutes": 0,
@@ -149,9 +152,17 @@
           "13:24"
         ],
         "nativeClose": true,
-        "nativeMinutes": 390
+        "nativeMinutes": 390,
+        "nativePoints": 391,
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "13:24"
+        ]
       },
       "MIDCPNIFTY": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 324,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": true,
         "bookMinutes": 390,
         "candleOnlyMinutes": 0,
@@ -163,9 +174,17 @@
           "13:24"
         ],
         "nativeClose": true,
-        "nativeMinutes": 390
+        "nativeMinutes": 390,
+        "nativePoints": 391,
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "13:24"
+        ]
       },
       "SENSEX": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 324,
+        "atmTradePairsAt0922": 1,
         "bookAtClose": true,
         "bookMinutes": 390,
         "candleOnlyMinutes": 0,
@@ -177,11 +196,16 @@
           "13:24"
         ],
         "nativeClose": true,
-        "nativeMinutes": 390
+        "nativeMinutes": 390,
+        "nativePoints": 391,
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "13:24"
+        ]
       }
     },
-    "coverageVersion": 1,
-    "digest": "c0ec17f5883e761addd436b4b17082ed0c2e806348df4abeb26c433c84dfe1db",
+    "coverageVersion": 2,
+    "digest": "b7f80b9788536ffaf19191f950bfd275d4fac147fab018bc0442a6b0ae370710",
     "files": 391,
     "missing": [],
     "pendingDailyClose": []
