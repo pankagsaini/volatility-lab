@@ -1581,9 +1581,10 @@ function warnBrokerRenewal_(properties, now) {
   }
   if (!Number.isFinite(expires) || expires > now + 35 * day) return;
   const key = 'BROKER_RENEWAL_NOTICE';
-  const last = Number(properties.getProperty(key) || 0);
-  if (last > 0 && now - last < (expires > now + 7 * day ? 7 : 1) * day) return;
-  properties.setProperty(key, String(now));
+  const expiryDay = new Date(expires + 330 * 60000).toISOString().slice(0, 10);
+  const [notifiedDay, last] = (properties.getProperty(key) || '').split('|');
+  if (notifiedDay === expiryDay && now - Number(last) < (expires > now + 7 * day ? 7 : 1) * day) return;
+  properties.setProperty(key, expiryDay + '|' + now);
   throw new Error('Volatility Lab: renew Upstox Analytics access by ' +
-    new Date(expires).toISOString().slice(0, 10) + ' UTC. The minute trigger remains enabled.');
+    expiryDay + ' IST. The minute trigger remains enabled.');
 }

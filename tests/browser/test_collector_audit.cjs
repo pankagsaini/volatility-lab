@@ -475,5 +475,8 @@ for (const script of [source,fs.readFileSync(path.join(__dirname,'../../volatili
   values.set('UPSTOX_TOKEN','opaque');
   ctx.warnBrokerRenewal_(props,start+16*day);
   values.set('UPSTOX_EXPIRES_ON','2027-02-01');
-  assert.throws(()=>ctx.warnBrokerRenewal_(props,start+17*day), /renew Upstox/);
+  assert.throws(()=>ctx.warnBrokerRenewal_(props,start+17*day), /renew Upstox Analytics access by 2027-02-01 IST/);
+  values.set('UPSTOX_EXPIRES_ON','2027-02-03');
+  assert.throws(()=>ctx.warnBrokerRenewal_(props,start+18*day), /renew Upstox Analytics access by 2027-02-03 IST/);
+  ctx.warnBrokerRenewal_(props,start+18*day+60000);
 }
