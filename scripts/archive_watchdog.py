@@ -1,6 +1,7 @@
 """Start a missed post-close import or candle pass from the capture health check."""
 
 from datetime import datetime, time, timedelta
+from hashlib import sha256
 import json
 import os
 import subprocess
@@ -36,13 +37,26 @@ def recent(runs, cutoff):
                for r in runs)
 
 
-def decide(now, read_receipt, list_runs, calendar=sessions):
+def pass_name(day, sources, historical):
+    """Identify a completed pass by session, collector inventories and API phase."""
+    digest = sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:20]
+    phase = "history" if historical else "intraday"
+    return f"upstox-checked-{day}-{digest}-{phase}"
+
+
+def has_receipt(name, runs):
+    trusted = {r["id"] for r in runs if r["status"] == "completed"}
+    return any(not a["expired"] and a["workflow_run"]["id"] in trusted
+               for a in api(f"actions/artifacts?name={name}")["artifacts"])
+
+
+def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt):
     session = latest_session(now, calendar)
     if not session:
         return None
-    day, ready, expected = session
+    day, _, expected = session
     key = day.isoformat()
-    gaps = False
+    gaps = {}
     for group, symbols in GROUPS.items():
         required = expected.intersection(symbols)
         if not required:
@@ -54,22 +68,26 @@ def decide(now, read_receipt, list_runs, calendar=sessions):
             if not recent(list_runs(ARCHIVE), now - 2 * HOUR):
                 return ARCHIVE, key
             return None
-        gaps |= any(coverage[s]["missingNativeRanges"] for s in required)
+        for symbol in required:
+            if coverage[symbol]["missingNativeRanges"]:
+                gaps[symbol] = row["digest"]
 
     if not gaps or recent(list_runs(ARCHIVE), now - timedelta(minutes=20)):
         return None
-    # One historical pass after midnight can resolve empty same-day responses.
-    # Allow the 02:47 IST scheduled archive to trigger that pass first.
-    tomorrow = day + timedelta(days=1)
-    cutoff = ready
-    if now >= datetime.combine(tomorrow, time(3, 30), IST):
-        cutoff = datetime.combine(tomorrow, time.min, IST)
     recovery = list_runs(RECOVERY)
-    if recent(recovery, now - 2 * HOUR):
+    # A green run may have hit the instrument cap. Only a matching receipt
+    # proves that every symbol in this pass was checked.
+    if recent(recovery, now - timedelta(minutes=35)):
         return None
-    if any(r["conclusion"] == "success" and datetime.fromisoformat(r["created_at"]) >= cutoff
-           for r in recovery):
+    if recent([r for r in recovery if r["conclusion"] != "success"], now - 2 * HOUR):
         return None
+    if recovery:
+        if checked(pass_name(key, gaps, True), recovery):
+            return None
+        # Give the usual 02:47 IST run time to recheck empty intraday results.
+        history_due = datetime.combine(day + timedelta(days=1), time(3, 30), IST)
+        if now < history_due and checked(pass_name(key, gaps, False), recovery):
+            return None
     return RECOVERY, key
 
 
