@@ -319,6 +319,17 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   assert.deepEqual(Object.keys(context.expiryMinuteHistory_(store.getProperties(),{...fresh,day:'2026-12-30'}).series),[]);
 }
 
+{
+  const day='2026-12-07', t=hm=>Date.parse(day+'T'+hm+':00+05:30');
+  const row=(exchange,start,end)=>({exchange,start_time:t(start),end_time:t(end)});
+  const hours=context.commonSession_([row('BFO','09:15','15:45'),row('NFO','11:30','12:30'),row('NFO','09:15','10:00')],day);
+  assert.equal(hours.exchanges.NFO.windows.length,2);
+  assert.equal(context.pilotPeriod_(hours.exchanges.NFO,t('10:30')),undefined);
+  assert.equal(context.pilotPeriod_(hours.exchanges.NFO,t('11:30')).end,t('12:30'));
+  assert.equal(context.pilotPeriod_(hours.exchanges.BFO,t('10:30')).end,t('15:45'));
+  assert.throws(()=>context.commonSession_([row('NFO','09:15','10:00'),row('NFO','09:30','11:45')],day),/Overlapping/);
+}
+
 // Exercise the deployed client with concurrent published, direct and per-index receipts.
 async function testPilotRecovery() {
   const day = '2026-12-07';
@@ -329,7 +340,7 @@ async function testPilotRecovery() {
     return {feed:'index-pilot',schema:1,provider:'Upstox',status:symbols.length===3?'complete':'partial',mode:'snapshot',
       day,retrieved_at:stamp,exchange_session:{day,start,end},catalogue:{day,indices:Object.fromEntries(symbols.map(sym=>
         [sym,{option_expiries:[expiry],contracts:{[expiry]:{lot_size:30,weekly:false}}}]))},
-      records:[{label:'quotes',data:Object.fromEntries(symbols.map(sym=>[sym,{instrument_token:keys[sym],last_price:100,timestamp:stamp}]))},
+      records:[{label:'quotes',retrieved_at:stamp,data:Object.fromEntries(symbols.map(sym=>[sym,{instrument_token:keys[sym],last_price:100,timestamp:stamp}]))},
         ...symbols.map(sym=>({label:sym+'|'+expiry,data:[{underlying_key:keys[sym],expiry}]}))]};
   };
   const full=report(now-60000,names), partial=report(now,[names[0]]), recovered=report(now-10000,[names[1]]);

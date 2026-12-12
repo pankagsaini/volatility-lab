@@ -127,3 +127,73 @@ def test_har_does_not_bridge_missing_training_or_target_sessions():
     assert '2026-01-01' in set(full.Origin)
     assert scores(sample[sample.Date != date(2026, 1, 2)]).empty
     assert scores(sample[sample.Date != date(2025, 12, 12)]).empty
+
+
+
+def test_future_or_conflicting_books_cannot_price_atm_with_listed_future():
+    from volatility_lab.pricing.synthetic_future import calculate
+    from volatility_lab.core.quote_quality import assess_quote
+    expiry, t = '2026-12-29', '2026-12-11T15:20:00+05:30'
+    later = '2026-12-11T15:20:04+05:30'
+    future = dict(expiry=expiry, timestamp=t, bid=25020.75, ask=25021.25, bid_qty=75, ask_qty=75)
+    for fields, expected in [({'timestamp':t}, True), ({'timestamp':later}, False),
+                             ({'timestamp':t, 'quote_timestamp':'2026-12-09T13:00:00+05:30'}, False)]:
+        rows = [dict(expiry=expiry, strike=25000, option_type=k, bid=m-.25, ask=m+.25, bid_qty=75,
+                     ask_qty=75, **fields) for k,m in [('CE',225),('PE',205)]]
+        result = calculate(rows,25000,rate=.06,years=18/365,future_quote=future,expiry=expiry,
+                           as_of=t,spot_timestamp=t,dividend=.01)
+        assert (result['Model ATM IV'] is not None) is expected
+        assert (result['Synthetic future'] is not None) is expected
+    assert assess_quote({'timestamp':later},t,3)['reason'] == 'stale_or_future_quote'
+
+
+def test_futures_live_legs_roll_at_expiry_and_preserve_final_candle():
+    from volatility_lab.core.quote_status import futures_display_pairs
+    day = '2026-12-29'
+    master = pd.DataFrame([dict(name='NIFTY', instrument_type='FUT', expiry=x)
+                           for x in [day, '2027-01-25', '2027-02-23', '2027-03-30']])
+    def at(t):
+        return pd.Timestamp(day+'T'+t+'+05:30')
+    def leg(expiry, stamp, now, receipt=None):
+        quote = {'timestamp':at(stamp), 'depth':{'buy':[{'price':25000,'quantity':75}],
+                                                  'sell':[{'price':25001,'quantity':75}]}}
+        return {'expiry':expiry, 'quote':futures_data.quote_value(
+            quote,at(now),expiry=expiry,received=at(receipt) if receipt else None)}
+    after = at('15:30:05')
+    assert str(futures_data.contracts(master,'NIFTY',after).expiry.iloc[0]) == '2027-01-25'
+    assert str(futures_data.contracts(master,'NIFTY',after,history=True).expiry.iloc[0]) == day
+    for stamp, now, receipt in [('15:29:58','15:30:05',None), ('11:00:04','11:00:00',None),
+                                ('09:14:00','09:15:02',None), ('10:59:59','11:00:00','10:59:58')]:
+        assert leg(day,stamp,now,receipt)['quote']['Price'] is None
+    legs = [leg(e,'15:29:58','15:29:59') for e in (day,'2027-01-25')]
+    result = {'legs':legs,'pairs':[futures_data.quote_pair(*legs)]}
+    assert futures_display_pairs(result,True,at('15:29:59'))[0]['Buy spread'] == 1
+    assert futures_display_pairs(result,True,after)[0]['Buy spread'] is None
+    assert result['pairs'][0]['Buy spread'] == 1
+
+
+def test_radar_uses_captured_strike_and_both_clocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(web_data,'DATA',tmp_path)
+    monkeypatch.setattr(web_data,'datetime',Clock)
+    monkeypatch.setattr(option_context,'load_daily_context',lambda *a,**kw: [])
+    monkeypatch.setattr(option_context,'recorded_forecast_context',lambda *a,**kw: {})
+    expiry = '2026-12-29'
+    t, receipt = '2026-12-15T15:29:59+05:30', '2026-12-15T15:30:01+05:30'
+    row = {'Instrument':'NIFTY','Expiry':expiry,'As of':t,'Retrieved at':receipt,'Price':25075,
+           'ATM strike':25050,'IV':14,'IV-RV Spread':3}
+    monkeypatch.setattr(expiry_data,'load_snapshot',lambda *a,**kw: {'rows':[row]})
+    def strike(k,p):
+        leg={'market_data':{'ltp':p}}
+        return dict(expiry=expiry,strike_price=k,call_options=leg,put_options=leg)
+    payload={'provider':'Upstox','valuation':t,'broker_received_at':receipt,
+             'broker_option_chain':[strike(25050,200),strike(25100,300)]}
+    path = tmp_path / f'nifty_option_quotes_{expiry}.json'
+    path.write_text(json.dumps(payload))
+    radar = web_data.get_trade_radar('NIFTY')
+    assert (radar['atm_strike'],radar['straddle_ltp'],radar['straddle_be_low']) == (25050,400,24650)
+    for key in ['valuation','broker_received_at']:
+        for mismatch in ['2026-12-10T09:15:00+05:30','2026-12-15T15:35:00+05:30']:
+            path.write_text(json.dumps({**payload,key:mismatch}))
+            assert web_data.get_trade_radar('NIFTY')['straddle_ltp'] is None
+    row['Retrieved at'] = '2026-12-15T15:30:09+05:30'
+    assert web_data.get_trade_radar('NIFTY')['bias_action'] == 'Withheld'

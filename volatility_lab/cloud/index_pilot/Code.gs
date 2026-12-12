@@ -39,13 +39,24 @@ function brokerBatch_(requests, allowMissing = false) {
   });
 }
 
+function pilotPeriod_(hours, at) {
+  return hours && (hours.windows || [hours]).find(w=>at >= w.start && at < w.end+60000);
+}
+
 function commonSession_(rows, day) {
   if (!Array.isArray(rows)) throw new Error('Invalid market timings');
   const exchanges = {};
   for (const r of rows) {
     if (!['BFO','NFO'].includes(r.exchange) || !Number.isFinite(r.start_time) || !Number.isFinite(r.end_time)
       || r.start_time >= r.end_time || pilotDay_(r.start_time) !== day || pilotDay_(r.end_time) !== day) continue;
-    exchanges[r.exchange] = {start:r.start_time,end:r.end_time};
+    if (!exchanges[r.exchange]) exchanges[r.exchange] = [];
+    exchanges[r.exchange].push({start:r.start_time,end:r.end_time});
+  }
+  for (const [name,periods] of Object.entries(exchanges)) {
+    periods.sort((a,b)=>a.start-b.start);
+    if (periods.some((w,i)=>i && w.start<=periods[i-1].end)) throw new Error('Overlapping exchange windows');
+    exchanges[name] = periods.length===1 ? periods[0] :
+      {start:periods[0].start,end:periods[periods.length-1].end,windows:periods};
   }
   const windows = Object.values(exchanges);
   return windows.length ? {day, exchanges, start:Math.min(...windows.map(w=>w.start)), end:Math.max(...windows.map(w=>w.end))} : null;
@@ -286,7 +297,7 @@ function saveSessionCapture_(props, session, started) {
   const pointer = JSON.stringify({id:receipt.id, stamp:report.retrieved_at, slot, symbols});
   const missing = Object.keys(PILOT_INDEX).filter(sym => {
     const w = session.exchanges?.[sym==='SENSEX'?'BFO':'NFO'] || (!session.exchanges && session);
-    return w && started>=w.start && started<w.end+60000 && !symbols.includes(sym);
+    return pilotPeriod_(w,started) && !symbols.includes(sym);
   });
   const success = {at:report.retrieved_at, slot, status:report.status, spot_symbols:spotSymbols,
     option_only:optionOnly, missing_symbols:missing, marks};
@@ -361,7 +372,10 @@ function checkPilotContinuity_(props, now) {
     if (timing.status !== 'success' || !Array.isArray(timing.data)) issues.push('exchange timings');
     else {
       const session = commonSession_(timing.data, day);
-      const active = w => w && now >= w.start + 8*60000 && now <= w.end;
+      const active = hours => {
+      const w = pilotPeriod_(hours,now);
+      return w && now >= w.start + 8*60000 && now <= w.end;
+    };
       if (active(session?.exchanges.NFO) && !fresh(Number(primary.last_snapshot_at_ms), 8))
         issues.push('primary capture');
       if (Object.values(session?.exchanges || {}).some(active)) {
@@ -456,6 +470,7 @@ function captureSessionMinute() {
     }
     const session = timing.session;
     if (!session || started < session.start || started >= session.end+60000) return;
+    if (!Object.values(session.exchanges || {common:session}).some(w=>pilotPeriod_(w,started))) return;
     const close = Math.floor((session.end-midnight)/60000);
     const exit = Math.max(Math.floor((session.start-midnight)/60000),Math.min(915,close-15));
     // Match the primary consumer policy: 85 minutes, protecting 90 seconds for
@@ -499,7 +514,7 @@ function pilotSnapshot_(session) {
   const indices = {}, chains = [], started = Date.now();
   for (const [sym, scope] of Object.entries(pilotCatalogue_(session.day).indices)) {
     const window = session.exchanges?.[sym === 'SENSEX' ? 'BFO' : 'NFO'] || (!session.exchanges && session);
-    if (!window || started < window.start || started >= window.end+60000) continue;
+    if (!pilotPeriod_(window,started)) continue;
     // BSE 20261125-25 and NSE/FAOP/77356: expiring contracts stop before the segment closes.
     const regular = window.start === Date.parse(session.day+'T09:15:00+05:30');
     const cutoff = regular && session.day >= '2026-12-07' ? Math.min(window.end,Date.parse(session.day+'T15:30:00+05:30')) : window.end;
@@ -593,7 +608,7 @@ function pilotSnapshot_(session) {
   for (const sym of Object.keys(indices)) {
     const q = byKey.get(PILOT_INDEX[sym]);
     const age = now - timestampMillis_(q?.timestamp);
-    const end = session.exchanges?.[sym==='SENSEX'?'BFO':'NFO']?.end ?? session.end;
+    const end = pilotPeriod_(session.exchanges?.[sym==='SENSEX'?'BFO':'NFO'] ?? session,started).end;
     if ((started < end && now >= end) || now >= end+60000) invalid.add(sym);
     if (invalid.has(sym) || (q?.last_price > 0 && age >= 0 && age <= 120000)) continue;
     // The cash index can stop ticking while its options are still trading.

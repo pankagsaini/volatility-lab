@@ -11,15 +11,27 @@ try:
 except ImportError:  # Support existing standalone script entrypoints.
     from market_table import Monitor
 from market_calendar import HOLIDAYS,SPECIAL_SESSIONS,last_trading_day_on_or_before
-from volatility_lab.core.market_calendar import CalendarHorizonError, session_window
+from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, session_window
 from volatility_lab.core.quote_quality import timestamp as quote_timestamp
 from collector_support import serialized,atomic_csv
 
 
-def contracts(master, symbol, now):
+def active_contract(expiry, now):
+    day = pd.Timestamp(expiry).date()
+    if day != now.date():
+        return day > now.date()
+    try:
+        return now < expiry_close(day)
+    except ValueError:
+        return False
+
+
+def contracts(master, symbol, now, *, history=False):
     rows=master[(master.name==symbol)&(master.instrument_type=='FUT')].copy()
     rows['expiry']=pd.to_datetime(rows.expiry).dt.date
     rows=rows[rows.expiry>=now.date()].sort_values('expiry')
+    if not history:
+        rows = rows.loc[rows.expiry.map(lambda d: active_contract(d, now)).astype(bool)]
     if rows.expiry.duplicated().any():raise ValueError('Ambiguous futures contract expiry.')
     return rows.head(3)
 
@@ -31,7 +43,7 @@ def timestamp(value):
         return None
 
 
-def quote_value(quote, now, max_bps=20):
+def quote_value(quote, now, max_bps=20, *, expiry=None, received=None):
     """Admit fresh positive depth, or explicitly dated closing LTP estimates."""
     result={'Price':None,'Bid':None,'Ask':None,'As of':None,'Source':'Unavailable','Status':'Missing quote'}
     if not quote:return result
@@ -44,9 +56,15 @@ def quote_value(quote, now, max_bps=20):
         window = session_window(local)
     except CalendarHorizonError:
         window = None
-    is_live = window is not None and window[0] <= local.floor('min') <= window[1]
+    receipt = timestamp(received) if received is not None else local
+    if receipt is None or receipt > local:
+        return {**result, 'Status':'Invalid quote receipt'}
+    is_live = window is not None and window[0] <= local < window[1]
     if is_live:
-        if not -5<=age<=90:return {**result,'Status':'Stale quote'}
+        if expiry is not None and not active_contract(expiry, local):
+            return {**result,'Status':'Contract no longer trading'}
+        if not 0 <= age <= 90 or not window[0] <= stamp <= receipt:
+            return {**result,'Status':'Stale quote'}
         try:
             bid=quote['depth']['buy'][0];ask=quote['depth']['sell'][0]
             b=float(bid['price']);a=float(ask['price'])
@@ -62,7 +80,7 @@ def quote_value(quote, now, max_bps=20):
         trade_window = session_window(trade.date()) if trade is not None else None
     except CalendarHorizonError:
         trade_window = None
-    if (trade is not None and trade_window is not None and 0<=(local-trade).total_seconds()<=7*86400
+    if (trade is not None and trade_window is not None and trade <= receipt and 0<=(local-trade).total_seconds()<=7*86400
             and trade_window[1]-timedelta(minutes=40) <= trade <= trade_window[1]
             and price is not None and np.isfinite(float(price)) and float(price)>0):
         return {**result,'Price':float(price),'As of':trade.isoformat(),'Source':'Closing LTP estimate','Status':'Dated close; not executable'}
@@ -139,25 +157,30 @@ class FuturesMonitor(Monitor):
 
     @serialized()
     def refresh(self,client,root,symbol,now=None,force_history=False,history_only=False):
+        realtime = now is None
         now=now or datetime.now(IST);self.masters(client,now)
-        listed=contracts(self.nfo,symbol,now)
-        if len(listed)<3:raise MarketDataError('Upstox lists fewer than three futures expiries for this index.')
+        history = contracts(self.nfo,symbol,now,history=True)
+        listed = contracts(self.nfo,symbol,now) if not history_only else history
+        if len(history)<3:raise MarketDataError('Upstox lists fewer than three futures expiries for this index.')
         root.mkdir(parents=True,exist_ok=True)
         atomic_csv(listed,root/f'{symbol}_contracts.csv',index=False)
         quotes={} if history_only else self.request(client,'/quote',params=[('i','NFO:'+s) for s in listed.tradingsymbol])
+        if realtime:
+            now = datetime.now(IST)  # Value the response at receipt, after the network request.
         legs=[];errors=[]
         for row in listed.itertuples():
             expiry=str(row.expiry)
             legs.append({'expiry':expiry,'contract':row.tradingsymbol,'lot_size':int(row.lot_size),
-                         'quote':quote_value(quotes.get('NFO:'+row.tradingsymbol,{}),now)})
-        pairs=[{'Pair':name,**quote_pair(legs[i],legs[i+1])} for i,name in enumerate(['Current - Next','Next - Far'])]
+                         'quote':quote_value(quotes.get('NFO:'+row.tradingsymbol,{}),now,expiry=expiry)})
+        pairs=[{'Pair':name,**quote_pair(legs[i],legs[i+1])} for i,name in enumerate(['Current - Next','Next - Far']) if i+1 < len(legs)]
         result={'provider':getattr(client,'provider','Upstox'),'symbol':symbol,'collected':now.isoformat(),'legs':legs,'pairs':pairs,'history_errors':errors,'history_pending':[]}
         # Save raw provider observations for audit; never any credentials.
         result['raw_quotes']=quotes
         if not history_only:
             with closing(connection(root)) as con,con:
                 con.execute('INSERT OR REPLACE INTO snapshots VALUES (?,?,?)',(symbol,now.isoformat(),json.dumps(result,default=str)))
-        for row in listed.itertuples():
+        # Keep today's expired contract for the final candle and continuous history.
+        for row in history.itertuples():
             end=min(history_cutoff(now),row.expiry);key=(symbol,str(row.expiry),end)
             if key in self.loaded and not force_history:continue
             try:

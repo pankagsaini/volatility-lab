@@ -111,3 +111,22 @@ def test_newer_protected_mark_beats_valid_checkpoint_when_latest_is_partial(tmp_
     assert json.loads(output.read_bytes()) == json.loads(cache.read_bytes()) == good
     snapshot.publish(output, cache)
     assert calls == ["2025-12-08_1515"]  # Repeated outage does not download older marks.
+
+
+
+def test_secondary_periods_are_preserved_and_enforced():
+    captured = report(AT)
+    window = captured['exchange_session']['exchanges']['NFO']
+    window['windows'] = [{'start':window['start'], 'end':int(AT.replace(hour=10).timestamp()*1000)},
+                         {'start':int(AT.timestamp()*1000), 'end':window['end']}]
+    assert snapshot.validated(captured, AT)['exchange_session'] == captured['exchange_session']
+    for field, value in [('start',window['start']+60000), ('end',window['end']-60000),
+                         ('windows',[window['windows'][0],dict(window['windows'][1],start=int(AT.timestamp()*1000)+60000)])]:
+        bad = deepcopy(captured)
+        bad['exchange_session']['exchanges']['NFO'][field] = value
+        with pytest.raises(ValueError):
+            snapshot.validated(bad, AT)
+    bad = deepcopy(captured)
+    bad['records'][-1]['retrieved_at'] = (AT-timedelta(seconds=1)).isoformat()
+    with pytest.raises(ValueError):
+        snapshot.validated(bad, AT)

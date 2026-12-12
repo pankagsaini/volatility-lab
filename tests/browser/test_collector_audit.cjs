@@ -407,6 +407,12 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   assert.equal(context.marketWindow_(new Date(ms('11:01'))).closed,true);
   assert.equal(context.marketWindow_(new Date(ms('11:02'))).closed,true);
   assert.equal(queries,2);
+  state.delete('DATED_NFO_TIMING');
+  timing=[{exchange:'NFO',start_time:ms('11:30'),end_time:ms('12:30')},
+          {exchange:'NFO',start_time:ms('09:15'),end_time:ms('10:00')}];
+  const split=context.marketWindow_(new Date(ms('11:30')));
+  assert.equal(split.windows.length,2);
+  assert.deepEqual([555,600,601,689,690,750,751].map(min=>context.nfoSlot_(split,min)),[0,45,-1,-1,46,106,-1]);
 }
 
 // Retry an interrupted batch once inside its minute. Do not multiply successful,

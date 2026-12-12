@@ -499,19 +499,35 @@ function datedNfoWindow_(properties, targetDay) {
     if (response.getResponseCode() !== 200) return null;
     const body = JSON.parse(response.getContentText());
     if (body.status !== 'success' || !Array.isArray(body.data)) return null;
-    const rows = body.data.filter(row => row.exchange === 'NFO');
-    if (rows.length !== 1) return null;
-    const {start_time:start, end_time:end} = rows[0];
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start ||
-        day_(new Date(start)) !== targetDay || day_(new Date(end)) !== targetDay) return null;
-    const startMins = minute_(new Date(start)), endMins = minute_(new Date(end));
+    const rows = body.data.filter(row => row.exchange === 'NFO').sort((a,b)=>a.start_time-b.start_time);
+    if (!rows.length) return null;
+    const windows = [];
+    for (const {start_time:from, end_time:to} of rows) {
+      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from ||
+          day_(new Date(from)) !== targetDay || day_(new Date(to)) !== targetDay) return null;
+      const startMins = minute_(new Date(from)), endMins = minute_(new Date(to));
+      if (endMins <= startMins || (windows.length && startMins <= windows[windows.length-1].endMins)) return null;
+      windows.push({startMins, endMins});
+    }
+    const start = rows[0].start_time, startMins = windows[0].startMins, endMins = windows[windows.length-1].endMins;
     const weekday = Number(Utilities.formatDate(new Date(start), CONFIG.timeZone, 'u'));
     const special = weekday > 5 || startMins !== CONFIG.regularStartMins || endMins !== regularCloseMinutes_(targetDay);
     const window = {closed:false, special, startMins, endMins, eodStartMins:endMins+5,
       eodEndMins:CONFIG.eodEndMins, label:'Dated broker NFO session', dated:true};
+    if (windows.length > 1) window.windows = windows;
     properties.setProperty(key, JSON.stringify({day:targetDay, window}));
     return window;
   } catch (_) { return null; }
+}
+
+// Keep one daily expiry clock while skipping intervals without trading.
+function nfoSlot_(window, minute) {
+  let offset = 0;
+  for (const span of window.windows || [window]) {
+    if (minute >= span.startMins && minute <= span.endMins) return offset + minute - span.startMins;
+    offset += span.endMins - span.startMins + 1;
+  }
+  return -1;
 }
 
 function marketWindow_(dateObj) {
@@ -601,8 +617,9 @@ function marketWindow_(dateObj) {
     return { closed: true, special: false, label: 'Trading Holiday' };
   }
 
+  const dated = datedNfoWindow_(properties, targetDay);
+  if (dated?.windows) return dated;
   if (!NSE_FO_HOLIDAYS[year]) {
-    const dated = datedNfoWindow_(properties, targetDay);
     if (dated) return dated;
     if (!annual) return { closed: true, special: false, label: 'Market calendar unavailable' };
   }
@@ -837,7 +854,9 @@ function capture_(mode) {
     if (mode === 'snapshot') {
       const session = marketWindow_(now);
       if (session.closed) throw new Error('NFO session is closed');
-      if (session.dated) report.nfo_window = {day:today, startMins:session.startMins, endMins:session.endMins};
+      if (session.windows && nfoSlot_(session,minute_(now)) < 0) throw new Error('NFO session break');
+      if (session.dated) report.nfo_window = {day:today, startMins:session.startMins, endMins:session.endMins,
+        ...(session.windows ? {windows:session.windows} : {})};
       report.nfo_session_validated = true;
     }
     stage = 'catalogue';
@@ -1167,7 +1186,7 @@ function watchdogWorker_(properties) {
   if (minute < 420 || minute > CONFIG.eodEndMins) return;
   const session = marketWindow_(now);
   const at = Number(properties.getProperty('LAST_SNAPSHOT_AT_MS') || 0);
-  if (!session.closed && minute >= session.startMins + 3 && minute <= session.endMins && now.getTime()-at > 3*60000) {
+  if (!session.closed && (session.windows || [session]).some(w=>minute >= w.startMins + 3 && minute <= w.endMins) && now.getTime()-at > 3*60000) {
     properties.setProperty('COLLECTOR_STATUS', 'stale snapshot health alert ' + new Date().toISOString());
   }
 }
@@ -1250,8 +1269,10 @@ function captureWorker_(properties, started) {
     customSpecial = JSON.parse(properties.getProperty('SPECIAL_SESSIONS_JSON') || '{}');
   } catch (e) { }
   const calendar = readJsonProperty_(properties, 'MARKET_CALENDAR', null);
+  const datedTiming = readJsonProperty_(properties,'DATED_NFO_TIMING',null);
   let sp = customSpecial[today] || SPECIAL_SESSIONS[today] ||
-    (calendar?.checked <= today ? calendarSpecial_(calendar, today) : null);
+    (calendar?.checked <= today ? calendarSpecial_(calendar, today) : null) ||
+    (datedTiming?.day === today && datedTiming.window?.windows ? datedTiming.window : null);
   const weekend = weekday > 5;
   // Refresh before selecting a window, including after a failed premarket lookup.
   // Unknown weekends can still discover an announced afternoon session.
@@ -1271,7 +1292,7 @@ function captureWorker_(properties, started) {
     prepareCatalogue_(now, today, properties, snapStart, snapEnd, started);
     return;
   }
-  if (mins < snapStart || mins > snapEnd) return;
+  if (mins < snapStart || mins > snapEnd || (sp?.windows && nfoSlot_(sp,mins)<0)) return;
   const mode = 'snapshot';
   const policy = runtimePolicy_(properties);
   const limit = snapshotAdmissionLimit_(policy, mins, snapStart, snapEnd);
@@ -1298,7 +1319,7 @@ function captureWorker_(properties, started) {
   let failureMessage = null;
 
   try {
-    const slotNumber = mins - snapStart;
+    const slotNumber = sp?.windows ? nfoSlot_(sp,mins) : mins - snapStart;
     const slot = today + '|' + slotNumber;
     const previousSlot = properties.getProperty('LAST_SNAPSHOT_SLOT') || '';
     if (previousSlot === slot) return;

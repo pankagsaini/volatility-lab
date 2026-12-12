@@ -250,8 +250,9 @@ class ExpiryMonitor(base.Monitor):
                 change=(spot/previous-1)*100 if previous>0 else np.nan
 
                 valuation = timestamp(spotq.get('timestamp'))
-                window = session_window(now)
-                if valuation is None or not window or not window[0] <= valuation < window[1] + pd.Timedelta(minutes=1):
+                spot_received = datetime.now(IST)
+                window = session_window(spot_received)
+                if not fresh(valuation, spot_received, max_age=60) or not window or not window[0] <= valuation < window[1] + pd.Timedelta(minutes=1):
                     raise MarketDataError('No current-session spot quote.')
                 valuation = valuation.astimezone(IST)
                 closing = valuation >= window[1]
@@ -265,10 +266,17 @@ class ExpiryMonitor(base.Monitor):
 
                 wanted=['NFO:'+s for s in pd.concat([contracts.tradingsymbol,pd.Series([item['tradingsymbol'] for item in selected_futures])]).drop_duplicates()];quotes={}
 
+                live_quotes = {}
                 batch_size=getattr(client,'quote_batch_size',250)
                 for start in range(0,len(wanted),batch_size):
 
-                    quotes.update(self.request(client,'/quote',params=[('i',s) for s in wanted[start:start+batch_size]]))
+                    batch = self.request(client,'/quote',params=[('i',s) for s in wanted[start:start+batch_size]])
+                    batch_received = datetime.now(IST)
+                    quotes.update(batch)
+                    for key, quote in batch.items():
+                        event = timestamp(quote.get('timestamp')) if isinstance(quote,dict) else None
+                        if event and window[0] <= event < window[1] and event <= batch_received:
+                            live_quotes[key] = quote
 
                 for entry in entries:
 
@@ -293,7 +301,7 @@ class ExpiryMonitor(base.Monitor):
                         continue
                     atm = min(sub.strike.unique(), key=lambda k: (abs(k - spot), k))
                     future_contract,future_reference=future_by_expiry.get(expiry,(None,'No listed monthly future for expiry month'))
-                    future_quote=quotes.get('NFO:'+future_contract['tradingsymbol'],{}) if future_contract else None
+                    future_quote=live_quotes.get('NFO:'+future_contract['tradingsymbol'],{}) if future_contract else None
                     from synthetic_future import calculate as synthetic_future
                     from quote_quality import assess_quote
                     synthetic_rows=[]
@@ -304,7 +312,7 @@ class ExpiryMonitor(base.Monitor):
                         for side,kind in (('call_options','CE'),('put_options','PE')):
                             leg=chain_row.get(side) or {}
                             symbol_name=contract_symbols.get(str(leg.get('instrument_key')))
-                            quote=quotes.get('NFO:'+symbol_name,{}) if symbol_name else {}
+                            quote=live_quotes.get('NFO:'+symbol_name,{}) if symbol_name else {}
                             quality=assess_quote(quote,received,max_spread,closing=False)
                             if quality['accepted']:
                                 synthetic_rows.append({

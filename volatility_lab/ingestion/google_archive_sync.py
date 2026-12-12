@@ -85,11 +85,11 @@ def validate_report(obj, *, historical=False):
         labels.add(rec['label'])
         record_stamp=_aware_timestamp(rec.get('retrieved_at'),'record timestamp')
         age=(stamp-record_stamp).total_seconds()
-        if age < -30.0 or age > 600.0:raise ValueError('Record timestamp outside capture window')
+        if age < 0 or age > 600.0:raise ValueError('Record timestamp outside capture window')
         if 'chain_retrieved_at' in rec:
             chain_stamp = _aware_timestamp(rec['chain_retrieved_at'], 'option-chain capture timestamp')
-            if not -30 <= (stamp-chain_stamp).total_seconds() <= 600:
-                raise ValueError('Option-chain capture timestamp outside capture window')
+            if chain_stamp > record_stamp or not 0 <= (stamp-chain_stamp).total_seconds() <= 600:
+                raise ValueError('Option-chain time outside capture window')
         data=rec.get('data')
         if rec['label']=='quotes':
             if not isinstance(data,dict) or not all(isinstance(q,dict) for q in data.values()):
@@ -186,6 +186,7 @@ def import_validated_report(obj, rate, dividend, spread):
     register(DATA/'monitor.sqlite',rate,dividend,spread)
     cat=obj.get('catalogue',{}).get('indices',{})
     records={r['label']:r for r in obj['records']}
+    quote_receipt = pd.Timestamp(records['quotes']['retrieved_at']) if 'quotes' in records else stamp
     quotes={q.get('instrument_token',k):q for k,q in records.get('quotes',{}).get('data',{}).items()}
     rows=[];catalog={};details=[]
     for symbol,entry in cat.items():
@@ -203,9 +204,12 @@ def import_validated_report(obj, rate, dividend, spread):
                 valuation=None
             else:
                 age_seconds=(stamp-valuation_stamp.tz_convert('Asia/Kolkata')).total_seconds()
-                if obj.get('mode')=='snapshot':
-                    if age_seconds < -30.0 or age_seconds>LIVE_QUOTE_MAX_AGE_SECONDS:valuation=None
-                elif age_seconds < -30.0 or age_seconds>7*86400:valuation=None
+                if not valuation_stamp <= quote_receipt <= stamp:
+                    valuation=None
+                elif obj.get('mode')=='snapshot':
+                    if age_seconds > LIVE_QUOTE_MAX_AGE_SECONDS or (window and valuation_stamp < window[0]):
+                        valuation=None
+                elif age_seconds > 7*86400:valuation=None
         if not valuation:continue
         asof=pd.Timestamp(valuation)
         frame=_cached_one_year_csv(symbol)
@@ -278,7 +282,7 @@ def import_validated_report(obj, rate, dividend, spread):
     return processed
 
 def import_futures(obj,quotes,stamp):
-    from futures_data import connection,quote_value,quote_pair
+    from futures_data import active_contract,connection,quote_value,quote_pair
     from upstox_adapter import provider_timestamp
     from upstox_archive import connect as research
     from upstox_data import INDICES
@@ -287,17 +291,21 @@ def import_futures(obj,quotes,stamp):
         window = session_window(stamp)
     except CalendarHorizonError:
         window = None
-    quote_now=stamp.replace(hour=18,minute=0) if not window else stamp
+    receipt = next((r['retrieved_at'] for r in obj['records'] if r['label']=='quotes'), stamp)
+    live = window is not None and window[0] <= stamp < window[1]
     cat=obj.get('catalogue',{}).get('indices',{})
     for symbol,entry in cat.items():
         if symbol not in INDICES:continue
         legs=[]
-        for f in entry['futures']:
+        for f in sorted(entry['futures'], key=lambda row: row['expiry']):
+            if live and not active_contract(f['expiry'], stamp):
+                continue
             q=dict(quotes.get(f['instrument_key'],{}))
             for k in ('timestamp','last_trade_time'):q[k]=provider_timestamp(q.get(k))
-            legs.append({'expiry':f['expiry'],'contract':f.get('trading_symbol',f['instrument_key']),'lot_size':None,'quote':quote_value(q,quote_now)})
-        if len(legs)==3:
-            pairs=[{'Pair':n,**quote_pair(legs[i],legs[i+1])} for i,n in enumerate(['Current - Next','Next - Far'])]
+            legs.append({'expiry':f['expiry'],'contract':f.get('trading_symbol',f['instrument_key']),'lot_size':None,'quote':quote_value(q,stamp,expiry=f['expiry'],received=receipt)})
+        if len(legs)>=2:
+            legs = legs[:3]
+            pairs=[{'Pair':n,**quote_pair(legs[i],legs[i+1])} for i,n in enumerate(['Current - Next','Next - Far']) if i+1 < len(legs)]
             if any(p['Spread'] is not None for p in pairs):
                 result={'provider':'Upstox','symbol':symbol,'collected':stamp.isoformat(),'legs':legs,'pairs':pairs,'history_errors':[],'history_pending':[],'capture_source':'Google Drive'}
                 with closing(connection(root)) as con,con:con.execute('INSERT OR IGNORE INTO snapshots VALUES(?,?,?)', (symbol,stamp.isoformat(),json.dumps(result)))

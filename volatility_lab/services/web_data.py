@@ -11,7 +11,7 @@ import pandas as pd
 
 from market_data import IST
 from volatility_lab.core.market_calendar import CalendarHorizonError, session_window, expiry_close, SPECIAL_SESSIONS
-from volatility_lab.pricing.pricing_policy import fresh, number
+from volatility_lab.pricing.pricing_policy import fresh, number, timestamp
 
 ROOT = PACKAGE_ROOT
 DATA = runtime_data_dir()
@@ -478,6 +478,26 @@ def get_vol_surface_payload(
     }
 
 
+def _radar_straddle(symbol, expiry, strike, valuation, receipt):
+    """The latest chain file may have rolled independently of the saved monitor row."""
+    if strike is None or receipt is None:
+        return None
+    try:
+        path = DATA / f"{symbol.lower()}_option_quotes_{expiry}.json"
+        payload = json.loads(path.read_text(encoding='utf-8'))
+        if (payload.get('provider') != 'Upstox' or timestamp(payload.get('valuation')) != valuation
+                or timestamp(payload.get('broker_received_at')) != receipt):
+            return None
+        matches = [r for r in payload['broker_option_chain'] if r.get('expiry') == expiry
+                   and number(r.get('strike_price')) == strike]
+        if len(matches) != 1:
+            return None
+        prices = [positive(matches[0][side]['market_data']['ltp']) for side in ('call_options','put_options')]
+        return round(sum(prices), 2) if all(prices) else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]:
     """Executive trade opportunity radar and ATM expected expiry move metrics."""
     from expiry_data import load_snapshot
@@ -516,7 +536,10 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
     except CalendarHorizonError:
         return {'symbol': symbol, 'expiry': exp, 'as_of': captured.isoformat(),
                 'error': 'Exchange calendar unavailable', 'bias_action': 'Withheld'}
-    if not window or not window[0] <= now < window[1] or not fresh(captured, now) or captured < window[0]:
+    receipt = timestamp(row.get('Retrieved at'))
+    invalid_receipt = row.get('Retrieved at') is not None and (
+        not fresh(receipt, now) or not window or receipt < window[0])
+    if invalid_receipt or not window or not window[0] <= now < window[1] or not fresh(captured, now) or captured < window[0]:
         return {'symbol': symbol, 'expiry': exp, 'as_of': captured.isoformat(),
                 'error': 'Current-session quote unavailable', 'bias_action': 'Withheld'}
 
@@ -556,27 +579,8 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
     else:
         basis_status = 'Parity Reference'
 
-    # Compute ATM straddle LTP from option chain file
-    straddle_ltp = None
-    strike_step = 50.0 if ('NIFTY' in symbol.upper() and 'BANK' not in symbol.upper()) else 100.0
-    atm_strike_r = round(spot / strike_step) * strike_step
-    try:
-        chain_file = DATA / f"{symbol.lower()}_option_quotes_{exp}.json"
-        if chain_file.exists():
-            import json as _json
-            _content = _json.loads(chain_file.read_text(encoding='utf-8'))
-            _chain = _content.get('broker_option_chain', [])
-            _atm_row = next(
-                (r for r in _chain if abs(float(r.get('strike_price', 0)) - atm_strike_r) < (strike_step * 0.6)),
-                None
-            )
-            if _atm_row:
-                c_ltp = number((_atm_row.get('call_options') or {}).get('market_data', {}).get('ltp'))
-                p_ltp = number((_atm_row.get('put_options') or {}).get('market_data', {}).get('ltp'))
-                if c_ltp is not None and p_ltp is not None and min(c_ltp, p_ltp) > 0:
-                    straddle_ltp = round(c_ltp + p_ltp, 2)
-    except Exception:
-        straddle_ltp = None
+    atm_strike_r = positive(row.get('ATM strike'))
+    straddle_ltp = _radar_straddle(symbol, exp, atm_strike_r, captured, receipt)
 
     return {
         'symbol': symbol,
@@ -613,6 +617,7 @@ def get_trade_radar(symbol: str, expiry: Optional[str] = None) -> Dict[str, Any]
 def get_futures_carry_payload() -> Dict[str, Any]:
     """Futures basis, roll spread, and annualized carry."""
     from futures_data import load_latest
+    from volatility_lab.core.quote_status import futures_display_pairs
     from pricing_inputs import get_rate
 
     rate_info = get_rate()
@@ -626,7 +631,7 @@ def get_futures_carry_payload() -> Dict[str, Any]:
         results.append({
             'symbol': symbol,
             'collected': latest.get('collected'),
-            'pairs': latest.get('pairs', []),
+            'pairs': futures_display_pairs(latest, connected=True, now=datetime.now(IST)),
             'legs': latest.get('legs', [])
         })
 

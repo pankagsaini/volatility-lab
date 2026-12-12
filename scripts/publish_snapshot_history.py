@@ -12,8 +12,10 @@ IST = timezone(timedelta(hours=5, minutes=30))
 SOURCE = "Upstox option_greeks.iv"
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from volatility_lab.core.market_calendar import expiry_close, research_session
+from volatility_lab.core.market_calendar import CalendarHorizonError, expiry_close, research_session, session_window
+from volatility_lab.pricing.pricing_policy import book, timestamp as event_time
 from volatility_lab.ingestion.google_archive_sync import validate_report
+from scripts.snapshot_membership import _primary_cutoff, dated_nfo_period
 
 
 def timestamp(value):
@@ -39,22 +41,33 @@ def average(values):
             all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in values) else None)
 
 
-def anchor_point(row, rec, raw, path):
+def capture_period(raw, mark_at):
+    if raw.get("nfo_window") is not None:
+        return dated_nfo_period(raw, mark_at)
+    try:
+        return session_window(mark_at)
+    except CalendarHorizonError:
+        return None
+
+
+def anchor_point(row, rec, raw, path, *, lot=1):
     books = [(row.get(side) or {}).get("market_data") or {} for side in ("call_options", "put_options")]
     mark_at = timestamp(raw["retrieved_at"])
-    def valid(book):
-        bid, ask = book.get("bid_price"), book.get("ask_price")
-        return (book.get("quote_timestamp") and bid and ask and ask > bid > 0
-                and (book.get("bid_qty") or 0) > 0 and (book.get("ask_qty") or 0) > 0
-                and 0 <= (mark_at-timestamp(book["quote_timestamp"])).total_seconds() <= 120)
-    valid_pair = all(valid(b) for b in books) and abs((timestamp(books[0]["quote_timestamp"])
-                    - timestamp(books[1]["quote_timestamp"])).total_seconds()) <= 30
+    receipt = timestamp(rec["retrieved_at"])
+    window = capture_period(raw, mark_at)
+    validated = [book(b, mark_at) for b in books]
+    valid_pair = (window is not None and type(lot) is int and lot > 0
+                  and all(all(type(b.get(k)) in (int, float) and b[k] >= lot for k in ("bid_qty","ask_qty"))
+                          for b in books)
+                  and window[0] <= receipt <= mark_at < window[1]
+                  and all(b and window[0] <= b["timestamp"] <= receipt for b in validated)
+                  and abs((validated[0]["timestamp"]-validated[1]["timestamp"]).total_seconds()) <= 30)
     return {"t": mark_at.astimezone(IST).strftime("%H:%M"), "atm": row["strike_price"], "expiry": row["expiry"],
             "snapshotId": rec.get("chain_retrieved_at", rec["retrieved_at"]), "markAt": raw["retrieved_at"],
             "iv": average(pair(row)), "ivSource": SOURCE, "archiveFile": path.name,
             "markSource": "paired_book_mid" if valid_pair else None, "cQuoteAt": books[0].get("quote_timestamp"),
             "pQuoteAt": books[1].get("quote_timestamp"),
-            "strad": sum(b["bid_price"] + b["ask_price"] for b in books)/2 if valid_pair else None}
+            "strad": sum(b['mid'] for b in validated) if valid_pair else None}
 
 
 def build(archive, day):
@@ -67,10 +80,24 @@ def build(archive, day):
         raw = snapshot(path)
         if raw.get("nfo_session_validated") is not True or raw.get("day") != day:
             continue
+        mark_at = timestamp(raw["retrieved_at"])
+        window = capture_period(raw, mark_at)
+        if not window or not window[0] <= mark_at < window[1]+timedelta(minutes=1):
+            continue
         for rec in raw["records"]:
             if not re.fullmatch(r"(NIFTY|BANKNIFTY)\|\d{4}-\d{2}-\d{2}", rec["label"]):
                 continue
             symbol, expiry = rec["label"].split("|")
+            received = timestamp(rec["retrieved_at"])
+            greeks_at = timestamp(rec.get("chain_retrieved_at", rec["retrieved_at"]))
+            if not window[0] <= greeks_at <= received <= mark_at or (mark_at-greeks_at).total_seconds() > 120:
+                continue
+            try:
+                end = _primary_cutoff(raw, day) if expiry == day else expiry_close(expiry)
+            except CalendarHorizonError:
+                end = None  # Retain unmodelled broker observations beyond the sourced calendar.
+            if expiry < day or (expiry == day and (end is None or mark_at >= end)):
+                continue
             rows = rec["data"]
             spot = rows[0]["underlying_spot_price"]
             atm = min(rows, key=lambda r: (abs(r["strike_price"]-spot), r["strike_price"]))
@@ -82,8 +109,14 @@ def build(archive, day):
             if path != paths[-1]:
                 continue
             risk = (raw.get("risk_metrics") or {}).get(symbol, {})
-            quotes = next(r["data"] for r in raw["records"] if r["label"] == "quotes")
-            by_key = {q["instrument_token"]: q for q in quotes.values()}
+            quotes = next(r for r in raw["records"] if r["label"] == "quotes")
+            quote_receipt = timestamp(quotes["retrieved_at"])
+            by_key = {}
+            for q in quotes["data"].values():
+                event = event_time(q.get("timestamp"))
+                if (event and window[0] <= event <= quote_receipt <= mark_at and (mark_at-event).total_seconds() <= 120
+                        and q.get("instrument_token")):
+                    by_key[q["instrument_token"]] = q
             future = next((f for f in raw["catalogue"]["indices"][symbol]["futures"] if f["expiry"] == expiry), {})
             chain = []
             for row in rows:
@@ -100,14 +133,17 @@ def build(archive, day):
                 node["mktIv"] = node["pIv"] if node["k"] < spot else node["cIv"]
                 chain.append(node)
             calls = sum(n["cOi"] or 0 for n in chain)
-            prices = [((atm.get(s) or {}).get("market_data") or {}).get("ltp") for s in ("call_options","put_options")]
-            end = expiry_close(expiry)
+            meta = raw["catalogue"]["indices"][symbol]
+            lot = (meta.get("option_lot_sizes") or {}).get(expiry)
+            if lot is None:
+                lot = ((meta.get("contracts") or {}).get(expiry) or {}).get("lot_size")
+            straddle = anchor_point(atm, rec, raw, path, lot=lot)["strad"]
             opt = {"expiry": expiry, "kind": "Monthly" if future else "Weekly", "sessionDate": day,
-                   "dte": (end-timestamp(raw["retrieved_at"])).total_seconds()/86400, "spot": spot, "atm": atm["strike_price"],
+                   "dte": (end-mark_at).total_seconds()/86400 if end else None, "spot": spot, "atm": atm["strike_price"],
                    "chain": chain, "brokerAtmIv": average(pair(atm)),
                    "iv": average(pair(atm)), "ivSource": SOURCE, "pricingModel": "Captured Upstox IV",
                    "cIv": pair(atm)[0], "pIv": pair(atm)[1], "upstoxCallIv": pair(atm)[0], "upstoxPutIv": pair(atm)[1],
-                   "strad": sum(prices) if average(prices) is not None else None,
+                   "strad": straddle,
                    "fut": by_key.get(future.get("instrument_key"), {}).get("last_price"), "syn": None,
                    "vix": by_key.get("NSE_INDEX|India VIX", {}).get("last_price"), "ivPct": None,
                    "pcr": sum(n["pOi"] or 0 for n in chain)/calls if calls else None,
@@ -118,10 +154,13 @@ def build(archive, day):
             catalog[symbol].append(opt)
     if not all(catalog.values()):
         raise ValueError("Latest archive lacks validated broker chains")
-    desk_day = research_session(timestamp(raw["retrieved_at"])).isoformat()
+    try:
+        desk_day = research_session(timestamp(raw["retrieved_at"])).isoformat()
+    except CalendarHorizonError:
+        desk_day = None
     for sym, items in catalog.items():
         items.sort(key=lambda x: x["expiry"])
-        front = next((i for i in items if i["expiry"] > desk_day), None)
+        front = next((i for i in items if desk_day and i["expiry"] > desk_day), None)
         # The day may have an underlying close recorded by a separate historical source.
         if front:
             old = next((r for r in history[sym] if r["d"] == day), {})
