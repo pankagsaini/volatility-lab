@@ -18,12 +18,10 @@ const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'
   pricingInputs:null, regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/forward-bands.js'),'utf8'),web);
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/option-move.js'),'utf8'),web);
 const calendarSource = fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8');
 // The dated fixtures reproduce the desk before the 2027 calendar was published.
 vm.runInContext(calendarSource.replace(/const annual = .*?; \/\/ verified annual schedules/, 'const annual = {};'),web);
-for (const name of ['forwardRateReceipts','escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
+for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',

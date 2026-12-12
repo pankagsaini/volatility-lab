@@ -1,7 +1,6 @@
 /* Compare two observed books for one contract. Premium contributions are points per unit. */
 const OptionMove = (() => {
   const yearMs = 365*86400000;
-  const clock = value => new Date(value).toLocaleTimeString('en-GB',{timeZone:'Asia/Kolkata',hour12:false});
   function earlier(current, previous) {
     if (!previous || current.symbol!==previous.symbol || current.expiry!==previous.expiry ||
         current.sessionDate!==previous.sessionDate || current.lotSize!==previous.lotSize) return null;
@@ -47,33 +46,5 @@ const OptionMove = (() => {
     if (![actual,delta,gamma,vega,theta,residual,exact].every(Number.isFinite)) return {reason:'The model could not price both observations.'};
     return {start,end,actual,delta,gamma,vega,theta,residual,exact};
   }
-  function render(doc,row,receipts,pricer) {
-    const panel=doc.getElementById('optionMovePanel');
-    if (!panel || !panel.open) return;
-    const strike=doc.getElementById('moveStrike'), side=doc.getElementById('moveSide');
-    const values=(row?.chain || []).map(n=>String(n.k));
-    const identity=[row?.symbol,row?.expiry,values.join(',')].join('/');
-    if (strike.dataset.scope!==identity) {
-      const saved=strike.dataset.expiry===row?.expiry && strike.dataset.symbol===row?.symbol ? strike.value : '';
-      strike.replaceChildren(...values.map(value=>new Option(value,value)));
-      strike.value=values.includes(saved)?saved:String(row?.atm);
-      strike.dataset.scope=identity; strike.dataset.expiry=row?.expiry || ''; strike.dataset.symbol=row?.symbol || '';
-    }
-    const result=compare(row,Number(strike.value),side.value,receipts,pricer);
-    const body=doc.getElementById('moveRows'), status=doc.getElementById('moveStatus');
-    body.replaceChildren();
-    doc.getElementById('moveTable').hidden=!!result.reason;
-    if (result.reason) {status.textContent=result.reason;return;}
-    const fmt=n=>(n>0?'+':'')+n.toFixed(2);
-    const {start,end}=result;
-    status.textContent=row.symbol+' '+row.expiry+' · '+strike.value+' '+(side.value==='c'?'call':'put')+
-      ' · '+row.sessionDate+' · '+clock(start.at)+'–'+clock(end.at)+' IST. Midpoint '+start.mid.toFixed(2)+' → '+end.mid.toFixed(2)+
-      ' ('+fmt(result.actual)+' points). Future '+start.forward.toFixed(2)+' → '+end.forward.toFixed(2)+
-      '. IV '+start.iv.toFixed(2)+'% → '+end.iv.toFixed(2)+'%.';
-    for(const [label,value] of [['Future move · delta',result.delta],['Curvature · gamma',result.gamma],['IV move · vega',result.vega],
-      ['Elapsed time · theta',result.theta],['Unexplained difference',result.residual],['Full model repricing (cross-check)',result.exact]]) {
-      const tr=body.insertRow(); tr.insertCell().textContent=label; tr.insertCell().textContent=fmt(value);
-    }
-  }
-  return {earlier,compare,render};
+  return {earlier, compare};
 })();

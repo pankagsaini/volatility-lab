@@ -12,8 +12,7 @@ const RollingReplay = (() => {
     if (!Object.hasOwn(steps,c.symbol) || !['MONTH','WEEK'].includes(c.cycle) ||
         (c.cycle==='WEEK' && !['NIFTY','SENSEX'].includes(c.symbol))) throw Error('Choose an available expiry series.');
     if (!Number.isInteger(c.distance) || c.distance<0 || c.distance>10) throw Error('Short strikes must be 0–10 steps from ATM.');
-    if (c.loss!==null && (!positive(c.loss) || !Number.isInteger(c.width) || c.width<1 || c.width+c.distance>10))
-      throw Error('Enter a positive loss trigger and keep both wings within 10 steps of the opening ATM.');
+    if (c.loss!=null) throw Error('Automatic adjustments are no longer supported. Reload the backtest.');
     if (!Number.isFinite(c.slip) || c.slip<0) throw Error('Slippage must be zero or positive.');
     for (const [lo,hi] of [[c.hvMin,c.hvMax],[c.spreadMin,c.spreadMax]]) {
       if ([lo,hi].some(n=>n!==null && !Number.isFinite(n)) || (lo!==null && hi!==null && lo>hi)) throw Error('Check the volatility bounds.');
@@ -32,6 +31,14 @@ const RollingReplay = (() => {
     const mean=returns.reduce((a,b)=>a+b,0)/30;
     return 100*Math.sqrt(245*returns.reduce((a,b)=>a+(b-mean)**2,0)/29);
   }
+  function entryStatus(hv,spread,c) {
+    const checks=[[hv,c.hvMin,c.hvMax],[spread,c.spreadMin,c.spreadMax]];
+    if (checks.some(([v,lo,hi])=>Number.isFinite(v) && ((lo!==null && v<lo)||(hi!==null && v>hi))))
+      return {status:'Filtered',reason:'Outside entry bounds'};
+    if (checks.some(([v,lo,hi])=>!Number.isFinite(v) && (lo!==null || hi!==null)))
+      return {status:'Incomplete',reason:'Missing prior HV30 or signal-minute ATM IV'};
+    return null;
+  }
   function trade(day, bars, hv, c) {
     const start=minute(c.start), end=minute(c.exit), step=steps[c.symbol];
     const why=(status,reason)=>({day,status,reason,hv});
@@ -42,55 +49,26 @@ const RollingReplay = (() => {
     const atmCall=quote(signal,atm,'CE')?.iv, atmPut=quote(signal,atm,'PE')?.iv;
     const iv=positive(atmCall)&&positive(atmPut)?(atmCall+atmPut)/2:null;
     const spread=iv!==null && hv!==null ? iv-hv : null;
-    const checks=[[hv,c.hvMin,c.hvMax],[spread,c.spreadMin,c.spreadMax]];
-    if (checks.some(([v,lo,hi])=>v!==null && ((lo!==null && v<lo)||(hi!==null && v>hi))))
-      return {...why('Filtered','Outside entry bounds'),iv,spread};
-    if (checks.some(([v,lo,hi])=>v===null && (lo!==null || hi!==null)))
-      return {...why('Incomplete','Missing prior HV30 or signal-minute ATM IV'),iv,spread};
-    const legs=[];
-    function openPair(t,sign,offset) {
-      const pair=['PE','CE'].map((side,i)=>{
-        const strike=atm+(i?1:-1)*offset*step, price=quote(bars.get(t),strike,side)?.close;
-        return {side,strike,sign,at:fmt(t),entry:price};
-      });
-      if (pair.some(l=>!positive(l.entry) || (sign<0 && l.entry<=c.slip))) return false;
-      legs.push(...pair);
-      return true;
-    }
-    if (!openPair(start+1,-1,c.distance)) return why('Incomplete','Missing original short-leg fill at '+fmt(start+1));
+    const excluded=entryStatus(hv,spread,c);
+    if (excluded) return {day,hv,iv,spread,...excluded};
+    const legs=['PE','CE'].map((side,i)=>{
+      const strike=atm+(i?1:-1)*c.distance*step;
+      return {side,strike,sign:-1,at:fmt(start+1),entry:quote(bars.get(start+1),strike,side)?.close};
+    });
+    if (legs.some(l=>!positive(l.entry) || l.entry<=c.slip))
+      return {...why('Incomplete','Missing original short-leg fill at '+fmt(start+1)),iv,spread};
     const credit=legs[0].entry+legs[1].entry;
     const entrySpot=bars.get(start+1)?.spot;
     const risk={shortCallPerUnit:positive(entrySpot)?entrySpot:null,shortPutPerUnit:positive(entrySpot)?entrySpot:null};
-    let trigger=null, hedgeEvidence=null;
-    const unresolved=reason=>({...why('Unresolved',reason),iv,spread,legs,risk,trigger,hedgeEvidence});
-    if (c.loss!==null) {
-      for (let t=start+2;t<end;t++) {
-        const prices=legs.map(l=>quote(bars.get(t),l.strike,l.side)?.close);
-        if (!prices.every(positive)) return unresolved('Cannot evaluate the loss trigger at '+fmt(t));
-        if ((prices[0]+prices[1]-credit)*100+1e-9<credit*c.loss) continue;
-        trigger=fmt(t);
-        hedgeEvidence={thresholdLoss:round(credit*c.loss/100),observedLoss:round(prices[0]+prices[1]-credit),nextClose:null};
-        for (let later=t+1;later<=end;later++) {
-          const pair=legs.map(l=>quote(bars.get(later),l.strike,l.side)?.close);
-          if (!pair.every(positive)) continue;
-          hedgeEvidence.nextClose={at:fmt(later),loss:round(pair[0]+pair[1]-credit)};
-          break;
-        }
-        // A scheduled exit takes precedence over an adjustment due on the same bar.
-        if (t+1<end && !openPair(t+1,1,c.distance+c.width))
-          return {...unresolved('Missing protective wing fill at '+fmt(t+1)),trigger};
-        break;
-      }
-    }
-    let gross=0,slippage=0;
+    let gross=0;
     for (const leg of legs) {
       leg.exit=quote(bars.get(end),leg.strike,leg.side)?.close;
-      if (!positive(leg.exit)) return {...unresolved('Missing '+leg.strike+leg.side+' at '+fmt(end)),trigger};
-      gross+=leg.sign*(leg.exit-leg.entry);
-      slippage+=c.slip+(leg.sign>0?Math.min(leg.exit,c.slip):c.slip);
+      if (!positive(leg.exit)) return {...why('Unresolved','Missing '+leg.strike+leg.side+' at '+fmt(end)),iv,spread,legs,risk};
+      gross+=leg.entry-leg.exit;
     }
-    return {day,status:'Closed',atm,iv,hv,spread,credit:round(credit),trigger,legs,risk,hedgeEvidence,
+    const slippage=4*c.slip;
+    return {day,status:'Closed',atm,iv,hv,spread,credit:round(credit),legs,risk,
       gross:round(gross),slippage:round(slippage),net:round(gross-slippage),exit:fmt(end)};
   }
-  return {steps,minute,fmt,positive,validate,hv30,trade};
+  return {steps,minute,fmt,positive,validate,hv30,entryStatus,trade};
 })();

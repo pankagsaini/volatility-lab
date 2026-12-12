@@ -282,8 +282,10 @@ const server = http.createServer((request,response) => {
     const archive=await require('./test_rolling_replay.cjs').driveFixture();
     const endpoint=fs.readFileSync(path.join(root,'docs/scripts/rolling-workspace.js'),'utf8').match(/const endpoint='([^']+)'/)[1];
     let addWindow=false, correctedWindow=false;
+    const rollingRequests=[];
     await page.route(endpoint+'*',route=>{
       const params=Object.fromEntries(new URL(route.request().url()).searchParams);
+      if (params.action==='replay') rollingRequests.push(JSON.parse(params.config));
       const json=archive.reply(params);
       if (params.action==='catalog') {
         if (correctedWindow) json.windows[0].revision='b'.repeat(32);
@@ -293,8 +295,8 @@ const server = http.createServer((request,response) => {
       return route.fulfill({json,headers:{'Access-Control-Allow-Origin':'*'}});
     });
     await page.locator('#wsBacktestBtn').click();
-    const backtestGuide = await openLinkedPage(page, page.locator('#workspaceBacktest a[href="documentation.html#backtests"]'));
-    await backtestGuide.close();
+    assert.equal(await page.locator('#workspaceBacktest a[href*="documentation"], #rollingHedge, #rollingWidth, #rollingLoss').count(),0);
+    assert.equal(await page.locator('a[href="documentation.html"]').count(),1);
     await page.locator('#rollingRun:enabled').waitFor();
     assert.equal(await page.locator('#rollingFolder,#rollingFiles').count(),0);
     addWindow=true;
@@ -307,6 +309,20 @@ const server = http.createServer((request,response) => {
     await page.locator('#rollingRun').click();
     await page.locator('#rollingResults').waitFor();
     assert.match(await page.locator('#rollingAmount').textContent(),/-6.00 premium points/);
+    assert.equal(rollingRequests[0].loss,null);
+    assert.equal(await page.locator('#rollingDrawdown').textContent(),'6.00 pts');
+    assert.match(await page.locator('#rollingWorst').textContent(),/2026-11-18/);
+    assert(await page.locator('#rollingComparison').isHidden());
+    await page.locator('#rollingForm details > summary').click();
+    await page.locator('#rollingHvMin').fill('0');
+    await page.locator('#rollingRun').click();
+    await page.locator('#rollingComparison').waitFor();
+    assert.equal(rollingRequests.length,2,'Comparing conditions must reuse the same price request');
+    assert.equal(rollingRequests[1].hvMin,null);
+    assert.equal(await page.locator('#rollingComparisonRows tr').count(),2);
+    assert.match(await page.locator('#rollingComparisonRows tr').last().innerText(),/-6.00/);
+    await page.locator('#rollingHvMin').fill('');
+    await page.locator('#rollingForm details > summary').click();
     await page.locator('#rollingFrom').fill('2026-11-17');
     await page.locator('#rollingRun').click();
     await page.locator('#rollingResults').waitFor();
@@ -551,8 +567,9 @@ const server = http.createServer((request,response) => {
     await page.locator('#runBacktestBtn').click();
     await page.locator('#btResults').waitFor();
     assert.match(await page.locator('#btLedgerBody').textContent(),/Stop loss|Profit target/);
-    await page.locator('.bt-trade-details > summary').click();
+    assert(await page.locator('#btTotals').isVisible());
     assert(await page.locator('#btPerformance').isVisible());
+    await page.locator('.bt-trade-details > summary').click();
     assert.match(await page.locator('#btDrawdown').textContent(),/₹/);
     await page.locator('.bt-trade-details > summary').click();
     await page.locator('#cxTarget').fill('');
@@ -625,7 +642,7 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-sym="NIFTY"]').click();
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'term');
     assert((await page.locator('#termMainTableBody').textContent()).includes('2026-11-17'));
-    assert((await page.locator('#forwardBandSummary').textContent()).includes('NIFTY'));
+    assert.equal(await page.locator('#forwardBandHeading,#optionMovePanel,#expiryBasisPanel,#smileForwardQuality').count(),0);
     assert((await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
     assert.match(await page.locator('#zerodteContractBadge').innerText(),/NIFTY 2026-11-17 · active/);
@@ -718,15 +735,13 @@ const server = http.createServer((request,response) => {
       'The updated forecast appears on the term chart');
     assert((await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
       'The comparison and chart show the same latest daily forecast');
-    assert.equal(await page.locator('#panel-term details').count(),2);
+    assert.equal(await page.locator('#panel-term details').count(),1);
     assert.equal(await page.locator('#panel-term details[open]').count(),0);
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
     assert.equal(await page.locator('#panel-smile details[open]').count(),0);
-    await page.locator('#optionMovePanel summary').click();
-    await page.locator('#moveStatus').filter({hasText:/Waiting|needs two|Midpoint/}).waitFor();
-    await page.locator('#optionMovePanel summary').click();
+    assert.equal(await page.locator('#panel-smile details').count(),1);
     await page.locator('[data-tab="term"]').click();
     const displayedRisk = await page.locator('#kpiHvGarch').textContent();
     const firstTerm = await page.locator('#termMainTableBody tr').first().locator('td').allTextContents();
@@ -759,8 +774,6 @@ const server = http.createServer((request,response) => {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'0DTE desk must not overflow on mobile');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-0dte.png'),fullPage:true});
     await page.locator('[data-tab="term"]').click();
-    await page.locator('#panel-term summary').filter({hasText:'Strike intervals'}).click();
-    assert(await page.locator('#forwardBandCoverage').isVisible());
     await page.locator('#panel-term summary').filter({hasText:'Contract details'}).click();
     assert(await page.locator('#termMainTableBody').isVisible());
     await page.locator('[data-tab="smile"]').click();

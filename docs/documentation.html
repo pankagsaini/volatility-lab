@@ -372,7 +372,7 @@
           </section>
           <section id="option-price-move">
             <h2>Why did this option move?</h2>
-            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Smile → Why did this option move?</p>
+            <p class="lesson-tool"><a href="./#research" target="_blank" rel="noopener" title="Opens in a new tab or window">Open Research</a> → Smile → Option chain &amp; Greeks. Use the dated NIFTY example below to compare the starting Greeks with the observed price change.</p>
             <p>Follow the same strike and expiry at two times. On 8 December 2026, the NIFTY 26,050 call expiring on 29 December fell from <strong>423.125 to 401.675</strong> between 13:15 and 13:20 IST. Those were the midpoints between bid and ask. The price change to explain is <strong>−21.45 premium points</strong>.</p>
             <table><caption>What changed during those five minutes?</caption><thead><tr><th>Input</th><th>What the Lab observed</th><th>Estimated points</th></tr></thead><tbody>
               <tr><th scope="row">Delta</th><td>The matching December future fell from 26,216.20 to 26,178.35. Lower futures prices generally reduce a call’s value.</td><td>−22.11</td></tr>
@@ -382,7 +382,7 @@
               <tr><th scope="row">Unexplained difference</th><td>Difference between the observed change and the four model estimates.</td><td>+0.59</td></tr>
             </tbody></table>
             <p>Start with the observed change, then look for the largest contribution. Here the move in the future explains most of the fall. Repricing the option at both endpoints gives −22.04 points. Quotes, broker IV and a model need not agree exactly. Over the first minute alone the observed change was −1.63 points and the unexplained difference was −4.93. The five-minute explanation fits these observations much better.</p>
-            <p class="trader-question"><strong>Why might my selected strike have no explanation yet?</strong>The panel needs two recent same-session captures, the same listed future, dated interest-rate evidence, and fresh one-lot books for your chosen option. A weekly expiry often has no listed future with the same date. Try a listed monthly expiry and read the timestamps beside the result.</p>
+            <p class="trader-question"><strong>Can I repeat this with any two prices?</strong>Keep the strike, side and expiry fixed. Compare fresh bid and ask midpoints with a future of the same expiry and a rate known at the first observation. A last trade from an earlier minute can make the comparison misleading.</p>
             <p class="source-note"><a href="guide/nifty-option-move-2026-12-08.json" target="_blank" rel="noopener">Recorded NIFTY comparisons and model inputs</a></p>
             <p class="book-reference"><strong>Book topic.</strong> Natenberg, chapter 6, on option sensitivities. The worked figures above come from the Lab’s Upstox captures.</p>
             <a class="contents-return" href="#contents">Back to contents</a>

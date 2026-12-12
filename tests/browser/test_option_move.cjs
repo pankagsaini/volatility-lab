@@ -1,4 +1,4 @@
-// Reconcile the dashboard's price explanations to a separate Python calculation
+// Reconcile the course example to a separate Python calculation
 // on real captured NIFTY quotes, using the published broker timestamps and rate.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,7 +9,7 @@ const example = JSON.parse(fs.readFileSync(path.join(docs, 'guide/nifty-option-m
 const html = fs.readFileSync(path.join(docs, 'index.html'), 'utf8');
 const web = vm.createContext({});
 for (const script of ['trading-sessions','forward-bands','option-move']) {
-  vm.runInContext(fs.readFileSync(path.join(docs, 'scripts', script+'.js'), 'utf8'), web);
+  vm.runInContext(fs.readFileSync(path.join(docs, script==='trading-sessions'?'scripts':'../scripts/research', script+'.js'), 'utf8'), web);
 }
 vm.runInContext(html.slice(html.indexOf('      var B76_INV_SQRT_2PI'), html.indexOf('      function black76IvDec')), web);
 const move = vm.runInContext('OptionMove', web);

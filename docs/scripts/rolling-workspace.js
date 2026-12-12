@@ -1,3 +1,53 @@
+// Evaluate the two sets of entry rules on one download. Only the prior HV
+// and the signal-minute spread can decide whether to include a session.
+function rollingReview(source, config, windowFailed) {
+  const active=['hvMin','hvMax','spreadMin','spreadMax'].some(k=>config[k]!==null);
+  const time=RollingReplay.minute(config.start);
+  const universe=source.map(r=>{
+    // An exchange-confirmed late open (e.g. Muhurat) rules out the signal.
+    // Never excuse a missing price after a pair has opened.
+    if (r.status!=='Incomplete') return r;
+    const h=TradingSessions.session(r.day);
+    if (h && (time<h.startMins || time>=h.endMins || (time>=h.breakStart && time<h.breakEnd)))
+      return {...r,status:'Outside hours',reason:'Signal outside the confirmed session'};
+    return r;
+  });
+  const rows=universe.map(r=>{
+    if (r.status==='Outside hours') return r;
+    if (!active) return r;
+    const excluded=RollingReplay.entryStatus(r.hv,r.spread,config);
+    if (!excluded) return r;
+    if (excluded.status==='Incomplete' && r.status!=='Closed') return r;
+    return {day:r.day,window:r.window,iv:r.iv,hv:r.hv,spread:r.spread,...excluded};
+  });
+  function totals(list) {
+    let net=0,peak=0,drawdown=0,worst=null,wins=0,slippage=0,closed=0,filtered=0,outside=0;
+    const reasons=new Map();
+    for (const r of list) {
+      if (r.status==='Outside hours') {outside++;continue;}
+      if (r.status==='Filtered') {filtered++;continue;}
+      if (r.status!=='Closed') {
+        const why=r.status==='Unresolved' ? 'Missing fixed-strike exit price' :
+          r.reason?.startsWith('Missing original short-leg') ? 'Missing short-pair entry price' :
+          r.reason || 'Missing data';
+        reasons.set(why,(reasons.get(why)||0)+1);
+        continue;
+      }
+      closed++; net+=r.net; slippage+=r.slippage;
+      if (r.net>0) wins++;
+      if (!worst || r.net<worst.net) worst=r;
+      peak=Math.max(peak,net);
+      drawdown=Math.max(drawdown,peak-net);
+    }
+    const missing=list.length-closed-filtered-outside;
+    const incomplete=missing>0 || windowFailed;
+    return {closed,filtered,outside,missing,incomplete,net,wins,worst,slippage,
+      reasons:[...reasons].sort((a,b)=>b[1]-a[1]),
+      drawdown:incomplete || !closed ? null : drawdown};
+  }
+  return {rows,selected:totals(rows),baseline:active?totals(universe):null};
+}
+
 function initRollingWorkspace() {
   const el=id=>document.getElementById(id), form=el('rollingForm'), source=el('rollingSource');
   const endpoint='https://script.google.com/macros/s/AKfycbyKPzm7zMINuVxQzkDbF0JUtBvWuVAUWgsD_pHYDp9VWYsRYeY0OOFFQyo3m0I0gQRBoQ/exec';
@@ -31,7 +81,11 @@ function initRollingWorkspace() {
     const first=selected.map(w=>w.first).filter(Boolean).sort()[0];
     const last=selected.map(w=>w.last).filter(Boolean).sort().at(-1);
     if (rangeSymbol!==symbol) datesEdited=false;
-    if (!datesEdited && !activeRun && !completedRun) el('rollingFrom').value=el('rollingTo').value=last || '';
+    if (!datesEdited && !activeRun && !completedRun) {
+      const start=last && new Date(Date.parse(last)-29*86400000).toISOString().slice(0,10);
+      el('rollingFrom').value=last ? (first>start?first:start) : '';
+      el('rollingTo').value=last || '';
+    }
     rangeSymbol=symbol;
     source.textContent=last ? 'First Drive · '+selected.length+' verified windows for '+symbol+' · '+first+' to '+last+'.'
       : 'No verified recordings for this index and expiry series yet.';
@@ -76,9 +130,6 @@ function initRollingWorkspace() {
   el('rollingCycle').onchange=coverage;
   const refresh=()=>{
     el('rollingDistance').disabled=el('rollingShape').value!=='strangle';
-    const wings=el('rollingHedge').checked;
-    el('rollingHedgeFields').hidden=!wings;
-    el('rollingLoss').disabled=el('rollingWidth').disabled=!wings;
   };
   form.addEventListener('input',event=>{
     if (event.target.id==='rollingFrom' || event.target.id==='rollingTo') datesEdited=true;
@@ -87,63 +138,66 @@ function initRollingWorkspace() {
   function config() {
     const value=id=>el(id).value, optional=id=>value(id)===''?null:Number(value(id));
     return {symbol:value('rollingIndex'),cycle:value('rollingCycle'),distance:value('rollingShape')==='straddle'?0:+value('rollingDistance'),
-      loss:el('rollingHedge').checked?+value('rollingLoss'):null,width:+value('rollingWidth'),slip:+value('rollingSlip'),
+      loss:null,slip:+value('rollingSlip'),
       hvMin:optional('rollingHvMin'),hvMax:optional('rollingHvMax'),spreadMin:optional('rollingSpreadMin'),spreadMax:optional('rollingSpreadMax'),
       from:value('rollingFrom'),to:value('rollingTo'),start:value('rollingStart'),exit:value('rollingExit')};
   }
-  function display(rows,c,failedWindows) {
+  function display(sourceRows,c,failedWindows) {
+    const {rows,selected:s,baseline}=rollingReview(sourceRows,c,failedWindows.length>0);
     el('rollingResults').hidden=false;
-    const closed=rows.filter(r=>r.status==='Closed'), issues=rows.filter(r=>['Incomplete','Unresolved'].includes(r.status));
-    const filtered=rows.filter(r=>r.status==='Filtered').length;
     const fmt=n=>Number.isFinite(n)?n.toFixed(2):'';
-    const amount=el('rollingAmount'), net=closed.reduce((n,r)=>n+r.net,0);
-    const partial=issues.length>0 || failedWindows.length>0;
-    amount.textContent=closed.length ? fmt(net)+' premium points'+(partial?' on completed trades only':'') : 'No completed trades';
-    el('rollingCounts').textContent=closed.length+' closed · '+filtered+' filtered · '+issues.length+' incomplete or unresolved · '+
-      closed.filter(r=>r.legs.length===4).length+' hedged. One unit per leg, after modeled slippage, before brokerage and taxes.'+
-      ' Cash exposure and full repricing are unavailable because rolling packs lack verified contract dates, lots and Greeks.'+
-      (partial?' Full-period P&L is unavailable.':'');
-    const stats=el('rollingStats'), comparison=el('rollingComparison');
-    stats.hidden=!closed.length || partial;
-    if (!stats.hidden) {
-      let balance=0,peak=0,drawdown=0;
-      for (const r of closed) {
-        balance+=r.net; peak=Math.max(peak,balance); drawdown=Math.max(drawdown,peak-balance);
-      }
-      stats.textContent='Win rate '+fmt(100*closed.filter(r=>r.net>0).length/closed.length)+'% · average '+
-        fmt(net/closed.length)+' points · maximum drawdown at trade close '+fmt(drawdown)+' points.';
+    const amount=el('rollingAmount');
+    amount.textContent=s.closed ? fmt(s.net)+' premium points'+(s.incomplete?' on completed trades only':'') : 'No completed trades';
+    amount.className=s.closed && s.net ? (s.net>0?'text-emerald-400':'text-rose-400') : '';
+    el('rollingCounts').textContent=s.closed+' closed · '+s.filtered+' filtered · '+s.missing+' incomplete or unresolved. '+
+      (s.outside?s.outside+' outside session hours. ':'')+
+      (s.incomplete?'Full-period profit, win rate and drawdown are unavailable. ':'')+
+      'One unit per leg. Brokerage and taxes are excluded.';
+    const issues=el('rollingIssues');
+    issues.hidden=!s.reasons.length;
+    issues.textContent=s.reasons.slice(0,3).map(([why,n])=>n+' × '+why).join(' · ');
+    el('rollingStats').hidden=!s.closed || s.incomplete;
+    if (s.closed && !s.incomplete) {
+      el('rollingAverage').textContent=fmt(s.net/s.closed)+' pts';
+      el('rollingWins').textContent=fmt(100*s.wins/s.closed)+'%';
+      el('rollingWorst').textContent=fmt(s.worst.net)+' pts · '+s.worst.day;
+      el('rollingDrawdown').textContent=fmt(s.drawdown)+' pts';
     }
-    comparison.hidden=c.loss===null;
-    if (!comparison.hidden) {
-      const paired=closed.filter(r=>Number.isFinite(r.unhedged));
-      const without=paired.reduce((n,r)=>n+r.unhedged,0), withWings=paired.reduce((n,r)=>n+r.net,0);
-      comparison.textContent=partial || paired.length!==closed.length || !paired.length
-        ? 'Full-period hedge comparison unavailable. The CSV includes both outcomes wherever priced.'
-        : 'Same '+paired.length+' trades: without the adjustment '+fmt(without)+' points · with the adjustment '+
-          fmt(withWings)+' points · difference '+fmt(withWings-without)+' points.';
+    const costs=el('rollingCosts');
+    costs.hidden=!s.closed;
+    if (s.closed) {
+      costs.textContent=(s.incomplete?'Completed trades only. ':'')+'Slippage cost '+fmt(s.slippage)+' points across '+s.closed+' trades. '+
+        (s.net>0?'Another '+(s.net/(4*s.closed)).toFixed(3)+' points of cost per fill would erase this profit (four fills per pair).':
+          'No profit remains before fees.')+
+        (s.incomplete?' Worst completed trade '+fmt(s.worst.net)+' points on '+s.worst.day+'.':'');
+    }
+    el('rollingComparison').hidden=!baseline;
+    const comparison=el('rollingComparisonRows');comparison.replaceChildren();
+    if (baseline) {
+      for (const [label,run] of [['On',s],['Off',baseline]]) {
+        const tr=comparison.insertRow();
+        for (const v of [label,run.closed,run.missing,run.incomplete?'Unavailable':fmt(run.net),fmt(run.drawdown)||'—'])
+          tr.insertCell().textContent=v;
+      }
+      el('rollingChange').textContent=s.incomplete || baseline.incomplete
+        ? 'A full comparison needs prices and signals for all eligible days. Missing trades can change the result.'
+        : !s.filtered ? 'The filters excluded no sessions.' :
+          'The filters skipped '+s.filtered+' sessions. Change in total points after slippage '+fmt(s.net-baseline.net)+'.';
     }
     const body=el('rollingLedger');body.replaceChildren();
-    exportRows=rows.map(r=>{
+    exportRows=rows.map((r,i)=>{
       const legs=(r.legs || []).map(l=>(l.sign<0?'Sell ':'Buy ')+l.strike+l.side+' @ '+l.at+' ('+fmt(l.entry)+' → '+(fmt(l.exit)||'unpriced')+')').join(' / ');
       return {date:r.day,index:c.symbol,source_window:r.window||'',cycle:c.cycle,shape:c.distance?'Strangle':'Straddle',status:r.status,reason:r.reason||'',
-        entry_credit_points:fmt(r.credit),hv30_pct:fmt(r.hv),atm_iv_pct:fmt(r.iv),iv_minus_hv30_pp:fmt(r.spread),signal_ist:c.start,trigger_ist:r.trigger||'',
+        entry_credit_points:fmt(r.credit),hv30_pct:fmt(r.hv),atm_iv_pct:fmt(r.iv),iv_minus_hv30_pp:fmt(r.spread),signal_ist:c.start,
         short_call_exposure_per_unit:fmt(r.risk?.shortCallPerUnit),short_put_exposure_per_unit:fmt(r.risk?.shortPutPerUnit),
-        hedge_threshold_loss_points:fmt(r.hedgeEvidence?.thresholdLoss),hedge_observed_loss_points:fmt(r.hedgeEvidence?.observedLoss),
-        next_pair_close_ist:r.hedgeEvidence?.nextClose?.at??'',next_pair_loss_points:fmt(r.hedgeEvidence?.nextClose?.loss),
         legs,scheduled_exit_ist:c.exit,gross_points:fmt(r.gross),slippage_points:fmt(r.slippage),net_points_before_fees:fmt(r.net),
-        unhedged_status:r.unhedgedStatus||'',unhedged_points:fmt(r.unhedged),
-        short_steps:c.distance,wing_steps:c.loss===null?'':c.width,loss_trigger_pct:c.loss??'',slippage_per_fill:c.slip,
+        ...(baseline?{without_filters_status:r.status==='Outside hours'?r.status:sourceRows[i].status,without_filters_points:fmt(sourceRows[i].net)}:{}),
+        short_steps:c.distance,slippage_per_fill:c.slip,
         hv_min:c.hvMin??'',hv_max:c.hvMax??'',spread_min:c.spreadMin??'',spread_max:c.spreadMax??''};
     });
     for (const r of exportRows.slice(-100).reverse()) {
       const tr=body.insertRow();
-      const hedge=r.trigger_ist?r.trigger_ist+' IST · '+(r.hedge_observed_loss_points?
-        'loss '+r.hedge_observed_loss_points+' points against '+r.hedge_threshold_loss_points+' threshold. First later short-pair close '+
-          (r.next_pair_close_ist?r.next_pair_close_ist+' IST, loss '+r.next_pair_loss_points+' points':'unavailable by scheduled exit'):
-        'trigger prices unavailable')+'. Executable book unavailable.':'';
-      const exposure=r.short_call_exposure_per_unit?' · entry spot × one short unit per side (call '+r.short_call_exposure_per_unit+
-        ', put '+r.short_put_exposure_per_unit+' index points)':'';
-      for (const cell of [r.date,r.status,r.legs+exposure,hedge,r.net_points_before_fees,r.reason]) tr.insertCell().textContent=cell;
+      for (const cell of [r.date,r.status,r.legs,r.net_points_before_fees,r.reason]) tr.insertCell().textContent=cell;
     }
     el('rollingStatus').textContent='Checked '+rows.length+' sessions. The table shows the latest 100.'+
       (failedWindows.length?' '+failedWindows.length+' archive window(s) could not be verified. Run again to retry.':'');
@@ -155,6 +209,7 @@ function initRollingWorkspace() {
     const controller=new AbortController();activeRun=controller;
     try {
       const c=config();RollingReplay.validate(c);
+      const unfiltered={...c,hvMin:null,hvMax:null,spreadMin:null,spreadMax:null};
       el('rollingStatus').textContent='Checking the latest Drive windows…';
       await catalog();
       if (controller.signal.aborted) return;
@@ -165,13 +220,14 @@ function initRollingWorkspace() {
         while (next<selected.length && !controller.signal.aborted) {
           const w=selected[next++];
           try {
-            const result=await request({action:'replay',window:w.name,revision:w.revision,config:JSON.stringify(c)},controller.signal);
+            const result=await request({action:'replay',window:w.name,revision:w.revision,config:JSON.stringify(unfiltered)},controller.signal);
             if (result.window!==w.name || result.revision!==w.revision || !Array.isArray(result.rows)) throw Error('Drive replay revision changed.');
             const days=new Set();
             for (const r of result.rows) {
               if (!/^\d{4}-\d{2}-\d{2}$/.test(r.day) || r.day<w.from || r.day>=w.to || r.day<c.from || r.day>c.to || days.has(r.day) || r.window!==w.name ||
-                  !['Closed','Filtered','Incomplete','Unresolved'].includes(r.status) ||
-                  (r.status==='Closed' && (!Number.isFinite(r.net) || !Array.isArray(r.legs)))) throw Error('Invalid rolling replay result.');
+                  !['Closed','Incomplete','Unresolved'].includes(r.status) ||
+                  (r.status==='Closed' && (!Number.isFinite(r.net) || !Number.isFinite(r.slippage) ||
+                   !Array.isArray(r.legs) || r.legs.length!==2 || r.legs.some(leg=>leg.sign!==-1)))) throw Error('Invalid rolling replay result.');
               days.add(r.day);
             }
             for (const r of result.rows) rows.set(r.day,r);
