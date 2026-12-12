@@ -101,6 +101,7 @@ def test_saved_archive_with_native_gaps_only_catches_up_recovery():
 
 def test_dispatch_is_pinned_to_master_and_scoped_to_the_session(monkeypatch):
     dispatch = Mock()
+    monkeypatch.setattr(job, "api", Mock(return_value={"state": "active"}))
     monkeypatch.setattr(job.subprocess, "run", dispatch)
     monkeypatch.setattr(job, "decide", lambda *args: (job.ARCHIVE, FRIDAY))
     job.main()
@@ -108,6 +109,16 @@ def test_dispatch_is_pinned_to_master_and_scoped_to_the_session(monkeypatch):
         ["gh", "workflow", "run", job.ARCHIVE, "--ref", "master", "-f", f"day={FRIDAY}"],
         check=True, timeout=40,
     )
+
+
+@pytest.mark.parametrize("workflow", [job.ARCHIVE, job.RECOVERY])
+def test_archive_catchup_respects_manual_pause(monkeypatch, workflow):
+    dispatch = Mock()
+    monkeypatch.setattr(job.subprocess, "run", dispatch)
+    monkeypatch.setattr(job, "decide", lambda *args: (workflow, FRIDAY))
+    monkeypatch.setattr(job, "api", Mock(return_value={"state": "disabled_manually"}))
+    job.main()
+    dispatch.assert_not_called()
 
 def test_only_unexpired_receipts_from_trusted_recovery_runs_count(monkeypatch):
     artifacts = [{"workflow_run": {"id": 2}, "expired": False}, {"workflow_run": {"id": 1}, "expired": True}]

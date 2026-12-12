@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import worker,{tick} from '../../operations/worker.mjs';
 const now=Date.parse('2026-12-14T05:11:00Z');
-const run=(age,status='completed')=>({status,created_at:new Date(now-age*60000).toISOString()});
+const run=(age,status='completed')=>({status,conclusion:'success',display_title:'Cloudflare backup',created_at:new Date(now-age*60000).toISOString()});
 async function check(state,manual,native,expiry) {
   const writes=[];
   const result=await tick(now,'dummy',async (url,opts)=>{
@@ -22,6 +22,8 @@ assert.deepEqual(await check('disabled_manually'),['operator pause',[]]);
 assert.deepEqual(await check('active',run(4)),['current',[]]);
 assert.deepEqual(await check('active',run(17,'queued')),['pending',[]]);
 assert.deepEqual(await check('active',run(45),run(5)),['current',[]]);
+assert.equal((await check('active',{...run(4),display_title:'Notification test'}))[0],'dispatched');
+assert.equal((await check('active',{...run(4),conclusion:'cancelled'},{...run(3),conclusion:'failure'}))[0],'dispatched');
 const [result,writes]=await check('disabled_inactivity',run(130),run(1),'2027-01-01T00:00:00Z');
 assert.equal(result,'dispatched');
 assert.deepEqual(writes,[['enable',undefined],['dispatches',{ref:'master',inputs:{cloudflare:'true',credential_warning:'true'}}]]);

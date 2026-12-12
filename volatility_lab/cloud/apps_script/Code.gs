@@ -1161,8 +1161,9 @@ function checkHostedMonitor_(properties, now) {
     );
     if (result.getResponseCode() === 200) {
       const runs = JSON.parse(result.getContentText()).workflow_runs;
-      const automated = Array.isArray(runs) && runs.find(r => r.event === 'schedule' ||
-        (r.event === 'workflow_dispatch' && r.display_title === 'Cloudflare backup'));
+      const automated = Array.isArray(runs) && runs.find(r =>
+        r.conclusion === 'success' && (r.event === 'schedule' ||
+          (r.event === 'workflow_dispatch' && ['Cloudflare backup', 'Cloudflare backup - renew authorization'].includes(r.display_title))));
       if (automated) stamp = Date.parse(automated.created_at);
     }
   } catch (err) { /* The same grace period covers GitHub API outages. */ }
@@ -1580,9 +1581,10 @@ function warnBrokerRenewal_(properties, now) {
   }
   if (!Number.isFinite(expires) || expires > now + 35 * day) return;
   const key = 'BROKER_RENEWAL_NOTICE';
-  const last = Number(properties.getProperty(key) || 0);
-  if (last > 0 && now - last < (expires > now + 7 * day ? 7 : 1) * day) return;
-  properties.setProperty(key, String(now));
+  const expiryDay = new Date(expires + 330 * 60000).toISOString().slice(0, 10);
+  const [notifiedDay, last] = (properties.getProperty(key) || '').split('|');
+  if (notifiedDay === expiryDay && now - Number(last) < (expires > now + 7 * day ? 7 : 1) * day) return;
+  properties.setProperty(key, expiryDay + '|' + now);
   throw new Error('Volatility Lab: renew Upstox Analytics access by ' +
-    new Date(expires).toISOString().slice(0, 10) + ' UTC. The minute trigger remains enabled.');
+    expiryDay + ' IST. The minute trigger remains enabled.');
 }

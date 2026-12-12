@@ -21,8 +21,10 @@ export async function tick(now, token, request = fetch) {
   if (workflow.state === "disabled_inactivity") await github("/enable", "PUT");
   else if (workflow.state !== "active") return "operator pause";
   const latest = await Promise.all(["workflow_dispatch","schedule"].map(async event => {
-    const runs = await github("/runs?branch=master&per_page=1&event=" + event);
-    return runs.workflow_runs[0];
+    const runs = await github("/runs?branch=master&per_page=10&event=" + event);
+    return runs.workflow_runs.find(r =>
+      (event === "schedule" || r.display_title?.startsWith("Cloudflare backup")) &&
+      (r.status !== "completed" || r.conclusion === "success"));
   }));
   const minute = (Math.floor(now / 60000) + 330) % 1440;
   const interval = minute >= 510 && minute < 975 ? 13 : 28;

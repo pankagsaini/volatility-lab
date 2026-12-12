@@ -201,7 +201,7 @@ jobs:
               raise SystemExit('Pages build exceeds 1 GB. Preserve the previous deployment.')
           PY
       - name: Flag oversized publications
-        if: steps.site_size.outputs.warn == 'true'
+        if: ${{ !cancelled() && steps.site_size.outputs.warn == 'true' }}
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:

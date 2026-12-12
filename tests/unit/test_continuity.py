@@ -103,6 +103,7 @@ def test_private_rotation_readback_and_cold_restore(tmp_path):
 
 
 def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -111,13 +112,22 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setattr(ops, "credential_alerts", lambda *args: [])
     monkeypatch.setenv("UPSTOX_ANALYTICS_TOKEN", "fixture")
-    monkeypatch.setattr(ops, "enabled", lambda name: True)
+    monkeypatch.setattr(ops, "enabled", lambda name, *, repair: True)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("AFTER_PUBLICATION", "false")
+    monkeypatch.setenv("ARCHIVE_CATCHUP", "success")
+    monkeypatch.setenv("CLOUDFLARE_DISPATCH", "false")
     monkeypatch.setattr(ops, "sessions", lambda day: {"BFO": [], "NFO":[]})
     monkeypatch.setattr(ops, "targets", lambda now: (None, {}))
     monkeypatch.setattr(ops, "replay_audit", lambda *args: (set(), set(), {}))
     monkeypatch.setattr(ops, "fetch", lambda *args: {"sessions":[]})
     monkeypatch.setattr(ops.watch, "receipt", lambda group: {})
     def api(path, **kwargs):
+        if path.startswith("releases?"):
+            return []
+        if "event=workflow_dispatch" in path:
+            return {"workflow_runs":[dict(display_title="Cloudflare backup", status="completed",
+                                          conclusion="success", created_at=NOW.isoformat())]}
         if "artifacts" in path:
             return {"artifacts":[dict(name="verified-publication-backup", expired=False, workflow_run={"head_branch":"master"}, created_at=NOW.isoformat())]}
         if "cache" in path:
@@ -134,6 +144,73 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     assert ops.main() == 0
     assert [call.args[0] for call in called.call_args_list] == [ops.DRIVE, ops.PAGES]
     assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
+    monkeypatch.setenv("ARCHIVE_CATCHUP", "failure")
+    called.reset_mock()
+    assert ops.main() == 1
+    called.assert_not_called()
+    assert "catch-up failed" in (tmp_path / "continuity.json").read_text()
+    monkeypatch.setenv("ARCHIVE_CATCHUP", "success")
+    monkeypatch.setenv("AFTER_PUBLICATION", "true")
+    assert ops.main() == 0
+    called.assert_called_once_with(ops.DRIVE, "run", "--ref", "master")
+
+
+def test_stalled_jobs_and_failed_attempts_remain_visible_during_retry():
+    queued = dict(created_at=(NOW - 2 * ops.HOUR).isoformat(), status="queued", conclusion=None)
+    failed = dict(status="completed", conclusion="failure")
+    for name in ops.ACTIVE:
+        assert ops.run_alerts(name, [dict(failed, conclusion="timed_out")], NOW)
+        alerts = ops.run_alerts(name, [queued, failed, failed], NOW)
+        assert any("Consecutive" in item for item in alerts)
+        assert any("overdue" in item for item in alerts) == (ops.MAX_AGE[name] <= 2 * ops.HOUR)
+        assert not ops.run_alerts(name, [dict(failed, conclusion="success"), failed], NOW)
+
+
+def test_only_real_cloudflare_dispatches_count_and_renewal_survives_followups():
+    job = dict(display_title="Cloudflare backup", status="completed", conclusion="success", created_at=NOW.isoformat())
+    assert not ops.scheduler_alerts(NOW, [job])
+    assert ops.scheduler_alerts(NOW, [dict(job, display_title="Notification test"), dict(job, conclusion="cancelled")])
+    assert ops.scheduler_alerts(NOW + 4 * ops.HOUR, [job])
+    warned = dict(job, display_title="Cloudflare backup - renew authorization", conclusion="failure")
+    assert ops.scheduler_alerts(NOW, [warned, job]) == [ops.RENEWAL]
+    assert not ops.scheduler_alerts(NOW, [job, warned])
+
+
+def test_older_work_requires_an_unexpired_full_sweep_receipt(monkeypatch):
+    def artifact(n):
+        return {"workflow_run":{"id": n}, "expired":False}
+    pending = artifact(2)
+    def api(path):
+        return {"artifacts":[pending] if "pending" in path else [artifact(1), artifact(42)]}
+    monkeypatch.setattr(ops.watch, "api", api)
+    history = [{"id": n, "status":"completed"} for n in (3, 2, 1)]
+    assert ops.backlog_pending(history)
+    assert not ops.backlog_pending([{"id":42, "status":"completed"}, *history])
+    pending["expired"] = True
+    assert not ops.backlog_pending(history)
+
+
+def test_replay_release_warnings_before_github_or_reader_limits():
+    release = dict(tag_name="replay-2026-12", assets=[{"size": 100}] * 799)
+    assert not ops.release_alerts([release])
+    release["assets"].append({"size": 16 * 2**20})
+    assert len(ops.release_alerts([release])) == 2
+    release["tag_name"] = "something-else"
+    assert not ops.release_alerts([release])
+
+
+def test_actions_api_capacity_uses_job_identity(monkeypatch):
+    read = Mock(side_effect=[json.dumps({"resources":{"core":{"limit":1000, "remaining":n}}})
+                             for n in (201, 200)])
+    monkeypatch.setattr(ops.subprocess, "check_output", read)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    assert not ops.api_budget()
+    read.assert_not_called()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert not ops.api_budget()
+    assert ops.api_budget()
+    read.assert_called_with(["gh", "api", "rate_limit"], timeout=25)
 
 def test_optional_token_requires_real_candle_evidence(monkeypatch):
     assert ops.credential_alerts(NOW, {}) == []

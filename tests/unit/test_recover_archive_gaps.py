@@ -137,12 +137,42 @@ def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_al
         job.save(path, state)
     monkeypatch.setattr(job, "download", download)
     job.run(tmp_path, request_limit=1)
-    assert seen == ["NIFTY"] and not output.exists()
+    assert seen == ["NIFTY"] and "checked=" not in output.read_text()
+    output.write_text("")
     job.run(tmp_path, request_limit=1)
     assert seen == symbols
-    assert output.read_text().strip() == "checked=" + job.pass_name(day, dict.fromkeys(symbols, "abc"), True)
+    assert "checked=" + job.pass_name(day, dict.fromkeys(symbols, "abc"), True) in output.read_text().splitlines()
     job.run(tmp_path, request_limit=1)
     assert seen == symbols
+
+
+def test_latest_receipt_does_not_hide_older_capped_sessions(tmp_path, monkeypatch):
+    old, latest = "2026-12-09", "2026-12-10"
+    clock = "10:38"
+    data = {"digest": "verified", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": [clock]}}}
+    (tmp_path / "primary-imports.json").write_text(json.dumps({old: data, latest: data}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    for day in (old, latest):
+        path = tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz"
+        job.save(path, {"day": day, "plan": [[clock], "verified"], "instruments": {
+            "NIFTY": {"bars": {}, "empty": [], "contract": {"kind": "index"}, "wanted": [clock]}}})
+    seen = []
+    def fetch(key, item, day, today, wanted):
+        seen.append(day)
+        return {}
+    monkeypatch.setattr(job, "download", fetch)
+    job.run(tmp_path, request_limit=1)
+    assert seen == [latest]
+    assert f"checked=upstox-checked-{latest}" in output.read_text()
+    assert "backlog=pending" in output.read_text()
+    output.write_text("")
+    job.run(tmp_path, explicit_day=latest)
+    assert "backlog=" not in output.read_text()
+    job.run(tmp_path, request_limit=1)
+    assert seen == [latest, old]
+    assert "backlog=clear" in output.read_text()
 
 
 def test_empty_intraday_pass_issues_only_an_intraday_receipt(tmp_path, monkeypatch):
@@ -158,7 +188,7 @@ def test_empty_intraday_pass_issues_only_an_intraday_receipt(tmp_path, monkeypat
     })
     monkeypatch.setattr(job, "download", lambda *args: {})
     job.run(tmp_path)
-    assert output.read_text().strip() == "checked=" + job.pass_name(day, {"NIFTY": "verified"}, False)
+    assert "checked=" + job.pass_name(day, {"NIFTY": "verified"}, False) in output.read_text().splitlines()
 
 
 def test_latest_index_candles_are_saved_before_any_option_even_on_resume(tmp_path, monkeypatch):

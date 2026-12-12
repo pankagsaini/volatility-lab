@@ -58,6 +58,23 @@ The independent Cloudflare Worker in `operations/worker.mjs` runs at minutes 11,
 
 The health workflow checks recent runs, captured and published sessions, missing-minute recovery receipts, the expiry feed during exchange hours, hourly rolling sync and the three daily publishing windows. Pending runs and cooldowns suppress duplicate starts. Historical backfills are outside this allowlist. The owner receives separate incidents for collector freshness and automation health. Native gaps and candles remain distinguishable. A verified recovery receipt can include contracts with no trades and does not certify a complete order book.
 
-Pages stores seven rotating daily checkpoint sets under `publication-checkpoints-v1` in the private staging Drive. A read-back checks the seven allowed files against the local build. The public verification artifact contains only the timestamp. A cold start tries the latest valid generation and can fall back to an earlier day. The normal Actions caches can still supply fresher copies. The live site remains available during backup failures. Investigate a missed backup after 36 hours, 8 GiB of Actions cache usage or a published site over 750 MB. The repository and collector storage checks run separately.
+Pages stores seven rotating daily checkpoint sets under `publication-checkpoints-v1` in the private staging Drive. A read-back checks the seven allowed files against the local build. The public verification artifact contains only the timestamp. A cold start tries the latest valid generation and can fall back to an earlier day. The normal Actions caches can still supply fresher copies. The live site remains available during backup failures. Investigate a missed backup after 36 hours.
+
+### When an automation warning arrives
+
+Open [capture health](https://github.com/pankagsaini/volatility-lab/actions/workflows/capture-health.yml) and check the last successful scheduled or Cloudflare run. A manual notification test cannot prove scheduling. If the fallback is absent for four hours, check the Worker cron and binding. Run the health workflow from master with default inputs to inspect the data and catch up work. Leave the Cloudflare input unchecked. An Actions outage can prevent issue delivery. The primary Apps Script watchdog raises a trigger error after three hours without a successful automated check. Verify Google trigger failure email delivery independently.
+
+| Warning | First action |
+| --- | --- |
+| A queued or running job is overdue, or retries keep failing | Open the run and check runner availability, concurrency and logs before retrying. Never launch a second writer. |
+| GitHub API has 20% or less left | Inspect request volume and wait for the hourly allowance to reset before manual retries. |
+| Actions cache reaches 8 GB | Verify Drive read-back before relying on a cold rebuild. Older caches can be evicted. |
+| Repository or deployed site reaches 750 MB | Inspect the two sizes separately. Keep older replays in monthly releases. Pages publishing stops at the Lab's 1 GB guard. |
+| A recent monthly release reaches 800 assets or an asset reaches 16 MiB | Review the release before the 1,000 asset limit or the Lab reader's 20 MiB compressed limit. |
+| Older candle sessions pending | Check the last full recovery log and its backlog artifact. A dated run only certifies that date. Automatic full sweeps retry between 21:00 and 07:00 IST with a two-hour cooldown. |
+
+[GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) also has a soft monthly bandwidth limit of 100 GB. The workflow cannot measure visitor bandwidth. Check for HTTP 429 responses and GitHub notices if traffic rises.
+
+### Credential checks
 
 When the optional recovery token is absent, the workflow probes the dated NIFTY minute route. If present, the workflow checks the recovery token expiry hint and warns 35 days in advance. If a provider supplies an explicit renewal date, set `DRIVE_EXPIRES_ON` or `UPSTOX_EXPIRES_ON` to the ISO calendar date. Google can revoke offline access unexpectedly. Backup read-back and live checks detect failures when there is no published expiration. Test from the repository root with `node tests/operations/scheduler.mjs` and `python -m pytest tests/unit/test_continuity.py`.
