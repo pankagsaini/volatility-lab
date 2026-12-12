@@ -53,6 +53,23 @@ jobs:
           python -m pip install uv==0.13.8
           uv export --locked --no-dev --group publishing --no-emit-project --output-file "$RUNNER_TEMP/pricing-reader.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/pricing-reader.txt"
+      - name: Prepare isolated backup client
+        id: backup_client
+        if: github.ref == 'refs/heads/master'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python -m pip install --target "$RUNNER_TEMP/drive-client" google-api-python-client==2.202.0 google-auth==2.63.1
+      - name: Restore verified private checkpoints
+        id: backup_restore
+        if: github.ref == 'refs/heads/master' && steps.backup_client.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+          DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
+        run: PYTHONPATH="$RUNNER_TEMP/drive-client" python -m scripts.publication_backup restore
       - name: Restore verified annual exchange calendars
         uses: actions/cache/restore@v4
         with:
@@ -167,6 +184,50 @@ jobs:
               print(latest['sha256'], ' backtest-data/replay/' + latest['file'])
           PY
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Measure the uncompressed site before deployment
+        id: site_size
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          total = sum(p.stat().st_size for p in Path('docs').rglob('*') if p.is_file())
+          print(f'Uncompressed Pages size {total:,} bytes')
+          if total >= 750_000_000:
+              Path(os.environ['RUNNER_TEMP'], 'site-size.txt').write_text(str(total))
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                  print('warn=true', file=output)
+              print('::warning::Pages exceeds 750 MB. Review replay retention.')
+          if total >= 1_000_000_000:
+              raise SystemExit('Pages build exceeds 1 GB. Preserve the previous deployment.')
+          PY
+      - name: Flag oversized publications
+        if: steps.site_size.outputs.warn == 'true'
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: site-size-alert
+          path: ${{ runner.temp }}/site-size.txt
+          retention-days: 7
+      - name: Save verified private checkpoints
+        id: backup_save
+        if: github.ref == 'refs/heads/master' && steps.backup_client.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+          DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
+        run: PYTHONPATH="$RUNNER_TEMP/drive-client" python -m scripts.publication_backup save
+      - name: Record successful private restore verification
+        if: steps.backup_save.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-publication-backup
+          path: ${{ runner.temp }}/publication-verified.txt
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

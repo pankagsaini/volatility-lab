@@ -77,6 +77,7 @@ jobs:
         with:
           name: coverage-python-${{ matrix.python-version }}
           path: coverage.xml
+          retention-days: 14
 
       - name: Build Wheel & Verify Distributable Package Data
         run: |
@@ -126,6 +127,8 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Check independent scheduler
+        run: node tests/operations/scheduler.mjs
       - name: Install locked browser tools
         run: npm ci --ignore-scripts --no-audit --no-fund
 
