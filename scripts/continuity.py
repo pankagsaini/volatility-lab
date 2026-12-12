@@ -4,6 +4,8 @@ from datetime import date, datetime, time, timedelta
 import json
 import os
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 
 from scripts import archive_watchdog as watch
@@ -15,7 +17,10 @@ DRIVE = "rolling-drive.yml"
 ACTIVE = (PAGES, IV, DRIVE, watch.ARCHIVE, watch.RECOVERY)
 HOUR = 60 * MINUTE
 MAX_AGE = {PAGES: HOUR, IV: 30 * MINUTE, DRIVE: 5 * HOUR, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR}
-RENEWAL = "Cloudflare scheduler authorization expires within 35 days. Rotate the Worker secret."
+SCHEDULER = "volatility-lab-scheduler[bot]"
+DOMAIN = "volatilitylab.in"
+# Verified lower bound from NIXI. Avoid polling the registry on every run for most of the year.
+REGISTERED_UNTIL = date(2027, 11, 7)
 
 
 def command(name, *args):
@@ -38,6 +43,9 @@ def enabled(name, *, repair=True):
 def run_alerts(name, history, now):
     """Keep the failure visible while the retry is queued or running."""
     issues = []
+    if name == DRIVE and not any(r["conclusion"] == "success" and
+                                  datetime.fromisoformat(r["updated_at"]) > now - 6 * HOUR for r in history):
+        issues.append("No successful private Drive sync in six hours. Check the scheduler and Google offline access.")
     active = [r for r in history if r["status"] != "completed"]
     if any(now - datetime.fromisoformat(r["created_at"]) >= MAX_AGE[name] for r in active):
         issues.append(f"{name} has an overdue queued or running job. Check the runner and concurrency queue.")
@@ -50,12 +58,47 @@ def run_alerts(name, history, now):
 
 
 def scheduler_alerts(now, history):
-    # The expiry warning must survive the next native cron or publication check.
-    last = next((r for r in history if r["display_title"].startswith("Cloudflare backup")
+    last = next((r for r in history if r["display_title"] == "Cloudflare backup"
+                 and (r.get("actor") or {}).get("login") == SCHEDULER and r.get("run_attempt") == 1
                  and r["status"] == "completed" and r["conclusion"] in ("success", "failure")), None)
-    if not last or datetime.fromisoformat(last["created_at"]) <= now - 4 * HOUR:
+    if not last or not now - 4 * HOUR < datetime.fromisoformat(last["created_at"]) <= now:
         return ["Cloudflare has not confirmed a dispatch in four hours. Check the Worker and its authorization."]
-    return [RENEWAL] if "renew authorization" in last["display_title"] else []
+    return []
+
+
+def tls_expiry(host):
+    context = ssl.create_default_context()
+    with socket.create_connection((host, 443), timeout=8) as conn:
+        with context.wrap_socket(conn, server_hostname=host) as secure:
+            return datetime.fromtimestamp(ssl.cert_time_to_seconds(secure.getpeercert()["notAfter"]), IST)
+
+
+def registration_expiry():
+    record = fetch("https://rdap.nixiregistry.in/rdap/domain/" + DOMAIN)
+    if record["ldhName"].lower() != DOMAIN:
+        raise ValueError("Unexpected registry record")
+    return min(datetime.fromisoformat(e["eventDate"]).astimezone(IST).date()
+               for e in record["events"] if e["eventAction"] == "expiration")
+
+
+def domain_alerts(now):
+    alerts = []
+    for host in (DOMAIN, "www." + DOMAIN):
+        try:
+            expiry = tls_expiry(host)
+            if expiry <= now + timedelta(days=14):
+                alerts.append(f"{host} HTTPS certificate expires {expiry:%Y-%m-%d}. Check DNS and Pages renewal.")
+        except (OSError, KeyError, ValueError):
+            alerts.append(f"{host} DNS or trusted HTTPS connection failed. Check GitHub Pages.")
+    threshold = now.date() + timedelta(days=60)
+    if threshold >= REGISTERED_UNTIL:
+        try:
+            expiry = registration_expiry()
+            if expiry <= threshold:
+                alerts.append(f"{DOMAIN} registration expires {expiry}. Verify GoDaddy renewal and payment.")
+        except (OSError, KeyError, TypeError, ValueError):
+            alerts.append("Domain renewal unverified at the registry. Confirm the new expiry in GoDaddy.")
+    return alerts
 
 
 def backlog_pending(history):
@@ -139,8 +182,6 @@ def replay_audit(expected, receipts, saved, published):
 
 def credential_alerts(now, env):
     warnings = []
-    if env.get("AUTH_WARNING") == "true":
-        warnings.append(RENEWAL)
     token = env.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
     if token:
         try:
@@ -284,6 +325,7 @@ def main():
     guard("Cache and backup storage", storage)
     guard("Monthly replay releases", lambda: alerts.extend(release_alerts(watch.api("releases?per_page=3"))))
     guard("Independent scheduler", backups)
+    guard("Website certificates and domain", lambda: alerts.extend(domain_alerts(now)))
     guard("GitHub API allowance", lambda: alerts.extend(api_budget()))
     Path(os.environ["RUNNER_TEMP"], "continuity.json").write_text(json.dumps(sorted(set(alerts))))
     print("\n".join(alerts) if alerts else "Production schedule, session and storage checks passed.")

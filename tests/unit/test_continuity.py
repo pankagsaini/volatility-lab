@@ -55,9 +55,9 @@ def test_expiry_hints_never_include_secrets():
         exp = int((NOW + timedelta(days=days)).timestamp())
         return "private." + base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode() + ".private-sentinel"
     assert not ops.credential_alerts(NOW, {"UPSTOX_ANALYTICS_TOKEN": token(90)})
-    result = ops.credential_alerts(NOW, {"UPSTOX_ANALYTICS_TOKEN": token(10), "AUTH_WARNING":"true",
+    result = ops.credential_alerts(NOW, {"UPSTOX_ANALYTICS_TOKEN": token(10),
                                          "DRIVE_EXPIRES_ON":"2026-12-28"})
-    assert len(result) == 3 and "private-sentinel" not in str(result) and "private." not in str(result)
+    assert len(result) == 2 and "private-sentinel" not in str(result) and "private." not in str(result)
     assert ops.credential_alerts(NOW, {"UPSTOX_ANALYTICS_TOKEN":"opaque"})
 
 
@@ -103,6 +103,7 @@ def test_private_rotation_readback_and_cold_restore(tmp_path):
 
 
 def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
+    monkeypatch.setattr(ops, "domain_alerts", lambda now: [])
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     class Clock(datetime):
         @classmethod
@@ -126,7 +127,7 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
         if path.startswith("releases?"):
             return []
         if "event=workflow_dispatch" in path:
-            return {"workflow_runs":[dict(display_title="Cloudflare backup", status="completed",
+            return {"workflow_runs":[dict(display_title="Cloudflare backup", status="completed", actor={"login":ops.SCHEDULER}, run_attempt=1,
                                           conclusion="success", created_at=NOW.isoformat())]}
         if "artifacts" in path:
             return {"artifacts":[dict(name="verified-publication-backup", expired=False, workflow_run={"head_branch":"master"}, created_at=NOW.isoformat())]}
@@ -138,7 +139,7 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
                         if name == "capture-health.yml" else
                         [dict(id=1, status="completed", conclusion="success",
                               created_at=(NOW - timedelta(hours=5)).isoformat(), updated_at=(NOW - timedelta(hours=5)).isoformat())]
-                        if name == ops.PAGES else [])
+                        if name in (ops.PAGES, ops.DRIVE) else [])
     called = Mock()
     monkeypatch.setattr(ops, "command", called)
     assert ops.main() == 0
@@ -164,17 +165,39 @@ def test_stalled_jobs_and_failed_attempts_remain_visible_during_retry():
         alerts = ops.run_alerts(name, [queued, failed, failed], NOW)
         assert any("Consecutive" in item for item in alerts)
         assert any("overdue" in item for item in alerts) == (ops.MAX_AGE[name] <= 2 * ops.HOUR)
-        assert not ops.run_alerts(name, [dict(failed, conclusion="success"), failed], NOW)
+        assert not ops.run_alerts(name, [dict(failed, conclusion="success", updated_at=NOW.isoformat()), failed], NOW)
 
 
-def test_only_real_cloudflare_dispatches_count_and_renewal_survives_followups():
-    job = dict(display_title="Cloudflare backup", status="completed", conclusion="success", created_at=NOW.isoformat())
+def test_only_real_cloudflare_dispatches_count():
+    job = dict(display_title="Cloudflare backup", status="completed", conclusion="success",
+               actor={"login":ops.SCHEDULER}, run_attempt=1, created_at=NOW.isoformat())
     assert not ops.scheduler_alerts(NOW, [job])
     assert ops.scheduler_alerts(NOW, [dict(job, display_title="Notification test"), dict(job, conclusion="cancelled")])
     assert ops.scheduler_alerts(NOW + 4 * ops.HOUR, [job])
-    warned = dict(job, display_title="Cloudflare backup - renew authorization", conclusion="failure")
-    assert ops.scheduler_alerts(NOW, [warned, job]) == [ops.RENEWAL]
-    assert not ops.scheduler_alerts(NOW, [job, warned])
+    assert ops.scheduler_alerts(NOW, [dict(job, actor={"login":"manual"}), dict(job, run_attempt=2)])
+    assert ops.scheduler_alerts(NOW - ops.HOUR, [job])
+
+
+def test_renewal_deadlines_and_recovery(monkeypatch):
+    now = NOW.replace(year=2027, month=10)
+    monkeypatch.setattr(ops, "tls_expiry", lambda host: now + timedelta(days=10 if host.startswith("www") else 20))
+    monkeypatch.setattr(ops, "fetch", lambda url: dict(ldhName=ops.DOMAIN, events=[
+        {"eventAction":"expiration", "eventDate":"2027-11-07T17:22:17Z"}]))
+    alerts = ops.domain_alerts(now)
+    assert len(alerts) == 2 and "www." in alerts[0] and "2027-11-07" in alerts[1]
+    monkeypatch.setattr(ops, "tls_expiry", Mock(side_effect=OSError))
+    monkeypatch.setattr(ops, "fetch", Mock(side_effect=ValueError))
+    assert len(ops.domain_alerts(now)) == 3
+    monkeypatch.setattr(ops, "tls_expiry", lambda host: now + timedelta(days=85))
+    monkeypatch.setattr(ops, "registration_expiry", lambda: now.date() + timedelta(days=360))
+    assert not ops.domain_alerts(now)
+
+
+def test_failed_drive_authorization_stays_visible_until_sync_succeeds():
+    job = dict(status="completed", conclusion="success", updated_at=(NOW - 7 * ops.HOUR).isoformat())
+    retry = dict(status="queued", conclusion=None, created_at=NOW.isoformat())
+    assert "private Drive" in ops.run_alerts(ops.DRIVE, [retry, job], NOW)[0]
+    assert not ops.run_alerts(ops.DRIVE, [dict(job, updated_at=NOW.isoformat()), job], NOW)
 
 
 def test_older_work_requires_an_unexpired_full_sweep_receipt(monkeypatch):

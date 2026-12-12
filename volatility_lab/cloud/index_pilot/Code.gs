@@ -316,11 +316,81 @@ function enableMinuteCapture_() {
 }
 
 function recoverPilotSchedule() {
-  if (PropertiesService.getScriptProperties().getProperty('MINUTE_SCHEDULE') !== 'enabled') return;
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MINUTE_SCHEDULE') !== 'enabled') return;
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(100)) return;
-  try { enableMinuteCapture_(); } finally { lock.releaseLock(); }
-  warnBrokerRenewal_(PropertiesService.getScriptProperties(), Date.now());
+  if (lock.tryLock(100)) {
+    try { enableMinuteCapture_(); } finally { lock.releaseLock(); }
+  }
+  // Never hold the minute writer's lock during external checks.
+  const now = Date.now();
+  checkPilotContinuity_(props, now);
+  warnBrokerRenewal_(props, now);
+}
+
+// Independent of the other Google account, GitHub Actions and the Worker.
+// Only public receipts are read. A sustained outage raises a Google trigger failure.
+function checkPilotContinuity_(props, now) {
+  const day = pilotDay_(now);
+  const actions = 'https://api.github.com/repos/pankagsaini/volatility-lab/actions/workflows/';
+  const urls = [
+    'https://volatilitylab.in/exchange-calendar.json',
+    'https://script.google.com/macros/s/AKfycbxDbTwpiRAE9ZRoGGWTyTncZhwUPmTnimv0HyejOiJilfS7lPnxZsF4mj701Fd4jdz5qQ/exec?action=status',
+    'https://api.upstox.com/v2/market/timings/' + day,
+    actions+'capture-health.yml/runs?branch=master&per_page=30',
+    actions+'rolling-drive.yml/runs?branch=master&status=success&per_page=1'
+  ];
+  let batch = [];
+  try {
+    batch = UrlFetchApp.fetchAll(urls.map(url=>({url, muteHttpExceptions:true, timeoutSeconds:5})));
+  } catch (_) { /* Treat an unreachable dependency as unverified. */ }
+  const issues = [];
+  const fresh = (stamp, minutes) => stamp > 0 && stamp <= now+60000 && now-stamp <= minutes*60000;
+  const read = i => {
+    try {
+      if (batch[i].getResponseCode() === 200) return JSON.parse(batch[i].getContentText()) || {};
+    } catch (_) {}
+    return {};
+  };
+  if (!batch.length) issues.push('external heartbeat unavailable');
+  else {
+    const site = read(0), primary = read(1), timing = read(2), health = read(3), drive = read(4);
+    if (!fresh(Date.parse(site.checked_at), 30*60)) issues.push('website or daily publication');
+    if (!fresh(Number(primary.watchdog_at_ms), 100)) issues.push('primary watchdog');
+    if (primary.archive_storage !== 'ok') issues.push('primary Drive storage');
+    if (timing.status !== 'success' || !Array.isArray(timing.data)) issues.push('exchange timings');
+    else {
+      const session = commonSession_(timing.data, day);
+      const active = w => w && now >= w.start + 8*60000 && now <= w.end;
+      if (active(session?.exchanges.NFO) && !fresh(Number(primary.last_snapshot_at_ms), 8))
+        issues.push('primary capture');
+      if (Object.values(session?.exchanges || {}).some(active)) {
+        const writer = JSON.parse(props.getProperty('LAST_ARCHIVE_WRITER') || 'null');
+        if (!fresh(Date.parse(writer?.at), 8) || writer?.writer !== 'primary') issues.push('secondary capture or archive');
+      }
+    }
+    const runs = Array.isArray(health.workflow_runs) ? health.workflow_runs : [];
+    const backup = r => r.event === 'workflow_dispatch' && r.display_title === 'Cloudflare backup' &&
+      r.actor?.login === 'volatility-lab-scheduler[bot]' && r.run_attempt === 1;
+    if (!runs.some(r=>backup(r) && fresh(Date.parse(r.created_at), 240))) issues.push('Cloudflare schedule');
+    if (!runs.some(r=>(r.event === 'schedule' || backup(r)) && r.conclusion === 'success' &&
+        fresh(Date.parse(r.created_at), 180))) issues.push('automated health check');
+    if (!fresh(Date.parse(drive.workflow_runs?.[0]?.updated_at), 360)) issues.push('Drive sync or authorization');
+  }
+  const key = 'CONTINUITY_WATCH';
+  const previous = JSON.parse(props.getProperty(key) || '{}');
+  const next = {};
+  const due = [];
+  for (const issue of issues) {
+    const item = previous[issue] || {since:now};
+    if (now-item.since >= 20*60000 && (!item.alerted || now-item.alerted >= 86400000)) {
+      due.push(issue);
+      item.alerted = now;
+    }
+    next[issue] = item;
+  }
+  props.setProperties({WATCHDOG_AT_MS:String(now), [key]:JSON.stringify(next)});
+  if (due.length) throw new Error('Volatility Lab requires attention. Check ' + due.join(', ') + '.');
 }
 
 function runtimeWindow_(props, now) {
@@ -617,6 +687,7 @@ function doGet(e) {
     const writer = JSON.parse(props.getProperty('LAST_ARCHIVE_WRITER') || 'null');
     const primaryConfigured = !!(props.getProperty('PRIMARY_ARCHIVE_URL') || props.getProperty('SECONDARY_ARCHIVE_SECRET'));
     result = {feed:'index-pilot', minute_schedule:schedule, watchdog_installed:watchdog, archive_folder_ready:archiveFolderReady,
+      watchdog_at_ms:props.getProperty('WATCHDOG_AT_MS'),
       primary_archive_configured:primaryConfigured, last_archive_writer:writer,
       last_primary_write_fallback:JSON.parse(props.getProperty('LAST_PRIMARY_WRITE_FALLBACK') || 'null'),
       archive_storage:primaryConfigured && writer?.writer !== 'secondary_fallback' ? (writer?.writer === 'primary' ? writer.storage : 'unknown') : archiveStorage_(),

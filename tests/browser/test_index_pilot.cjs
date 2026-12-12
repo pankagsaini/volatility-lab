@@ -221,9 +221,54 @@ assert.equal(status().last_error.reason,'stale_quotes');
 for (const [id,type] of triggers) if (type==='recurring') triggers.delete(id);
 assert.equal(status().minute_schedule,'missing_trigger');
 context.recoverPilotSchedule(); context.recoverPilotSchedule();
+assert.equal(Number(status().watchdog_at_ms),now);
 assert.equal(status().minute_schedule,'enabled');
 assert.equal([...triggers.values()].filter(t=>t==='recurring').length,1);
 console.log('Pilot passed: five market-session slots, all three indices, private archives, duplicate and stale-quote handling.');
+
+// No real outages or messages. A failed probe is debounced, then a recovery re-arms it.
+{
+  const data = new Map();
+  const state = {getProperty:k=>data.get(k), setProperties:items=>Object.entries(items).forEach(([k,v])=>data.set(k,v))};
+  const savedFetch = context.UrlFetchApp.fetchAll;
+  const minute = 60000;
+  let at = Date.parse('2026-12-14T10:00:00+05:30'), outage = true, holiday = false;
+  context.UrlFetchApp.fetchAll=reqs=>{
+    const stamp = new Date(at).toISOString();
+    const receipt = {actor:{login:'volatility-lab-scheduler[bot]'}, run_attempt:1,event:'workflow_dispatch',
+      created_at:stamp, conclusion:'success',display_title:'Cloudflare backup'};
+    const replies = [
+      {checked_at:outage ? '2025-12-12T00:00:00Z' : stamp},
+      {watchdog_at_ms:outage ? null : at, last_snapshot_at_ms:outage || holiday ? 0 : at, archive_storage:outage?'low':'ok'},
+      {status:'success',data:holiday?[]:[{exchange:'NFO',start_time:at-60*minute,end_time:at+120*minute}]},
+      {workflow_runs:[outage ? {...receipt,actor:{login:'personal'}} : receipt]},
+      {workflow_runs:outage?[]:[{updated_at:stamp}]}
+    ];
+    return reqs.map((req,i)=>{
+      assert.equal(req.headers,undefined);
+      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(replies[i])};
+    });
+  };
+  const check = () => context.checkPilotContinuity_(state,at);
+  check();
+  at+=30*minute;
+  assert.throws(check,/website.*primary watchdog.*storage.*primary capture.*secondary capture.*Cloudflare.*automated health.*Drive sync/);
+  at+=30*minute;
+  check();
+  outage=false;
+  holiday=true;
+  check();
+  assert.equal(data.get('CONTINUITY_WATCH'),'{}');
+  holiday=false;
+  data.set('LAST_ARCHIVE_WRITER',JSON.stringify({at:new Date(at).toISOString(),writer:'primary'}));
+  check();
+  assert.equal(data.get('CONTINUITY_WATCH'),'{}');
+  context.UrlFetchApp.fetchAll=()=>{throw new Error('private response details');};
+  check();
+  at+=30*minute;
+  assert.throws(check,/Check external heartbeat unavailable\.$/);
+  context.UrlFetchApp.fetchAll=savedFetch;
+}
 
 // Simulate simultaneous monthly expiries and open the desk after the UTC hour changes.
 {
