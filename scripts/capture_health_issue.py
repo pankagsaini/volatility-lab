@@ -18,10 +18,13 @@ def gh(method, endpoint, data=None, paginate=False):
     return json.loads(result.stdout)
 
 
-def reconcile(repo, findings, test=False, api=gh):
+def reconcile(repo, findings, test=False, api=gh, *, continuity=False):
     owner = repo.split("/")[0]
     marker = "<!-- volatility-lab-capture-health" + ("-test" if test else "") + " -->"
     title = "Capture health notification test" if test else "Capture or published market data needs attention"
+    if continuity:
+        marker = "<!-- volatility-lab-continuity -->"
+        title = "Volatility Lab automation needs attention"
     collection = f"repos/{repo}/issues"
     pages = api("GET", collection + "?state=open&creator=github-actions%5Bbot%5D&per_page=100", paginate=True)
     existing = next((issue for page in pages for issue in page if "pull_request" not in issue
@@ -47,6 +50,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--test-notification", action="store_true")
+    parser.add_argument("--continuity", action="store_true")
     args = parser.parse_args()
     if args.test_notification:
         issues = ["The manual notification test reached the repository owner assignment step."]
@@ -57,4 +61,4 @@ if __name__ == "__main__":
                 raise ValueError
         except (OSError, ValueError):
             issues = ["The capture health workflow did not produce a readable report."]
-    reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification)
+    reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification, continuity=args.continuity)

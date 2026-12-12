@@ -103,7 +103,7 @@ def receipt(group):
 
 
 def runs(workflow):
-    return api(f"actions/workflows/{workflow}/runs?branch=master&per_page=20")["workflow_runs"]
+    return api(f"actions/workflows/{workflow}/runs?branch=master&per_page=30")["workflow_runs"]
 
 
 def main():

@@ -1,5 +1,7 @@
 name: Capture and published data health
 
+run-name: ${{ inputs.cloudflare && 'Cloudflare backup' || 'Capture and published data health' }}
+
 on:
   schedule:
     - cron: '7,37 * * * *'
@@ -9,6 +11,14 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      cloudflare:
+        description: Scheduled Cloudflare dispatch
+        type: boolean
+        default: false
+      credential_warning:
+        description: Worker credential near expiration
+        type: boolean
+        default: false
       test_notification:
         description: Create, assign and close a separate owner notification test issue
         type: boolean
@@ -50,7 +60,12 @@ jobs:
         run: python3 -m scripts.archive_watchdog
 
   inspect:
-    if: github.ref == 'refs/heads/master'
+    needs: archive-catchup
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
+    permissions:
+      contents: read
+      actions: write
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -62,6 +77,8 @@ jobs:
           sparse-checkout: |
             /scripts/check_capture_health.py
             /scripts/capture_health_issue.py
+            /scripts/continuity.py
+            /scripts/archive_watchdog.py
             /volatility_lab/cloud/apps_script/sync_config.json
             /docs/scripts/index-pilot.js
       - name: Check live collectors and published data
@@ -77,3 +94,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/capture_health_issue.py --report "$RUNNER_TEMP/capture-health.json" --test-notification
+
+      - name: Verify checkpoints and repair overdue workflows
+        if: ${{ !cancelled() && !inputs.test_notification && github.event_name != 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          UPSTOX_EXPIRES_ON: ${{ vars.UPSTOX_EXPIRES_ON }}
+          DRIVE_EXPIRES_ON: ${{ vars.DRIVE_EXPIRES_ON }}
+          AUTH_WARNING: ${{ inputs.credential_warning }}
+        run: python3 -m scripts.continuity
+      - name: Reconcile the owner automation incident
+        if: ${{ !cancelled() && !inputs.test_notification && github.event_name != 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/capture_health_issue.py --continuity --report "$RUNNER_TEMP/continuity.json"
