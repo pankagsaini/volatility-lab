@@ -217,6 +217,15 @@ const server = http.createServer((request,response) => {
     await openLinkedPage(guide, book);
     await openLinkedPage(guide, guide.getByRole('link', {name:'Backtest',exact:true}));
     await guideContext.close();
+    if (process.env.FRONTEND_SCREENSHOT_DIR) {
+      for (const width of [320,390,430]) {
+        await page.setViewportSize({width,height:844});
+        await page.waitForFunction(()=>Chart.getChart('regimeMainCanvas')?.width<=innerWidth);
+        await page.evaluate(()=>window.scrollTo(0,0));
+        await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-regime-'+width+'.png'),fullPage:true});
+      }
+      await page.setViewportSize({width:1440,height:1000});
+    }
     const captured=await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].brokerAtmIv);
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
     await page.locator('#syncDesk').click();
@@ -705,6 +714,7 @@ const server = http.createServer((request,response) => {
     assert.match(await page.locator('#expiryChainTime').innerText(),/Last recorded capture/);
     await page.setViewportSize({width:390,height:844});
     await page.locator('#expiryPuts').check();
+    if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-active.png'),fullPage:true});
     assert.equal(await page.locator('#expiryTable th[aria-sort="ascending"] button').textContent(),'Strike');
     assert.equal(await rows.first().locator('.put').nth(2).textContent(),'0');
     assert(await page.locator('#expiryChainRows tr:first-child .call').first().isHidden());
