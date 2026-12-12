@@ -59,6 +59,7 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
   assert.match(elements.snapshotAsOf.textContent,/13 Nov 2026/);
   assert.match(elements.marketClockText.textContent,/quotes not live/);
   clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:false});
+  clock.snapshotSource='cloud';
   clock.liveSnapshotAccepted=true;
   clock.updateMarketClock();
   assert.match(elements.integrity,/ATM option evidence incomplete/);
