@@ -51,6 +51,7 @@ jobs:
           python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
           python -m pip install google-api-python-client==2.202.0 google-auth==2.63.1
       - name: Download missing one-minute candles
+        id: candles
         env:
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
           SESSION_DAY: ${{ inputs.day }}
@@ -65,3 +66,15 @@ jobs:
           args=()
           if [[ -n "$SESSION_DAY" ]]; then args=(--day "$SESSION_DAY"); fi
           python -u -m scripts.recover_archive_gaps --data .session-archive "${args[@]}"
+      - name: Record the latest completed pass without uploading market data
+        if: ${{ !cancelled() && steps.candles.outputs.checked }}
+        env:
+          CHECKED: ${{ steps.candles.outputs.checked }}
+        run: printf '%s\n' "$CHECKED" > "$RUNNER_TEMP/checked.txt"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.candles.outputs.checked }}
+        with:
+          name: ${{ steps.candles.outputs.checked }}
+          path: ${{ runner.temp }}/checked.txt
+          if-no-files-found: error
+          retention-days: 7

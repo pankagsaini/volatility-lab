@@ -112,4 +112,6 @@ After each five-index archive run, the candle recovery job reads its completed-s
 
 The job saves `SYMBOL-YYYY-MM-DD.json.gz` in the `upstox-gap-candles` folder inside the project’s Google Drive staging folder. Each compressed JSON file records the requested times, contract identities, returned bars and confirmed missing bars. A successful response missing a requested minute on the session date gets a second check against historical data on a later date. Subsequent runs skip settled requests and resume pending work. Expired-contract access depends on the Upstox plan and authorization. The workflow can use the repository's optional `UPSTOX_ANALYTICS_TOKEN` secret.
 
+A run can reach its 1,650-request limit with instruments left to check. The capture health check looks for a dated completion receipt tied to the source inventories. It can resume an unfinished pass after a 35-minute cooldown. A failed attempt has a two-hour cooldown. Only the receipt identifier is saved as a workflow artifact. The candle data stays in Drive.
+
 The native snapshot and verified-book counts continue to describe the live recordings. The candle archive is available for historical-price research. Historical candles cannot establish the original bid, ask or observed IV.

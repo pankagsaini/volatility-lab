@@ -111,3 +111,50 @@ def test_intraday_missing_is_revisited_once_and_rate_limits_leave_work_pending(t
         monkeypatch.setattr(job, 'download', lambda *a: {})
         assert not run('2026-12-11',set())
         assert item['empty'] == ['10:39'] and not job.pending(item, False)
+
+
+def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_all(tmp_path, monkeypatch):
+    day = (date.today() - timedelta(days=4)).isoformat()
+    clock = "10:34"
+    symbols = ["NIFTY", "BANKNIFTY"]
+    coverage = {k: {"missingNativeRanges": [clock]} for k in symbols}
+    receipt = {"digest": "abc", "files": 2, "coverage": coverage}
+    (tmp_path / "primary-imports.json").write_text(json.dumps({day: receipt}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    seen = []
+
+    def download(key, *args):
+        seen.append(key)
+        return {}
+
+    for sym in symbols:
+        path = tmp_path / "gap-candles" / f"{sym}-{day}.json.gz"
+        state = {"day": day, "plan": [[clock], "abc"], "instruments": {
+            sym: {"bars": {}, "empty": [], "contract": {}, "wanted": [clock]}}}
+        job.save(path, state)
+    monkeypatch.setattr(job, "download", download)
+    job.run(tmp_path, request_limit=1)
+    assert seen == ["NIFTY"] and not output.exists()
+    job.run(tmp_path, request_limit=1)
+    assert seen == symbols
+    assert output.read_text().strip() == "checked=" + job.pass_name(day, dict.fromkeys(symbols, "abc"), True)
+    job.run(tmp_path, request_limit=1)
+    assert seen == symbols
+
+
+def test_empty_intraday_pass_issues_only_an_intraday_receipt(tmp_path, monkeypatch):
+    day = job.datetime.now(job.IST).date().isoformat()
+    data = {"digest": "verified", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": ["09:15"]}}}
+    (tmp_path / "primary-imports.json").write_text(json.dumps({day: data}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    job.save(tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz", {
+        "day": day, "plan": [["09:15"], "verified"],
+        "instruments": {"index": {"bars": {}, "empty": [], "contract": {}, "wanted": ["09:15"]}},
+    })
+    monkeypatch.setattr(job, "download", lambda *args: {})
+    job.run(tmp_path)
+    assert output.read_text().strip() == "checked=" + job.pass_name(day, {"NIFTY": "verified"}, False)

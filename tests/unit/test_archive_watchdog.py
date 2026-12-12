@@ -80,15 +80,21 @@ def test_active_or_recent_attempt_prevents_duplicate_dispatch():
 def test_saved_archive_with_native_gaps_only_catches_up_recovery():
     now = at(SATURDAY, "07:00")
     history = {job.ARCHIVE: [run(at(FRIDAY, "17:22"), conclusion="failure")], job.RECOVERY: []}
+    receipts = set()
     def check(when):
-        return job.decide(when, with_gap, history.__getitem__, market)
+        return job.decide(when, with_gap, history.__getitem__, market, lambda name, runs: name in receipts)
     assert check(at(FRIDAY, "17:30")) is None
     assert check(at(FRIDAY, "18:00")) == (job.RECOVERY, FRIDAY)
     history[job.RECOVERY] = [run(at(FRIDAY, "18:05"))]
+    # A successful but capped pass must resume once its throttle window has expired.
+    assert check(at(FRIDAY, "18:39")) is None
+    assert check(at(FRIDAY, "18:41")) == (job.RECOVERY, FRIDAY)
+    receipts.add(job.pass_name(FRIDAY, {"NIFTY": "verified"}, False))
     assert check(at(FRIDAY, "21:00")) is None
     assert check(at(SATURDAY, "02:59")) is None
     assert check(now) == (job.RECOVERY, FRIDAY)
     history[job.RECOVERY].insert(0, run(at(SATURDAY, "03:01")))
+    receipts.add(job.pass_name(FRIDAY, {"NIFTY": "verified"}, True))
     assert check(now) is None
     assert job.decide(now, receipt, Mock(side_effect=AssertionError), market) is None
 
@@ -102,3 +108,14 @@ def test_dispatch_is_pinned_to_master_and_scoped_to_the_session(monkeypatch):
         ["gh", "workflow", "run", job.ARCHIVE, "--ref", "master", "-f", f"day={FRIDAY}"],
         check=True, timeout=40,
     )
+
+def test_only_unexpired_receipts_from_trusted_recovery_runs_count(monkeypatch):
+    artifacts = [{"workflow_run": {"id": 2}, "expired": False}, {"workflow_run": {"id": 1}, "expired": True}]
+    api = Mock(return_value={"artifacts": artifacts})
+    monkeypatch.setattr(job, "api", api)
+    trusted = [{"id": 1, "status": "completed"}]
+    assert not job.has_receipt("checked", trusted)
+    api.assert_called_once_with("actions/artifacts?name=checked")
+    artifacts[1]["expired"] = False
+    assert job.has_receipt("checked", trusted)
+    assert job.pass_name(FRIDAY, {"NIFTY": "first"}, True) != job.pass_name(FRIDAY, {"NIFTY": "replacement"}, True)

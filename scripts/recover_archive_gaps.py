@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import requests
 
+from scripts.archive_watchdog import pass_name
 from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, stamp
 from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
 from scripts.recover_session_candles import throttle
@@ -258,6 +259,10 @@ def run(directory, explicit_day=None, request_limit=1650, store=None):
                 wanted = minutes(day, coverage["missingNativeRanges"])
                 if wanted:
                     tasks.append((day, group, sym, wanted, receipt["files"], receipt["digest"]))
+    latest = max((task[0] for task in tasks), default=None)
+    sources = {sym: digest for day, _, sym, _, _, digest in tasks if day == latest}
+    remaining = set(sources)
+    awaiting_history = False
     budget, blocked, problems = [request_limit], set(), []
     with ExitStack() as stack, ThreadPoolExecutor(max_workers=8) as pool:
         readers, inventories = {}, {}
@@ -267,6 +272,8 @@ def run(directory, explicit_day=None, request_limit=1650, store=None):
             path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
             signature = [wanted, digest]
             if store and store.finished(path, signature):
+                if day == latest:
+                    remaining.discard(sym)
                 continue
             if store:
                 store.restore(path)
@@ -291,26 +298,33 @@ def run(directory, explicit_day=None, request_limit=1650, store=None):
                     continue
                 state["plan"] = signature
                 write(path, state)
-            if not any(pending(v, today == day) for v in state["instruments"].values()):
-                if store and not any(pending(v, False) for v in state["instruments"].values()):
-                    store.finish(path, signature)
-                continue
+            values = state["instruments"].values()
             before = budget[0]
             failures = recover(state, path, today, pool, budget, blocked, deadline, write)
             if budget[0] != before:
-                values = state["instruments"].values()
                 state["counts"] = {
                     "requestedInstrumentMinutes": sum(len(v["wanted"]) for v in values),
                     "brokerCandles": sum(len(set(v["wanted"]) & v["bars"].keys()) for v in values),
                     "confirmedEmpty": sum(len(set(v["wanted"]).intersection(v["empty"])) for v in values),
                 }
                 write(path, state)
-                if store and not any(pending(v, False) for v in values):
+            if not any(pending(v, today == day) for v in values):
+                historical_pending = any(pending(v, False) for v in values)
+                if store and not historical_pending:
                     store.finish(path, signature)
+                if day == latest:
+                    remaining.discard(sym)
+                    awaiting_history |= historical_pending
             if failures:
                 problems.append(f"{sym} {day}: {', '.join(sorted(failures))}")
             print(f"{sym} {day}: {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
+    if remaining:
+        report += f" Pending for {latest}: {', '.join(sorted(remaining))}."
+    elif latest and (output := os.getenv("GITHUB_OUTPUT")):
+        name = pass_name(latest, sources, not awaiting_history)
+        with open(output, "a", encoding="utf8") as out:
+            print(f"checked={name}", file=out)
     print(report, flush=True)
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf8") as out:
