@@ -125,7 +125,8 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "fetch", lambda url: (
         {"schema": 1, "years": {}, "verified_through": 2026, "checked_at": NOW.isoformat()}
         if url.endswith("exchange-calendar.json") else live))
-    monkeypatch.setattr(ops.watch, "receipt", lambda group: {})
+    receipts = {g: {f"2026-12-{n:02}": {"exchangeClosed": True} for n in range(4, 8)} for g in ops.GROUPS}
+    monkeypatch.setattr(ops.watch, "receipt", lambda group: receipts[group])
     def api(path, **kwargs):
         if path.startswith("releases?"):
             return []
@@ -161,6 +162,29 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     live["pagesReplayBytes"] += 1
     assert ops.main() == 1
     assert "256 MiB" in (tmp_path / "continuity.json").read_text()
+    assert ops.main(report_only=True) == 0
+    assert "256 MiB" in (tmp_path / "continuity.json").read_text()
+    live["pagesReplayBytes"] = 0
+    monkeypatch.setattr(ops, "targets", lambda now: (None, {"NFO": NOW}))
+    live["sessions"] = [dict(symbol="FINNIFTY", date=str(NOW.date()), coverage=dict(
+        expectedMinutes=391, nativeMinutes=391, nativePoints=391, atmTradePairs=3, atmBookPairs=385))]
+    assert ops.main(report_only=True) == 0
+    assert "FINNIFTY" in (tmp_path / "continuity.json").read_text()
+    live["sessions"] = []
+    receipts["secondary"]["2026-12-04"] = {"digest": None, "missing": ["FINNIFTY"]}
+    assert ops.main(report_only=True) == 0
+    alert, = json.loads((tmp_path / "continuity.json").read_bytes())
+    assert "secondary" in alert and "2026-12-04" in alert
+    receipts["secondary"]["2026-12-04"] = {"digest": "verified"}
+    assert ops.main(report_only=True) == 0
+    assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
+    called.side_effect = RuntimeError
+    assert ops.main(report_only=True) == 1
+    assert "Could not dispatch" in (tmp_path / "continuity.json").read_text()
+    called.side_effect = None
+    monkeypatch.setattr(ops.watch, "receipt", Mock(side_effect=OSError))
+    assert ops.main(report_only=True) == 1
+    assert "could not be verified" in (tmp_path / "continuity.json").read_text()
 
 
 def test_stalled_jobs_and_failed_attempts_remain_visible_during_retry():
@@ -180,6 +204,8 @@ def test_only_real_cloudflare_dispatches_count():
     assert not ops.scheduler_alerts(NOW, [job])
     assert ops.scheduler_alerts(NOW, [dict(job, display_title="Notification test"), dict(job, conclusion="cancelled")])
     assert ops.scheduler_alerts(NOW + 4 * ops.HOUR, [job])
+    assert ops.scheduler_alerts(NOW, [dict(job, conclusion="failure")])
+    assert not ops.scheduler_alerts(NOW, [dict(job, conclusion="failure"), job])
     assert ops.scheduler_alerts(NOW, [dict(job, actor={"login":"manual"}), dict(job, run_attempt=2)])
     assert ops.scheduler_alerts(NOW - ops.HOUR, [job])
 

@@ -1,4 +1,5 @@
 """Repair missed production runs and check private backup and published session receipts."""
+import argparse
 import base64
 from datetime import date, datetime, time, timedelta
 import json
@@ -60,9 +61,9 @@ def run_alerts(name, history, now):
 def scheduler_alerts(now, history):
     last = next((r for r in history if r["display_title"] == "Cloudflare backup"
                  and (r.get("actor") or {}).get("login") == SCHEDULER and r.get("run_attempt") == 1
-                 and r["status"] == "completed" and r["conclusion"] in ("success", "failure")), None)
+                 and r["status"] == "completed" and r["conclusion"] == "success"), None)
     if not last or not now - 4 * HOUR < datetime.fromisoformat(last["created_at"]) <= now:
-        return ["Cloudflare has not confirmed a dispatch in four hours. Check the Worker and its authorization."]
+        return ["No successful Cloudflare health check in four hours. Check the Worker, its authorization and the workflow logs."]
     return []
 
 
@@ -292,14 +293,15 @@ def probe_candles(day, today):
     print("Upstox returned dated NIFTY minute candles.")
 
 
-def main():
+def main(*, report_only=False):
     now = datetime.now(IST)
+    errors = []
     alerts = credential_alerts(now, os.environ)
     # Preserve the publication fallback. Other follow-ups only inspect evidence.
     after_pages = os.environ.get("AFTER_PUBLICATION") == "true"
     repair = os.environ.get("GITHUB_EVENT_NAME") != "workflow_run" or after_pages
     if os.environ.get("ARCHIVE_CATCHUP") == "failure":
-        alerts.append("Archive catch-up failed. Check the session inventory and Actions dispatch permissions.")
+        errors.append("Archive catch-up failed. Check the session inventory and Actions dispatch permissions.")
     running = {}
     for name in ACTIVE:
         try:
@@ -309,7 +311,7 @@ def main():
             else:
                 alerts.append(f"{name} is paused. Operator pauses are preserved.")
         except Exception as exc:
-            alerts.append(f"Unable to verify {name} ({type(exc).__name__}).")
+            errors.append(f"Unable to verify {name} ({type(exc).__name__}).")
 
     def start(name, since, cooldown, *args):
         if (repair and not (after_pages and name == PAGES)
@@ -319,13 +321,13 @@ def main():
                 print("Dispatched", name)
                 del running[name]
             except Exception as exc:
-                alerts.append(f"Could not dispatch {name} ({type(exc).__name__}).")
+                errors.append(f"Could not dispatch {name} ({type(exc).__name__}).")
 
     def guard(label, action):
         try:
             action()
         except Exception as exc:
-            alerts.append(f"{label} could not be verified ({type(exc).__name__}).")
+            errors.append(f"{label} could not be verified ({type(exc).__name__}).")
 
     def storage():
         used = watch.api("actions/cache/usage")["active_caches_size_in_bytes"]
@@ -367,6 +369,12 @@ def main():
             guard("Upstox candle access without an optional recovery token",
                   lambda: probe_candles(expected["NFO"].date(), now.date()))
         receipts = {group: watch.receipt(group) for group in GROUPS}
+        backlog = {g: watch.import_backlog(rows, now.date()) for g, rows in receipts.items()}
+        for group, days in backlog.items():
+            if days:
+                listed = ", ".join(str(day) for day in days[:8])
+                alerts.append(f"{group} has {len(days)} outstanding older archive imports. "
+                              f"Oldest dates {listed}. Check {group}-imports.json and the scheduled retry.")
         saved = watch.api("contents/replay/manifest.json?ref=backtest-session-data", raw=True)
         live = fetch("https://volatilitylab.in/backtest-data/replay/manifest.json")
         if live.get("pagesReplayBytes", 0) > 256 * 2**20:
@@ -376,6 +384,8 @@ def main():
         if missing:
             alerts.append("Archive incomplete for " + ", ".join(d + " " + s for d, s in sorted(missing)))
             start(watch.ARCHIVE, now, 2 * HOUR, "-f", "day=" + min(missing)[0])
+        elif any(backlog.values()) and (now.hour < 7 or now.hour >= 21):
+            start(watch.ARCHIVE, now - 6 * HOUR, 6 * HOUR)
         if stale:
             alerts.append("Replay publication behind for " + ", ".join(d + " " + s for d, s in sorted(stale)))
             start(PAGES, now, HOUR)
@@ -407,10 +417,13 @@ def main():
     guard("Independent scheduler", backups)
     guard("Website certificates and domain", lambda: alerts.extend(domain_alerts(now)))
     guard("GitHub API allowance", lambda: alerts.extend(api_budget()))
+    alerts.extend(errors)
     Path(os.environ["RUNNER_TEMP"], "continuity.json").write_text(json.dumps(sorted(set(alerts))))
     print("\n".join(alerts) if alerts else "Production schedule, session and storage checks passed.")
-    return int(bool(alerts))
+    return int(bool(errors) or (bool(alerts) and not report_only))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report-only", action="store_true", help="Leave findings to the owner issue step.")
+    raise SystemExit(main(report_only=parser.parse_args().report_only))

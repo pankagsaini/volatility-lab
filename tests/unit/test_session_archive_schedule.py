@@ -12,13 +12,35 @@ def test_scheduled_scan_is_bounded_and_explicit_history_remains_repairable():
     today = first + timedelta(days=200)
     receipt = {"missing": ["NIFTY"], "coverage": {}}
     days = job.scan_days({first.isoformat(): receipt}, today)
-    assert days == [first + timedelta(days=i) for i in range(1, 8)]
+    assert days == [first + timedelta(days=i) for i in range(5)] + [today - timedelta(days=1), today]
     current = {first.isoformat(): receipt, today.isoformat(): receipt}
     assert job.scan_days(current, today) == days  # A targeted latest import cannot jump a hole.
     assert job.scan_days(current, today, first) == [first]
     assert job.scan_days({}, today)[0] == first
     all_days = {(first + timedelta(days=i)).isoformat(): receipt for i in range(201)}
-    assert job.scan_days(all_days, today) == [today - timedelta(days=i) for i in range(6, -1, -1)]
+    assert job.scan_days(all_days, today) == [first] + [today - timedelta(days=i) for i in range(5, -1, -1)]
+    all_days[str(first)] = dict(receipt, retryOn=str(today))
+    assert job.scan_days(all_days, today)[0] == first + timedelta(days=1)
+    assert job.scan_days(all_days, today, first) == [first]
+
+
+def test_prior_failed_imports_rotate_and_known_holes_do_not_block_them():
+    first = job.FIRST_SESSION
+    today = first + timedelta(days=11)
+    known_gap = {"digest": "ok", "coverage": {"NIFTY": {"bookMinutes": 380, "expectedMinutes": 391}}}
+    rows = {str(first + timedelta(days=n)): row for n, row in enumerate([
+        {"exchangeClosed": True}, known_gap, {"digest": "old", "pendingDailyClose": ["NIFTY"]},
+        {"digest": None, "missing": ["NIFTY"]}, {"digest": "verified", "retryOn": str(today)},
+    ])}
+    pending = [first + timedelta(days=n) for n in (2, 3, 4)]
+    assert job.import_backlog(rows, today) == pending
+    assert job.scan_days(rows, today)[0] == pending[0]
+    rows[str(pending[0])]["retryOn"] = str(today)
+    assert job.scan_days(rows, today)[0] == pending[1]
+    rows[str(pending[1])]["retryOn"] = str(today)
+    assert job.scan_days(rows, today)[0] == today - timedelta(days=6)
+    # An attempted retry is still outstanding until proof is saved.
+    assert job.import_backlog(rows, today) == pending
 
 
 def test_limit_scheduled_legacy_upgrades_and_allow_targeted_repair():
@@ -168,9 +190,53 @@ def test_after_close_retry_private_folders_and_skip_unchanged(tmp_path, monkeypa
     del state[str(day)]["coverage"]["NIFTY"]["atmTradePairs"]
     job.save(receipt, state)
     assert run(now) == [] and len(calls) == 4 and receipt.read_bytes() == original
+    saved_files = files.copy()
     files.clear()
     assert "Previously recorded" in run(now)[0]
-    assert receipt.read_bytes() == original
+    pending = json.loads(receipt.read_bytes())
+    assert pending[str(day)].pop("retryOn") == str(day)
+    assert pending == json.loads(original)
+    files.extend(saved_files)
+    assert run(now) == [] and receipt.read_bytes() == original
+
+
+def test_legacy_listing_failure_does_not_block_current_or_lose_the_retry(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 14, 17, tzinfo=job.IST)
+    old = str(job.FIRST_SESSION)
+    state = tmp_path / "primary-imports.json"
+    initial = {str(job.FIRST_SESSION + timedelta(days=n)): {"exchangeClosed": True} for n in range(1, 4)}
+    initial[old] = {"digest": None, "missing": ["NIFTY"]}
+    job.save(state, initial)
+    attempted = []
+
+    class Reader:
+        def inventory(self, start, until):
+            if start == old:
+                attempted.append(start)
+                if len(attempted) == 1:
+                    raise ValueError("corrupt legacy listing")
+            return {}
+
+    @contextmanager
+    def sources(groups):
+        yield {"primary": Reader()}
+
+    monkeypatch.setattr(job, "session_sources", sources)
+    monkeypatch.setattr(job, "exchange_windows", lambda d: {})
+    monkeypatch.setattr(job, "published_closes", lambda *a: {})
+
+    def scan(at):
+        errors = []
+        job.process_group("primary", tmp_path, None, None, at, errors, set())
+        return errors, json.loads(state.read_bytes())
+
+    errors, saved = scan(now)
+    assert errors and saved[old]["retryOn"] == str(now.date())
+    assert saved["2026-12-13"]["exchangeClosed"]
+    assert not scan(now)[0] and attempted == [old]
+    errors, saved = scan(now + timedelta(days=1))
+    assert not errors and attempted == [old, old] and saved[old]["exchangeClosed"]
+    assert not job.import_backlog(saved, now.date() + timedelta(days=1))
 
 
 def test_weekend_without_captures_does_not_create_sessions(tmp_path, monkeypatch):
