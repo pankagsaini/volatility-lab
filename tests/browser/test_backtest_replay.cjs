@@ -30,11 +30,38 @@ assert(trade([point('09:20',100),point('09:21',105)],verified).incomplete);
 assert(trade([priced('09:20',100,120001),priced('09:21',105)],verified).incomplete);
 assert(trade([priced('09:20',100),priced('09:21',105,-1)],verified).open);
 assert.equal(trade([priced('09:20',100,120000),priced('09:21',105)],verified).row.gross,100);
+// A later capture alone cannot close a verified trade. Both original legs
+// need a post-entry trade and time exits need the actual deadline as well.
+const repeated=priced('09:21',100,60000);
+assert(trade([priced('09:20',100),repeated],verified).open);
+assert.equal(trade([priced('09:20',100),repeated],{...verified,priceMode:'marks'}).row.priceEvents,null);
+const earlyLeg=priced('09:21',110);
+earlyLeg.quoteEvidence[100][1]=[Date.parse(earlyLeg.at)-1];
+assert(trade([priced('09:20',100),earlyLeg],verified).open);
+const freshAfter=priced('09:22',95,59673);
+const waited=trade([priced('09:20',100,1327),earlyLeg,freshAfter],verified).row;
+assert.equal(waited.gross,-100);
+assert.equal(waited.exitAt,'09:22:00');
+assert.equal(waited.priceEvents[0].exit.ms,Date.parse(freshAfter.at)-59673);
+assert(trade([priced('09:20',100),priced('09:21',90,60000)],{...verified,exit:'09:24',stop:50}).open);
+assert(trade([priced('09:20',100),priced('09:25',120,1)],{...verified,exit:'09:30',hold:5}).open);
+assert(trade([priced('09:20',100),priced('09:50',120,3000)],{...verified,exit:'09:50'}).open);
+const secondMark=(time,price)=>{
+  const p=priced(time.slice(0,5),price);
+  p.at='2026-11-18T'+time+'+05:30';
+  p.quoteEvidence[100]=[[Date.parse(p.at)],[Date.parse(p.at)]];
+  return p;
+};
+const byHold={priceMode:'verified',start:'10:11',end:'10:11',hold:1};
+const beforeHold=[secondMark('10:11:59',100),secondMark('10:12:05',125)];
+assert(trade(beforeHold,byHold).open,'A minute change does not complete a 60-second hold');
+assert.equal(trade([...beforeHold,secondMark('10:12:59',90)],byHold).row.exitAt,'10:12:59');
 const receipt={expiry:'2026-11-24',priceTime:'bar end',instruments:['CE','PE'].map(kind=>({
   kind,strike:100,sha256:'f'.repeat(64),bars:[['09:20',105,1,40]]}))};
 const entry=priced('09:20',100), close=point('09:21',105,{source:'Upstox 1-minute candle close'});
 const recovered=(points,backfill)=>engine.sessionTrade({...session(points),backfill},'S2',geometry,{...config,...verified});
 assert.equal(recovered([entry,close],receipt).row.net,5.6);
+assert.equal(recovered([entry,close],receipt).row.priceEvents[1].exit.basis,'bar end');
 assert.equal(recovered([entry,close],receipt).row.source,'upstox_snapshot_and_minute_close');
 const firstBar=point('09:20',100,{source:close.source});
 const bothBars={...receipt,instruments:receipt.instruments.map(i=>({...i,bars:[['09:19',100,1,40],...i.bars]}))};
@@ -188,6 +215,10 @@ const shortCall=[-1,'CE',0,1,'offset',25], shortPut=[-1,'PE',0,1,'offset'];
 const triggerPoint=priced('09:21',130), tooSmall=priced('09:22',150), later=priced('09:23',160);
 tooSmall.quoteEvidence[100][0]=[Date.parse(tooSmall.at),Date.parse(tooSmall.at),140,151,99,19];
 const bookStop=engine.sessionTrade(session([priced('09:20',100),triggerPoint,tooSmall,later]),'CUSTOM',[shortCall],{...config,lots:2,priceMode:'verified'}).row.stops[0];
+const separate=engine.sessionTrade(session([priced('09:20',100),triggerPoint,tooSmall]),'CUSTOM',[shortCall,shortPut],
+  {...config,priceMode:'verified',end:'09:20',exit:'09:22'}).row;
+assert.equal(separate.priceEvents[0].exit.ms,Date.parse(triggerPoint.at));
+assert.equal(separate.priceEvents[1].exit.ms,Date.parse(tooSmall.at));
 assert.equal(bookStop.threshold,125);
 assert.equal(bookStop.observed,130);
 assert.equal(bookStop.nextBook.at,later.at);
@@ -319,6 +350,8 @@ assert.equal(engine.performance([]).average,null);
 // Period tables include verified no-entry days and withhold only groups with an unknown outcome.
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/backtest-workspace.js'),'utf8'),context);
 {
+  assert.match(context.recordedPriceTimes(waited),/100CE trade 09:19:58.673 → trade 09:21:00.327/);
+  assert.match(context.recordedPriceTimes(recovered([entry,close],receipt).row),/bar end 09:21:00.000/);
   const coverage={nativeMinutes:3,expectedMinutes:5,bookMinutes:3,candleOnlyMinutes:1,unresolvedMinutes:1,
     nativePoints:4,atmTradePairs:1,atmBookPairs:3,atmTradePairsAt0922:0,missingNativeRanges:['10:10','12:05']};
   const item={expiry:'2026-11-24',coverageByExpiry:{'2026-11-24':coverage,

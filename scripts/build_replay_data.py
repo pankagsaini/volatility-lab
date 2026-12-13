@@ -15,7 +15,7 @@ from scripts.rebuild_backtest_archive import (  # noqa: E402
     PRIMARY, SECONDARY, SPOT_TOKENS, published_closes, realised_vol, session_files, skew,
 )
 from volatility_lab.core.option_book import book_issue  # noqa: E402
-from volatility_lab.core.market_calendar import expiry_close  # noqa: E402
+from volatility_lab.core.market_calendar import expiry_close, session_window  # noqa: E402
 from volatility_lab.backtest.broker_charges import rates, CHARGE_MODEL_VERSION  # noqa: E402
 
 
@@ -36,7 +36,26 @@ def event_millis(value):
     return int(value) if number(value) and 946684800000 <= value < 4102444800000 else None
 
 
-def option_evidence(leg, full_quotes, observed_ms):
+def source_limit(leg, full_quotes, receipt, observed_ms):
+    """An enriched chain and its matching full quote must both predate the packet."""
+    if receipt is None or receipt > observed_ms:
+        return -1
+    key = leg.get('instrument_key')
+    if key not in full_quotes:
+        return receipt
+    quote = full_quotes[key]
+    received = quote and quote.get('_received_ms', receipt)
+    if not received or received > observed_ms:
+        return -1
+    limit = min(receipt, received)
+    if '_received_ms' in quote:
+        feed = event_millis(quote.get('timestamp'))
+        if feed is None or feed > limit:
+            return -1
+    return limit
+
+
+def option_evidence(leg, full_quotes, observed_ms, *, start_ms=0):
     """Pair the actual archive LTP with its trade event. Track book events independently."""
     if not leg.get('instrument_key'):
         return None
@@ -51,24 +70,27 @@ def option_evidence(leg, full_quotes, observed_ms):
             if q and q.get('instrument_token', key) == key and number(q.get('last_price')) == price:
                 trade = event_millis(q.get('last_trade_time'))
                 feed = event_millis(q.get('timestamp')) if 'timestamp' in q else quoted
-                if trade is not None and (feed is None or not trade <= feed <= observed_ms):
+                if trade is not None and (feed is None or not start_ms <= trade <= feed <= observed_ms):
                     trade = None
         elif md.get('quote_source') == 'Upstox /v2/market-quote/quotes':
             trade = event_millis(md.get('last_trade_time'))
-    if trade is not None and trade > observed_ms:
+    if trade is not None and (not start_ms <= trade <= observed_ms
+                              or (quoted is not None and trade > quoted)
+                              or (key not in full_quotes and (quoted is None or quoted > observed_ms))):
         trade = None
     book = [number(md.get(k)) for k in ('bid_price', 'ask_price', 'bid_qty', 'ask_qty')]
     if (md.get('quote_source') != 'Upstox /v2/market-quote/quotes' or quoted is None
-            or quoted > observed_ms or book_issue(*book)):
+            or not start_ms <= quoted <= observed_ms or book_issue(*book)):
         return [trade] if trade else None
     return [trade, quoted, *book]
 
 
-def replay_leg(leg, full_quotes, observed_ms, *, secondary):
+def replay_leg(leg, full_quotes, observed_ms, *, secondary, start_ms=0, receipt_ms=None):
     """Recover full-quote trades from older pilot archives without dating a different chain LTP."""
     md = leg.get('market_data') or {}
     price = number(md.get('ltp'))
     original = price
+    limit = source_limit(leg, full_quotes, observed_ms if receipt_ms is None else receipt_ms, observed_ms)
     if secondary:
         chain = leg.get('chain_market_data')
         if isinstance(chain, dict):
@@ -80,10 +102,10 @@ def replay_leg(leg, full_quotes, observed_ms, *, secondary):
             trade = event_millis(quote.get('last_trade_time'))
             feed = event_millis(quote.get('timestamp'))
             if (last and last > 0 and trade is not None and feed is not None
-                    and observed_ms - 120000 <= trade <= feed <= observed_ms):
+                    and max(start_ms, observed_ms - 120000) <= trade <= feed <= limit):
                 price = last
                 leg = dict(leg, market_data=dict(md, ltp=price, last_trade_time=quote['last_trade_time']))
-    evidence = option_evidence(leg, full_quotes, observed_ms)
+    evidence = option_evidence(leg, full_quotes, limit, start_ms=start_ms)
     return price, evidence, original if evidence and evidence[0] else price
 
 
@@ -96,11 +118,11 @@ def unique_quotes(records):
         for q in rec['data'].values():
             token = q.get('instrument_token') if isinstance(q, dict) else None
             if isinstance(token, str) and token:
-                quotes[token] = None if token in quotes else q
+                quotes[token] = None if token in quotes else dict(q, _received_ms=event_millis(rec.get('retrieved_at')))
     return quotes
 
 
-def build(archive, output, *, symbols=PRIMARY, closes=None):
+def build(archive, output, *, symbols=PRIMARY, closes=None, market_windows=None):
     output.mkdir(parents=True, exist_ok=True)
     if closes is None:
         closes = {sym: load_closes(sym) for sym in symbols}
@@ -144,6 +166,18 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                             continue
                         if stamp >= cutoff:
                             continue
+                    if market_windows is None:
+                        active = session_window(stamp)
+                        if active and stamp >= active[1] + dt.timedelta(minutes=1):
+                            active = None
+                    else:
+                        active = next((period for period in market_windows.get(sym, ())
+                                       if period[0] <= stamp < period[1] + dt.timedelta(minutes=1)), None)
+                    start_ms = int(active[0].timestamp()*1000) if active else observed_ms + 1
+                    receipt_ms = event_millis(rec.get('retrieved_at')) or -1
+                    chain_ms = event_millis(rec.get('chain_retrieved_at', rec.get('retrieved_at')))
+                    if not chain_ms or not start_ms <= chain_ms <= receipt_ms <= observed_ms:
+                        receipt_ms = -1  # Preserve undated marks only.
                     key = (sym, exp)
                     session_catalogues.setdefault(key, catalogue)
                     rows = rec['data']
@@ -167,18 +201,15 @@ def build(archive, output, *, symbols=PRIMARY, closes=None):
                         for side in ('call_options', 'put_options'):
                             leg = row.get(side) or {}
                             price, event, original_price = replay_leg(
-                                leg, full_quotes, observed_ms, secondary=sym in SECONDARY and not price_only)
+                                leg, full_quotes, observed_ms, secondary=sym in SECONDARY and not price_only,
+                                start_ms=start_ms, receipt_ms=receipt_ms)
                             events.append(event)
                             original.append(original_price)
                             md, greek = leg.get('market_data') or {}, leg.get('option_greeks') or {}
-                            bid, ask = number(md.get('bid_price')), number(md.get('ask_price'))
                             spread = None
-                            try:
-                                quoted = dt.datetime.fromisoformat(str(md['quote_timestamp']).replace('Z', '+00:00'))
-                                if not book_issue(bid, ask, md.get("bid_qty"), md.get("ask_qty")) and 0 <= (stamp-quoted).total_seconds() <= 120:
-                                    spread = 200 * (ask-bid)/(ask+bid)
-                            except (KeyError, TypeError, ValueError):
-                                pass
+                            if event and len(event) == 6 and 0 <= observed_ms - event[1] <= 120000:
+                                bid, ask = event[2:4]
+                                spread = 200 * (ask-bid)/(ask+bid)
                             cell += [price, number(greek.get('iv')), number(greek.get('delta')),
                                      number(md.get('oi')), spread]
                         chain.append(cell)
