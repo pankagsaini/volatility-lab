@@ -15,7 +15,9 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.import_replay_sessions import import_sessions, minute_coverage, trading_periods  # noqa: E402
+from scripts.import_replay_sessions import (  # noqa: E402
+    import_sessions, migrate_expiry_coverage, minute_coverage, trading_periods,
+)
 from scripts.public_artifact import fetch_json  # noqa: E402
 from scripts.rebuild_backtest_archive import IST, PRIMARY, SECONDARY, published_closes  # noqa: E402
 from scripts.replay_capture_source import fetch_captures, session_sources  # noqa: E402
@@ -301,6 +303,11 @@ def main():
                 process_group(group, args.data, candles, research, now, errors, touched, args.day)
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 errors.append(f"{group} unavailable ({type(exc).__name__}: {exc})")
+    def hydrate(name):
+        subprocess.run(["git", "-C", str(args.data), "sparse-checkout", "add", "--stdin"],
+                       input=f"/replay/{name}\n", text=True, check=True)
+
+    touched.update(migrate_expiry_coverage(args.data / "replay", hydrate))
     rows = {}
     for manifest in (BASE / "manifest.json", args.data / "replay/manifest.json"):
         for row in json.loads(manifest.read_bytes())["sessions"]:

@@ -130,6 +130,10 @@
     }
     return closes;
   }
+  function priceEvent(p,leg,s) {
+    const close=s.source==='Dhan traded minute close' || p.source==='Upstox 1-minute candle close';
+    return {basis:close?'bar end':'trade',ms:close ? Date.parse(p.at) : p.quoteEvidence?.[leg.strike]?.[leg.kind==='CE'?0:1]?.[0]};
+  }
   function observedPrice(p,row,kind,mode,s,closes) {
     if (!row) return null;
     const side=kind==='CE'?0:1, price=row[side?6:1];
@@ -225,9 +229,9 @@
     const trigger=points[index], triggered=Date.parse(trigger.at);
     const contracts=legs.map(l=>l.strike+l.kind);
     const triggerChain=new Map(trigger.chain.map(row=>[row[0],row]));
-    const verified=legs.every(l=>observedPrice(trigger,triggerChain.get(l.strike),l.kind,'verified',s,closes)!==null);
+    const verified=c.priceMode!=='marks' && legs.every(l=>observedPrice(trigger,triggerChain.get(l.strike),l.kind,'verified',s,closes)!==null);
     const result={rule,unit,threshold,observed,at:trigger.at,contracts,triggerMarks,
-      triggerBasis:verified?'Time-verified trade or close':'Historical mark',nextClose:null,nextBook:null,nextSnapshot:null};
+      triggerBasis:verified?'Recorded trade or bar close':'Historical mark',nextClose:null,nextBook:null,nextSnapshot:null};
     function outcome(at,prices) {
       const change=legs.reduce((n,l,j)=>n+l.side*l.quantity*c.lots*(prices[j]-triggerMarks[j]),0);
       return {at,prices,change:round(change)};
@@ -280,7 +284,7 @@
     }
     points=points.slice().sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
     const priceMode=c.priceMode ?? 'verified', closes=closingBars(s);
-    const first=clock(c.start), last=clock(c.end), exit=clock(c.exit);
+    const first=clock(c.start), last=clock(c.end);
     let previousSlot=first-1;
     let unknownEntry=false;
     let strikeIssue='';
@@ -343,21 +347,30 @@
     }
     const stopPaise=limitPaise(c.stop,scalePaise), targetPaise=limitPaise(c.target,scalePaise);
     const trailPaise=limitPaise(c.trail,scalePaise);
-    const deadline=Math.min(exit,c.hold===null?Infinity:minute(p.at)+c.hold);
+    const enteredAt=Date.parse(p.at), scheduledAt=Date.parse(s.date+'T'+c.exit+':00+05:30');
+    const deadlineAt=Math.min(scheduledAt,c.hold===null ? Infinity : enteredAt+c.hold*60000);
     const conditional=[c.stop,c.target,c.trail,c.spotMove,c.ivMove].some(v=>v!==null);
     let peak=0,low=0,high=0,used=0,total=0,maxGap=0,lastTime=Date.parse(p.at);
     let previousMinute=Math.floor(lastTime/60000);
     for (let qi=i+1;qi<points.length;qi++) {
       const q=points[qi];
-      if (minute(q.at)>deadline+5) break;
       const at=Date.parse(q.at), slot=Math.floor(at/60000);
+      if (at>deadlineAt+300000) break;
       const watchingLeg=legStops && legs.some(leg=>leg.stopPct!==null && !leg.closed);
       if ((conditional || watchingLeg) && slot-previousMinute>1)
         return unresolved('Missing observation minutes while a conditional exit was active');
       previousMinute=slot;
       total++;
       const chain=new Map(q.chain.map(x=>[x[0],x]));
-      const values=legs.map(leg=>leg.closed?.mark ?? observedPrice(q,chain.get(leg.strike),leg.kind,priceMode,s,closes));
+      // A later snapshot may repeat an earlier trade. A scheduled exit needs a
+      // price event at or after its deadline, even inside the five-minute grace.
+      const values=legs.map(leg=>{
+        if (leg.closed) return leg.closed.mark;
+        const mark=observedPrice(q,chain.get(leg.strike),leg.kind,priceMode,s,closes);
+        if (mark===null || priceMode==='marks') return mark;
+        const {ms}=priceEvent(q,leg,s);
+        return ms>enteredAt && (at<deadlineAt || ms>=deadlineAt) ? mark : null;
+      });
       if (watchingLeg) {
         for (const [j,leg] of legs.entries()) {
           if (leg.stopPct===null || leg.closed) continue;
@@ -366,7 +379,7 @@
           const loss=(leg.entryFill-mark)*leg.side*100, trigger=leg.entryFill*leg.stopPct;
           if (loss>0 && (loss>=trigger || Math.abs(loss-trigger)<=Number.EPSILON*Math.max(1,leg.entryFill*100)*2)) {
             if (!(legExitFill(leg,mark,c)>0)) return unresolved('Slippage leaves no positive sale price at the leg stop');
-            leg.closed={mark,at:q.at,source:q.source,reason:leg.stopPct+'% leg stop'};
+            leg.closed={mark,at:q.at,source:q.source,event:priceEvent(q,leg,s),reason:leg.stopPct+'% leg stop'};
             const threshold=leg.entryFill*(1-leg.side*leg.stopPct/100);
             stops.push(stopEvidence(s,points,qi,[leg],[mark],leg.closed.reason,threshold,mark,'premium',c,closes));
           }
@@ -375,7 +388,7 @@
       // Do not invent a zero-price sale or wait for a more favourable exit mark.
       // Unused intermediate observations need no simulated fill.
       if (legs.some((leg,j)=>values[j]!==null && !(legExitFill(leg,values[j],c)>0))) {
-        if (conditional || minute(q.at)>=deadline)
+        if (conditional || at>=deadlineAt)
           return unresolved('Slippage leaves no positive sale price at exit');
         continue;
       }
@@ -397,7 +410,7 @@
       if (c.spotMove!==null && q.spot>0 && 100*Math.abs(q.spot/p.spot-1)>=c.spotMove) reasons.push('Spot move');
       const iv=c.ivMove!==null?atmIv(chain,q.atm):null;
       if (c.ivMove!==null && finite(iv)&&finite(m.iv)&&Math.abs(iv-m.iv)>=c.ivMove) reasons.push('ATM IV change');
-      if (minute(q.at)>=deadline) reasons.push(deadline<exit?'Maximum holding time':'Time exit');
+      if (at>=deadlineAt) reasons.push(deadlineAt<scheduledAt?'Maximum holding time':'Time exit');
       const allStopped=legStops && legs.every(leg=>leg.closed);
       if (allStopped) reasons.push('All legs stopped');
       if (!reasons.length && ((c.spotMove!==null && !(q.spot>0)) || (c.ivMove!==null && !(finite(iv) && finite(m.iv)))))
@@ -422,8 +435,11 @@
       if (!allStopped && legStops && legs.some(leg=>leg.closed)) reasons.unshift('Leg premium stop');
       const candle='Upstox 1-minute candle close';
       const exitSources=legs.map(l=>l.closed?.source ?? q.source);
+      const priceEvents=priceMode==='marks' ? null : legs.map(l=>({
+        contract:l.strike+l.kind,entry:priceEvent(p,l,s),exit:l.closed?.event ?? priceEvent(q,l,s)
+      }));
       const usedCandle=p.source===candle || exitSources.includes(candle);
-      return {row:{...m,...result,risk,stops,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,priceMode,
+      return {row:{...m,...result,risk,stops,date:s.date,exp:s.expiry,strat:code,sym:s.symbol,priceMode,priceEvents,
         ...(entry.selections.length ? {strikeSelection:entry.selections.join(' / ')} : {}),
         ...(percentExit ? {entryPremiumBasis:premiumBasis} : {}),
         capital:cap,roc:100*result.net/cap,lotSize:s.lot,lots:c.lots,
@@ -437,7 +453,8 @@
           ? (p.source===candle && exitSources.every(src=>src===candle)?'upstox_minute_close':'upstox_snapshot_and_minute_close')
           : s.source==='Dhan traded minute close'?'dhan_minute_close':'recorded_ltp_replay'}};
     }
-    return unresolved('No complete exit capture within five minutes of the exit deadline');
+    return unresolved(priceMode==='marks' ? 'No complete exit capture within five minutes of the exit deadline' :
+      'Missing post-deadline trades or traded closes for every open leg within five minutes');
   }
   function replay(sessions,manifest,c) {
     validate(c);const rows=[],skips=[];

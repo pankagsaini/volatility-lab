@@ -256,6 +256,79 @@ def test_coverage_keeps_expiries_separate_and_counts_only_fresh_books():
     assert other["bookMinutes"] == other["candleOnlyMinutes"] == 0
 
 
+@pytest.mark.parametrize("sym,day", [("NIFTY", "2026-12-08"), ("SENSEX", "2026-12-10")])
+def test_legacy_expiry_recounts_hash_verified_contract_only(tmp_path, sym, day):
+    window = importer.session_window(day)
+    def point(time):
+        at = importer.stamp(day + "T" + time + ":12+05:30")
+        return {"at": at.isoformat(), "source": "capture",
+                "quoteEvidence": {"100": [[None, int(at.timestamp()*1000), 9, 10, 20, 20], None]}}
+
+    same = dict(symbol=sym, date=day, expiry=day, points=[point("15:29")])
+    later = dict(same, expiry="2026-12-29", points=[point("15:29"), point("15:45")])
+    payload = dict(later, otherExpiries={day: same}) if sym == "NIFTY" else dict(same, otherExpiries={later["expiry"]: later})
+    raw = importer.encode(payload)
+    previous = importer.expiry_coverage(dict(same, expiry=later["expiry"]), window)
+    full = importer.expiry_coverage(later, window)
+    assert previous["expectedMinutes"] == full["expectedMinutes"] == 391
+    filename = f"{sym}-{day}.json"
+    entry = dict(symbol=sym, date=day, file=filename, sha256=importer.digest(raw),
+                 points=len(payload["points"]), first=payload["points"][0]["at"], last=payload["points"][-1]["at"],
+                 coverage=full, coverageByExpiry={day: previous, later["expiry"]: full})
+    manifest = tmp_path / "manifest.json"
+    write(manifest, {"schema": 1, "sessions": [entry]})
+    original = manifest.read_bytes()
+    with pytest.raises(ValueError, match="checksum"):
+        importer.migrate_expiry_coverage(tmp_path, lambda name: (tmp_path/name).write_bytes(raw+b" "))
+    assert manifest.read_bytes() == original
+    (tmp_path / filename).unlink()
+    hydrate = lambda name: (tmp_path/name).write_bytes(raw)
+    assert importer.migrate_expiry_coverage(tmp_path, hydrate) == {(day, sym)}
+    result = importer.read(manifest)["sessions"][0]
+    assert result["coverage"] == full and result["coverageByExpiry"][later["expiry"]] == full
+    assert result["sha256"] == entry["sha256"] and (tmp_path/filename).read_bytes() == raw
+    fixed = result["coverageByExpiry"][day]
+    assert fixed["expectedMinutes"] == 375 and fixed["nativeClose"] and fixed["bookAtClose"]
+    assert fixed["unresolvedMinutes"] == 374 and fixed["missingNativeRanges"] == ["09:15–15:28"]
+    after = manifest.read_bytes()
+    assert not importer.migrate_expiry_coverage(tmp_path, hydrate)
+    assert manifest.read_bytes() == after
+
+
+@pytest.mark.parametrize("bad", ["chain", "full", "before_open", "inverted", "valid"])
+def test_option_event_uses_source_receipt_and_active_period(tmp_path, bad):
+    _, out, raw, run = setup(tmp_path)
+    path = snapshot(raw, "09:15:05")
+    doc = json.loads(gzip.decompress(path.read_bytes()))
+    rec = doc["records"][0]
+    row = rec["data"][0]
+    stamp = lambda time: DAY + "T09:" + time + "+05:30"
+    rec["chain_retrieved_at"] = stamp("15:01")
+    rec["retrieved_at"] = stamp("15:02") if bad == "chain" else stamp("15:04")
+    quoted = stamp("15:03")
+    trade = {"before_open": stamp("14:59"), "inverted": stamp("15:03.1")}.get(bad, stamp("15:02.5"))
+    quotes = {}
+    for side in ("call_options", "put_options"):
+        leg = row[side]
+        leg["market_data"].update(quote_source="Upstox /v2/market-quote/quotes", quote_timestamp=quoted,
+                                  last_trade_time=trade, bid_price=9, ask_price=11, bid_qty=20, ask_qty=20)
+        key = leg["instrument_key"]
+        quotes[key] = dict(instrument_token=key, timestamp=quoted, last_trade_time=trade, last_price=10)
+    if bad != "chain":
+        doc["records"].append(dict(label="quotes", retrieved_at=stamp("15:02" if bad == "full" else "15:04"), data=quotes))
+    path.write_bytes(gzip.compress(importer.encode(doc)))
+    report = run()
+    sym = rec["label"].split("|")[0]
+    entry = next(e for e in importer.read(out/"manifest.json")["sessions"] if e["symbol"] == sym)
+    stats = entry["coverageByExpiry"][EXPIRY]
+    has_book = bad not in ("chain", "full")
+    assert stats["atmTradePairs"] == int(bad == "valid")
+    assert stats["atmBookPairs"] == stats["bookMinutes"] == report["coverage"][sym]["bookMinutes"] == int(has_book)
+    point = importer.read(out/entry["file"])["points"][0]
+    assert (point["chain"][0][5] is not None) == has_book
+    assert point["chain"][0][1] == 10
+
+
 def test_exact_atm_evidence_and_original_trade_upgrade():
     at = datetime.fromisoformat("2026-12-04T09:22:13+05:30")
     ms = int(at.timestamp()*1000)
@@ -304,6 +377,25 @@ def test_legacy_trade_after_quote_is_retired_only_with_intact_book(with_price_ch
         with pytest.raises(ValueError, match="Conflicting"):
             importer.merge_expiry(old, bad)
     prior[0] = prior[1]
+    with pytest.raises(ValueError, match="Conflicting"):
+        importer.merge_expiry(old, new)
+
+
+def test_prior_stale_time_retained_only_on_identical_book():
+    pair = importer.read(Path(__file__).parents[1] / "fixtures/recorded_trade_upgrade.json")
+    old = pair["old"]
+    point = old["points"][0]
+    event = point["quoteEvidence"]["100"][1]
+    at = importer.event_millis(point["at"])
+    event[0] = at - 120001
+    new = json.loads(json.dumps(old))
+    new["points"][0]["quoteEvidence"]["100"][1][0] = None
+    assert importer.merge_expiry(old, new) == old
+    event[0] = at - 120000
+    with pytest.raises(ValueError, match="Conflicting"):
+        importer.merge_expiry(old, new)
+    event[0] -= 1
+    event[2] += 1
     with pytest.raises(ValueError, match="Conflicting"):
         importer.merge_expiry(old, new)
 
