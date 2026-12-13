@@ -1,6 +1,6 @@
 """Start a missed post-close import or candle pass from the capture health check."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 import json
 import os
@@ -11,6 +11,21 @@ from scripts.check_capture_health import GROUPS, IST, sessions
 ARCHIVE = "session-archive.yml"
 RECOVERY = "recover-archive-candles.yml"
 HOUR = timedelta(hours=1)
+FIRST_SESSION = date(2026, 12, 4)  # Last session in the five-index manual archive.
+SCAN_DAYS = 7
+
+
+def import_backlog(receipts, today):
+    """Unverified dates outside the rolling scan, independent of native minute gaps."""
+    pending = []
+    day = FIRST_SESSION
+    while day <= today - timedelta(days=SCAN_DAYS):
+        row = receipts.get(day.isoformat(), {})
+        if row.get("retryOn") or (not row.get("exchangeClosed") and (
+                not row.get("digest") or row.get("missing") or row.get("pendingDailyClose"))):
+            pending.append(day)
+        day += timedelta(days=1)
+    return pending
 
 
 def latest_session(now, calendar=sessions):

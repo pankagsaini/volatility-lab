@@ -44,6 +44,8 @@ const TradingSessions = (() => {
     return day < '2026-08-03' ? 930 : day < '2026-12-07' ? 940 : 945;
   }
   function sourced(day) { return annualSourced(day) || Object.hasOwn(dated, day); }
+  // Only the build-time timings were verified against both exchanges.
+  const jointTimings = new Set(Object.keys(dated));
   const datedWindows = new Map();
   function captureHours(window, captureAt) {
     const day = window?.day, stamp = Date.parse(captureAt);
@@ -70,8 +72,8 @@ const TradingSessions = (() => {
   }
   function applyDated(window, captureAt) {
     const observed = captureHours(window, captureAt);
-    if (observed) dated[observed.day] = [observed.startMins, observed.endMins];
-    if (observed?.windows) datedWindows.set(observed.day, observed);
+    if (observed && !jointTimings.has(observed.day)) dated[observed.day] = [observed.startMins, observed.endMins];
+    if (observed?.windows && !jointTimings.has(observed.day)) datedWindows.set(observed.day, observed);
   }
   function expiryMillis(day, observed) {
     const hours = observed?.day === day ? observed : session(day);
@@ -106,7 +108,7 @@ const TradingSessions = (() => {
           hours.breakEnd = hours.windows[1].startMins;
         }
       }
-    } else if (symbol === 'SENSEX' && (!annualSourced(day) || calendar?.label)) {
+    } else if (symbol === 'SENSEX' && !jointTimings.has(day) && (!annualSourced(day) || calendar?.label)) {
       // A dated NSE exception alone cannot verify BFO's session.
       return null;
     }
@@ -138,6 +140,11 @@ const TradingSessions = (() => {
     if (Object.hasOwn(dated, day)) {
       const hours = dated[day];
       if (!hours.length) return null;
+      if (hours.length === 4) {
+        const [startMins,breakStart,breakEnd,endMins] = hours;
+        return {startMins,endMins,breakStart,breakEnd,label:'SPECIAL SESSION',
+          windows:[{startMins,endMins:breakStart},{startMins:breakEnd,endMins}]};
+      }
       const result = {...datedWindows.get(day),startMins:hours[0], endMins:hours[1]};
       if (result.windows?.length > 1 || hours[0] !== 555 || hours[1] !== regularClose(day) ||
           [0,6].includes(new Date(day+'T00:00:00Z').getUTCDay())) result.label = 'SPECIAL SESSION';

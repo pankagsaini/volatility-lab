@@ -119,13 +119,14 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIVE_CATCHUP", "success")
     monkeypatch.setenv("CLOUDFLARE_DISPATCH", "false")
     monkeypatch.setattr(ops, "sessions", lambda day: {"BFO": [], "NFO":[]})
-    monkeypatch.setattr(ops, "targets", lambda now: (None, {}))
+    monkeypatch.setattr(ops, "targets", lambda now, calendar: (None, {}))
     monkeypatch.setattr(ops, "replay_audit", lambda *args: (set(), set(), {}))
     live = {"sessions": [], "pagesReplayBytes": 256 * 2**20}
     monkeypatch.setattr(ops, "fetch", lambda url: (
         {"schema": 1, "years": {}, "verified_through": 2026, "checked_at": NOW.isoformat()}
         if url.endswith("exchange-calendar.json") else live))
-    monkeypatch.setattr(ops.watch, "receipt", lambda group: {})
+    receipts = {g: {f"2026-12-{n:02}": {"exchangeClosed": True} for n in range(4, 8)} for g in ops.GROUPS}
+    monkeypatch.setattr(ops.watch, "receipt", lambda group: receipts[group])
     def api(path, **kwargs):
         if path.startswith("releases?"):
             return []
@@ -161,6 +162,31 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     live["pagesReplayBytes"] += 1
     assert ops.main() == 1
     assert "256 MiB" in (tmp_path / "continuity.json").read_text()
+    assert ops.main(report_only=True) == 0
+    assert "256 MiB" in (tmp_path / "continuity.json").read_text()
+    live["pagesReplayBytes"] = 0
+    close = NOW.replace(hour=15, minute=45)
+    monkeypatch.setattr(ops, "sessions", lambda day: {"NFO": [(NOW.replace(hour=9, minute=15), close)]})
+    monkeypatch.setattr(ops, "targets", lambda now, calendar: (None, {"NFO": close}))
+    live["sessions"] = [dict(symbol="FINNIFTY", date=str(NOW.date()), coverage=dict(
+        expectedMinutes=391, nativeMinutes=391, nativePoints=391, atmTradePairs=3, atmBookPairs=385))]
+    assert ops.main(report_only=True) == 0
+    assert "FINNIFTY" in (tmp_path / "continuity.json").read_text()
+    live["sessions"] = []
+    receipts["secondary"]["2026-12-04"] = {"digest": None, "missing": ["FINNIFTY"]}
+    assert ops.main(report_only=True) == 0
+    alert, = json.loads((tmp_path / "continuity.json").read_bytes())
+    assert "secondary" in alert and "2026-12-04" in alert
+    receipts["secondary"]["2026-12-04"] = {"digest": "verified"}
+    assert ops.main(report_only=True) == 0
+    assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
+    called.side_effect = RuntimeError
+    assert ops.main(report_only=True) == 1
+    assert "Could not dispatch" in (tmp_path / "continuity.json").read_text()
+    called.side_effect = None
+    monkeypatch.setattr(ops.watch, "receipt", Mock(side_effect=OSError))
+    assert ops.main(report_only=True) == 1
+    assert "could not be verified" in (tmp_path / "continuity.json").read_text()
 
 
 def test_stalled_jobs_and_failed_attempts_remain_visible_during_retry():
@@ -180,6 +206,8 @@ def test_only_real_cloudflare_dispatches_count():
     assert not ops.scheduler_alerts(NOW, [job])
     assert ops.scheduler_alerts(NOW, [dict(job, display_title="Notification test"), dict(job, conclusion="cancelled")])
     assert ops.scheduler_alerts(NOW + 4 * ops.HOUR, [job])
+    assert ops.scheduler_alerts(NOW, [dict(job, conclusion="failure")])
+    assert not ops.scheduler_alerts(NOW, [dict(job, conclusion="failure"), job])
     assert ops.scheduler_alerts(NOW, [dict(job, actor={"login":"manual"}), dict(job, run_attempt=2)])
     assert ops.scheduler_alerts(NOW - ops.HOUR, [job])
 
@@ -300,3 +328,21 @@ def test_replay_lost_schedule_or_protected_snapshot_alerts(change):
     assert not ops.replay_quality({"NFO": NOW}, [row])
     coverage.update(change)
     assert ops.replay_quality({"NFO": NOW}, [row])
+
+
+@pytest.mark.parametrize("opened,closed,mark,unprotected", [
+    ("09:15","15:45","15:15","15:30"),
+    ("13:45","14:45","14:30","14:15"),
+    ("18:00","19:00","18:00","18:45"),
+])
+def test_protected_exit_follows_collector_clock(opened,closed,mark,unprotected):
+    def at(hhmm):
+        hour, minute = map(int,hhmm.split(":"))
+        return NOW.replace(hour=hour,minute=minute)
+    count = int((at(closed)-at(opened))/ops.MINUTE)+1
+    row = dict(symbol="SENSEX", date=str(NOW.date()), coverage=dict(
+        nativeMinutes=count-1,expectedMinutes=count,nativeClose=True,bookAtClose=True,
+        missingBookRanges=[mark]))
+    assert "protected" in ops.replay_quality({"BFO":at(closed)},[row],{"BFO":at(opened)})[0]
+    row["coverage"]["missingBookRanges"] = [unprotected]
+    assert not ops.replay_quality({"BFO":at(closed)},[row],{"BFO":at(opened)})

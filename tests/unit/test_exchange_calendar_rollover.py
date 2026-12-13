@@ -254,3 +254,75 @@ assert.equal(TradingSessions.session('2027-01-30').label, 'SPECIAL SESSION');
 assert.equal(TradingSessions.session('2027-11-07').startMins, 800);
 assert.equal(TradingSessions.expiryMillis('2027-11-07'), Date.parse('2027-11-07T14:20:00+05:30'));
 """, text=True, check=True)
+
+
+def test_joint_split_clock_preserves_break_and_rejects_conflicts(tmp_path, monkeypatch):
+    day = date(2027, 1, 4)
+    midnight = int(refresh.datetime.fromisoformat('2027-01-04T00:00:00+05:30').timestamp()*1000)
+    rows = [dict(exchange=ex, start_time=midnight+start*60000, end_time=midnight+end*60000)
+            for ex in ('BFO','NFO') for start,end in [(690,750),(555,600)]]
+    monkeypatch.setattr(refresh, 'fetch', lambda url: json.dumps({'status':'success', 'data':rows}))
+    hours = refresh.dated_nfo(day)
+    assert hours == [555,600,690,750]
+    docs = tmp_path/'docs'
+    (docs/'scripts').mkdir(parents=True)
+    shutil.copy(ROOT/'docs/scripts/trading-sessions.js',docs/'scripts')
+    (docs/'index.html').write_text('trading-sessions.js?v=test')
+    refresh.publish(docs, {'schema':1,'years':{},'dated_nfo':{day.isoformat():hours}})
+    env = dict(os.environ, VL_EXCHANGE_CALENDAR=str(docs/refresh.FILE))
+    code = '''from datetime import datetime
+from volatility_lab.core.market_calendar import session_window
+def window(hour):
+    return session_window(datetime.fromisoformat('2027-01-04T'+hour+':00+05:30'))
+assert window('10:30') is None
+assert window('09:45')[1].strftime('%H:%M') == '10:00'
+assert window('11:30')[0].strftime('%H:%M') == '11:30'
+assert session_window('2027-01-04')[1].strftime('%H:%M') == '12:30'
+'''
+    subprocess.run([sys.executable,'-c',code],env=env,cwd=ROOT,check=True)
+    script = (docs/'scripts/trading-sessions.js').read_text()
+    subprocess.run(['node','-'],input=script+'''
+const assert = require('assert/strict'), d='2027-01-04';
+assert.deepEqual(TradingSessions.rollingCalendar()[d], [555,750,600,690]);
+assert.equal(TradingSessions.expirySession(d,'SENSEX').hours.windows[1].startMins,690);
+assert.equal(TradingSessions.expirySession(d,'NIFTY').hours.windows[0].endMins,600);
+''',text=True,check=True)
+    # A conflicting correction stays actionable until both exchanges agree.
+    rows[0]['start_time'] -= 60000
+    flagged = set()
+    with pytest.raises(refresh.SessionConflict):
+        refresh.dated_nfo(day)
+    original = refresh.dated_nfo
+    monkeypatch.setattr(refresh,'dated_nfo',lambda d: original(day) if d==day else [])
+    assert refresh.refresh_windows({}, {str(day):hours}, day, flagged)[str(day)] == hours
+    assert flagged == {str(day)}
+    rows[0]['start_time'] += 60000
+    refresh.refresh_windows({}, {str(day):hours}, day, flagged)
+    assert not flagged
+    for bad in ([555,600,590,620],[600,555],[555,600,600,750],[555,600,660]):
+        with pytest.raises(ValueError):
+            refresh.dated_windows({'dated_nfo':{str(day):bad}})
+
+
+def test_failed_sources_cannot_refresh_success_timestamps(tmp_path, monkeypatch):
+    from scripts.continuity import calendar_alerts
+    prior = '2026-12-10T08:00:00+05:30'
+    checkpoint = tmp_path/'verified.json'
+    checkpoint.write_text(json.dumps({'schema':1,'years':{},'source_success_at':{'NSE':prior,'BSE':prior}}))
+    (tmp_path/'scripts').mkdir()
+    shutil.copy(ROOT/'docs/scripts/trading-sessions.js', tmp_path/'scripts')
+    (tmp_path/'index.html').write_text('trading-sessions.js?v=test')
+    def outage(*args):
+        raise OSError('no response')
+    monkeypatch.setattr(refresh,'fetch',outage)
+    monkeypatch.setattr(refresh,'bse_page',outage)
+    monkeypatch.setattr(refresh,'dated_nfo',outage)
+    monkeypatch.setattr(sys,'argv',['refresh','--checkpoint',str(checkpoint),'--docs',str(tmp_path)])
+    refresh.main()
+    data = json.loads(checkpoint.read_bytes())
+    assert data['source_success_at']=={'NSE':prior,'BSE':prior}
+    now = refresh.datetime.fromisoformat(data['checked_at'])
+    alerts = calendar_alerts(now,data)
+    assert all(any(x+' calendar refresh failed' in msg and prior in msg for msg in alerts) for x in ('NSE','BSE'))
+    data['review_days']=['2027-01-04']
+    assert any('2027-01-04' in msg for msg in calendar_alerts(now,data))

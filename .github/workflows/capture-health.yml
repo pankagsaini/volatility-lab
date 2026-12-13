@@ -86,15 +86,19 @@ jobs:
             /scripts/archive_watchdog.py
             /volatility_lab/cloud/apps_script/sync_config.json
             /docs/scripts/index-pilot.js
+      # A completed check may find an incident. Both issue reconciliations must
+      # still succeed for this run to count as an automated heartbeat.
       - name: Check live collectors and published data
+        id: captures
         if: ${{ !inputs.test_notification }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/check_capture_health.py --report "$RUNNER_TEMP/capture-health.json"
+        run: python3 scripts/check_capture_health.py --report-only --report "$RUNNER_TEMP/capture-health.json"
       - name: Notify owner or close recovered incident
         if: ${{ !cancelled() && !inputs.test_notification }}
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECK_OUTCOME: ${{ steps.captures.outcome }}
         run: python3 scripts/capture_health_issue.py --report "$RUNNER_TEMP/capture-health.json"
       - name: Exercise owner notification
         if: ${{ inputs.test_notification }}
@@ -103,6 +107,7 @@ jobs:
         run: python3 scripts/capture_health_issue.py --report "$RUNNER_TEMP/capture-health.json" --test-notification
 
       - name: Verify checkpoints and repair overdue workflows
+        id: continuity
         if: ${{ !cancelled() && !inputs.test_notification }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,9 +117,10 @@ jobs:
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           UPSTOX_EXPIRES_ON: ${{ vars.UPSTOX_EXPIRES_ON }}
           DRIVE_EXPIRES_ON: ${{ vars.DRIVE_EXPIRES_ON }}
-        run: python3 -m scripts.continuity
+        run: python3 -m scripts.continuity --report-only
       - name: Reconcile the owner automation incident
         if: ${{ !cancelled() && !inputs.test_notification }}
         env:
           GH_TOKEN: ${{ github.token }}
+          CHECK_OUTCOME: ${{ steps.continuity.outcome }}
         run: python3 scripts/capture_health_issue.py --continuity --report "$RUNNER_TEMP/continuity.json"
