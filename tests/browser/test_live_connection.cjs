@@ -583,6 +583,38 @@ async function main() {
         if (minute === 1) moved.expiry_iv_history={day:moved.day,series:{NIFTY:[
           earlier,[now+86400000,25000,99],[now-86400000,25000,99],[now,25000,-1]
         ],BANKNIFTY:[[now,60000,88]]}};
+        if (minute === 1) {
+          const at=Date.parse(stamp), desk=vm.runInContext('ExpiryChain',web);
+          for (const fault of ['hole','key','duplicate']) {
+            const copy=clone(moved);
+            const record=copy.records.find(r=>r.label===expiryRec.label);
+            record.data.forEach(r=>{r.underlying_spot_price=25001;});
+            const center=record.data.find(r=>r.strike_price===25000);
+            if (fault==='hole') record.data=record.data.filter(r=>r!==center);
+            if (fault==='key') delete center.call_options.instrument_key;
+            if (fault==='duplicate') center.put_options.instrument_key=center.call_options.instrument_key;
+            const badTuple=[at,25050,17];
+            copy.expiry_iv_history.series.NIFTY=[earlier,badTuple];
+            const row=web.normalizeLiveSnapshot(copy).catalog.NIFTY[0];
+            if (fault==='hole') assert.equal(row.expiryChain,null);
+            else assert.equal(row.expiryChain.iv,null);
+            assert.equal(row.expiryIvMinutes.at(-1)[2],null);
+            const merged=desk.minuteSeries([badTuple,...row.expiryIvMinutes],at-120000,at+60000,at);
+            assert.deepEqual(Array.from(merged,p=>p.y),[18.5,null,null]);
+            const previousRows=web.marketCatalog.NIFTY;
+            web.marketCatalog.NIFTY=[row];
+            const later=clone(moved);
+            later.retrieved_at=new Date(at+60000).toISOString();
+            later.expiry_iv_history=copy.expiry_iv_history;
+            for(const rec of later.records) rec.retrieved_at=rec.chain_retrieved_at=later.retrieved_at;
+            const replay=web.normalizeLiveSnapshot(later).catalog.NIFTY[0];
+            assert.equal(replay.expiryIvMinutes.find(p=>p[0]===at)[2],null,'Cached tuple cannot restore a rejected minute');
+            web.marketCatalog.NIFTY=previousRows;
+            const valid=[at+1000,25000,18];
+            const next=desk.sessionMinutes(copy.day,at+1000,row.expiryIvMinutes,[badTuple,valid]);
+            assert.deepEqual(clone(next.at(-1)),valid);
+          }
+        }
         web.marketCatalog = web.normalizeLiveSnapshot(moved).catalog;
         const r = web.marketCatalog.NIFTY[0];
         assert.deepEqual(clone(r.expiryIvMinutes[0]),earlier);
@@ -768,7 +800,10 @@ async function main() {
       }
       const dup=clone(payload), atm=dup.records[1].data.find(r=>r.strike_price===28900);
       atm.call_options.instrument_key=atm.put_options.instrument_key;
-      assert.throws(()=>normalize(dup),/Duplicate option leg/);
+      const duplicate=normalize(dup);
+      assert.equal(duplicate.atmEvidence,false);
+      assert.equal(duplicate.brokerAtmIv,null);
+      assert(Number.isNaN(duplicate.strad));
       const conflict=clone(payload);
       conflict.records[0].data.duplicate={...spot,last_price:spot.last_price+500};
       assert.throws(()=>normalize(conflict),/Duplicate quote token/);
@@ -793,6 +828,17 @@ async function main() {
       assert.equal(charts.smile(normalize(payload))[3].strike,29650);
     }
     now=oldNow;
+  }
+  {
+    const deltaIv=(a,b)=>web.capturedDeltaIv([a,b],'c',.25,false,25000);
+    const first={k:25200,uCallDelta:.226,uCallIv:16};
+    const second={k:25150,uCallDelta:.274,uCallIv:18};
+    assert.equal(deltaIv(first,second),17);
+    for (const invalid of [{uCallDelta:.49,uCallIv:95},{uCallDelta:-.25},{uCallDelta:1.25},
+        {k:24900},{k:25000},{cWide:true},{cSmileIssue:'Old trade'}]) {
+      assert(Number.isNaN(deltaIv(first,{...second,...invalid})));
+    }
+    assert.equal(web.capturedDeltaIv([{k:24800,uPutDelta:-.25,uPutIv:19}],'p',-.25,false,25000),19);
   }
   const savedCatalog = web.marketCatalog, savedHistory = web.REAL_HISTORICAL_1Y;
   const bad = clone(next); bad.retrieved_at = new Date(now + 1000).toISOString();

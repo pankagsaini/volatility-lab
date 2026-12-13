@@ -50,7 +50,7 @@ const get = parameter => cloud.doGet({parameter});
     const stamp=new Date(at).toISOString();
     const rec={label:'NIFTY|'+day,chain_retrieved_at:stamp,data:[25100,25050].map(k=>({
       strike_price:k,underlying_spot_price:25075,expiry:day,underlying_key:'NSE_INDEX|Nifty 50',
-      call_options:{option_greeks:{iv}},put_options:{option_greeks:{iv:20}}}))};
+      call_options:{instrument_key:'C'+k,option_greeks:{iv}},put_options:{instrument_key:'P'+k,option_greeks:{iv:20}}}))};
     const report={mode:'snapshot',status:'complete',day,retrieved_at:stamp,catalogue:{indices:{NIFTY:{option_expiries:[day]}}},records:[rec],...options};
     const updates=cloud.expiryMinuteUpdates_(props,report);
     for (const [key,value] of Object.entries(updates)) values.set(key,value);

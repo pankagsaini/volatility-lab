@@ -146,7 +146,11 @@ const server = http.createServer((request,response) => {
     const capturedChain = await page.evaluate(e => ExpiryChain.capture(e.record, 'NIFTY', e.day, e.retrieved_at), extract);
     const center = capturedChain.rows.find(r => r.k === capturedChain.atm);
     assert.deepEqual([capturedChain.atm, center.call[1], center.put[1]], [26100, 59.60, 41.80]);
-    assert((await guide.locator('#expiry').textContent()).includes(capturedChain.iv.toFixed(3) + '%'));
+    // The guide contains a redacted extract without instrument IDs. Its worked
+    // example can be recomputed, but must not count as a verified live pair.
+    assert.equal(capturedChain.iv,null);
+    const illustratedIv = (center.call[0]+center.put[0])/2;
+    assert((await guide.locator('#expiry').textContent()).includes(illustratedIv.toFixed(3) + '%'));
     assert.equal(await guide.locator('#expiry-chain-case tr').filter({hasText:'Last price'}).locator('td').first().textContent(), center.call[1].toFixed(2));
     assert.match(await guide.locator('#first-contract tbody tr').last().innerText(), /25,930\.51[\s\S]*\+84\.11/);
     const closes = await guide.locator('#forecast-outcome tbody td:nth-child(2)').allTextContents();

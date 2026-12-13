@@ -40,7 +40,10 @@ const ExpiryChain = (() => {
       k:r.strike_price, call:legValues(r.call_options), put:legValues(r.put_options)
     }));
     const {call,put} = rows.find(r => r.k === atm);
-    return {at,spot,atm,iv:positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
+    const ids = [chain[center].call_options,chain[center].put_options].map(o =>
+      typeof o?.instrument_key === 'string' ? o.instrument_key.trim() : '');
+    const paired = ids[0] && ids[1] && ids[0] !== ids[1];
+    return {at,spot,atm,iv:paired && positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
   }
 
   function quoteTime(value) {
@@ -142,6 +145,10 @@ const ExpiryChain = (() => {
     return request;
   }
 
+  // A rejected chain has neither an ATM nor an IV. Keep that explicit gap
+  // through subsequent live merges and archive loads, without inventing a strike.
+  const validMinute = (k,iv) => (k === null && iv === null) || (positive(k) && (iv === null || positive(iv)));
+
   function sessionMinutes(day, through, ...sources) {
     const slots = new Map();
     const start = Date.parse(day+'T00:00:00+05:30');
@@ -151,7 +158,7 @@ const ExpiryChain = (() => {
         if (!Array.isArray(tuple) || tuple.length !== 3) continue;
         const [at,k,iv] = tuple;
         if (!(Number.isSafeInteger(at) && at >= start && at < start+86400000 && at <= through &&
-            positive(k) && (iv === null || positive(iv)))) continue;
+            validMinute(k,iv))) continue;
         const slot = Math.floor(at/minute);
         if (!slots.has(slot) || slots.get(slot)[0] <= at) slots.set(slot,tuple);
       }
@@ -166,7 +173,7 @@ const ExpiryChain = (() => {
       if (!Array.isArray(tuple) || tuple.length !== 3) continue;
       const [at,k,iv] = tuple;
       if (!(Number.isSafeInteger(at) && at >= start && at < end && at <= through &&
-          positive(k) && (iv === null || positive(iv)))) continue;
+          validMinute(k,iv))) continue;
       const x = Math.floor(at/minute)*minute;
       if (!slots.has(x) || at >= slots.get(x).at) slots.set(x,{x,at,k,y:iv});
     }

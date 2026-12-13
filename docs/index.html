@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-hqG6w4LaxuLzDlShXyzNydmaMpA4H36tkbGAs97Zjy8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Wf67ygw0IU6ZgAkKeoYfG9raBrsQcvMd2Ra2hJdaIg4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=freeze-4"></script>
   <script src="scripts/backtest-workspace.js?v=freeze-4"></script>
   <script src="scripts/index-pilot.js?v=freeze-3"></script>
-  <script src="scripts/expiry-chain.js?v=6"></script>
+  <script src="scripts/expiry-chain.js?v=7"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=freeze-5"></script>
   <script src="scripts/eod-desk.js?v=freeze-5"></script>
@@ -1084,7 +1084,7 @@
       Object.values(marketCatalog).forEach(function(items) {
         items.forEach(function(item) {
           item.archivedAsOf = lastSyncedRetrievedAt;
-          var c25 = capturedDeltaIv(item.chain, 'c', .25), p25 = capturedDeltaIv(item.chain, 'p', -.25);
+          var c25 = capturedDeltaIv(item.chain, 'c', .25, false, item.spot), p25 = capturedDeltaIv(item.chain, 'p', -.25, false, item.spot);
           item.rev25 = Number.isFinite(c25) && Number.isFinite(p25) ? p25 - c25 : null;
           item.bfly25 = Number.isFinite(c25) && Number.isFinite(p25) && item.iv > 0 ? (c25 + p25) / 2 - item.iv : null;
         });
@@ -2439,12 +2439,15 @@
       }
 
       function capturedDeltaIv(chain, prefix, target, closing = false, spot) {
-        var points = chain.filter(n => closing || (!n[prefix+'SmileIssue'] && !n[prefix+'Wide'] &&
-          (!(spot > 0) || (prefix === 'c' ? n.k > spot : n.k < spot)))).map(function(n) {
-          return { delta: liveNumber(n[(closing?'close':'u')+(prefix === 'c' ? 'CallDelta' : 'PutDelta')]), iv: liveNumber(n[(closing?'close':'u')+(prefix === 'c' ? 'CallIv' : 'PutIv')]) };
-        }).filter(function(p) { return isFinite(p.delta) && p.iv > 0; }).sort(function(a, b) { return a.delta - b.delta; });
-        // Require local evidence within the same 2.5-delta tolerance as Smile.
-        if (!points.some(p => Math.abs(p.delta-target) <= .0250000001)) return NaN;
+        if (!(spot > 0)) return NaN;
+        const call = prefix === 'c', key = (closing ? 'close' : 'u') + (call ? 'Call' : 'Put');
+        // Both neighbours must qualify under the same wing rules as Smile.
+        const points = chain.filter(n => (call ? n.k > spot : n.k < spot)
+          && (closing || (!n[prefix+'SmileIssue'] && !n[prefix+'Wide'])))
+          .map(n => ({delta:n[key+'Delta'], iv:n[key+'Iv']}))
+          .filter(p => Number.isFinite(p.iv) && p.iv > 0 && Number.isFinite(p.delta)
+            && (call ? p.delta > 0 : p.delta < 0) && Math.abs(p.delta) <= 1 && Math.abs(p.delta-target) <= .0250000001)
+          .sort((a,b) => a.delta-b.delta);
         for (var i = 0; i < points.length; i++) {
           if (points[i].delta === target) return points[i].iv;
           if (i && points[i - 1].delta < target && points[i].delta > target) {
@@ -2634,7 +2637,11 @@
               node[prefix === 'c' ? 'uCallIv' : 'uPutIv'] = node[prefix+'Iv'];
               node[prefix === 'c' ? 'uCallDelta' : 'uPutDelta'] = liveNumber(greek.delta);
             });
-            if (node.cKey && node.cKey === node.pKey) throw new Error('Duplicate option leg');
+            if (node.cKey && node.cKey === node.pKey) {
+              node.cKey = node.pKey = '';
+              node.cQuoteAt = node.pQuoteAt = null;
+              node.cSmileIssue = node.pSmileIssue = 'Duplicate leg';
+            }
             node.mktIv = node.k < spot ? node.pIv : node.cIv;
             return node;
           }).sort(function(a, b) { return a.k - b.k; });
@@ -2703,8 +2710,12 @@
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
           item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf);
           const history = payload.expiry_iv_history, snap = item.expiryChain;
-          item.expiryIvMinutes = ExpiryChain.sessionMinutes(expiry,captured,previous?.expiryIvMinutes,
-            history?.day === expiry ? history.series?.[sym] : null, snap ? [[snap.at,snap.atm,snap.iv]] : null);
+          // The current raw chain outranks the collector's cached tuple for
+          // this minute. A missing grid must also mask any older cached point.
+          const chainAt = liveTimestamp(item.ivCapturedAt);
+          item.expiryIvMinutes = ExpiryChain.sessionMinutes(expiry,chainAt,
+            history?.day === expiry ? history.series?.[sym] : null, previous?.expiryIvMinutes,
+            [[chainAt,snap?.atm ?? null,snap?.iv ?? null]]);
           item.straddleStrike = Number.isFinite(rec.straddle_anchor_strike) && rec.straddle_anchor_strike > 0
             ? rec.straddle_anchor_strike : previous?.straddleStrike || previous?.atm || item.atm;
           const anchor = chain.find(n => n.k === item.straddleStrike);
