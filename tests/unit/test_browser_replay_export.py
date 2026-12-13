@@ -33,11 +33,13 @@ def test_option_events_must_belong_to_the_same_price_and_leg():
 def test_export_keeps_missing_iv_and_prior_close_only(tmp_path, monkeypatch):
     day = '2026-11-18'
     stamp = day + 'T09:20:00+05:30'
-    record = {'label': 'NIFTY|2026-11-23', 'data': [{
+    record = {'label': 'NIFTY|2026-11-23', 'retrieved_at': stamp, 'data': [{
         'strike_price': 25000, 'underlying_spot_price': 25001,
-        'call_options': {'market_data': {'ltp': 100, 'bid_price': 99, 'ask_price': 101,
+        'call_options': {'instrument_key': 'NSE_FO|12',
+                         'market_data': {'quote_source': 'Upstox /v2/market-quote/quotes', 'ltp': 100, 'bid_price': 99, 'ask_price': 101,
                                         'bid_qty': 100, 'ask_qty': 100, 'quote_timestamp': stamp, 'oi': 10}},
-        'put_options': {'market_data': {'ltp': 90, 'bid_price': 89, 'ask_price': 91,
+        'put_options': {'instrument_key': 'NSE_FO|13',
+                        'market_data': {'quote_source': 'Upstox /v2/market-quote/quotes', 'ltp': 90, 'bid_price': 89, 'ask_price': 91,
                                        'bid_qty': 100, 'ask_qty': 100, 'quote_timestamp': day+'T09:10:00+05:30'}},
     }]}
     record['data'].append(dict(record['data'][0], strike_price=25125))
@@ -99,7 +101,8 @@ def test_secondary_trade_uses_matched_full_quote_and_preserves_original_chain(tm
              "underlying_key": "BSE_INDEX|SENSEX", "call_options": call, "put_options": put}]
     doc = {"provider": "Upstox", "status": "complete", "feed": "index-pilot", "retrieved_at": stamp,
            "catalogue": {"day": day, "indices": {"SENSEX": {"contracts": {expiry: {"lot_size": 20}}}}},
-           "records": [{"label": "SENSEX|" + expiry, "data": data}, {"label": "quotes", "data": quotes}]}
+           "records": [{"label": "SENSEX|" + expiry, "retrieved_at": stamp, "data": data},
+                       {"label": "quotes", "retrieved_at": stamp, "data": quotes}]}
     path = tmp_path / f"{day}_snapshot_113000_complete.json.gz"
     path.write_bytes(gzip.compress(json.dumps(doc).encode()))
     exporter.build(tmp_path, tmp_path / "out", symbols=["SENSEX"], closes={"SENSEX": []})
@@ -107,6 +110,20 @@ def test_secondary_trade_uses_matched_full_quote_and_preserves_original_chain(tm
     assert point["chain"][0][1] == 101 and point["chain"][0][6] == 92
     assert point["chainLtp"] == {"83000": [97, 92]}
     assert point["quoteEvidence"]["83000"] == [[now - 1000, now - 1, 100, 102, 25, 25], None]
+
+
+@pytest.mark.parametrize("receipt", [None, "missing", "early", "late"])
+def test_raw_quote_cannot_borrow_final_packet_time(receipt):
+    now = 1796350000000
+    key = "BSE_FO|12"
+    full = {"label": "quotes", "data": {"q": {"instrument_token": key, "last_price": 101,
+            "last_trade_time": now - 100, "timestamp": now - 1}}}
+    if receipt != "missing":
+        full["retrieved_at"] = {"early": now - 2, "late": now + 1, None: None}[receipt]
+    leg = {"instrument_key": key, "market_data": {"ltp": 99, "quote_timestamp": now - 1,
+           "quote_source": "Upstox /v2/market-quote/quotes", "bid_price": 100,
+           "ask_price": 102, "bid_qty": 25, "ask_qty": 25}}
+    assert exporter.replay_leg(leg, exporter.unique_quotes([full]), now, secondary=True) == (99, None, 99)
 
 
 def test_secondary_no_trade_upgrade_for_conflict_or_impossible_event_order():

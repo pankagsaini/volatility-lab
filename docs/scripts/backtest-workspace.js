@@ -73,6 +73,13 @@ function recordedCoverageSummary(items, expiry) {
   return facts.join('. ')+'.';
 }
 
+function recordedPriceTimes(row) {
+  const captures='Observations '+row.entryAt+' / '+row.exitAt+' IST';
+  if (!row.priceEvents) return captures+' · historical marks, trade times unverified';
+  const time=event=>event.basis+' '+new Date(event.ms+330*60000).toISOString().slice(11,23);
+  return captures+' · '+row.priceEvents.map(leg=>leg.contract+' '+time(leg.entry)+' → '+time(leg.exit)).join(' · ');
+}
+
 function recordedSelectionCounts(result) {
   const outside=result.skips.filter(s=>s.outside).length;
   const incomplete=result.skips.filter(s=>s.incomplete).length;
@@ -554,7 +561,7 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
       appendCells(row,[dayLabel(r.date),
       r.legs+' · expiry '+dayLabel(r.exp)+' · '+r.lotSize+' units per lot · trade multiplier '+r.lots+
         (r.strikeSelection?' · '+r.strikeSelection:''),
-      r.entryAt+' / '+r.exitAt+' · '+sources[r.source]+' · '+(r.priceMode==='marks'?'historical marks':'time-verified prices'),r.exitReason,money(r.cost),money(r.net)]);
+      recordedPriceTimes(r)+' · '+sources[r.source],r.exitReason,money(r.cost),money(r.net)]);
       row.cells[1].append(entryReadings(r));
       if (r.risk) row.cells[1].append(riskDetails(r));
     }
@@ -701,12 +708,12 @@ function initBacktestWorkspace(chartOpts, drawChart, collectorUrl) {
     if(!lastRun || (!lastRun.rows.length && !lastRun.skips.length))return;
     const keys=['date','sym','exp','legs','lotSize','lots','slipTicks','entryAt','exitAt','gross','cost','net','capital','exitReason','source','entrySource','exitSource','outcome','reason','strikeSelection','entryPremiumBasis','priceMode','entrySpot','hvAsOf',...signalFields,'slipPercent'];
     keys.push('shortCallNotional','shortPutNotional','signedDeltaNotional','referenceEquity','deltaPctEquity','stressModel','entryPositions','scenarioPnlInr','stressUnavailable','stopEvidence',
-      'requestedExpiry','eligibleDay','archiveRevision','recordingSha256');
+      'requestedExpiry','eligibleDay','archiveRevision','recordingSha256','priceTimesIST');
     const esc=value=>{
       const safe=typeof value==='string' && /^[=+@\-\t\r]/.test(value) ? "'"+value : value;
       return '"'+String(safe??'').replaceAll('"','""')+'"';
     };
-    const outcomes=lastRun.rows.map(r=>({...r,outcome:'Completed'})).concat(lastRun.skips.map(s=>({
+    const outcomes=lastRun.rows.map(r=>({...r,priceTimesIST:recordedPriceTimes(r),outcome:'Completed'})).concat(lastRun.skips.map(s=>({
       date:s.date,sym:el('btSymbolSelect').value,priceMode:lastRun.priceMode,...lastRun.slippage,
       exp:s.exp,risk:s.risk,stops:s.stops,outcome:s.outside?'Outside hours':s.unclosed?'Unresolved exit':s.incomplete?'Incomplete entry':'No entry',reason:s.reason})));
     const hashes=new Map(lastRun.archive.sessions.filter(s=>s.symbol===el('btSymbolSelect').value).map(s=>[s.date,s.sha256]));

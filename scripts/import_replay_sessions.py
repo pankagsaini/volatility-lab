@@ -15,10 +15,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.build_replay_data import build  # noqa: E402
+from scripts.build_replay_data import build, event_millis, source_limit, unique_quotes  # noqa: E402
 from scripts.rebuild_backtest_archive import PRIMARY, SECONDARY, SPOT_TOKENS, published_closes  # noqa: E402
 from volatility_lab.core.market_calendar import (  # noqa: E402
-    CalendarHorizonError, IST, SPLIT_SESSIONS, last_trading_day_on_or_before, session_window,
+    CalendarHorizonError, IST, SPLIT_SESSIONS, expiry_close, last_trading_day_on_or_before, session_window,
 )
 from volatility_lab.core.option_book import book_issue  # noqa: E402
 
@@ -46,15 +46,14 @@ def stamp(value):
     return parsed.astimezone(IST)
 
 
-def timestamped_book(leg, reference):
+def timestamped_book(leg, reference, *, start_ms=0, receipt_ms=None, full_quotes=None):
     md = leg.get("market_data") or {}
-    if md.get("quote_source") != "Upstox /v2/market-quote/quotes" or not md.get("quote_timestamp"):
-        return False
-    try:
-        age = (reference - stamp(md["quote_timestamp"])).total_seconds()
-    except (TypeError, ValueError, AttributeError, OverflowError):
-        return False
-    return 0 <= age <= 120 and not book_issue(md.get("bid_price"), md.get("ask_price"), md.get("bid_qty"), md.get("ask_qty"))
+    observed = int(reference.timestamp()*1000)
+    limit = source_limit(leg, full_quotes or {}, observed if receipt_ms is None else receipt_ms, observed)
+    quoted = event_millis(md.get("quote_timestamp"))
+    return (md.get("quote_source") == "Upstox /v2/market-quote/quotes" and quoted is not None
+            and max(start_ms, observed - 120000) <= quoted <= limit
+            and not book_issue(md.get("bid_price"), md.get("ask_price"), md.get("bid_qty"), md.get("ask_qty")))
 
 
 def minute_ranges(minutes):
@@ -87,11 +86,15 @@ def trading_periods(window):
     return tuple(periods)
 
 
-def minute_coverage(window, native, books, candle_points):
+def minute_coverage(window, native, books, candle_points, *, cutoff=None):
     expected = set()
     for period in trading_periods(window):
         start, end = [t.replace(second=0, microsecond=0) for t in period]
         expected.update(start + timedelta(minutes=i) for i in range(int((end-start).total_seconds()//60)+1))
+    if cutoff is not None:
+        expected = {minute for minute in expected if minute < cutoff}
+        if not expected:
+            raise ValueError("No verified trading period before expiry")
     end = max(expected)
     candles = {stamp(p["at"]).replace(second=0, microsecond=0) for p in candle_points if p["source"] == CANDLE}
     native = expected & native
@@ -154,8 +157,10 @@ def paired_coverage(contract):
 
 def expiry_coverage(contract, window):
     """Count recorded minutes for this expiry alone; a book can belong to any of its strikes."""
+    cutoff = expiry_close(contract["date"]) if contract.get("date") and contract.get("expiry") == contract["date"] else None
+    points = [p for p in contract["points"] if not cutoff or stamp(p["at"]) < cutoff]
     native, books = set(), set()
-    for point in contract["points"]:
+    for point in points:
         if point["source"] == CANDLE:
             continue
         at = stamp(point["at"])
@@ -165,7 +170,8 @@ def expiry_coverage(contract, window):
         if any(event and len(event) == 6 and 0 <= now_ms - event[1] <= 120000
                for sides in point.get("quoteEvidence", {}).values() for event in sides):
             books.add(minute)
-    return {**minute_coverage(window, native, books, contract["points"]), **paired_coverage(contract)}
+    return {**minute_coverage(window, native, books, points, cutoff=cutoff),
+            **paired_coverage(dict(contract, points=points))}
 
 
 def inspect_capture(path, day, group, market_windows, now, observations=None):
@@ -195,6 +201,7 @@ def inspect_capture(path, day, group, market_windows, now, observations=None):
             raise ValueError("Missing primary exchange validation")
         windows = {"NFO": archived_periods(doc["nfo_window"], day, primary=True)} if doc.get("nfo_window") else {}
     labels = set()
+    full_quotes = unique_quotes(doc.get("records", []) + doc.get("option_only", {}).get("records", []))
     for book in [doc, doc.get("option_only", {})]:
         indices = book.get("catalogue", {}).get("indices", {}) if book is doc else book.get("indices", {})
         if set(indices).difference(GROUPS[group]):
@@ -226,8 +233,11 @@ def inspect_capture(path, day, group, market_windows, now, observations=None):
                 raise ValueError("Capture outside confirmed exchange session")
             # A primary chain without book enrichment has only its original retrieval time.
             captured = stamp(rec.get("chain_retrieved_at") or rec["retrieved_at"])
-            if not active[0] <= captured <= at or at - captured > timedelta(minutes=1):
+            receipt = stamp(rec["retrieved_at"])
+            if not active[0] <= captured <= receipt <= at or at - captured > timedelta(minutes=1):
                 raise ValueError("Option chain time does not match capture")
+            start_ms = int(active[0].timestamp()*1000)
+            receipt_ms = int(receipt.timestamp()*1000)
             strikes = set()
             minute = at.replace(second=0, microsecond=0)
             if observations is not None and rec["data"]:
@@ -252,7 +262,8 @@ def inspect_capture(path, day, group, market_windows, now, observations=None):
                     ):
                         raise ValueError("Unknown option contract identifier")
                     if (observations is not None and leg and minute not in observations[sym]["books"]
-                            and timestamped_book(leg, at)):
+                            and timestamped_book(leg, at, start_ms=start_ms, receipt_ms=receipt_ms,
+                                                 full_quotes=full_quotes)):
                         observations[sym]["books"].add(minute)
     if not labels and doc["status"] == "partial":
         return None
@@ -308,6 +319,36 @@ def previous_payload(directory, row, name):
     ):
         raise ValueError("Existing replay metadata mismatch")
     return payload
+
+
+def migrate_expiry_coverage(directory, hydrate):
+    """Recount legacy same-day receipts from the hash-verified original session only."""
+    manifest = read(directory / "manifest.json")
+    changed = set()
+    for row in manifest["sessions"]:
+        day, sym = row["date"], row["symbol"]
+        previous = row.get("coverageByExpiry", {}).get(day)
+        # Legacy receipts used the entire exchange window, inclusive of the
+        # final close. A corrected expiring contract always has fewer minutes.
+        if not previous or previous["expectedMinutes"] != row.get("coverage", {}).get("expectedMinutes"):
+            continue
+        window = session_window(day)
+        if not window or minute_coverage(window, set(), set(), ())["expectedMinutes"] != previous["expectedMinutes"]:
+            raise ValueError(f"Cannot verify legacy expiry window for {sym} {day}")
+        if sym not in PRIMARY + SECONDARY or date.fromisoformat(day).isoformat() != day:
+            raise ValueError("Invalid legacy replay identity")
+        name = f"{sym}-{day}.json"
+        if not (directory / name).is_file():
+            hydrate(name)
+        payload = previous_payload(directory, row, name)
+        book = payload if payload["expiry"] == day else payload["otherExpiries"][day]
+        if (book["symbol"], book["date"], book["expiry"]) != (sym, day, day):
+            raise ValueError("Legacy expiry does not match its recording")
+        row["coverageByExpiry"][day] = expiry_coverage(book, window)
+        changed.add((day, sym))
+    if changed:
+        atomic_bytes(directory / "manifest.json", encode(manifest))
+    return changed
 
 
 def reconcile_trade_order(old, point):
@@ -389,7 +430,17 @@ def merge_expiry(existing, incoming):
             evidence = dict(old.get("quoteEvidence", {}))
             for strike, events in p["quoteEvidence"].items():
                 if strike in evidence and evidence[strike] != events:
-                    raise ValueError(f"Conflicting price-event evidence for {existing['symbol']} at {at.isoformat()}")
+                    # Reimports now withhold pre-session trades. Keep an old,
+                    # already stale timestamp only for an otherwise identical
+                    # leg. It can never qualify for a two-minute replay mark.
+                    before = int(at.timestamp()*1000) - 120000
+                    for prior, event in zip(evidence[strike], events, strict=True):
+                        if prior == event:
+                            continue
+                        if (not prior or type(prior[0]) is not int or prior[0] >= before
+                                or event != ([None, *prior[1:]] if len(prior) == 6 else None)):
+                            raise ValueError(f"Conflicting price-event evidence for {existing['symbol']} at {at.isoformat()}")
+                    continue
                 evidence[strike] = events
             points[at] = dict(old, quoteEvidence=evidence)
     merged = dict(existing, points=[points[t] for t in sorted(points)])
@@ -513,7 +564,7 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
         if rejected:
             name, cause = rejected[0]
             raise ValueError(f"{len(rejected)} invalid or duplicate capture(s), first: {name}") from cause
-        build(raw, result, symbols=symbols, closes=closes)
+        build(raw, result, symbols=symbols, closes=closes, market_windows=market_windows)
         generated = read(result / "manifest.json")
         if any(x.get("unreadableCaptures") for x in generated["excluded"]):
             raise ValueError("The replay exporter encountered unreadable captures")
