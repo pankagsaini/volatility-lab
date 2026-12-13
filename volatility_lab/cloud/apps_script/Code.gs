@@ -1023,21 +1023,25 @@ function expiryMinuteUpdates_(properties, report) {
     if (records.length !== 1) continue;
     const rec = records[0], at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
     if (!(at <= end && end-at <= 120000) || day_(new Date(at)) !== report.day || !Array.isArray(rec.data)) continue;
+    // Match ExpiryChain.atmIndex. Use the actual listing grid for this expiry.
     const spot = rec.data[0]?.underlying_spot_price;
-    if (!Number.isFinite(spot) || spot <= 0) continue;
-    const strikes = new Set();
-    let atm;
-    for (const row of rec.data) {
-      const k = row.strike_price;
-      if (row.expiry !== report.day || row.underlying_key !== key || !Number.isFinite(k) || k <= 0 || strikes.has(k)) break;
-      strikes.add(k);
-      const distance = Math.abs(k-spot);
-      if (!atm || distance < Math.abs(atm.strike_price-spot) ||
-          (distance === Math.abs(atm.strike_price-spot) && k < atm.strike_price)) atm = row;
+    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => !r)) continue;
+    const chain = rec.data.slice().sort((a,b) => a.strike_price-b.strike_price);
+    if (chain.some((r,i) => r.expiry !== report.day || r.underlying_key !== key ||
+        !Number.isFinite(r.strike_price) || r.strike_price <= 0 || (i && r.strike_price === chain[i-1].strike_price))) continue;
+    const hi = chain.findIndex(r => r.strike_price >= spot);
+    if (hi < 0) continue;
+    let atm = chain[hi];
+    if (atm.strike_price !== spot) {
+      if (!hi) continue;
+      const lo = chain[hi-1], gap = atm.strike_price-lo.strike_price;
+      if (chain.some((r,i) => i && r.strike_price-chain[i-1].strike_price < gap)) continue;
+      if (spot-lo.strike_price <= atm.strike_price-spot) atm = lo;
     }
-    if (!atm || strikes.size !== rec.data.length) continue;
+    const ids = [atm.call_options?.instrument_key, atm.put_options?.instrument_key];
+    const identified = ids.every(id => typeof id === 'string' && id.trim()) && ids[0].trim() !== ids[1].trim();
     const call = atm.call_options?.option_greeks?.iv, put = atm.put_options?.option_greeks?.iv;
-    const iv = Number.isFinite(call) && call > 0 && Number.isFinite(put) && put > 0 ? (call+put)/2 : null;
+    const iv = identified && Number.isFinite(call) && call > 0 && Number.isFinite(put) && put > 0 ? (call+put)/2 : null;
     const time = new Date(at), name = 'EXPIRY_IV_'+symbol+'_'+time.getUTCHours();
     const hour = readJsonProperty_(properties,name,null);
     const rows = hour?.day === report.day && Array.isArray(hour.rows) ? hour.rows : [];

@@ -219,19 +219,30 @@ function expiryMinuteUpdates_(props, report) {
   const updates = {};
   const through = Date.parse(report.retrieved_at);
   for (const [sym, scope] of Object.entries(report.catalogue.indices)) {
-    if (!scope.option_expiries.includes(report.day)) continue;
-    const rec = report.records.find(r => r.label === sym+'|'+report.day);
-    const at = Date.parse(rec?.chain_retrieved_at || rec?.retrieved_at);
-    if (!(at <= through && through-at <= 120000) || pilotDay_(at) !== report.day) continue;
-    const spot = rec.data[0].underlying_spot_price;
-    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => !Number.isFinite(r.strike_price))) continue;
-    // pilotSnapshot_ already verified the expiry, underlying and unique positive strikes.
-    const atm = rec.data.reduce((a,b) => {
-      const diff = Math.abs(a.strike_price-spot) - Math.abs(b.strike_price-spot);
-      return diff < 0 || (diff === 0 && a.strike_price < b.strike_price) ? a : b;
-    });
+    if (!Object.hasOwn(PILOT_INDEX,sym) || !scope.option_expiries.includes(report.day)) continue;
+    const records = report.records.filter(r => r.label === sym+'|'+report.day);
+    if (records.length !== 1) continue;
+    const rec = records[0], at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
+    if (!(at <= through && through-at <= 120000) || pilotDay_(at) !== report.day || !Array.isArray(rec.data)) continue;
+    // Match ExpiryChain.atmIndex. Use the actual listing grid for this expiry.
+    const spot = rec.data[0]?.underlying_spot_price;
+    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => !r)) continue;
+    const chain = rec.data.slice().sort((a,b) => a.strike_price-b.strike_price);
+    if (chain.some((r,i) => r.expiry !== report.day || r.underlying_key !== PILOT_INDEX[sym] ||
+        !Number.isFinite(r.strike_price) || r.strike_price <= 0 || (i && r.strike_price === chain[i-1].strike_price))) continue;
+    const hi = chain.findIndex(r => r.strike_price >= spot);
+    if (hi < 0) continue;
+    let atm = chain[hi];
+    if (atm.strike_price !== spot) {
+      if (!hi) continue;
+      const lo = chain[hi-1], gap = atm.strike_price-lo.strike_price;
+      if (chain.some((r,i) => i && r.strike_price-chain[i-1].strike_price < gap)) continue;
+      if (spot-lo.strike_price <= atm.strike_price-spot) atm = lo;
+    }
+    const ids = [atm.call_options?.instrument_key, atm.put_options?.instrument_key];
+    const identified = ids.every(id => typeof id === 'string' && id.trim()) && ids[0].trim() !== ids[1].trim();
     const call = atm.call_options?.option_greeks?.iv, put = atm.put_options?.option_greeks?.iv;
-    const iv = Number.isFinite(call) && call > 0 && Number.isFinite(put) && put > 0 ? (call+put)/2 : null;
+    const iv = identified && Number.isFinite(call) && call > 0 && Number.isFinite(put) && put > 0 ? (call+put)/2 : null;
     const time = new Date(at), key = 'EXPIRY_IV_'+sym+'_'+time.getUTCHours();
     let hour;
     try { hour = JSON.parse(props.getProperty(key)); } catch (_) { /* Start a fresh bucket. */ }
