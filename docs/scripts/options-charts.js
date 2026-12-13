@@ -6,11 +6,12 @@ const OptionsCharts = (() => {
     const atm = chain.find(n => n.k === row.atm);
     const prefix = row.eod ? 'close' : 'u';
     const callIv = atm?.[prefix+'CallIv'], putIv = atm?.[prefix+'PutIv'];
-    const atmIv = positive(callIv) && positive(putIv) ? (callIv+putIv)/2 : null;
+    const atmIv = row.atmEvidence !== false && positive(callIv) && positive(putIv) ? (callIv+putIv)/2 : null;
     function wing(call, target) {
       const deltaKey = prefix+(call?'CallDelta':'PutDelta');
       const ivKey = prefix+(call?'CallIv':'PutIv');
       const eligible = chain.filter(n => positive(row.spot) && (call ? n.k > row.spot : n.k < row.spot)
+        && (row.eod || (!n[call?'cSmileIssue':'pSmileIssue'] && !n[call?'cWide':'pWide']))
         && positive(n[ivKey]) && positive(call ? n[deltaKey] : -n[deltaKey]) && Math.abs(n[deltaKey]) <= 1);
       eligible.sort((a,b) => Math.abs(Math.abs(a[deltaKey]) - target) - Math.abs(Math.abs(b[deltaKey]) - target) || a.k - b.k);
       const n = eligible[0];
@@ -68,30 +69,36 @@ const OptionsCharts = (() => {
     const {record, estimated} = resolveForecast(state, symbol, row);
     return estimated ? null : record || null;
   }
-  function comparison(state, symbol, row) {
-    const {record, reason, estimated} = resolveForecast(state, symbol, row);
+  function comparison(state, symbol, row, archive) {
     const captured = Date.parse(row.ivCapturedAt || row.archivedAsOf);
-    const forecastAt = Date.parse(record?.as_of);
     const day = stamp => Number.isFinite(stamp) ? new Date(stamp + 19800000).toISOString().slice(0,10) : '';
+    const iv = positive(row.brokerAtmIv) ? row.brokerAtmIv : null;
+    const sessionDay = day(captured);
+    const release = archive?.forecastAt(symbol, row.expiry, sessionDay, captured);
+    if (release) return {iv, egarch:release.values[row.expiry], context:'Available at capture',
+      training:release.training, available:release.available_at, estimatedSessions:null, egarchGap:null};
+    const {record, reason, estimated} = resolveForecast(state, symbol, row);
+    const forecastAt = Date.parse(record?.as_of);
     const generated = Date.parse(state?.forecasts?.[symbol]?.generated_at || state?.forecast_update?.generated_at);
     const seen = state?.forecasts?.[symbol]?.observed_at ?? state?.forecastObservedAt;
     // First observation is a conservative upper bound on when this release became available.
     const hasGeneration = !!record && Number.isFinite(generated) && forecastAt <= generated
       && record.training_through <= day(forecastAt);
-    const available = hasGeneration && Number.isFinite(seen) && generated <= seen && seen <= captured;
-    let context = 'Timing unverified';
-    if (!record) context = reason;
-    else if (hasGeneration && generated > captured) context = 'Generated after capture';
-    else if (available) {
-      const window = TradingSessions.session(day(captured));
-      const minute = Math.floor((captured - Date.parse(day(captured) + 'T00:00:00+05:30')) / 60000);
-      const expected = window && minute >= window.endMins ? day(captured) : TradingSessions.previous(day(captured));
-      context = record.training_through === expected ? 'Available at capture' : 'Stale training session';
+    // An expiry with no broker observation may show a labelled standalone forecast.
+    // Never draw a later, stale or undated release beside a captured IV.
+    const standalone = !row.ivCapturedAt && !row.archivedAsOf && iv === null;
+    const session = sessionDay && TradingSessions.session(sessionDay);
+    const cutoff = session && Math.min(captured, Date.parse(sessionDay+'T00:00:00+05:30') + session.endMins*60000);
+    let blocked = reason;
+    if (record && !standalone) {
+      if (hasGeneration && generated > captured) blocked = 'Generated after capture';
+      else if (!cutoff || !hasGeneration || !(generated <= seen && seen <= cutoff)) blocked = 'Timing unverified';
+      else if (record.training_through !== TradingSessions.previous(sessionDay)) blocked = 'Training session mismatch';
     }
-    const iv = positive(row.brokerAtmIv) ? row.brokerAtmIv : null;
-    const egarch = estimated ? record.estimated_egarch : record?.egarch ?? null;
-    return {iv, egarch, reason, context, estimatedSessions:estimated ? record.estimated_sessions : null, training:record?.training_through || null,
-      egarchGap:null}; // Native broker IV annualization is unverified.
+    const context = blocked || (standalone ? 'Forecast only' : 'Available at capture');
+    const egarch = blocked ? null : estimated ? record.estimated_egarch : record.egarch;
+    return {iv, egarch, reason:blocked, context, estimatedSessions:!blocked && estimated ? record.estimated_sessions : null,
+      training:!blocked ? record.training_through : null, egarchGap:null}; // Broker annualization is unverified.
   }
   return {smile, straddleSeries, tooltipName, forecast, comparison};
 })();

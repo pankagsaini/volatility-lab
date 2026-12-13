@@ -136,11 +136,26 @@ def quote_issue(report, symbol, expiry, stamp):
             or not recent(spot[0].get("timestamp"), timestamp(quotes[0].get("retrieved_at")))):
         return "has a missing, stale or out-of-order spot quote"
     rec = next(r for r in records if r["label"] == f"{symbol}|{expiry}")
-    atm = min(rec["data"], key=lambda x: (abs(x["strike_price"] - spot[0]["last_price"]), x["strike_price"]))
+    # Match ExpiryChain.atmIndex. Infer spacing from this expiry's own grid,
+    # since even the same index can list different steps in later months.
+    level = spot[0]["last_price"]
+    strikes = sorted(row["strike_price"] for row in rec["data"])
+    if level not in strikes:
+        if not strikes[0] < level < strikes[-1]:
+            return "has a one-sided strike grid around spot"
+        step = min(b - a for a, b in zip(strikes, strikes[1:]))
+        above = next(i for i, strike in enumerate(strikes) if strike > level)
+        if strikes[above] - strikes[above - 1] > step:
+            return "is missing a strike in the ATM grid"
+    atm = min(rec["data"], key=lambda x: (abs(x["strike_price"] - level), x["strike_price"]))
     sides = ("call_options", "put_options")
-    if not all((atm.get(k) or {}).get("instrument_key") and (atm[k].get("market_data") or
-               atm[k].get("option_greeks")) for k in sides):
-        return "is missing an ATM option leg"
+    keys = [(atm.get(side) or {}).get("instrument_key") for side in sides]
+    if not all(isinstance(key, str) and key.strip() for key in keys) or keys[0].strip() == keys[1].strip():
+        return "is missing an ATM option leg or has duplicate contract IDs"
+    # Broker ATM IV is a two-sided observation. A book at another strike, or a
+    # model estimate from this strike, cannot fill an absent broker observation.
+    if not all(positive((atm[side].get("option_greeks") or {}).get("iv")) for side in sides):
+        return "has missing or invalid ATM option leg IV"
     receipt = timestamp(rec["retrieved_at"])
 
     def usable(md):

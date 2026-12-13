@@ -34,8 +34,8 @@ def report(symbols, stamp):
                          "retrieved_at": stamp.isoformat(),
                          "data": [{"strike_price": 100, "expiry": "2027-01-25", "underlying_spot_price": 100,
                                    "underlying_key": UNDERLYINGS[s],
-                                   "call_options": dict(instrument_key="CE", market_data=md),
-                                   "put_options": dict(instrument_key="PE", market_data=md)}]} for s in symbols] + [spot]}
+                                   "call_options": dict(instrument_key="CE", market_data=md, option_greeks={"iv": 16}),
+                                   "put_options": dict(instrument_key="PE", market_data=md, option_greeks={"iv": 17})}]} for s in symbols] + [spot]}
 
 
 def documents(now, published):
@@ -148,6 +148,50 @@ class TestData(unittest.TestCase):
                         records[0]["data"][0]["put_options"]["market_data"]["bid_qty"] = 0
                     alerts = health.assess(docs, self.now, self.live, self.due)
                     self.assertTrue(any(expected in line for line in alerts))
+
+    def test_atm_requires_distinct_contracts_and_positive_iv_even_with_other_books(self):
+        for group, symbols in health.GROUPS.items():
+            for index, symbol in enumerate(symbols):
+                for fault in ("empty", "zero", "missing put", "duplicate", "no key", "boolean"):
+                    with self.subTest(group=group, symbol=symbol, fault=fault):
+                        data = report(symbols, self.now)
+                        chain = data["records"][index]["data"]
+                        atm = chain[0]
+                        chain.append(dict(atm, strike_price=110))
+                        if fault in ("empty", "zero"):
+                            for side in ("call_options", "put_options"):
+                                atm[side] = dict(atm[side], market_data={"ltp": 0, "oi": 0},
+                                                 option_greeks={} if fault == "empty" else {"iv": 0})
+                        elif fault == "missing put":
+                            atm["put_options"]["option_greeks"]["iv"] = None
+                        elif fault == "boolean":
+                            atm["call_options"]["option_greeks"]["iv"] = True
+                        elif fault == "duplicate":
+                            atm["put_options"]["instrument_key"] = "CE"
+                        else:
+                            del atm["call_options"]["instrument_key"]
+                        alerts = []
+                        health.check_snapshot(group, data, {symbol: self.now}, self.now, alerts, live=True)
+                        self.assertEqual(len(alerts), 1)
+                        self.assertIn(symbol, alerts[0])
+                        self.assertIn("ATM option leg", alerts[0])
+
+    def test_front_atm_grid_requires_a_bracket_without_a_missing_strike(self):
+        for group, symbols in health.GROUPS.items():
+            for index, symbol in enumerate(symbols):
+                for strikes, expected in [([50, 75, 125, 150], "ATM grid"), ([125, 150], "one-sided"),
+                                          ([50, 75], "one-sided"), ([50, 75, 100, 125], None)]:
+                    with self.subTest(symbol=symbol, strikes=strikes):
+                        data = report(symbols, self.now)
+                        record = data["records"][index]
+                        record["data"] = [dict(record["data"][0], strike_price=k) for k in strikes]
+                        alerts = []
+                        health.check_snapshot(group, data, {symbol: self.now}, self.now, alerts, live=True)
+                        if expected:
+                            self.assertEqual(len(alerts), 1)
+                            self.assertIn(expected, alerts[0])
+                        else:
+                            self.assertEqual(alerts, [])
 
     def test_fresh_envelope_cannot_hide_old_single_chain(self):
         rec = self.docs["primary latest"]["records"][0]

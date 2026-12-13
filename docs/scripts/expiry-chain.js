@@ -13,6 +13,16 @@ const ExpiryChain = (() => {
     return [positive(g.iv) ? g.iv : null, positive(md.ltp) ? md.ltp : null,
       Number.isFinite(md.oi) && md.oi >= 0 ? md.oi : null, field(g.theta), field(g.delta), field(g.gamma)];
   }
+  // Sorted, unique strikes. A hole around spot must not silently move ATM
+  // to another contract. An exact strike needs no interpolation or bracket.
+  function atmIndex(strikes, spot) {
+    const hi = strikes.findIndex(k => k >= spot);
+    if (hi < 0 || strikes[hi] === spot) return hi;
+    if (!hi) return -1;
+    const lo = hi-1, gap = strikes[hi]-strikes[lo];
+    if (strikes.some((k,i) => i > 0 && k-strikes[i-1] < gap)) return -1;
+    return spot-strikes[lo] <= strikes[hi]-spot ? lo : hi;
+  }
   function capture(rec, symbol, day, asOf) {
     if (!keys[symbol] || rec?.label !== symbol + '|' + day || !Array.isArray(rec.data) || !rec.data.length) return null;
     const at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
@@ -23,10 +33,8 @@ const ExpiryChain = (() => {
     const chain = rec.data.slice().sort((a,b) => a.strike_price - b.strike_price);
     if (chain.some((r,i) => r.expiry !== day || r.underlying_key !== keys[symbol] ||
         !positive(r.strike_price) || (i && r.strike_price === chain[i-1].strike_price))) return null;
-    let center = 0;
-    for (let i=1; i<chain.length; i++) {
-      if (Math.abs(chain[i].strike_price-spot) < Math.abs(chain[center].strike_price-spot)) center=i;
-    }
+    const center = atmIndex(chain.map(r => r.strike_price), spot);
+    if (center < 0) return null;
     const atm = chain[center].strike_price;
     const rows = chain.slice(Math.max(0,center-10),center+11).map(r => ({
       k:r.strike_price, call:legValues(r.call_options), put:legValues(r.put_options)
@@ -324,5 +332,5 @@ const ExpiryChain = (() => {
       }
     }};
   }
-  return {capture,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
+  return {atmIndex,capture,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();

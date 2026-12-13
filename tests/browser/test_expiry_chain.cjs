@@ -29,6 +29,8 @@ assert.deepEqual([...get(rolled).rows[10].put],[null,10.5,0,null,-.5,0]);
 const edge=structuredClone(rec);
 edge.data.forEach(r=>r.underlying_spot_price=24500);
 assert.equal(get(edge).rows.length,11);
+assert.equal(get({...rec,data:rec.data.filter(r=>r.strike_price!==25250)}),null,'Do not move ATM across a hole');
+assert.equal(get({...rec,data:rec.data.filter(r=>r.strike_price>25275)}),null,'A one-sided chain cannot locate ATM');
 assert.equal(get({...rec,data:[rec.data[0],rec.data[0]]}),null);
 assert.equal(get({...rec,chain_retrieved_at:iso(open-130000)}),null);
 assert.equal(get({...rec,chain_retrieved_at:iso(open+9000)}),null);
