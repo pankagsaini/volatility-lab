@@ -50,7 +50,7 @@ const get = parameter => cloud.doGet({parameter});
     const stamp=new Date(at).toISOString();
     const rec={label:'NIFTY|'+day,chain_retrieved_at:stamp,data:[25100,25050].map(k=>({
       strike_price:k,underlying_spot_price:25075,expiry:day,underlying_key:'NSE_INDEX|Nifty 50',
-      call_options:{option_greeks:{iv}},put_options:{option_greeks:{iv:20}}}))};
+      call_options:{instrument_key:'C'+k,option_greeks:{iv}},put_options:{instrument_key:'P'+k,option_greeks:{iv:20}}}))};
     const report={mode:'snapshot',status:'complete',day,retrieved_at:stamp,catalogue:{indices:{NIFTY:{option_expiries:[day]}}},records:[rec],...options};
     const updates=cloud.expiryMinuteUpdates_(props,report);
     for (const [key,value] of Object.entries(updates)) values.set(key,value);
@@ -69,6 +69,39 @@ const get = parameter => cloud.doGet({parameter});
   assert.deepEqual(Object.keys(cloud.expiryMinuteHistory_(Object.fromEntries(values),'2026-12-09',start+86400000).series),[]);
   assert.equal(Object.keys(history(start+240000)).length,1);
   for (const key of [...values.keys()]) if (key.startsWith('EXPIRY_IV_')) values.delete(key);
+}
+{
+  // Reloaded 0DTE charts merge these compact tuples without seeing the raw
+  // contracts. Neither collector may cache a neighbouring strike across a gap.
+  const pilot=vm.createContext({Date,Utilities:cloud.Utilities});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../../volatility_lab/cloud/index_pilot/Code.gs'),'utf8'),pilot);
+  const symbols={NIFTY:'NSE_INDEX|Nifty 50',BANKNIFTY:'NSE_INDEX|Nifty Bank',SENSEX:'BSE_INDEX|SENSEX',
+    FINNIFTY:'NSE_INDEX|Nifty Fin Service',MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
+  const day='2026-12-08', stamp=day+'T10:10:00+05:30', at=Date.parse(stamp);
+  for (const [symbol,key] of Object.entries(symbols)) {
+    const collector=['NIFTY','BANKNIFTY'].includes(symbol)?cloud:pilot;
+    const cache=(spot,grid,edit=()=>{})=>{
+      const data=grid.map(k=>({underlying_key:key,underlying_spot_price:spot,expiry:day,strike_price:k,
+        call_options:{instrument_key:'C'+k,option_greeks:{iv:16}},put_options:{instrument_key:'P'+k,option_greeks:{iv:18}}}));
+      edit(data);
+      const report={day,mode:'snapshot',status:'complete',retrieved_at:stamp,
+        catalogue:{indices:{[symbol]:{option_expiries:[day]}}},records:[{label:symbol+'|'+day,retrieved_at:stamp,data}]};
+      const before=JSON.stringify(report);
+      const updates=collector.expiryMinuteUpdates_({getProperty:()=>null},report);
+      assert.equal(JSON.stringify(report),before,'Raw observations stay unchanged');
+      const value=updates['EXPIRY_IV_'+symbol+'_'+new Date(at).getUTCHours()];
+      return value ? JSON.parse(value).rows[new Date(at).getUTCMinutes()] : null;
+    };
+    assert.equal(cache(25001,[25100,24950,25050,24900]),null,symbol+' missing ATM');
+    assert.equal(cache(25001,[24900,24950]),null,symbol+' below spot only');
+    assert.equal(cache(25001,[25050,25100]),null,symbol+' above spot only');
+    assert.equal(cache(25000,[25000,25000]),null,symbol+' duplicate');
+    assert.deepEqual(cache(25000,[25000]),[at,25000,17],symbol+' exact strike');
+    assert.deepEqual(cache(25050,[25100,25000,24900]),[at,25000,17],symbol+' use the listing grid and lower tie');
+    for (const id of [undefined,'   ',' P25000 ']) {
+      assert.deepEqual(cache(25000,[25000],rows=>{rows[0].call_options.instrument_key=id;}),[at,25000,null],symbol);
+    }
+  }
 }
 {
   const today = new Date('2026-11-25T05:00:00Z');

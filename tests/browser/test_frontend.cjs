@@ -23,9 +23,9 @@ const calendarSource = fs.readFileSync(path.join(__dirname,'../../docs/scripts/t
 vm.runInContext(calendarSource.replace(/const annual = .*?; \/\/ verified annual schedules/, 'const annual = {};'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
   'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
-  'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term',
+  'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab3Smile',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
-  'syncDeskExpiry','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
@@ -300,11 +300,13 @@ web.renderTab2Term();
 assert.equal(web.termChart.options.scales.x.type,'linear');
 assert.equal(web.termChart.data.datasets.length,2);
 assert.equal(web.termChart.data.datasets[0].pointValueLabels,'iv');
-assert.equal(web.termChart.options.scales.x.ticks.callback(43),'2026-12-29');
+assert.equal(web.termChart.options.scales.x.ticks.callback(47),'2026-12-29');
 assert.equal(web.termChart.data.datasets[0].data[1].y,null,'model IV cannot replace missing broker ATM IV');
-assert.equal(web.termChart.data.datasets[0].data[1].x,43);
+assert.equal(web.termChart.data.datasets[0].data[1].x,47);
 assert.equal(web.termChart.data.datasets[1].data[0].y,null,'Missing forecast cannot be replaced by broker IV');
-web.window.VL_PUBLIC_STATE = {forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',egarch:17,ewma:16}]}}};
+web.window.VL_PUBLIC_STATE = {forecastObservedAt:Date.parse('2026-11-11T16:20:00+05:30'),
+  forecast_update:{generated_at:'2026-11-11T16:00:00+05:30'},
+  forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',egarch:17,ewma:16}]}}};
 web.renderTab2Term();
 assert.equal(web.termChart.data.datasets[1].data[0].y,17);
 const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
@@ -419,14 +421,14 @@ assert.equal(charts.comparison(comparisonState,'NIFTY',comparisonRow).egarchGap,
 assert.equal(charts.comparison(comparisonState,'NIFTY',{...comparisonRow,ivCapturedAt:'2026-11-12T15:45:00+05:30'}).egarchGap,null);
 for (const stamp of ['2026-11-11T15:30:00+05:30','invalid']) {
   const result = charts.comparison(comparisonState,'NIFTY',{...comparisonRow,ivCapturedAt:stamp});
-  assert.equal(result.egarch,17,'Dated reference remains visible');
+  assert.equal(result.egarch,null,'Unverified or post-capture forecasts cannot be plotted');
   assert.equal(result.egarchGap,null,'Future or undated forecasts cannot yield a current comparison gap');
 }
 assert.equal(charts.comparison(comparisonState,'NIFTY',{...comparisonRow,brokerAtmIv:null,iv:22}).egarchGap,null,'Model IV cannot fill comparison');
 assert.equal(charts.comparison({},'NIFTY',comparisonRow).egarch,null);
 const point = comparisonState.forecasts.NIFTY.expiries[0];
-const slowFit = {forecasts:{NIFTY:{expiries:[{...point,status:'PerformanceWarning'}]}}};
-assert.equal(charts.comparison(slowFit,'NIFTY',comparisonRow).egarch,17);
+const slowFit = {...comparisonState,forecasts:{NIFTY:{expiries:[{...point,status:'PerformanceWarning'}]}}};
+assert.equal(charts.comparison(slowFit,'NIFTY',{...comparisonRow,ivCapturedAt:'2026-11-12T09:30:00+05:30'}).egarch,17);
 for (const [expiries,reason] of [
   [[point,point],'Duplicate forecasts'],
   [[{...point,egarch:-1}],'Model unavailable'],
@@ -446,8 +448,59 @@ for (const state of [afterClose, {...comparisonState, forecast_update:{}},
     {...comparisonState, forecastObservedAt:undefined},
     {...comparisonState, forecastObservedAt:Date.parse('2026-11-11T15:46:00+05:30')}]) {
   assert.equal(charts.comparison(state,'NIFTY',comparisonRow).egarchGap,null);
+  assert.equal(charts.comparison(state,'NIFTY',comparisonRow).egarch,null);
 }
 assert.equal(charts.comparison(afterClose,'NIFTY',{...comparisonRow,ivCapturedAt:'2026-11-11T17:08:00+05:30'}).egarchGap,null);
+// Friday's close must not inherit Saturday's newly generated forecast.
+{
+  const expiry='2026-12-29', day='2026-12-11';
+  const release={training:'2026-12-10',generated_at:'2026-12-10T16:40:00+05:30',
+    available_at:'2026-12-10T16:45:09+05:30',values:{[expiry]:15.3533176}};
+  const archive = vm.runInContext('createEodDesk({})',web);
+  archive.setChains({schema:1,indices:{},forecast_releases:{FINNIFTY:[release,
+    {...release,available_at:day+'T15:46:00+05:30',values:{[expiry]:23}}]}});
+  const state={forecasts:{FINNIFTY:{generated_at:'2026-12-12T08:00:00+05:30',
+    expiries:[{expiry,as_of:day+'T15:45:00+05:30',training_through:day,egarch:16.5929225}]}}};
+  const row={expiry,brokerAtmIv:18.22,ivCapturedAt:day+'T15:45:29+05:30'};
+  assert.equal(charts.comparison(state,'FINNIFTY',row).egarch,null);
+  const match=charts.comparison(state,'FINNIFTY',row,archive);
+  assert.equal(match.egarch,15.3533176);
+  assert.equal(match.training,'2026-12-10');
+  assert.equal(match.context,'Available at capture');
+  release.available_at=day+'T13:30:00+05:30';
+  assert.equal(charts.comparison(state,'FINNIFTY',{...row,ivCapturedAt:day+'T13:29:59+05:30'},archive).egarch,null);
+  assert.equal(charts.comparison(state,'FINNIFTY',{...row,ivCapturedAt:day+'T13:30:00+05:30'},archive).egarch,15.3533176);
+  // On Sunday 13 December the next research session is Monday 14 December.
+  // Both selectors must still use Friday's captured chain, including an
+  // expiry beyond the verified calendar where a pricing DTE is unavailable.
+  web.Date = class extends Date {static now(){return Date.parse('2026-12-13T10:00:00+05:30')}};
+  web.deskSessionDay=web.researchSessionDay();
+  web.marketCatalog.NIFTY=[{...row,expiry:'2027-01-05',kind:'Weekly',sessionDate:day,dte:NaN}];
+  web.activeExpiryIdx=0;
+  web.activeResTab=web.lastResearchTab='term';
+  web.researchTabChoices=new Map();
+  web.document.querySelector=()=>({});
+  web.syncPhoneSelectors=()=>{};
+  web.populateExpiryDropdown();
+  web.renderTab2Term();
+  assert.match(element('activeExpirySelect').innerHTML,/25 DTE/);
+  assert.match(element('activeExpirySelect').innerHTML,/25D"/);
+  assert.match(element('expiryComparisonBody').innerHTML,/25 days/);
+  assert.equal(web.termChart.data.datasets[0].data[0].x,25);
+  web.smileChart=null;
+  const leg={k:29650,cLtp:114.6,uCallIv:12.87,uCallDelta:.2383,brokerCallTheta:-7.1441,
+    riskCallTheta:-11.47,cSmileIssue:'Outside book'};
+  web.marketCatalog.NIFTY[0].chain=[leg];
+  web.renderTab3Smile();
+  const body=element('smileMainTableBody');
+  assert.match(body.innerHTML,/Outside book/);
+  assert.doesNotMatch(body.innerHTML,/114\.60|12\.87%|-11\.47|-7\.14/);
+  leg.cSmileIssue=null;
+  web.renderTab3Smile();
+  assert.match(body.innerHTML,/-7\.14.*undated.*12\.87%/);
+  assert.doesNotMatch(body.innerHTML,/-11\.47/);
+  web.Date=Date;
+}
 const smile = charts.smile({spot:100,atm:100,chain:[
   {k:90,uPutIv:22,uPutDelta:-.11}, {k:95,uPutIv:19,uPutDelta:-.20},
   {k:100,uCallIv:16,uPutIv:18}, {k:105,uCallIv:15,uCallDelta:.25},

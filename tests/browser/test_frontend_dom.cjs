@@ -146,7 +146,11 @@ const server = http.createServer((request,response) => {
     const capturedChain = await page.evaluate(e => ExpiryChain.capture(e.record, 'NIFTY', e.day, e.retrieved_at), extract);
     const center = capturedChain.rows.find(r => r.k === capturedChain.atm);
     assert.deepEqual([capturedChain.atm, center.call[1], center.put[1]], [26100, 59.60, 41.80]);
-    assert((await guide.locator('#expiry').textContent()).includes(capturedChain.iv.toFixed(3) + '%'));
+    // The guide contains a redacted extract without instrument IDs. Its worked
+    // example can be recomputed, but must not count as a verified live pair.
+    assert.equal(capturedChain.iv,null);
+    const illustratedIv = (center.call[0]+center.put[0])/2;
+    assert((await guide.locator('#expiry').textContent()).includes(illustratedIv.toFixed(3) + '%'));
     assert.equal(await guide.locator('#expiry-chain-case tr').filter({hasText:'Last price'}).locator('td').first().textContent(), center.call[1].toFixed(2));
     assert.match(await guide.locator('#first-contract tbody tr').last().innerText(), /25,930\.51[\s\S]*\+84\.11/);
     const closes = await guide.locator('#forecast-outcome tbody td:nth-child(2)').allTextContents();
@@ -777,10 +781,10 @@ const server = http.createServer((request,response) => {
     await page.route('**/live_state.json', route => route.fulfill({json:refreshed}));
     await page.locator('#syncDesk').click();
     await page.waitForFunction(()=>window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch === 12.34);
-    assert(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data.some(p=>p.y===12.34)),
-      'The updated forecast appears on the term chart');
-    assert((await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
-      'The comparison and chart show the same latest daily forecast');
+    assert(!await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data.some(p=>p.y===12.34)),
+      'A later refresh must not leak onto the captured term chart');
+    assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
+      'The comparison and chart must respect the same capture cutoff');
     assert.equal(await page.locator('#panel-term details').count(),1);
     assert.equal(await page.locator('#panel-term details[open]').count(),0);
     await page.locator('#expiryComparisonBody button').nth(1).click();
@@ -837,7 +841,7 @@ const server = http.createServer((request,response) => {
       const leg = {option_greeks:{iv:17.25},market_data:{ltp:100}};
       const records = ['NIFTY','BANKNIFTY'].map((sym,i) => ({label:sym+'|2026-12-08',retrieved_at:stamp,
         data:[{expiry:'2026-12-08',underlying_key:i?'NSE_INDEX|Nifty Bank':'NSE_INDEX|Nifty 50',
-          strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:leg,put_options:leg}]}));
+          strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:{...leg,instrument_key:'CE'},put_options:{...leg,instrument_key:'PE'}}]}));
       await cold.route('https://script.google.com/**',route=>route.abort());
       await cold.route('**/latest-snapshot.json',route=>route.fulfill({json:{provider:'Upstox',schema:1,mode:'snapshot',
         status:'complete',day:'2026-12-02',retrieved_at:stamp,nfo_session_validated:true,records,closing_risk:{
@@ -924,7 +928,7 @@ const server = http.createServer((request,response) => {
       await pilotPage.clock.setFixedTime(new Date(stamp));
       const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
       const leg = {option_greeks:{iv:17.25},market_data:{ltp:100,oi:2500}};
-      const row = key => ({underlying_key:key,expiry,strike_price:25000,underlying_spot_price:25000,call_options:leg,put_options:leg});
+      const row = key => ({underlying_key:key,expiry,strike_price:25000,underlying_spot_price:25000,call_options:{...leg,instrument_key:'CE'},put_options:{...leg,instrument_key:'PE'}});
       const pilot = {feed:'index-pilot',schema:1,provider:'Upstox',mode:'snapshot',status:'complete',day,retrieved_at:stamp,
         exchange_session:{day,start:Date.parse(stamp)-120000,end:Date.parse(stamp)+3600000},
         catalogue:{day,indices:Object.fromEntries(Object.keys(keys).map(sym=>[sym,{option_expiries:[expiry],
@@ -1029,7 +1033,7 @@ const server = http.createServer((request,response) => {
           const spot = i ? 55050 : 25350;
           return {label:sym+'|2026-11-23',retrieved_at:stamp,data:[{
             expiry:'2026-11-23',underlying_key:i?'NSE_INDEX|Nifty Bank':'NSE_INDEX|Nifty 50',
-            underlying_spot_price:spot,strike_price:spot,call_options:leg,put_options:leg
+            underlying_spot_price:spot,strike_price:spot,call_options:{...leg,instrument_key:'CE'},put_options:{...leg,instrument_key:'PE'}
           }]};
         });
         const snapshot = {provider:'Upstox',schema:1,mode:'snapshot',status:'complete',

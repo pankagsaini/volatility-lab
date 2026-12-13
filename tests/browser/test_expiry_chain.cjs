@@ -4,7 +4,7 @@ const path=require('node:path');
 const vm=require('node:vm');
 const {capture,minuteSeries}=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
 const day='2026-12-08', open=Date.parse(day+'T09:15:00+05:30'), iso=ms=>new Date(ms).toISOString();
-const leg=(iv,delta)=>({option_greeks:{iv,delta,gamma:0,theta:-3.2},market_data:{ltp:11,oi:700},
+const leg=(iv,delta)=>({instrument_key:delta>0?'NSE_FO|CE':'NSE_FO|PE',option_greeks:{iv,delta,gamma:0,theta:-3.2},market_data:{ltp:11,oi:700},
   chain_market_data:{ltp:10.5,oi:0}});
 const rec={label:'NIFTY|'+day,chain_retrieved_at:iso(open+2000),retrieved_at:iso(open+5000),
   data:Array.from({length:31},(_,i)=>({strike_price:24500+50*i,underlying_spot_price:25275,
@@ -14,6 +14,12 @@ const snap=get(rec);
 assert.equal(snap.at,open+2000);
 assert.equal(snap.atm,25250,'At the midpoint the lower listed strike wins');
 assert.equal(snap.iv,16);
+for (const key of [undefined, '', '  ', 'NSE_FO|PE']) {
+  const invalid=structuredClone(rec);
+  invalid.data.find(r=>r.strike_price===25250).call_options.instrument_key=key;
+  assert.equal(get(invalid).iv,null);
+  assert.equal(get(invalid).atm,25250);
+}
 assert.deepEqual(Array.from(snap.rows,r=>r.k),Array.from({length:21},(_,i)=>24750+50*i));
 assert.deepEqual([...snap.rows[10].put],[17,10.5,0,-3.2,-.5,0]);
 const rolled=structuredClone(rec);
@@ -29,6 +35,8 @@ assert.deepEqual([...get(rolled).rows[10].put],[null,10.5,0,null,-.5,0]);
 const edge=structuredClone(rec);
 edge.data.forEach(r=>r.underlying_spot_price=24500);
 assert.equal(get(edge).rows.length,11);
+assert.equal(get({...rec,data:rec.data.filter(r=>r.strike_price!==25250)}),null,'Do not move ATM across a hole');
+assert.equal(get({...rec,data:rec.data.filter(r=>r.strike_price>25275)}),null,'A one-sided chain cannot locate ATM');
 assert.equal(get({...rec,data:[rec.data[0],rec.data[0]]}),null);
 assert.equal(get({...rec,chain_retrieved_at:iso(open-130000)}),null);
 assert.equal(get({...rec,chain_retrieved_at:iso(open+9000)}),null);

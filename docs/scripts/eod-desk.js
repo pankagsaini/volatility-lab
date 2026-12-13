@@ -132,15 +132,21 @@ function createEodDesk(math) {
     }
     return notes.length ? 'Exchange data, '+e.day+' · '+notes.join(' · ')+'.' : '';
   }
+  function forecastAt(sym, expiry, day, captured) {
+    const session = day && TradingSessions.session(day);
+    const prior = session && TradingSessions.previous(day);
+    if (!prior || !Number.isFinite(TradingSessions.expiryMillis(expiry))) return null;
+    const close = Date.parse(day+'T00:00:00+05:30') + session.endMins*60000;
+    const cutoff = Math.min(close, captured);
+    return (forecasts[sym] || []).filter(r => r.training === prior &&
+      Date.parse(r.generated_at) <= Date.parse(r.available_at) && Date.parse(r.available_at) <= cutoff &&
+      Number.isFinite(r.values?.[expiry]) && r.values[expiry] > 0)
+      .sort((a,b)=>Date.parse(b.available_at)-Date.parse(a.available_at))[0] || null;
+  }
   function comparison(sym, item) {
     const row = closingRow(sym,item);
     const iv = row?.eod ? row.eodAtmIv : row?.brokerAtmIv;
-    const session = row && TradingSessions.session(row.sessionDate);
-    const cutoff = session && Date.parse(row.sessionDate+'T00:00:00+05:30') + session.endMins*60000;
-    const prior = row && TradingSessions.previous(row.sessionDate);
-    const release = Number.isFinite(TradingSessions.expiryMillis(item.expiry)) && (forecasts[sym] || []).filter(r => r.training === prior &&
-      Date.parse(r.generated_at) <= Date.parse(r.available_at) && Date.parse(r.available_at) <= cutoff &&
-      Number.isFinite(r.values?.[item.expiry]) && r.values[item.expiry] > 0).sort((a,b)=>Date.parse(b.available_at)-Date.parse(a.available_at))[0];
+    const release = forecastAt(sym, item.expiry, row?.sessionDate, Infinity);
     const egarch = release?.values?.[item.expiry] ?? null;
     return {iv,egarch,day:row?.sessionDate, dte:row?.dte, books:row?.bookCoverage,
       source:row?.eod ? 'Exchange close · '+(row.pricingModel || 'price only') : row ? 'Broker close' : '',
@@ -153,7 +159,7 @@ function createEodDesk(math) {
       return closingRow(sym,item) || item;
     return item;
   }
-  return {setChains,withContractMonths,setHistory,history,closingRow,closingQuality,displayRow,isClose,comparison,
+  return {setChains,withContractMonths,setHistory,history,closingRow,closingQuality,displayRow,isClose,comparison,forecastAt,
     get dividendObservations() { return dividendObservations; },
     get rateObservations() { return rateObservations; }};
 }

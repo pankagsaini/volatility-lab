@@ -13,6 +13,16 @@ const ExpiryChain = (() => {
     return [positive(g.iv) ? g.iv : null, positive(md.ltp) ? md.ltp : null,
       Number.isFinite(md.oi) && md.oi >= 0 ? md.oi : null, field(g.theta), field(g.delta), field(g.gamma)];
   }
+  // Sorted, unique strikes. A hole around spot must not silently move ATM
+  // to another contract. An exact strike needs no interpolation or bracket.
+  function atmIndex(strikes, spot) {
+    const hi = strikes.findIndex(k => k >= spot);
+    if (hi < 0 || strikes[hi] === spot) return hi;
+    if (!hi) return -1;
+    const lo = hi-1, gap = strikes[hi]-strikes[lo];
+    if (strikes.some((k,i) => i > 0 && k-strikes[i-1] < gap)) return -1;
+    return spot-strikes[lo] <= strikes[hi]-spot ? lo : hi;
+  }
   function capture(rec, symbol, day, asOf) {
     if (!keys[symbol] || rec?.label !== symbol + '|' + day || !Array.isArray(rec.data) || !rec.data.length) return null;
     const at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
@@ -23,16 +33,17 @@ const ExpiryChain = (() => {
     const chain = rec.data.slice().sort((a,b) => a.strike_price - b.strike_price);
     if (chain.some((r,i) => r.expiry !== day || r.underlying_key !== keys[symbol] ||
         !positive(r.strike_price) || (i && r.strike_price === chain[i-1].strike_price))) return null;
-    let center = 0;
-    for (let i=1; i<chain.length; i++) {
-      if (Math.abs(chain[i].strike_price-spot) < Math.abs(chain[center].strike_price-spot)) center=i;
-    }
+    const center = atmIndex(chain.map(r => r.strike_price), spot);
+    if (center < 0) return null;
     const atm = chain[center].strike_price;
     const rows = chain.slice(Math.max(0,center-10),center+11).map(r => ({
       k:r.strike_price, call:legValues(r.call_options), put:legValues(r.put_options)
     }));
     const {call,put} = rows.find(r => r.k === atm);
-    return {at,spot,atm,iv:positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
+    const ids = [chain[center].call_options,chain[center].put_options].map(o =>
+      typeof o?.instrument_key === 'string' ? o.instrument_key.trim() : '');
+    const paired = ids[0] && ids[1] && ids[0] !== ids[1];
+    return {at,spot,atm,iv:paired && positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
   }
 
   function quoteTime(value) {
@@ -134,6 +145,10 @@ const ExpiryChain = (() => {
     return request;
   }
 
+  // A rejected chain has neither an ATM nor an IV. Keep that explicit gap
+  // through subsequent live merges and archive loads, without inventing a strike.
+  const validMinute = (k,iv) => (k === null && iv === null) || (positive(k) && (iv === null || positive(iv)));
+
   function sessionMinutes(day, through, ...sources) {
     const slots = new Map();
     const start = Date.parse(day+'T00:00:00+05:30');
@@ -143,7 +158,7 @@ const ExpiryChain = (() => {
         if (!Array.isArray(tuple) || tuple.length !== 3) continue;
         const [at,k,iv] = tuple;
         if (!(Number.isSafeInteger(at) && at >= start && at < start+86400000 && at <= through &&
-            positive(k) && (iv === null || positive(iv)))) continue;
+            validMinute(k,iv))) continue;
         const slot = Math.floor(at/minute);
         if (!slots.has(slot) || slots.get(slot)[0] <= at) slots.set(slot,tuple);
       }
@@ -158,7 +173,7 @@ const ExpiryChain = (() => {
       if (!Array.isArray(tuple) || tuple.length !== 3) continue;
       const [at,k,iv] = tuple;
       if (!(Number.isSafeInteger(at) && at >= start && at < end && at <= through &&
-          positive(k) && (iv === null || positive(iv)))) continue;
+          validMinute(k,iv))) continue;
       const x = Math.floor(at/minute)*minute;
       if (!slots.has(x) || at >= slots.get(x).at) slots.set(x,{x,at,k,y:iv});
     }
@@ -324,5 +339,5 @@ const ExpiryChain = (() => {
       }
     }};
   }
-  return {capture,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
+  return {atmIndex,capture,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();

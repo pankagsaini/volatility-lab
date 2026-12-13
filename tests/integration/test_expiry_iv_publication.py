@@ -18,7 +18,8 @@ def test_expiry_minutes_survive_cold_loads_and_source_revisions(tmp_path, monkey
         stamp = day + "T" + ":".join(hhmmss[i:i+2] for i in (0, 2, 4)) + "+05:30"
         rec = {"label": "NIFTY|" + day, "retrieved_at": stamp, "data": [
             {"underlying_key": "NSE_INDEX|Nifty 50", "expiry": day, "strike_price": k,
-             "underlying_spot_price": spot, "call_options": legs, "put_options": legs} for k in (25000, 25050)]}
+             "underlying_spot_price": spot, "call_options": dict(legs, instrument_key=f"NSE_FO|{k}CE"),
+             "put_options": dict(legs, instrument_key=f"NSE_FO|{k}PE")} for k in (25000, 25050)]}
         report = {"provider": "Upstox", "mode": "snapshot", "status": "complete", "day": day,
                   "catalogue": {"indices": {"NIFTY": {"option_expiries": [day]}}},
                   "retrieved_at": stamp, "records": [rec]}

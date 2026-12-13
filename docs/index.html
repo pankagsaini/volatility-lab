@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-hqG6w4LaxuLzDlShXyzNydmaMpA4H36tkbGAs97Zjy8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Wf67ygw0IU6ZgAkKeoYfG9raBrsQcvMd2Ra2hJdaIg4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,10 +46,10 @@
   <script src="scripts/rolling-workspace.js?v=freeze-4"></script>
   <script src="scripts/backtest-workspace.js?v=freeze-5"></script>
   <script src="scripts/index-pilot.js?v=freeze-3"></script>
-  <script src="scripts/expiry-chain.js?v=5"></script>
+  <script src="scripts/expiry-chain.js?v=7"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
-  <script src="scripts/options-charts.js?v=dated-sessions-1"></script>
-  <script src="scripts/eod-desk.js?v=audit-2"></script>
+  <script src="scripts/options-charts.js?v=freeze-5"></script>
+  <script src="scripts/eod-desk.js?v=freeze-5"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="vendor/chart.umd.js?v=4.4.1"></script>
   <style>
@@ -1085,7 +1085,7 @@
       Object.values(marketCatalog).forEach(function(items) {
         items.forEach(function(item) {
           item.archivedAsOf = lastSyncedRetrievedAt;
-          var c25 = capturedDeltaIv(item.chain, 'c', .25), p25 = capturedDeltaIv(item.chain, 'p', -.25);
+          var c25 = capturedDeltaIv(item.chain, 'c', .25, false, item.spot), p25 = capturedDeltaIv(item.chain, 'p', -.25, false, item.spot);
           item.rev25 = Number.isFinite(c25) && Number.isFinite(p25) ? p25 - c25 : null;
           item.bfly25 = Number.isFinite(c25) && Number.isFinite(p25) && item.iv > 0 ? (c25 + p25) / 2 - item.iv : null;
         });
@@ -1455,14 +1455,6 @@
             node['model'+side+'Delta'] = Number.isFinite(g.delta) ? g.delta : null;
             node['model'+side+'FwdDelta'] = Number.isFinite(g.fwdDelta) ? g.fwdDelta : null;
             node['model'+side+'Gamma'] = Number.isFinite(g.gamma) ? g.gamma : null;
-            // Use this leg's captured broker IV when an eligible model has no book-implied IV.
-            const observed = node['u'+side+'Iv'];
-            const risk = Number.isFinite(sigma) ? g : decision.model && observed > 0 && T > 0
-              ? (decision.model === 'black76' ? black76Greeks(decision.forward,node.k,T,decision.rate,observed/100,call)
-                : bsmGreeks(item.spot,node.k,T,decision.rate,decision.dividend,observed/100,call)) : {};
-            for (const [name,field] of [['Gamma','gamma'],['Vega','vega'],['Theta','thetaDaily']]) {
-              node['risk'+side+name] = Number.isFinite(risk[field]) ? risk[field] : node['broker'+side+name];
-            }
             if (decision.model === 'black76') {
               node['b76'+side+'Iv'] = node['model'+side+'Iv'];
               node['b76'+side+'Delta'] = node['model'+side+'Delta'];
@@ -1535,6 +1527,13 @@
       window.computeBlack76ParityForward = computeBlack76ParityForward;
       window.enrichItemWithBlack76 = enrichItemWithBlack76;
       window.expiryClock = expiryClock;
+      function displayExpiryDays(row) {
+        // Use one observation date even on weekends and beyond the calendar
+        // horizon. Pricing still uses the verified fractional expiry clock.
+        const day = row.sessionDate || deskSessionDay || istDayAndMinute(Date.now())?.day;
+        return Math.round((Date.parse(row.expiry) - Date.parse(day)) / 86400000);
+      }
+
       function populateExpiryDropdown() {
         var sel = document.getElementById('activeExpirySelect');
         var list = marketCatalog[activeSymbol] || [];
@@ -1550,10 +1549,8 @@
         sel.innerHTML = list.map(function(item, idx) {
           if (!selectableExpiry(item.expiry,deskSessionDay)) return '';
           const shown = snapshotRow(item);
-          const expiresToday = item.expiry === deskSessionDay || shown.is0Dte || shown.rawCalendarDays === 0;
-          const days = expiresToday ? 0 : Number.isFinite(shown.dte) ? Math.round(shown.dte)
-            : Math.round((Date.parse(item.expiry) - Date.parse(deskSessionDay)) / 86400000);
-          const dteLabel = expiresToday ? '0DTE · expiry day' : days + ' DTE';
+          const days = displayExpiryDays(shown);
+          const dteLabel = days === 0 ? '0DTE · expiry day' : days + ' DTE';
           const cycle = {Weekly: 'W', Monthly: 'M'}[item.kind];
           const compact = shortDeskDate(item.expiry) + " ’" + item.expiry.slice(2,4) + ' · ' +
             (cycle ? cycle + ' · ' + days + 'D' : days + ' DTE');
@@ -1634,6 +1631,7 @@
         if (!row || row.catalogueOnly) return 'Awaiting broker capture';
         const atm = row.chain?.find(node => node.k === row.atm);
         if (!atm) return 'ATM strike unavailable';
+        if (row.atmEvidence === false && (!atm.cKey || !atm.pKey)) return 'ATM contract ID missing';
         const call = atm.uCallIv > 0, put = atm.uPutIv > 0;
         return !call && !put ? 'No positive ATM call or put IV' : !call ? 'ATM call IV unavailable' : !put ? 'ATM put IV unavailable' : '';
       }
@@ -1669,7 +1667,7 @@
         document.getElementById('kpiGarchGapSub').textContent = vrp30 === null ? (capturedIv === null ? 'ATM IV unavailable' : '30-day realized volatility unavailable') : 'IV − HV10 ' + formatLiveNumber(vrp10,2,' pp');
         document.getElementById('kpiExpMove').textContent = Number.isFinite(movePts) ? '±' + Math.round(movePts) + ' pts (±' + movePct.toFixed(2) + '%)' : '—';
         document.getElementById('kpiSafeBandSub').textContent = Number.isFinite(movePts) ? '1σ Band: ' + low.toLocaleString('en-IN') + ' – ' + high.toLocaleString('en-IN') : 'Missing IV or expiry inputs';
-        const put25=capturedDeltaIv(r.chain,'p',-.25,r.eod),call25=capturedDeltaIv(r.chain,'c',.25,r.eod);
+        const put25=capturedDeltaIv(r.chain,'p',-.25,r.eod,r.spot),call25=capturedDeltaIv(r.chain,'c',.25,r.eod,r.spot);
         const skew=observedSpread(put25,call25),butterfly=Number.isFinite(put25)&&Number.isFinite(call25)&&capturedIv>0?(put25+call25)/2-capturedIv:null;
         const signed=value=>Number.isFinite(value)?(value>=0?'+':'')+value.toFixed(2):'—';
         document.getElementById('kpiSkew25').textContent=signed(skew)+' / '+signed(butterfly)+' pp';
@@ -2055,12 +2053,8 @@
         var tbody = document.getElementById('termMainTableBody');
         var rowsHtml = '';
         document.getElementById('termGraphHeading').textContent = 'ATM IV by listed expiry';
-        const forecastThrough = window.VL_PUBLIC_STATE?.forecasts?.[activeSymbol]?.training_through;
-        const generatedAt = Date.parse(window.VL_PUBLIC_STATE?.forecasts?.[activeSymbol]?.generated_at || window.VL_PUBLIC_STATE?.forecast_update?.generated_at);
-        const generationLabel = Number.isFinite(generatedAt)
-          ? ' · generated ' + new Date(generatedAt).toLocaleString('en-GB', {timeZone:'Asia/Kolkata'}) + ' IST'
-          : ' · generation time unavailable';
-        const comparisons = list.map(row => OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, row));
+        const comparisons = list.map(row => OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, row, eod));
+        const training = [...new Set(comparisons.map(c => c.training).filter(Boolean))];
         const ready = comparisons.filter(c => c.egarch !== null).length;
         const estimated = comparisons.filter(c => c.estimatedSessions).length;
         const reasons = new Map();
@@ -2069,11 +2063,9 @@
           'DTE-matched EGARCH', ready + ' of ' + list.length + ' expiries' + (ready === 1 ? ' (single point)' : ''),
           estimated ? '▲ ' + estimated + ' with estimated sessions (weekdays until holidays are confirmed)' : '',
           ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')'),
-          forecastThrough ? 'Trained through ' + forecastThrough + ' close' + generationLabel : ''
+          training.length === 1 ? 'Trained through ' + training[0] + ' close' : ''
         ].filter(Boolean).join(' · ');
-        // Calendar days are display-only. Pricing still requires a verified expiry clock.
-        const axisDays = list.map(row => chartNumber(row.dte) ??
-          (Date.parse(row.expiry) - Date.parse(row.catalogueOnly ? deskSessionDay : row.sessionDate || deskSessionDay)) / 86400000);
+        const axisDays = list.map(displayExpiryDays);
 
         for (var i = 0; i < list.length; i++) {
           var item = list[i];
@@ -2111,7 +2103,7 @@
         tbody.innerHTML = rowsHtml;
         const market = getMarketSessionState(undefined, activeSymbol);
         document.getElementById('expiryComparisonTraining').textContent = market.isOpen ? 'Latest broker snapshot by expiry' : 'Last broker snapshot by expiry';
-        document.getElementById('expiryComparisonTiming').textContent = 'IV times are shown in IST. EGARCH is a daily forecast matched to each expiry.';
+        document.getElementById('expiryComparisonTiming').textContent = 'Each daily forecast uses the prior close and must have been available by the IV capture (IST). Forecast-only rows have no capture.';
         document.getElementById('expiryComparisonBody').innerHTML = list.map((item,i) => {
           const c = comparisons[i];
           const at = istDayAndMinute(item.ivCapturedAt);
@@ -2121,7 +2113,9 @@
           return '<tr class="'+(item.expiry === selected?.expiry ? 'bg-sky-500/15' : '')+'">'+
             '<td class="text-left"><button type="button" class="expiry-link" data-compare-expiry="'+escapeHtml(item.expiry)+'" aria-label="Inspect smile for '+escapeHtml(item.expiry)+'">'+escapeHtml(item.expiry)+'</button><div class="text-slate-400">'+formatLiveNumber(axisDays[i],0)+' days</div></td>'+
             '<td class="text-sky-300">'+formatIv(ivArr[i])+'<div class="text-slate-400">'+stamp+ivStatus+'</div></td>'+
-            '<td class="text-violet-300" title="'+escapeHtml(c.context)+'">'+(c.reason ? escapeHtml(c.reason) : formatIv(c.egarch))+(c.estimatedSessions ? '<div class="text-slate-400">'+c.estimatedSessions+' estimated sessions</div>' : '')+'</td>'+
+            '<td class="text-violet-300">'+(c.reason ? escapeHtml(c.reason) : formatIv(c.egarch))+
+              (c.estimatedSessions ? '<div class="text-slate-400">'+c.estimatedSessions+' estimated sessions</div>' : '')+
+              (c.training ? '<div class="text-slate-400">'+escapeHtml(c.context)+'</div>' : '')+'</td>'+
             '<td>'+escapeHtml(c.training || '—')+'</td>'+
             '<td class="text-left">'+(books ? escapeHtml(books.fresh+'/'+books.sides+' sides fresh · '+books.oneLot+' with a one-lot bid and ask') : '—')+'</td></tr>';
         }).join('');
@@ -2197,14 +2191,23 @@
         var rowsHtml = '';
 
         for (const node of chain) {
-          const k = node.k, source = 'u';
-          const cIv = node[source+'CallIv'], pIv = node[source+'PutIv'];
+          const k = node.k;
+          const cIv = node.cSmileIssue ? null : node.uCallIv, pIv = node.pSmileIssue ? null : node.uPutIv;
           const otm = k === r.atm ? deskIv(r) : k < r.spot ? pIv : cIv;
-          const greek = (side, name) => formatLiveNumber(node['risk'+side+name],name === 'Gamma' ? 6 : 2);
-          const price = prefix => { const v = node[prefix+'Ltp']; return v > 0 ? '₹'+v.toFixed(2) : '—'; };
+          // Keep each displayed set on the same broker IV and delta basis.
+          const greek = (side, name) => {
+            if (!((side === 'Call' ? cIv : pIv) > 0)) return '—';
+            return formatLiveNumber(node[(name === 'Delta' ? 'u' : 'broker')+side+name],
+              name === 'Gamma' ? 6 : name === 'Delta' ? 3 : 2);
+          };
+          const price = prefix => {
+            const v = node[prefix+'Ltp'], issue = node[prefix+'SmileIssue'];
+            if (issue || !(v > 0)) return issue || '—';
+            return '₹'+v.toFixed(2)+(node[prefix+'TradeAt'] ? '' : ' · undated')+(node[prefix+'Wide'] ? ' · wide' : '');
+          };
           const cells = [greek('Call','Gamma'),greek('Call','Vega'),greek('Call','Theta'),price('c'),
-            formatLiveNumber(node[source+'CallDelta'],3),formatIv(cIv),k.toLocaleString('en-IN'),formatIv(pIv),
-            formatLiveNumber(node[source+'PutDelta'],3),price('p'),greek('Put','Theta'),greek('Put','Vega'),
+            greek('Call','Delta'),formatIv(cIv),k.toLocaleString('en-IN'),formatIv(pIv),
+            greek('Put','Delta'),price('p'),greek('Put','Theta'),greek('Put','Vega'),
             greek('Put','Gamma'),formatIv(otm)];
           rowsHtml += '<tr class="'+(k===r.atm?'bg-sky-500/15 font-bold':'hover:bg-[#111c2d]')+'">'+cells.map((v,i)=>
             '<td class="py-2 px-3 '+(i===6?'text-center text-white font-bold':i===5?'text-sky-300':i===7?'text-violet-300':'text-slate-200')+'">'+escapeHtml(v)+'</td>').join('')+'</tr>';
@@ -2217,11 +2220,13 @@
         const smileData = {labels, datasets:[{label:'Captured IV (%)', data:marks.map(m => m ? m.iv : null),
           borderColor:'#38bdf8', pointRadius:5, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0}]};
         const opts = chartOpts('%', false);
-        document.getElementById('chainSource').textContent = 'Broker prices and IV · model Greeks where eligible, otherwise broker Greeks · Gamma per underlying point · vega per volatility point · theta per calendar day.';
+        document.getElementById('chainSource').textContent = 'Broker IV and Greeks. Undated LTPs need a matching fresh book. Wings and skew exclude flagged legs and bid/ask spreads over 3% of midpoint. Gamma per point · vega per volatility point · theta per day.';
         const quality = eod.closingQuality(activeSymbol,r.expiry);
         if (quality) document.getElementById('chainSource').textContent += ' '+quality;
         document.getElementById('smileSource').textContent = r.catalogueOnly ? r.expiry + ' · awaiting first option capture' : r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
           ' · Captured broker IV';
+        if (chain.some(n => n.cSmileIssue || n.pSmileIssue || n.cWide || n.pWide))
+          document.getElementById('smileSource').textContent += ' · Wings and skew exclude flagged legs and spreads over 3%.';
         if (!r.catalogueOnly && !marks[2]) document.getElementById('smileSource').textContent += ' · '+missingAtmIv(r)+'.';
         if (!r.catalogueOnly && !marks.some(Boolean)) {
           const prefix = 'u';
@@ -2434,10 +2439,16 @@
           && node[prefix + 'BidQty'] > 0 && node[prefix + 'AskQty'] > 0;
       }
 
-      function capturedDeltaIv(chain, prefix, target, closing = false) {
-        var points = chain.map(function(n) {
-          return { delta: liveNumber(n[(closing?'close':'u')+(prefix === 'c' ? 'CallDelta' : 'PutDelta')]), iv: liveNumber(n[(closing?'close':'u')+(prefix === 'c' ? 'CallIv' : 'PutIv')]) };
-        }).filter(function(p) { return isFinite(p.delta) && p.iv > 0; }).sort(function(a, b) { return a.delta - b.delta; });
+      function capturedDeltaIv(chain, prefix, target, closing = false, spot) {
+        if (!(spot > 0)) return NaN;
+        const call = prefix === 'c', key = (closing ? 'close' : 'u') + (call ? 'Call' : 'Put');
+        // Both neighbours must qualify under the same wing rules as Smile.
+        const points = chain.filter(n => (call ? n.k > spot : n.k < spot)
+          && (closing || (!n[prefix+'SmileIssue'] && !n[prefix+'Wide'])))
+          .map(n => ({delta:n[key+'Delta'], iv:n[key+'Iv']}))
+          .filter(p => Number.isFinite(p.iv) && p.iv > 0 && Number.isFinite(p.delta)
+            && (call ? p.delta > 0 : p.delta < 0) && Math.abs(p.delta) <= 1 && Math.abs(p.delta-target) <= .0250000001)
+          .sort((a,b) => a.delta-b.delta);
         for (var i = 0; i < points.length; i++) {
           if (points[i].delta === target) return points[i].iv;
           if (i && points[i - 1].delta < target && points[i].delta > target) {
@@ -2560,10 +2571,13 @@
           return periods.some(w=>at >= midnight+w.startMins*60000 && captured < midnight+(w.endMins+1)*60000);
         };
         var catalog = Object.fromEntries(Object.keys(symbols).map(s => [s, []]));
-        var quotesRec = payload.records.find(function(r) { return r.label === 'quotes'; });
-        const quotes = new Map();
+        const receipts = payload.records.filter(r => r.label === 'quotes');
+        if (receipts.length > 1) throw new Error('Duplicate quote receipt');
+        const quotesRec = receipts[0], quotes = new Map(), tokens = new Set();
         for (const quote of Object.values(quotesRec && quotesRec.data || {})) {
-          if (!quote?.instrument_token || quotes.has(quote.instrument_token)) continue;
+          if (!quote?.instrument_token) continue;
+          if (tokens.has(quote.instrument_token)) throw new Error('Duplicate quote token');
+          tokens.add(quote.instrument_token);
           if (eventOK(quote.timestamp, quotesRec.retrieved_at, quote.instrument_token.startsWith('BSE_')))
             quotes.set(quote.instrument_token, quote);
         }
@@ -2595,7 +2609,7 @@
               var option = row[prefix === 'c' ? 'call_options' : 'put_options'] || {};
               var md = option.market_data || {}, greek = option.option_greeks || {};
               node[prefix + 'Ltp'] = liveNumber(md.ltp);
-              node[prefix + 'Key'] = option.instrument_key;
+              node[prefix + 'Key'] = typeof option.instrument_key === 'string' ? option.instrument_key.trim() : '';
               const validEvent = t => eventOK(t,rec.retrieved_at,sym === 'SENSEX');
               node[prefix + 'TradeAt'] = validEvent(md.last_trade_time) ? md.last_trade_time : null;
               const event = md.quote_timestamp || md.feed_timestamp || md.currentTs || md.ts;
@@ -2607,16 +2621,33 @@
               const oi = liveNumber(md.oi);
               node[prefix + 'Oi'] = Number.isFinite(oi) && oi >= 0 ? oi / 1000 : null;
               node[prefix + 'QuoteAt'] = validEvent(event) ? event : null;
-              node[prefix + 'Iv'] = liveNumber(greek.iv);
+              const price = node[prefix+'Ltp'], bid = node[prefix+'Bid'], ask = node[prefix+'Ask'];
+              const inBook = liveBookValid(node,prefix,asOf) && price >= bid && price <= ask;
+              // Use the Lab's 3% relative spread limit for wing selection.
+              node[prefix+'Wide'] = bid > 0 && ask > bid && 200*(ask-bid)/(ask+bid) > 3;
+              // Some collectors supply only the book timestamp. It does not
+              // date a trade, but a matching two-sided book can support a wing.
+              node[prefix+'SmileIssue'] = !node[prefix+'Key'] ? 'Missing leg'
+                : !(price > 0) || md.volume === 0 ? 'No trade'
+                : bid > 0 && ask > bid && (price < bid || price > ask) ? 'Outside book'
+                : md.last_trade_time != null && !node[prefix+'TradeAt'] ? 'Old trade'
+                : !node[prefix+'TradeAt'] && !inBook ? 'Unverified' : null;
+              node[prefix + 'Iv'] = Number.isFinite(greek.iv) ? greek.iv : NaN;
               for (const name of ['Gamma','Vega','Theta']) node['broker'+(prefix==='c'?'Call':'Put')+name] = liveNumber(greek[name.toLowerCase()]);
               node[prefix + 'Delta'] = liveNumber(greek.delta);
-              node[prefix === 'c' ? 'uCallIv' : 'uPutIv'] = liveNumber(greek.iv);
+              node[prefix === 'c' ? 'uCallIv' : 'uPutIv'] = node[prefix+'Iv'];
               node[prefix === 'c' ? 'uCallDelta' : 'uPutDelta'] = liveNumber(greek.delta);
             });
+            if (node.cKey && node.cKey === node.pKey) {
+              node.cKey = node.pKey = '';
+              node.cQuoteAt = node.pQuoteAt = null;
+              node.cSmileIssue = node.pSmileIssue = 'Duplicate leg';
+            }
             node.mktIv = node.k < spot ? node.pIv : node.cIv;
             return node;
           }).sort(function(a, b) { return a.k - b.k; });
-          var atm = chain.reduce(function(a, b) { return Math.abs(a.k - spot) <= Math.abs(b.k - spot) ? a : b; });
+          const center = ExpiryChain.atmIndex(chain.map(n => n.k),spot);
+          const atm = chain[center] || {k:null};
           var risk = payload.risk_metrics && payload.risk_metrics[sym];
           const fromCapture = !!risk;
           if (!risk) risk = window.VL_PUBLIC_STATE?.forecasts?.[sym]?.closing_risk;
@@ -2642,6 +2673,8 @@
             else if (sym !== 'SENSEX' && dated?.day === expiry)
               exchangeWindow = {start:midnight + dated.startMins*60000,end:midnight + dated.endMins*60000};
           }
+          const atmEvidence = !!(atm.cKey && atm.pKey && atm.uCallIv > 0 && atm.uPutIv > 0);
+          const brokerAtmIv = atmEvidence ? (atm.uCallIv + atm.uPutIv) / 2 : null;
           var item = { rate: inputs.rate, dividend: inputs.dividend, symbol: sym, lotSize:lot, spotQuoteAt: spotQuote && spotQuote.timestamp,
             exchangeWindow,
             catalogueDay:payload.catalogue?.day,
@@ -2651,9 +2684,9 @@
             expiry: expiry, kind: spec ? (spec.weekly ? 'Weekly' : 'Monthly') : future ? 'Monthly' : (metadata ? 'Weekly' : 'Listed'), dte: dte, spot: spot, atm: atm.k,
             chain: chain, snapshotId: asOf, sessionDate: sessionDay, pricingAsOf: asOf,
             riskAsOf: validRisk ? risk.as_of : null, riskSource: validRisk ? risk.source : null,
-            iv: (atm.cIv + atm.pIv) / 2, cIv: atm.cIv, pIv: atm.pIv,
-            upstoxCallIv: atm.cIv, upstoxPutIv: atm.pIv, upstoxAtmIv: (atm.cIv + atm.pIv) / 2,
-            strad: Number.isInteger(lot) && lot > 0 && Math.abs(liveTimestamp(atm.cQuoteAt) - liveTimestamp(atm.pQuoteAt)) <= 30000 &&
+            atmEvidence, brokerAtmIv, iv: brokerAtmIv, cIv: atm.cIv, pIv: atm.pIv,
+            upstoxCallIv: atm.cIv, upstoxPutIv: atm.pIv, upstoxAtmIv: brokerAtmIv,
+            strad: atm.cKey && atm.pKey && Number.isInteger(lot) && lot > 0 && Math.abs(liveTimestamp(atm.cQuoteAt) - liveTimestamp(atm.pQuoteAt)) <= 30000 &&
               ['c','p'].every(k => liveBookValid(atm, k, asOf)
               && Math.min(atm[k+'BidQty'], atm[k+'AskQty']) >= lot)
               ? (atm.cBid + atm.cAsk + atm.pBid + atm.pAsk) / 2 : NaN,
@@ -2664,14 +2697,11 @@
             vix: vixQuote ? liveNumber(vixQuote.last_price) : NaN, pcr: completeOi && callOi > 0 ? putOi / callOi : NaN,
             quoteIntegrity: liveBookValid(atm, 'c', asOf) && liveBookValid(atm, 'p', asOf)
               ? 'VALIDATED_EVENT_TIME_TWO_SIDED_BOOK' : 'UNVALIDATED_BROKER_GREEKS' };
-          item.atmEvidence = ['c','p'].every(side => !!atm[side+'Key'] &&
-            (atm[side+'Iv'] > 0 || liveBookValid(atm,side,asOf)));
-          item.brokerAtmIv = atm.uCallIv > 0 && atm.uPutIv > 0 ? (atm.uCallIv + atm.uPutIv) / 2 : null;
           item.ivCapturedAt = rec.chain_retrieved_at || rec.retrieved_at;
           item.bookCoverage = optionBookCoverage_(rec, lot);
           enrichItemWithBlack76(item);
           if (!(item.modelAtmIv > 0)) {
-            const c25 = capturedDeltaIv(chain,'c',.25), p25 = capturedDeltaIv(chain,'p',-.25);
+            const c25 = capturedDeltaIv(chain,'c',.25,false,spot), p25 = capturedDeltaIv(chain,'p',-.25,false,spot);
             item.rev25 = p25 - c25;
             item.bfly25 = (p25 + c25) / 2 - liveNumber(item.iv);
           }
@@ -2681,8 +2711,12 @@
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
           item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf);
           const history = payload.expiry_iv_history, snap = item.expiryChain;
-          item.expiryIvMinutes = ExpiryChain.sessionMinutes(expiry,captured,previous?.expiryIvMinutes,
-            history?.day === expiry ? history.series?.[sym] : null, snap ? [[snap.at,snap.atm,snap.iv]] : null);
+          // The current raw chain outranks the collector's cached tuple for
+          // this minute. A missing grid must also mask any older cached point.
+          const chainAt = liveTimestamp(item.ivCapturedAt);
+          item.expiryIvMinutes = ExpiryChain.sessionMinutes(expiry,chainAt,
+            history?.day === expiry ? history.series?.[sym] : null, previous?.expiryIvMinutes,
+            [[chainAt,snap?.atm ?? null,snap?.iv ?? null]]);
           item.straddleStrike = Number.isFinite(rec.straddle_anchor_strike) && rec.straddle_anchor_strike > 0
             ? rec.straddle_anchor_strike : previous?.straddleStrike || previous?.atm || item.atm;
           const anchor = chain.find(n => n.k === item.straddleStrike);
