@@ -278,3 +278,24 @@ def test_previous_receipt_suppresses_only_known_gaps(tmp_path, monkeypatch):
     assert report(dict(row, bookMinutes=0))
     for severe in [dict(row, bookAtClose=False), dict(row, bookMinutes=1, nativeMinutes=1)]:
         assert report(severe, {"NIFTY": severe})
+
+
+def test_unavailable_legacy_asset_preserves_new_session_proof(tmp_path, monkeypatch, capsys):
+    proof = tmp_path / "proof.json"
+    folder = tmp_path / "replay"
+    folder.mkdir()
+    manifest = folder / "manifest.json"
+    rows = [{"date": "2026-12-11", "symbol": s} for s in job.PRIMARY + job.SECONDARY]
+    manifest.write_text(json.dumps({"sessions": rows}))
+    monkeypatch.setattr(job, "BASE", folder)
+    monkeypatch.setattr(job.sys, "argv", ["update", "--data", str(tmp_path), "--proof", str(proof)])
+    monkeypatch.setattr(job, "fetch_json", lambda *a, **kw: {})
+    monkeypatch.setattr(job, "process_group", lambda *a: None)
+    monkeypatch.setattr(job, "storage_alerts", lambda: [])
+    def missing_asset(*args):
+        raise OSError("release unavailable")
+    monkeypatch.setattr(job, "migrate_expiry_coverage", missing_asset)
+    assert job.main() == 1
+    assert "Legacy expiry coverage update pending" in capsys.readouterr().err
+    assert json.loads(proof.read_bytes()) == sorted(rows, key=lambda r: r["symbol"])
+    assert json.loads(manifest.read_bytes())["sessions"] == rows

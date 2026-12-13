@@ -331,7 +331,12 @@ def main():
         subprocess.run(["git", "-C", str(args.data), "sparse-checkout", "add", "--stdin"],
                        input=f"/replay/{name}\n", text=True, check=True)
 
-    touched.update(migrate_expiry_coverage(args.data / "replay", hydrate))
+    # An unavailable legacy asset should be retried without discarding proof
+    # for independently verified current sessions. Recount writes atomically.
+    try:
+        touched.update(migrate_expiry_coverage(args.data / "replay", hydrate))
+    except (OSError, EOFError, ValueError, KeyError, IndexError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
+        errors.append(f"Legacy expiry coverage update pending ({type(exc).__name__}: {exc})")
     rows = {}
     for manifest in (BASE / "manifest.json", args.data / "replay/manifest.json"):
         for row in json.loads(manifest.read_bytes())["sessions"]:
