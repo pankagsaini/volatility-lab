@@ -119,7 +119,7 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIVE_CATCHUP", "success")
     monkeypatch.setenv("CLOUDFLARE_DISPATCH", "false")
     monkeypatch.setattr(ops, "sessions", lambda day: {"BFO": [], "NFO":[]})
-    monkeypatch.setattr(ops, "targets", lambda now: (None, {}))
+    monkeypatch.setattr(ops, "targets", lambda now, calendar: (None, {}))
     monkeypatch.setattr(ops, "replay_audit", lambda *args: (set(), set(), {}))
     live = {"sessions": [], "pagesReplayBytes": 256 * 2**20}
     monkeypatch.setattr(ops, "fetch", lambda url: (
@@ -326,3 +326,21 @@ def test_replay_lost_schedule_or_protected_snapshot_alerts(change):
     assert not ops.replay_quality({"NFO": NOW}, [row])
     coverage.update(change)
     assert ops.replay_quality({"NFO": NOW}, [row])
+
+
+@pytest.mark.parametrize("opened,closed,mark,unprotected", [
+    ("09:15","15:45","15:15","15:30"),
+    ("13:45","14:45","14:30","14:15"),
+    ("18:00","19:00","18:00","18:45"),
+])
+def test_protected_exit_follows_collector_clock(opened,closed,mark,unprotected):
+    def at(hhmm):
+        hour, minute = map(int,hhmm.split(":"))
+        return NOW.replace(hour=hour,minute=minute)
+    count = int((at(closed)-at(opened))/ops.MINUTE)+1
+    row = dict(symbol="SENSEX", date=str(NOW.date()), coverage=dict(
+        nativeMinutes=count-1,expectedMinutes=count,nativeClose=True,bookAtClose=True,
+        missingBookRanges=[mark]))
+    assert "protected" in ops.replay_quality({"BFO":at(closed)},[row],{"BFO":at(opened)})[0]
+    row["coverage"]["missingBookRanges"] = [unprotected]
+    assert not ops.replay_quality({"BFO":at(closed)},[row],{"BFO":at(opened)})

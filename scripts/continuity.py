@@ -4,6 +4,7 @@ import base64
 from datetime import date, datetime, time, timedelta
 import json
 import os
+from functools import cache
 from pathlib import Path
 import socket
 import ssl
@@ -125,6 +126,13 @@ def calendar_alerts(now, data):
     alerts = []
     if not now - 36 * HOUR <= checked <= now + 5 * MINUTE:
         alerts.append("Published exchange calendar check is stale. Inspect the Pages calendar step.")
+    # A recent build can reuse an old calendar when either parser or feed fails.
+    for name in ("NSE", "BSE"):
+        if "source_years" in data and name not in data["source_years"]:
+            alerts.append(f"{name} calendar refresh failed. Last success: "
+                          f"{data.get('source_success_at', {}).get(name, 'unknown')}.")
+    if data.get("review_days"):
+        alerts.append("Review dated NFO/BFO session hours for " + ", ".join(data["review_days"]))
     deadline = date(today.year, 12, 24)
     if through < today.year or (today >= deadline and through == today.year):
         alerts.append(f"Awaiting matching NSE and BSE calendars for {through + 1}. "
@@ -181,7 +189,7 @@ def page_cutoff(now):
                if (t := datetime.combine(now.date() - timedelta(days=offset), time(h, 30), IST)) <= now - 15 * MINUTE)
 
 
-def replay_quality(expected, published):
+def replay_quality(expected, published, openings=None):
     """Expose the public default contract's evidence even after a private recovery pass."""
     alerts, lines = [], []
     for row in published:
@@ -204,7 +212,12 @@ def replay_quality(expected, published):
                 f"{unresolved} unresolved")
         # Count scheduled minutes, not just the observations that survived.
         missing = data.get("missingNativeRanges", []) + data.get("missingBookRanges", [])
-        protected = any(interval[:5] <= "15:15" <= interval[-5:] for interval in missing)
+        # Both collectors reserve the earlier of 15:15 and close minus
+        # 15 minutes, clamped to the actual open (including evening trading).
+        opened = (openings or {}).get("BFO" if sym == "SENSEX" else "NFO")
+        protected_at = min(close.replace(hour=15, minute=15), close - 15 * MINUTE)
+        exit_mark = max(opened or protected_at, protected_at).strftime("%H:%M")
+        protected = any(interval[:5] <= exit_mark <= interval[-5:] for interval in missing)
         if total <= 0 or not 0 <= native <= total or recovered < 0 or native * 100 < 95 * total:
             alerts.append(f"{label} below 95% scheduled native coverage. {line}")
         if data.get("nativeClose") is False or data.get("bookAtClose") is False or protected:
@@ -364,7 +377,10 @@ def main(*, report_only=False):
                 start(watch.RECOVERY, now, 2 * HOUR)
 
     def verify():
-        _, expected = targets(now)
+        calendar = cache(sessions)
+        _, expected = targets(now, calendar=calendar)
+        openings = {ex: min(start for start, _ in calendar(close.date())[ex])
+                    for ex, close in expected.items()}
         if not os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip():
             guard("Upstox candle access without an optional recovery token",
                   lambda: probe_candles(expected["NFO"].date(), now.date()))
@@ -380,7 +396,7 @@ def main(*, report_only=False):
         if live.get("pagesReplayBytes", 0) > 256 * 2**20:
             alerts.append("Pages replay exceeds 256 MiB. Check compression and monthly release storage.")
         missing, stale, gaps = replay_audit(expected, receipts, saved["sessions"], live["sessions"])
-        alerts.extend(replay_quality(expected, live["sessions"]))
+        alerts.extend(replay_quality(expected, live["sessions"], openings))
         if missing:
             alerts.append("Archive incomplete for " + ", ".join(d + " " + s for d, s in sorted(missing)))
             start(watch.ARCHIVE, now, 2 * HOUR, "-f", "day=" + min(missing)[0])
