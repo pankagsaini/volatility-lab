@@ -165,7 +165,9 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     assert ops.main(report_only=True) == 0
     assert "256 MiB" in (tmp_path / "continuity.json").read_text()
     live["pagesReplayBytes"] = 0
-    monkeypatch.setattr(ops, "targets", lambda now: (None, {"NFO": NOW}))
+    close = NOW.replace(hour=15, minute=45)
+    monkeypatch.setattr(ops, "sessions", lambda day: {"NFO": [(NOW.replace(hour=9, minute=15), close)]})
+    monkeypatch.setattr(ops, "targets", lambda now, calendar: (None, {"NFO": close}))
     live["sessions"] = [dict(symbol="FINNIFTY", date=str(NOW.date()), coverage=dict(
         expectedMinutes=391, nativeMinutes=391, nativePoints=391, atmTradePairs=3, atmBookPairs=385))]
     assert ops.main(report_only=True) == 0
