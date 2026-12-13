@@ -288,10 +288,11 @@ def read_document(name, url):
     return fetch(url)
 
 
-def run():
+def run(*, errors=None):
     now = datetime.now(IST)
     urls = endpoints()
-    alerts, documents = [], {}
+    errors = [] if errors is None else errors
+    documents = {}
     with ThreadPoolExecutor(max_workers=len(urls) + 1) as pool:
         jobs = {name: pool.submit(read_document, name, url) for name, url in urls.items()}
         timing = pool.submit(targets, now)
@@ -299,7 +300,7 @@ def run():
             live, published = timing.result()
         except Exception as exc:
             live, published = {}, {}
-            alerts.append(f"Exchange session timings unavailable ({type(exc).__name__})")
+            errors.append(f"Exchange session timings unavailable ({type(exc).__name__})")
         if live and live["BFO"] != live["NFO"]:
             for sym in GROUPS["secondary"]:
                 if live["BFO" if sym == "SENSEX" else "NFO"] < max(live.values()):
@@ -308,20 +309,29 @@ def run():
             try:
                 documents[name] = job.result()
             except Exception as exc:
-                alerts.append(f"{name} unreadable ({type(exc).__name__})")
+                errors.append(f"{name} unreadable ({type(exc).__name__})")
     # A broker capture can finish while the requests are in flight.
-    return sorted(alerts + assess(documents, datetime.now(IST), live, published))
+    return sorted(errors + assess(documents, datetime.now(IST), live, published))
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("--report-only", action="store_true", help="Leave findings to the owner issue step.")
+    args = parser.parse_args(argv)
+    if args.report_only and not args.report:
+        parser.error("--report-only requires --report")
+    errors = []
     try:
-        failures = run()
+        failures = run(errors=errors)
     except Exception as error:
-        failures = [f"Capture health check could not complete ({type(error).__name__})"]
+        errors.append(f"Capture health check could not complete ({type(error).__name__})")
+        failures = errors
     if args.report:
         args.report.write_text(json.dumps(failures), encoding="utf-8")
     print("\n".join(failures) if failures else "Both collectors and all five published index datasets are current.")
-    raise SystemExit(bool(failures))
+    return int(bool(errors) or (bool(failures) and not args.report_only))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

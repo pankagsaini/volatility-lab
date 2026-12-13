@@ -18,7 +18,7 @@ def gh(method, endpoint, data=None, paginate=False):
     return json.loads(result.stdout)
 
 
-def reconcile(repo, findings, test=False, api=gh, *, continuity=False):
+def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False):
     owner = repo.split("/")[0]
     marker = "<!-- volatility-lab-capture-health" + ("-test" if test else "") + " -->"
     title = "Capture health notification test" if test else "Capture or published market data needs attention"
@@ -29,6 +29,11 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False):
     pages = api("GET", collection + "?state=open&creator=github-actions%5Bbot%5D&per_page=100", paginate=True)
     existing = next((issue for page in pages for issue in page if "pull_request" not in issue
                      and marker in (issue.get("body") or "")), None)
+    if incomplete:
+        # A failed check cannot establish recovery. Keep outstanding alerts until
+        # a complete report can replace them, even if this report is empty.
+        prior = [line[2:] for line in (existing or {}).get("body", "").splitlines() if line.startswith("- ")]
+        findings = list(dict.fromkeys(["Monitoring incomplete. Check the failed workflow steps.", *findings, *prior]))
     if not findings and not existing:
         return
     if findings:
@@ -40,25 +45,39 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False):
             existing = api("PATCH", collection + "/" + str(existing["number"]), {"body": body, "assignees": [owner]})
         if owner not in [a["login"] for a in existing["assignees"]]:
             raise RuntimeError("GitHub did not assign the monitoring issue to the owner")
-        print(f"Owner notification issue #{existing['number']}")
+        if existing["state"] != "open" or existing["body"] != body:
+            raise RuntimeError("GitHub did not retain the monitoring incident")
+        if not test:
+            print(f"::warning::Check owner issue #{existing['number']} for {len(findings)} outstanding findings.")
     if test or not findings:
-        api("PATCH", collection + "/" + str(existing["number"]), {"state": "closed", "state_reason": "completed"})
+        closed = api("PATCH", collection + "/" + str(existing["number"]), {"state": "closed", "state_reason": "completed"})
+        if closed["state"] != "closed":
+            raise RuntimeError("GitHub did not close the monitoring incident")
         print(f"Closed monitoring issue #{existing['number']}")
 
 
-if __name__ == "__main__":
+def main(argv=None, *, api=gh):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--test-notification", action="store_true")
     parser.add_argument("--continuity", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    incomplete = False
     if args.test_notification:
         issues = ["The manual notification test reached the repository owner assignment step."]
     else:
+        incomplete = os.environ.get("CHECK_OUTCOME", "success") != "success"
         try:
             issues = json.loads(args.report.read_text(encoding="utf-8"))
-            if not isinstance(issues, list) or not all(isinstance(x, str) for x in issues):
+            if not isinstance(issues, list) or not all(isinstance(x, str) and x.strip() for x in issues):
                 raise ValueError
         except (OSError, ValueError):
             issues = ["The capture health workflow did not produce a readable report."]
-    reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification, continuity=args.continuity)
+            incomplete = True
+    reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification,
+              continuity=args.continuity, incomplete=incomplete, api=api)
+    return int(incomplete)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

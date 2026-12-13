@@ -72,6 +72,10 @@ Pages stores seven rotating daily checkpoint sets under `publication-checkpoints
 
 ### When an automation warning arrives
 
+A green automated health run means the checks ran and both GitHub incident records were reconciled. Read the warnings and open owner issues before relying on the data. Missing reports, failed checks, failed dispatches and delivery errors keep the run red. An incomplete check preserves previous findings until a full check can confirm recovery.
+
+The archive checks at most seven dates per collector per scheduled run. Older unverified imports, missing symbols and deferred daily closes stay visible in the automation issue. Each run can retry one earlier failed date per collector, at most once per date per IST day. Review `primary-imports.json` and `secondary-imports.json` on `backtest-session-data`. Use the archive workflow’s `day` input for immediate repair after restoring a source. A verified trading holiday or a recorded gap in the book alone does not trigger a retry.
+
 Open [capture health](https://github.com/pankagsaini/volatility-lab/actions/workflows/capture-health.yml) and check the last successful scheduled or Cloudflare run. A manual notification test cannot prove scheduling. If the fallback is absent for four hours, check the Worker cron and binding. Run the health workflow from master with default inputs to inspect the data and catch up work. Leave the Cloudflare input unchecked. An Actions outage can prevent issue delivery. The primary Apps Script watchdog raises a trigger error after three hours without a successful automated check. Verify Google trigger failure email delivery independently.
 
 | Warning | First action |

@@ -141,6 +141,10 @@ def prior_release():
     return data
 
 
+class SessionConflict(ValueError):
+    """The exchanges disagree or the clock cannot safely represent these periods."""
+
+
 def dated_nfo(day):
     reply = json.loads(fetch('https://api.upstox.com/v2/market/timings/' + day.isoformat()))
     if reply.get('status') != 'success' or not isinstance(reply.get('data'), list):
@@ -152,21 +156,22 @@ def dated_nfo(day):
     def intervals(records):
         return sorted((r['start_time'], r['end_time']) for r in records)
     if intervals(rows) != intervals(bfo):
-        raise ValueError('NFO and BFO dated hours differ')
-    if not rows:
-        return []
-    row, = rows  # Split sessions require explicit intervals rather than an invented continuous window.
-    times = [datetime.fromtimestamp(row[field] / 1000, ZoneInfo('Asia/Kolkata')) for field in ('start_time', 'end_time')]
-    if any(t.date() != day or t.second or t.microsecond for t in times) or times[1] <= times[0]:
-        raise ValueError('Invalid dated NFO hours')
+        raise SessionConflict('NFO and BFO dated hours differ')
+    times = [datetime.fromtimestamp(value / 1000, ZoneInfo('Asia/Kolkata'))
+             for pair in intervals(rows) for value in pair]
+    if (len(times) > 4 or any(t.date() != day or t.second or t.microsecond for t in times)
+            or any(a >= b for a, b in zip(times, times[1:]))):
+        raise SessionConflict('Invalid or unsupported dated NFO hours')
     return [t.hour * 60 + t.minute for t in times]
 
 
-def refresh_windows(years, windows, today):
+def refresh_windows(years, windows, today, review_days=None):
     """Bridge a late annual release and keep separately confirmed special hours."""
     through = BASE_YEAR + len(years)
     first_unknown = date(through + 1, 1, 1)
-    days = set()
+    if review_days is None:
+        review_days = set()
+    days = {date.fromisoformat(key) for key in sorted(review_days)[:5]}
     if today.year > BASE_YEAR:
         # Check recent dates even after the annual list arrives. An annual
         # holiday table cannot supply Muhurat hours or identify working weekends.
@@ -181,6 +186,11 @@ def refresh_windows(years, windows, today):
         key = day.isoformat()
         try:
             hours = dated_nfo(day)
+            review_days.discard(key)
+        except SessionConflict as exc:
+            review_days.add(key)
+            print(f'::warning::Review dated hours for {day}: {exc}')
+            continue
         except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
             print(f'::warning::NFO/BFO timing unavailable for {day}: {type(exc).__name__}')
             continue
@@ -274,13 +284,18 @@ def main():
                     print('::warning::', exc)
     through = BASE_YEAR + len(years)
     print('Verified exchange calendar through', through)
-    windows = refresh_windows(years, windows, today)
+    review_days = set(previous.get('review_days', []))
+    windows = refresh_windows(years, windows, today, review_days)
+    successes = dict(previous.get('source_success_at', {}))
+    for name in results:
+        successes[name] = checked.isoformat()
     if through == today.year and today.month >= 10:
         prefix = '::warning::' if today >= date(today.year, 12, 24) else ''
         print(f'{prefix}Awaiting matching NSE and BSE trading holidays for {through + 1}')
     data = {'schema': 1, 'years': years, 'verified_through': through,
             'dated_nfo': windows, 'review_years': sorted(review),
             'checked_at': checked.isoformat(), 'sources': [NSE, BSE],
+            'source_success_at': successes, 'review_days': sorted(review_days),
             'source_years': {name: max(result) for name, result in results.items()}}
     publish(args.docs, data)
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)

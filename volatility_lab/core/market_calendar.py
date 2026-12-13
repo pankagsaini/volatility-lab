@@ -113,6 +113,14 @@ def session_window(d):
     cur = _coerce_date(d)
     if cur.isoformat() in _dated:
         hours = _dated[cur.isoformat()]
+        if len(hours) == 4:
+            if isinstance(d, datetime):
+                minute = d.hour * 60 + d.minute
+                if hours[1] <= minute < hours[2]:
+                    return None
+                hours = hours[:2] if minute < hours[1] else hours[2:]
+            else:
+                hours = (hours[0], hours[-1])
         return tuple(datetime.combine(cur, time(m // 60, m % 60), tzinfo=IST) for m in hours) if hours else None
     if not is_trading_day(cur, include_special=True):
         return None

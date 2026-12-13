@@ -15,32 +15,32 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.import_replay_sessions import import_sessions, minute_coverage, trading_periods  # noqa: E402
+from scripts.archive_watchdog import FIRST_SESSION, SCAN_DAYS, import_backlog  # noqa: E402
+from scripts.import_replay_sessions import (  # noqa: E402
+    import_sessions, migrate_expiry_coverage, minute_coverage, trading_periods,
+)
 from scripts.public_artifact import fetch_json  # noqa: E402
 from scripts.rebuild_backtest_archive import IST, PRIMARY, SECONDARY, published_closes  # noqa: E402
 from scripts.replay_capture_source import fetch_captures, session_sources  # noqa: E402
 from volatility_lab.core.market_calendar import session_window  # noqa: E402
 
 GROUPS = {"primary": PRIMARY, "secondary": SECONDARY}
-FIRST_SESSION = date(2026, 12, 4)  # The five-index manual archive was closed on this date.
 BASE = ROOT / "archive/backtest/replay"
 SESSION_GRACE = timedelta(minutes=30)
 COVERAGE_VERSION = 2
-SCAN_DAYS = 7
 
 
 def scan_days(receipts, today, explicit_day=None):
     if explicit_day:
         return [explicit_day]
     recent = max(FIRST_SESSION, today - timedelta(days=SCAN_DAYS - 1))
-    # A targeted watchdog import proves nothing about earlier days. Each verified
-    # closure also gets a receipt so the next sweep advances past weekends.
-    days = []
-    day = FIRST_SESSION
-    while day < recent and len(days) < SCAN_DAYS:
-        if day.isoformat() not in receipts:
-            days.append(day)
-        day += timedelta(days=1)
+    # Keep room for the latest two days even after a long outage. Recheck one
+    # older failure per run, oldest attempt first and at most once per IST day.
+    backlog = import_backlog(receipts, today)
+    days = [d for d in backlog if str(d) not in receipts][:SCAN_DAYS - 3]
+    retries = [d for d in backlog if str(d) in receipts and receipts[str(d)].get("retryOn") != str(today)]
+    if retries:
+        days.append(min(retries, key=lambda d: (receipts[str(d)].get("retryOn", ""), d)))
     # Upgrade at most one recent legacy inventory per group per run, newest
     # first. Older successful receipts are left for an explicit --day repair.
     upgrading = False
@@ -194,17 +194,40 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
         ["git", "-C", str(directory), "config", "--bool", "core.sparseCheckout"],
         capture_output=True, text=True, check=False,
     ).stdout.strip() == "true"
+    cutoff = today - timedelta(days=SCAN_DAYS)
     if not explicit_day:
-        older = [d for d, row in receipts.items() if d < str(days[0])
-                 and (row.get("missing") or row.get("pendingDailyClose") or needs_coverage_retry(row))]
-        if older:
-            print(f"{group}: {len(older)} earlier sessions still have recorded gaps. "
+        gaps = sum(d <= str(cutoff) and needs_coverage_retry(row) for d, row in receipts.items())
+        if gaps:
+            print(f"{group}: {gaps} earlier sessions have recorded book gaps. "
                   f"See {state_file.name} and use the day input for targeted imports.", flush=True)
+
+    def failed(key, exc):
+        # Keep the verified digest and observations. Mark even a failed repair
+        # for a later scan, without treating this attempt as new evidence.
+        row = receipts.get(key, {})
+        if not row.get("digest") and not row.get("missing") and not row.get("exchangeClosed"):
+            row = dict(row, digest=None, missing=list(GROUPS[group]))
+        receipts[key] = dict(row, retryOn=str(today))
+        save(state_file, receipts)
+        errors.append(f"{key} {group} import failed ({type(exc).__name__}: {exc})")
+
     references = published_closes(GROUPS[group], candles, research)
     with session_sources((group,)) as sources:
         reader = sources[group]
-        listings = reader.inventory(str(min(days)), str(max(days)))
-        for day in sorted(set(days)):
+        # A corrupt legacy listing must not block current sessions.
+        listings, listed = {}, []
+        for batch in ([d for d in days if d > cutoff], [d for d in days if d <= cutoff]):
+            if not batch:
+                continue
+            try:
+                listings.update(reader.inventory(str(min(batch)), str(max(batch))))
+                listed.extend(batch)
+            except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
+                for day in batch:
+                    if day <= cutoff or str(day) in receipts:
+                        failed(str(day), exc)
+                errors.append(f"{group} source inventory unavailable ({type(exc).__name__})")
+        for day in listed:
             key = day.isoformat()
             try:
                 times = exchange_windows(key)
@@ -216,7 +239,8 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                 if not symbols:
                     if files or previous.get("digest"):
                         raise ValueError("Captured files on a day without verified derivative timings")
-                    if not explicit_day and day < today and not previous.get("exchangeClosed"):
+                    if day < today and (previous.get("retryOn") or
+                                        (not explicit_day and not previous.get("exchangeClosed"))):
                         receipts[key] = {"files": 0, "missing": [], "exchangeClosed": True}
                         save(state_file, receipts)
                     continue
@@ -262,17 +286,19 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     receipts[key] = {"files": len(files), "digest": signature, "missing": sorted(missing),
                                      "pendingDailyClose": pending, "coverageVersion": COVERAGE_VERSION, "coverage": coverage}
                     save(state_file, receipts)
+                row = receipts[key]
+                if day <= cutoff and (missing or row["pendingDailyClose"]):
+                    row["retryOn"] = str(today)
+                    save(state_file, receipts)
+                elif row.pop("retryOn", None):
+                    save(state_file, receipts)
                 if missing:
                     errors.append(f"{key} missing recorded prices for {', '.join(sorted(missing))}")
                 prior = previous.get("coverage") if (previous.get("digest") and not previous.get("missing")
                                                      and previous.get("coverageVersion") == COVERAGE_VERSION) else None
                 errors.extend(coverage_gaps(group, key, coverage, prior))
-            except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
-                # A failed repair does not revoke evidence from an earlier verified import.
-                if not receipts.get(key, {}).get("digest") and not receipts.get(key, {}).get("missing"):
-                    receipts[key] = {**receipts.get(key, {}), "digest": None, "missing": list(GROUPS[group])}
-                    save(state_file, receipts)
-                errors.append(f"{key} {group} import failed ({type(exc).__name__}: {exc})")
+            except (OSError, ValueError, KeyError, RuntimeError, TypeError, subprocess.SubprocessError) as exc:
+                failed(key, exc)
 
 
 def main():
@@ -301,6 +327,16 @@ def main():
                 process_group(group, args.data, candles, research, now, errors, touched, args.day)
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 errors.append(f"{group} unavailable ({type(exc).__name__}: {exc})")
+    def hydrate(name):
+        subprocess.run(["git", "-C", str(args.data), "sparse-checkout", "add", "--stdin"],
+                       input=f"/replay/{name}\n", text=True, check=True)
+
+    # An unavailable legacy asset should be retried without discarding proof
+    # for independently verified current sessions. Recount writes atomically.
+    try:
+        touched.update(migrate_expiry_coverage(args.data / "replay", hydrate))
+    except (OSError, EOFError, ValueError, KeyError, IndexError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
+        errors.append(f"Legacy expiry coverage update pending ({type(exc).__name__}: {exc})")
     rows = {}
     for manifest in (BASE / "manifest.json", args.data / "replay/manifest.json"):
         for row in json.loads(manifest.read_bytes())["sessions"]:

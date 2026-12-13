@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from scripts import check_capture_health as health
-from scripts.capture_health_issue import reconcile
+from scripts.capture_health_issue import main as notify, reconcile
 from scripts.snapshot_membership import UNDERLYINGS
 
 
@@ -271,6 +271,54 @@ class TestRepositoryRead(unittest.TestCase):
             self.assertEqual(health.read_document("secondary status", "url"), {"fallback":True})
             gh.side_effect = OSError
             self.assertEqual(health.read_document("repository", "url"), {"fallback":True})
+
+
+def test_report_only_keeps_real_issues_and_fails_on_incomplete_checks(tmp_path):
+    path = tmp_path / "capture-health.json"
+    args = ["--report", str(path)]
+    with patch.object(health, "run", return_value=["old capture"]):
+        assert health.main(args) == 1
+        assert health.main([*args, "--report-only"]) == 0
+        assert json.loads(path.read_bytes()) == ["old capture"]
+    with patch.object(health, "run", side_effect=RuntimeError):
+        assert health.main([*args, "--report-only"]) == 1
+        assert "could not complete" in path.read_text()
+    with patch.object(health, "endpoints", return_value={}), patch.object(health, "targets", side_effect=ValueError):
+        assert health.main([*args, "--report-only"]) == 1
+        assert "session timings unavailable" in path.read_text()
+
+
+def test_incident_survives_incomplete_empty_or_invalid_reports(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("CHECK_OUTCOME", "success")
+    path = tmp_path / "continuity.json"
+    args = ["--report", str(path), "--continuity"]
+    issue = {}
+
+    def api(method, endpoint, body=None, paginate=False):
+        if method == "GET":
+            return [[issue]] if issue else [[]]
+        if method == "POST":
+            issue.update(number=2, state="open", assignees=[{"login": "owner"}])
+        if "state" in body:
+            issue["state"] = body["state"]
+        else:
+            issue["body"] = body["body"]
+        return issue
+
+    path.write_text('["FINNIFTY coverage"]')
+    assert notify(args, api=api) == 0
+    assert "::warning::" in capsys.readouterr().out and issue["state"] == "open"
+    path.write_text("not json")
+    assert notify(args, api=api) == 1
+    assert "readable report" in issue["body"] and "FINNIFTY" in issue["body"]
+    path.write_text("[]")
+    monkeypatch.setenv("CHECK_OUTCOME", "failure")
+    assert notify(args, api=api) == 1
+    assert issue["state"] == "open" and issue["body"].count("FINNIFTY") == 1
+    monkeypatch.setenv("CHECK_OUTCOME", "success")
+    assert notify(args, api=api) == 0
+    assert issue["state"] == "closed"
 
 
 class TestIssues(unittest.TestCase):

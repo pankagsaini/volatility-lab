@@ -28,13 +28,14 @@ def validate_calendar(data):
 
 
 def dated_windows(data):
-    """Dated NFO hours apply only to the named session. An empty list means closed."""
+    """Zero, one or two non-overlapping open/close pairs in exchange minutes."""
     values = data.get('dated_nfo', {})
     if not isinstance(values, dict):
         raise ValueError('Invalid dated NFO sessions')
     for key, hours in values.items():
         day = date.fromisoformat(key)
         if day.isoformat() != key or not isinstance(hours, list) or (hours and
-                (len(hours) != 2 or any(type(m) is not int for m in hours) or not 0 <= hours[0] < hours[1] < 1440)):
+                (len(hours) not in (2, 4) or any(type(m) is not int or not 0 <= m < 1440 for m in hours)
+                 or any(a >= b for a, b in zip(hours, hours[1:])))):
             raise ValueError(f'Invalid dated NFO hours for {key}')
     return values

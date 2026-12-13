@@ -44,7 +44,7 @@
   <script src="scripts/trading-sessions.js?v=freeze-4"></script>
   <script src="scripts/rolling-replay.js?v=freeze-3"></script>
   <script src="scripts/rolling-workspace.js?v=freeze-4"></script>
-  <script src="scripts/backtest-workspace.js?v=freeze-4"></script>
+  <script src="scripts/backtest-workspace.js?v=freeze-5"></script>
   <script src="scripts/index-pilot.js?v=freeze-3"></script>
   <script src="scripts/expiry-chain.js?v=7"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
@@ -720,6 +720,7 @@
             <div id="btChartFrame" style="position:relative;height:220px" hidden><canvas id="btEquity" role="img" aria-label="Cumulative profit or loss after estimated costs"></canvas></div>
             <details class="bt-trade-details"><summary>Trades, costs and skipped days</summary>
             <div id="btRecent"></div>
+            <p class="research-caption">Fills are simulated. In recent-trades mode, entry trades can be up to two minutes old. For timed exits, each open leg needs a trade or bar close from the deadline through the next five minutes.</p>
             <section id="btPeriods" hidden aria-labelledby="btPeriodTitle">
               <h3 id="btPeriodTitle" class="font-semibold mt-4">Performance by period</h3>
               <label>Group trades by <select class="desk-select" id="btGroupBy"><option value="month">Calendar month</option><option value="weekday">Weekday</option></select></label>
