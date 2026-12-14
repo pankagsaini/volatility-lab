@@ -444,5 +444,138 @@
     "exchangeClosed": true,
     "files": 0,
     "missing": []
+  },
+  "2026-12-14": {
+    "coverage": {
+      "FINNIFTY": {
+        "atmBookPairs": 384,
+        "atmTradePairs": 90,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 384,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ],
+        "missingNativeRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 384,
+        "nativePoints": 384,
+        "unresolvedMinutes": 7,
+        "unresolvedRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ]
+      },
+      "MIDCPNIFTY": {
+        "atmBookPairs": 384,
+        "atmTradePairs": 256,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 384,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ],
+        "missingNativeRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 384,
+        "nativePoints": 384,
+        "unresolvedMinutes": 7,
+        "unresolvedRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ]
+      },
+      "SENSEX": {
+        "atmBookPairs": 384,
+        "atmTradePairs": 329,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 384,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ],
+        "missingNativeRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 384,
+        "nativePoints": 384,
+        "unresolvedMinutes": 7,
+        "unresolvedRanges": [
+          "10:25",
+          "13:31",
+          "13:36",
+          "13:39",
+          "13:43",
+          "13:46",
+          "14:51"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "728f0005028e926ec2ac60d1cd6d1954e8c41384d7462306cd785ddd8e2b38d8",
+    "files": 384,
+    "missing": [],
+    "pendingDailyClose": [
+      "FINNIFTY",
+      "MIDCPNIFTY",
+      "SENSEX"
+    ]
   }
 }
