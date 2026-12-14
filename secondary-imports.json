@@ -569,13 +569,9 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "728f0005028e926ec2ac60d1cd6d1954e8c41384d7462306cd785ddd8e2b38d8",
+    "digest": "4c498bec953d126857a907a9716290183ba0b4a67566acd94c934a9f19d6bd8a",
     "files": 384,
     "missing": [],
-    "pendingDailyClose": [
-      "FINNIFTY",
-      "MIDCPNIFTY",
-      "SENSEX"
-    ]
+    "pendingDailyClose": []
   }
 }
