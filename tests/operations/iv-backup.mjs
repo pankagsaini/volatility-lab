@@ -28,7 +28,7 @@ const quotes=(key,expiry)=>Array.from({length:51},(_,i)=>{
     call_options:{instrument_key:prefix+(2*i),option_greeks:{iv:14}},
     put_options:{instrument_key:prefix+(2*i+1),option_greeks:{iv:18}}};
 });
-let now=time('09:15:02'), outage=false, invalidIV=false, forbidden=0;
+let now=time('09:15:02'), outage=false, invalidIV=false, missingBack=false, forbidden=0;
 const realNow=Date.now, originalFetch=globalThis.fetch;
 Date.now=()=>now;
 const seen=[];
@@ -39,7 +39,7 @@ globalThis.fetch=async(url,opts)=>{
     throw new Error('Simulated Apps Script, Drive and GitHub outage');
   }
   assert.equal(opts.headers.Authorization,'Bearer fixture');
-  assert.equal(opts.redirect,'error');
+  assert.equal(opts.redirect,'manual');
   assert.equal(opts.method??'GET','GET');
   seen.push(u.pathname);
   const key=u.searchParams.get('instrument_key'),expiry=u.searchParams.get('expiry_date');
@@ -53,6 +53,10 @@ globalThis.fetch=async(url,opts)=>{
     assert(Object.values(indices).includes(key));
     if(outage && key===indices.SENSEX && expiry===day) return new Response('',{status:503});
     data=quotes(key,expiry);
+    if(missingBack && expiry===dates[1] && key===indices.MIDCPNIFTY) {
+      data[25].call_options.option_greeks.iv=0;
+      data[25].put_options.option_greeks.iv=0;
+    }
     if(invalidIV && expiry===day && key===indices.FINNIFTY) data[25].call_options.option_greeks.iv=0;
   }
   return Response.json({status:'success',data});
@@ -99,6 +103,13 @@ try {
   assert.deepEqual(recovery.indices.FINNIFTY.incomplete,['09:16']);
   assert.deepEqual(recovery.indices.NIFTY.incomplete,[]);
   assert.equal(recovery.indices.FINNIFTY.rows.find(r=>r.call_iv===null).atm_iv,null);
+  now+=60000; missingBack=true;
+  assert.equal(await run(),5);
+  assert.deepEqual(recover(day,'09:18','09:18',read).indices.MIDCPNIFTY.incomplete,['09:18']);
+  assert.equal(rows('MIDCPNIFTY','SELECT reason FROM incidents')[0].reason,'missing IV');
+  missingBack=false; invalidIV=true; now+=60000;
+  await assert.rejects(run(),/incomplete/);
+  invalidIV=false;
   now=time('15:30:04');
   await run();
   for(const sym of symbols) assert.deepEqual(rows(sym).slice(-2).map(r=>r.expiry),dates.slice(1));

@@ -106,7 +106,7 @@ async function get(env,path,params) {
   try {
     res=await fetch('https://api.upstox.com/v2/'+path+suffix,{
       headers:{Accept:'application/json', Authorization:'Bearer '+env.UPSTOX_ANALYTICS},
-      redirect:'error', cache:'no-store', signal:AbortSignal.timeout(8500)
+      redirect:'manual', cache:'no-store', signal:AbortSignal.timeout(8500)
     });
   } catch { throw new Error('transport'); }
   requireValid(res.ok,'broker '+res.status);
@@ -143,7 +143,11 @@ export async function captureChain(env,symbol,expiry,slot,session) {
     const rows=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
     const record=observation(rows,symbol,expiry,start,Date.now(),session);
     await db.prepare(INSERT).bind(...record).run();
-    requireValid(record[9]!==null && record[10]!==null,'missing IV');
+    if (record[9]===null || record[10]===null) {
+      // The receipt is durable. This is missing broker data, never a zero IV.
+      await incident(db,slot,expiry,new Error('missing IV'));
+      return 'unpriced';
+    }
     return true;
   } catch (e) {
     await incident(db,slot,expiry,e);
@@ -159,7 +163,10 @@ export async function captureIndex(env,symbol,slot,session,chain) {
     const chosen=activeDates(dates,session,Date.now());
     requireValid(chosen.length,'missing expiry');
     const results=await Promise.allSettled(chosen.map(d=>chain(symbol,d,slot,session)));
-    const healthy=results.every(r=>r.status==='fulfilled' && r.value===true);
+    // Missing front IV fails the run. A saved but unpriced back month
+    // remains visible in incidents and recovery without masking real outages.
+    const healthy=results.every((r,i)=>r.status==='fulfilled' &&
+      (r.value===true || (i>0 && r.value==='unpriced')));
     if (results.some(r=>r.status==='rejected')) throw new Error('worker');
     requireValid(chosen.length===2,'missing expiry');
     return healthy;
