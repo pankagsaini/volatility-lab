@@ -46,9 +46,14 @@ function reply(url) {
 }
 const owner = {getEmail:()=> 'owner@example.invalid'};
 const folder = {isTrashed:()=>false,getOwner:()=>owner,getSharingAccess:()=>'PRIVATE',
-  getEditors:()=>[],getViewers:()=>[],createFile(blob){files.push(blob.text);return {getId:()=>String(files.length),getSize:()=>blob.getBytes().length};}};
+  getEditors:()=>[],getViewers:()=>[],createFile(blob){assert(!stateLocked, 'Drive write inside state lock');files.push(blob.text);return {getId:()=>String(files.length),getSize:()=>blob.getBytes().length};}};
+let stateLocked = false;
 const context = vm.createContext({
-  console, Date:Clock, LockService:{getScriptLock:()=>({waitLock(){},tryLock:()=>true,releaseLock(){}})},
+  console, Date:Clock, LockService:{
+    getUserLock:()=>({waitLock(){},tryLock:()=>true,releaseLock(){}}),
+    getScriptLock:()=>({tryLock(){if (stateLocked) return false;stateLocked=true;return true;},
+      releaseLock(){assert(stateLocked);stateLocked=false;}})
+  },
   PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),getProperties:()=>Object.fromEntries(props),setProperty:(k,v)=>props.set(k,v),
     setProperties:entries=>Object.entries(entries).forEach(([k,v])=>props.set(k,v)),deleteProperty:k=>props.delete(k),getKeys:()=>[...props.keys()]})},
   Session:{getEffectiveUser:()=>owner}, DriveApp:{Access:{PRIVATE:'PRIVATE'},
@@ -64,7 +69,7 @@ const context = vm.createContext({
   Utilities:{formatDate(d,zone,format){assert.equal(zone,'Asia/Kolkata');const iso=new Date(+d+19800000).toISOString();
     return format==='yyyy-MM-dd'?iso.slice(0,10):iso.slice(11,19).replaceAll(':','');},
     newBlob:text=>text,gzip:text=>({text,getBytes:()=>Buffer.from(text)}),ungzip:text=>({getDataAsString:()=>text})},
-  UrlFetchApp:{fetchAll(requests){return requests.map(req=>{assert(req.url.startsWith('https://api.upstox.com/v2/'));
+  UrlFetchApp:{fetchAll(requests){assert(!stateLocked, 'broker call inside state lock');return requests.map(req=>{assert(req.url.startsWith('https://api.upstox.com/v2/'));
     assert.equal(req.headers.Authorization,'Bearer fixture');return {getResponseCode:()=>200,
       getContentText:()=>JSON.stringify({status:'success',data:reply(req.url)})};});}}
 });
@@ -317,6 +322,87 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   store.setProperties(context.expiryMinuteUpdates_(store,fresh));
   for (const rows of Object.values(context.doGet({}).expiry_iv_history.series)) assert.equal(rows.at(-1)[2],null);
   assert.deepEqual(Object.keys(context.expiryMinuteHistory_(store.getProperties(),{...fresh,day:'2026-12-30'}).series),[]);
+}
+
+{
+  // Simulate a blocked 15:15 upload, a duplicate trigger and the next
+  // minute completing first. Only the corresponding IV bucket may be amended.
+  const start = Date.parse(expiry+'T15:15:03+05:30');
+  now=start;
+  expiryToday=expiry;
+  shorterBfo=false;
+  const before=files.length, upload=context.writePilotArchive_;
+  props.delete('MINUTE_RUNTIME');
+  let calls=0;
+  context.writePilotArchive_=(...args)=>{
+    assert(!stateLocked);
+    if (++calls===1) {
+      context.captureSessionMinute();
+      assert.equal(calls,1,'same minute already claimed');
+      now+=60000;
+      context.captureSessionMinute();
+      assert.equal(status().last_success.at,new Date(start+60000).toISOString());
+    }
+    now+=2000;
+    return upload(...args);
+  };
+  context.captureSessionMinute();
+  context.writePilotArchive_=upload;
+  assert(!stateLocked);
+  assert.equal(calls,2);
+  assert.equal(files.length,before+2);
+  const result=context.doGet({}), latestStamp=new Date(start+60000).toISOString();
+  assert.equal(result.retrieved_at,latestStamp);
+  assert.equal(status().last_archive_writer.at,latestStamp);
+  assert.equal(status().runtime_used_ms,66000,'both overlapping invocations are charged exactly once');
+  for (const sym of Object.keys(keys)) {
+    assert.equal(context.doGet({parameter:{action:'last',symbol:sym}}).retrieved_at,latestStamp);
+    assert.deepEqual(result.expiry_iv_history.series[sym].slice(-2).map(r=>r[0]),[start,start+60000]);
+  }
+  assert.equal(JSON.parse(props.get('RESEARCH_MARK_'+expiry+'_1515')).stamp,new Date(start).toISOString());
+  // Simulate an unclean stop with no finally block, followed by a new trigger.
+  now=start+120000;
+  props.set('PILOT_CLAIM_MINUTE',String(Math.floor(now/60000)));
+  context.captureSessionMinute();
+  assert.equal(files.length,before+2);
+  now+=60000;
+  context.captureSessionMinute();
+  assert.equal(files.length,before+3);
+  assert.equal(context.doGet({}).retrieved_at,new Date(now).toISOString());
+  // A timing transport failure must not suppress the next four minutes.
+  now+=60000;
+  props.delete('MINUTE_TIMING');
+  const fetch=context.UrlFetchApp.fetchAll;
+  context.UrlFetchApp.fetchAll=()=>{throw new Error('market/timings unavailable');};
+  assert.throws(()=>context.captureSessionMinute(),/timings unavailable/);
+  context.UrlFetchApp.fetchAll=fetch;
+  now+=60000;
+  context.captureSessionMinute();
+  assert.equal(files.length,before+4);
+  assert.equal(status().last_success.at,new Date(now).toISOString());
+
+  // A failed upload returning after the next success cannot clear its claim.
+  now+=60000;
+  let first=true;
+  context.writePilotArchive_=(...args)=>{
+    if (!first) return upload(...args);
+    first=false;
+    now+=60000;
+    context.captureSessionMinute();
+    throw new Error('late upload failure');
+  };
+  assert.throws(()=>context.captureSessionMinute(),/archive write/);
+  context.writePilotArchive_=upload;
+  assert.equal(props.get('PILOT_CLAIM_MINUTE'),String(Math.floor(now/60000)));
+  assert.equal(status().last_error.slot,Math.floor(now/60000)-1);
+  assert.equal(status().last_success.at,new Date(now).toISOString());
+  assert.equal(files.length,before+5);
+  now+=60000;
+  props.set('MINUTE_RUNTIME',JSON.stringify({buckets:[[Math.floor(now/900000)*900000,84*60000]]}));
+  context.captureSessionMinute();
+  assert.equal(status().last_budget_skip.limit_ms,85*60000-90000,'protect the close');
+  assert.equal(files.length,before+5);
+  assert(!stateLocked);
 }
 
 {

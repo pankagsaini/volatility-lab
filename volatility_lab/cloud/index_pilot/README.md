@@ -8,6 +8,8 @@ Run `armPilot` as the project owner. It checks the broker's option-chain access 
 
 SENSEX includes listed weeklies and monthlies through the third listed monthly expiry. FINNIFTY and MIDCPNIFTY use the listed monthlies. Each capture includes broker option chains, timestamped spot and available same-expiry futures quotes, and timestamped option books at the nearest strike. A complete capture writes a private gzip file before publishing its timestamp.
 
+The recurring collector reserves each minute before contacting the broker or writing to Drive. A stalled request cannot reserve the next minute. Once Drive confirms the file, the collector updates the latest snapshot and each available index. An older upload that finishes late can fill its own expiry IV minute or 15:15 mark without moving a newer quote backwards. A missing trigger or missing broker response can still leave a gap. Check the dated Drive files against the expected minutes before attributing a gap to an overlap warning.
+
 The read-only web app serves the latest capture. For selected legs, the archive preserves the original chain under `chain_market_data`. A full quote can replace the displayed chain price only when the same instrument supplies a positive price and a trade time within 120 seconds of capture, at or before the quote timestamp. The replay exporter applies this rule to older captures too. When a price changes, `chainLtp` records the original call and put prices by strike. A chain price without trade evidence remains an undated mark.
 
 When a cash index stops updating, the archive keeps fresh option books in `option_only`. The last traded price is available only when the broker also supplies a fresh trade timestamp. A valid book can therefore have an empty traded price.
