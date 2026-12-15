@@ -120,8 +120,10 @@ function archiveStorage_() {
   return 'unknown';
 }
 
+// Owner-only trigger setup and the initial five samples use a separate lock.
+// A stuck setup call must never hold the recurring writer's state lock.
 function armPilot() {
-  const lock = LockService.getScriptLock();
+  const lock = LockService.getUserLock();
   lock.waitLock(10000);
   try {
     const props = PropertiesService.getScriptProperties();
@@ -172,7 +174,7 @@ function armPilot() {
 
 function capturePilotMinute(event) {
   const started = Date.now();
-  const lock = LockService.getScriptLock();
+  const lock = LockService.getUserLock();
   if (!lock.tryLock(1500)) return;
   try {
     const props = PropertiesService.getScriptProperties();
@@ -196,7 +198,7 @@ function capturePilotMinute(event) {
     observation.elapsed_ms = Date.now() - started;
     run.observations.push(observation);
     props.setProperty('PILOT_RUN', JSON.stringify(run));
-    chargeRuntime_(props, started);
+    pilotState_(props, () => chargeRuntime_(props, started));
     // The owner already authorized these pilot triggers. Hand over after a successful
     // capture or the final pilot slot. The worker skips remaining pilot slots.
     if (observation.status === 'complete' || target === run.first+(PILOT_SAMPLES-1)*60000) enableMinuteCapture_();
@@ -246,6 +248,7 @@ function expiryMinuteUpdates_(props, report) {
     const time = new Date(at), key = 'EXPIRY_IV_'+sym+'_'+time.getUTCHours();
     let hour;
     try { hour = JSON.parse(props.getProperty(key)); } catch (_) { /* Start a fresh bucket. */ }
+    if (hour?.day > report.day) continue;
     const rows = hour?.day === report.day && Array.isArray(hour.rows) ? hour.rows : [];
     const minute = time.getUTCMinutes();
     if (!rows[minute] || at >= rows[minute][0]) rows[minute] = [at,atm.strike_price,iv];
@@ -273,6 +276,17 @@ function expiryMinuteHistory_(values, report) {
   }
   for (const rows of Object.values(series)) rows.sort((a,b) => a[0]-b[0]);
   return {day:report.day,series};
+}
+
+// Only short property transactions belong here. Broker, trigger and Drive
+// operations can take longer than a minute, including after a server error.
+function pilotState_(props, action) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) {
+    props.setProperty('LAST_PILOT_OVERLAP', new Date().toISOString());
+    throw new Error('Pilot state busy');
+  }
+  try { return action(); } finally { lock.releaseLock(); }
 }
 
 function saveSessionCapture_(props, session, started) {
@@ -313,16 +327,32 @@ function saveSessionCapture_(props, session, started) {
   const success = {at:report.retrieved_at, slot, status:report.status, spot_symbols:spotSymbols,
     option_only:optionOnly, missing_symbols:missing, marks};
   const writer = JSON.stringify({at:report.retrieved_at, writer:receipt.writer, storage:receipt.storage});
-  const updates = {LATEST_PILOT:pointer, LAST_PILOT_SUCCESS:JSON.stringify(success), LAST_ARCHIVE_WRITER:writer};
-  if (receipt.writer === 'secondary_fallback' || receipt.recovered) updates.LAST_PRIMARY_WRITE_FALLBACK = writer;
-  try {
-    Object.assign(updates,expiryMinuteUpdates_(props,report));
-  } catch (_) {
-    console.warn('Expiry IV history unavailable for this capture');
-  }
-  for (const sym of spotSymbols) updates['LATEST_' + sym] = pointer;
-  for (const mark of marks) updates['RESEARCH_MARK_' + session.day + '_' + mark] = pointer;
-  props.setProperties(updates);
+  // Only a verified Drive receipt may move a pointer. A slow write may
+  // finish after the next one. Merge its actual IV minute and research mark
+  // without replacing a newer snapshot, including per-symbol partial feeds.
+  pilotState_(props, () => {
+    const updates = {};
+    const newer = key => {
+      const prior = JSON.parse(props.getProperty(key) || 'null');
+      return !prior || (slot > (prior.slot ?? Math.floor(Date.parse(prior.stamp)/60000)) &&
+        captured >= Date.parse(prior.stamp));
+    };
+    if (newer('LATEST_PILOT')) {
+      Object.assign(updates, {LATEST_PILOT:pointer, LAST_PILOT_SUCCESS:JSON.stringify(success), LAST_ARCHIVE_WRITER:writer});
+      if (receipt.writer === 'secondary_fallback' || receipt.recovered) updates.LAST_PRIMARY_WRITE_FALLBACK = writer;
+    }
+    try {
+      Object.assign(updates,expiryMinuteUpdates_(props,report));
+    } catch (_) {
+      console.warn('Expiry IV history unavailable for this capture');
+    }
+    for (const sym of spotSymbols) if (newer('LATEST_'+sym)) updates['LATEST_'+sym] = pointer;
+    for (const mark of marks) {
+      const key = 'RESEARCH_MARK_' + session.day + '_' + mark;
+      if (newer(key)) updates[key] = pointer;
+    }
+    if (Object.keys(updates).length) props.setProperties(updates);
+  });
   return report;
 }
 
@@ -340,7 +370,7 @@ function enableMinuteCapture_() {
 function recoverPilotSchedule() {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('MINUTE_SCHEDULE') !== 'enabled') return;
-  const lock = LockService.getScriptLock();
+  const lock = LockService.getUserLock();
   if (lock.tryLock(100)) {
     try { enableMinuteCapture_(); } finally { lock.releaseLock(); }
   }
@@ -444,18 +474,18 @@ function captureSessionMinute() {
   const props = PropertiesService.getScriptProperties();
   const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
   if (run && started < run.first + PILOT_SAMPLES*60000) return;
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(100)) {
-    props.setProperty('LAST_PILOT_OVERLAP', new Date(started).toISOString());
-    return;
-  }
-  let charged = false;
+  const slot = Math.floor(started/60000);
+  let charged = false, claimed = false;
   try {
     if (props.getProperty('MINUTE_SCHEDULE') === 'enabled' && props.getProperty('PILOT_TRIGGER_CHECK_DAY') !== day) {
-      try {
-        enableMinuteCapture_();
-        props.setProperty('PILOT_TRIGGER_CHECK_DAY',day);
-      } catch (_) { console.log('Pilot trigger verification unavailable'); }
+      const setup = LockService.getUserLock();
+      if (setup.tryLock(100)) {
+        try {
+          enableMinuteCapture_();
+          props.setProperty('PILOT_TRIGGER_CHECK_DAY',day);
+        } catch (_) { console.log('Pilot trigger verification unavailable'); }
+        finally { setup.releaseLock(); }
+      }
     }
     let timing = JSON.parse(props.getProperty('MINUTE_TIMING') || 'null');
     // Preopen or incomplete timing responses can gain a segment later in the day.
@@ -466,14 +496,24 @@ function captureSessionMinute() {
       const session = sameDay ? timing.session : null;
       if (!sameDay) prunePilotMarks_(props,day);
       timing = {day, session, retry_at:started+5*60000};
-      props.setProperty('MINUTE_TIMING',JSON.stringify(timing));
+      // A hung timing request may reserve only this minute. The ordinary
+      // five-minute backoff is for a received empty/incomplete timetable.
+      const pending = JSON.stringify({day, session, retry_at:(slot+1)*60000});
+      const reserved = pilotState_(props, () => {
+        const prior = JSON.parse(props.getProperty('MINUTE_TIMING') || 'null');
+        if (Math.floor(Date.now()/60000) !== slot) return false;
+        if (prior?.day === day && (prior.retry_at > started || Object.keys(prior.session?.exchanges || {}).length >= 2)) return false;
+        props.setProperty('MINUTE_TIMING',pending);
+        return true;
+      });
+      if (!reserved) return;
       try {
         const [rows] = brokerBatch_([{path:'market/timings/'+day}]);
         const fresh = commonSession_(rows,day);
-        if (fresh) {
-          timing.session = fresh;
-          props.setProperty('MINUTE_TIMING',JSON.stringify(timing));
-        }
+        if (fresh) timing.session = fresh;
+        pilotState_(props, () => {
+          if (props.getProperty('MINUTE_TIMING') === pending) props.setProperty('MINUTE_TIMING',JSON.stringify(timing));
+        });
       } catch (err) {
         // A failed refresh should not suspend a segment whose own hours were verified.
         if (!session) throw err;
@@ -488,13 +528,21 @@ function captureSessionMinute() {
     // each later research mark. Do not assume a paid Workspace account.
     const protectedMinutes = new Set([exit,...Object.values(session.exchanges || {common:session}).map(w=>Math.floor((w.end-midnight)/60000))]);
     const limit = 85*60000 - [...protectedMinutes].filter(m=>m>minute).length*90000;
-    const usedMs = runtimeWindow_(props,started).ms;
-    if (usedMs >= limit) {
-      props.setProperty('LAST_PILOT_BUDGET_SKIP', JSON.stringify({at:new Date(started).toISOString(), used_ms:usedMs, limit_ms:limit}));
-      return;
-    }
-    const last = JSON.parse(props.getProperty('LATEST_PILOT') || 'null');
-    if (last && (last.slot ?? Math.floor(Date.parse(last.stamp)/60000)) === Math.floor(started/60000)) return;
+    claimed = pilotState_(props, () => {
+      const now = Date.now();
+      if (Math.floor(now/60000) !== slot || Number(props.getProperty('PILOT_CLAIM_MINUTE')) >= slot) return false;
+      const last = JSON.parse(props.getProperty('LATEST_PILOT') || 'null');
+      if (last && (last.slot ?? Math.floor(Date.parse(last.stamp)/60000)) >= slot) return false;
+      const usedMs = runtimeWindow_(props,now).ms + (now-started);
+      if (usedMs >= limit) {
+        props.setProperty('LAST_PILOT_BUDGET_SKIP', JSON.stringify({at:new Date(started).toISOString(), used_ms:usedMs, limit_ms:limit}));
+        return false;
+      }
+      // No cleanup is needed after a killed worker. The next slot wins.
+      props.setProperty('PILOT_CLAIM_MINUTE', String(slot));
+      return true;
+    });
+    if (!claimed) return;
     charged = true;
     saveSessionCapture_(props,session,started);
   } catch (err) {
@@ -505,10 +553,18 @@ function captureSessionMinute() {
     else if (/HTTP (401|403)|UPSTOX_TOKEN/.test(reason)) category = 'broker_authorization';
     else if (/market\/timings|market timings/.test(reason)) category = 'market_timings';
     else if (reason.includes('fresh index quote')) category = 'stale_quotes';
-    props.setProperty('LAST_PILOT_ERROR',JSON.stringify({at:new Date(started).toISOString(), slot:Math.floor(started/60000), reason:category}));
+    pilotState_(props, () => {
+      const prior = JSON.parse(props.getProperty('LAST_PILOT_ERROR') || 'null');
+      if (!prior || prior.slot <= slot) {
+        props.setProperty('LAST_PILOT_ERROR',JSON.stringify({at:new Date(started).toISOString(), slot, reason:category}));
+      }
+      // A verified failed attempt can retry in the same minute. Never clear
+      // another worker's claim if this one finished late.
+      if (claimed && props.getProperty('PILOT_CLAIM_MINUTE') === String(slot)) props.deleteProperty('PILOT_CLAIM_MINUTE');
+    });
     throw err;
   } finally {
-    try { if (charged) chargeRuntime_(props,started); } finally { lock.releaseLock(); }
+    if (charged) pilotState_(props, () => chargeRuntime_(props,started));
   }
 }
 
