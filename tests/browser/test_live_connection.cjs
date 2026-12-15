@@ -211,6 +211,7 @@ cloud.apiAll_ = requests => requests.map(req => {
   }
   // Re-enter the worker like two timer invocations while the first fetch is stuck.
   reset();
+  tick(624); // last complete minute before the stall
   const originalLock = scheduler.LockService.getScriptLock;
   const originalCapture = scheduler.capture_;
   let held = false, starts = 0;
@@ -232,6 +233,8 @@ cloud.apiAll_ = requests => requests.map(req => {
   tick(625);
   assert.equal(starts,2);
   assert.equal(settings.get('LAST_SNAPSHOT_SLOT'),day+'|71');
+  assert.equal(settings.get('SNAPSHOT_GAP_DAY'), day);
+  assert(settings.get('SNAPSHOT_GAP').startsWith(day+'|69 to '+day+'|71 detected '));
   assert.equal(settings.get('LATEST_SNAPSHOT_FILE_ID'),'capture-626');
   assert.equal(JSON.parse(settings.get('LAST_SNAPSHOT')).file_id,'capture-626');
   assert(!held);
