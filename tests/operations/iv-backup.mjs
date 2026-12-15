@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {recover,validate} from '../../operations/iv-backup/recover.mjs';
+import {indices, observation, runMinute, captureIndex, captureChain, market, hours, minuteOf} from '../../operations/iv-backup/capture.mjs';
+
+const day='2026-12-15', time=t=>Date.parse(day+'T'+t+'+05:30');
+const schema=readFileSync(new URL('../../operations/iv-backup/schema.sql',import.meta.url),'utf8');
+const dbs={}, env={UPSTOX_ANALYTICS:'fixture'};
+const symbols=Object.keys(indices);
+const rows=(sym,sql='SELECT * FROM iv')=>dbs[sym].prepare(sql).all();
+for (const sym of symbols) {
+  const db=dbs[sym]=new DatabaseSync(':memory:');
+  db.exec(schema);
+  env[sym]={prepare(sql){
+    const statement=db.prepare(sql);
+    return {bind(...values){return {
+      async first(name){return statement.get(...values)?.[name]??null;},
+      async run(){return statement.run(...values);}
+    };}};
+  }};
+}
+const dates=[day,'2026-12-22','2026-12-29'];
+const periods=['BFO','NFO'].map(exchange=>({exchange,start_time:time('09:15:00'),end_time:time('15:45:00')}));
+const quotes=(key,expiry)=>Array.from({length:51},(_,i)=>{
+  const prefix=key.startsWith('BSE')?'BSE_FO|':'NSE_FO|';
+  return {underlying_key:key, expiry, underlying_spot_price:10002,strike_price:8750+i*50,
+    call_options:{instrument_key:prefix+(2*i),option_greeks:{iv:14}},
+    put_options:{instrument_key:prefix+(2*i+1),option_greeks:{iv:18}}};
+});
+let now=time('09:15:02'), outage=false, invalidIV=false, forbidden=0;
+const realNow=Date.now, originalFetch=globalThis.fetch;
+Date.now=()=>now;
+const seen=[];
+globalThis.fetch=async(url,opts)=>{
+  const u=new URL(url);
+  if(u.origin!=='https://api.upstox.com') {
+    forbidden++;
+    throw new Error('Simulated Apps Script, Drive and GitHub outage');
+  }
+  assert.equal(opts.headers.Authorization,'Bearer fixture');
+  assert.equal(opts.redirect,'error');
+  assert.equal(opts.method??'GET','GET');
+  seen.push(u.pathname);
+  const key=u.searchParams.get('instrument_key'),expiry=u.searchParams.get('expiry_date');
+  let data;
+  if(u.pathname==='/v2/market/timings/'+day) data=periods;
+  else if(u.pathname==='/v2/option/contract') data=dates.flatMap(expiry=>['CE','PE'].map(instrument_type=>({
+    expiry, underlying_key:key, weekly:false, instrument_type
+  })));
+  else {
+    assert.equal(u.pathname,'/v2/option/chain');
+    assert(Object.values(indices).includes(key));
+    if(outage && key===indices.SENSEX && expiry===day) return new Response('',{status:503});
+    data=quotes(key,expiry);
+    if(invalidIV && expiry===day && key===indices.FINNIFTY) data[25].call_options.option_greeks.iv=0;
+  }
+  return Response.json({status:'success',data});
+};
+const run=(at=now)=>runMinute(env,at,(...args)=>captureIndex(env,...args,(...a)=>captureChain(env,...a)));
+try {
+  await assert.rejects(fetch('https://script.google.com/'),/Simulated/);
+  assert.equal(await run(),5);
+  assert.equal(seen.length,16);
+  assert.equal(forbidden,1,'backup attempted to contact an unavailable dependency');
+  for(const sym of symbols) {
+    const saved=rows(sym);
+    assert.equal(saved.length,2);
+    assert.deepEqual(saved.map(r=>r.expiry),dates.slice(0,2));
+    assert.equal(saved[0].atm,10000);
+    assert.equal(saved[0].received_ms,now);
+    assert.equal((saved[0].call_iv+saved[0].put_iv)/2,16);
+    assert.equal(JSON.parse(saved[0].strikes).length,41);
+  }
+  const read=(sym,from,to)=>dbs[sym].prepare('SELECT * FROM iv WHERE minute>=? AND minute<? ORDER BY minute,expiry').all(from,to);
+  const opening=recover(day,'09:15','09:15',read);
+  for(const sym of symbols) {
+    assert.deepEqual(opening.indices[sym].incomplete,[]);
+    assert.equal(opening.indices[sym].rows[0].atm_iv,16);
+  }
+  assert.throws(()=>validate({...rows('SENSEX')[0],atm:9999},'SENSEX',day),/ATM mismatch/);
+  assert.throws(()=>recover(day,'10:35','10:04',read),/Invalid range/);
+  now+=5000;
+  await run();
+  assert.equal(seen.length,26,'reuse the same dated exchange hours and contract listings');
+  assert.equal(rows('SENSEX').length,2,'a duplicate event cannot overwrite an existing receipt');
+  now+=60000; outage=true; invalidIV=true;
+  await assert.rejects(run(),/incomplete/);
+  assert.equal(rows('SENSEX').length,3);
+  assert.equal(rows('SENSEX','SELECT reason FROM incidents')[0].reason,'broker 503');
+  assert.equal(rows('FINNIFTY','SELECT call_iv FROM iv ORDER BY minute DESC,expiry LIMIT 1')[0].call_iv,null);
+  assert.equal(rows('MIDCPNIFTY').length,4);
+  now+=60000; outage=false; invalidIV=false;
+  await run();
+  assert.equal(rows('SENSEX').length,5);
+  await assert.rejects(run(now-60000),/expired/);
+  const recovery=recover(day,'09:15','09:17',read);
+  assert.deepEqual(recovery.indices.SENSEX.incomplete,['09:16']);
+  assert.deepEqual(recovery.indices.FINNIFTY.incomplete,['09:16']);
+  assert.deepEqual(recovery.indices.NIFTY.incomplete,[]);
+  assert.equal(recovery.indices.FINNIFTY.rows.find(r=>r.call_iv===null).atm_iv,null);
+  now=time('15:30:04');
+  await run();
+  for(const sym of symbols) assert.deepEqual(rows(sym).slice(-2).map(r=>r.expiry),dates.slice(1));
+  now=time('15:46:00');
+  const prior=seen.length;
+  assert.equal(await run(),0);
+  assert.equal(seen.length,prior);
+  const special=[[time('18:00:00'),time('19:00:00')]];
+  assert.equal(market(special,time('18:01:00')).cutoff,special[0][1]);
+  assert.equal(market([[time('09:15:00'),time('11:00:00')],[time('12:00:00'),time('13:00:00')]],time('11:15:00')),null);
+  assert.deepEqual(hours([],day),{NFO:[],BFO:[]});
+  now=time('11:00:00');
+  const session=market(hours(periods,day).NFO,now);
+  const check=(d,received=now)=>observation(d,'NIFTY',day,now,received,session);
+  const data=quotes(indices.NIFTY,day);
+  assert.throws(()=>check(data.filter((_,i)=>i!==25)),/ATM gap/);
+  assert.throws(()=>check(data.concat(data[0])),/identity/);
+  assert.throws(()=>check(quotes(indices.BANKNIFTY,day)),/identity/);
+  assert.throws(()=>check(quotes(indices.NIFTY,dates[1])),/identity/);
+  assert.throws(()=>check(data,minuteOf(now)+60000),/late quote/);
+  data[25].put_options.instrument_key=data[25].call_options.instrument_key;
+  assert.throws(()=>check(data),/keys/);
+  assert.equal(forbidden,1);
+  console.log('PASS: all five indices captured during simulated Google outage. Duplicate, failure isolation, expiry roll and IV validity verified.');
+} finally {
+  Date.now=realNow;
+  globalThis.fetch=originalFetch;
+  for(const db of Object.values(dbs)) db.close();
+}

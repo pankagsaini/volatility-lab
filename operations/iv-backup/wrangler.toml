@@ -1,0 +1,31 @@
+name = "vl-iv-standby"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["enable_ctx_exports"]
+workers_dev = false
+preview_urls = false
+
+[triggers]
+# UTC. Include weekend and evening special sessions. Only dated BFO and NFO
+# windows allow writes. This schedule does not depend on the health workflow.
+crons = ["* 3-16 * * *"]
+
+[[d1_databases]]
+binding = "NIFTY"
+database_name = "vl-iv-nifty"
+
+[[d1_databases]]
+binding = "BANKNIFTY"
+database_name = "vl-iv-banknifty"
+
+[[d1_databases]]
+binding = "SENSEX"
+database_name = "vl-iv-sensex"
+
+[[d1_databases]]
+binding = "FINNIFTY"
+database_name = "vl-iv-finnifty"
+
+[[d1_databases]]
+binding = "MIDCPNIFTY"
+database_name = "vl-iv-midcpnifty"
