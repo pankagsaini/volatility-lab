@@ -17,6 +17,7 @@ import zlib
 
 import requests
 
+from scripts import snapshot_books
 from scripts.replay_capture_source import fetch_captures, session_sources
 from scripts.update_session_archive import GROUPS, IST, ROOT, exchange_windows
 from scripts.import_replay_sessions import minute_ranges
@@ -100,6 +101,12 @@ def scan_google(doc, day, group, native):
     check(doc['provider'] == 'Upstox' and doc['day'] == day and doc['mode'] == 'snapshot'
           and doc['status'] in ('complete', 'partial') and (doc.get('feed') == 'index-pilot') == (group == 'secondary'))
     check(isinstance(doc['records'], list))
+    for sym in GROUPS[group]:
+        if isinstance(native.get(sym), snapshot_books.Original):
+            try:
+                native[sym].reference(doc, sym, KEYS[sym])
+            except BAD:
+                pass
     for rec in doc['records']:
         try:
             sym, _, exp = rec['label'].partition('|')
@@ -112,12 +119,14 @@ def scan_google(doc, day, group, native):
             key = (minute(dt), exp)
             if key not in native[sym] or info[1]:
                 native[sym][key] = info
+                if isinstance(native[sym], snapshot_books.Original):
+                    native[sym].option_books(key, sym, rec, info[0][0])
         except BAD:
             continue
 
 
 def native_inventory(group, day, directory):
-    native = {sym: {} for sym in GROUPS[group]}
+    native = {sym: snapshot_books.Original() for sym in GROUPS[group]}
     rejected = 0
     with session_sources((group,)) as sources:
         reader = sources[group]
@@ -266,7 +275,16 @@ def reconcile(sym, day, periods, until, native, db):
                   missingFrontSnapshot=ranges(no_record), incompleteChains=ranges(partial),
                   nextUnavailable=len((near-front)-usable), rejectedBackupRecords=rejected,
                   missingBackupChains=ranges(missed_backup), missingBackupIVReceipts=ranges(missed_iv))
-    return report, sorted(extras, key=lambda r: (r['minute'], r['expiry']))
+    extras.sort(key=lambda r: (r['minute'], r['expiry']))
+    try:
+        books, supplements = snapshot_books.recover(db, sym, KEYS[sym], day, slots, cutoff, expected,
+                                                   native, extras, ranges)
+        report.update(books)
+        extras.extend(supplements)
+    except (KeyError, ValueError, RuntimeError, OSError, TypeError) as exc:
+        # Preserve verified chains even if an independent quote read fails.
+        report['quoteReadError'] = type(exc).__name__
+    return report, extras
 
 
 def encode(data):
@@ -331,8 +349,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     report = {'day': day, 'through': through, 'schema': 1, 'indices': {}}
     findings = []
     write_summary(f'## {day} IST · '+('through '+through if through else 'closed session'))
-    write_summary('|Index|Minutes|Missing Google chains|Restored chains|IV-only records|Recovered front pairs|Valid front minutes|')
-    write_summary('|---|---:|---:|---:|---:|---:|---:|')
+    write_summary('|Index|Minutes|Missing Google chains|Restored chains|IV-only records|Recovered front pairs|Valid front minutes|Recovered quote groups|Reference sets recovered|Complete minutes|')
+    write_summary('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
     for group, symbols in GROUPS.items():
         try:
             originals, rejected = source(group, day, root / group)
@@ -351,13 +369,17 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                 summary, rows = reconcile(sym, day, windows[exchange], until, originals[sym], db)
                 if rows:
                     summary['privatePack'] = archive.store(day+'-'+sym, {
-                        'schema': 1, 'day': day, 'symbol': sym, 'source': 'Upstox via Cloudflare',
+                        'schema': 2, 'day': day, 'symbol': sym, 'source': 'Upstox via Cloudflare',
                         'timezone': 'Asia/Kolkata', 'records': rows})
                 report['indices'][sym] = summary
-                write_summary('|'+sym+'|'+ '|'.join(str(summary[k]) for k in (
-                    'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'recoveredFrontPairs', 'frontAvailable'))+'|')
-                for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts'):
-                    if summary[k]:
+                write_summary('|'+sym+'|'+ '|'.join(str(summary.get(k, 'unknown')) for k in (
+                    'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'recoveredFrontPairs', 'frontAvailable',
+                    'recoveredQuoteGroups', 'recoveredReferences', 'completeSnapshotMinutes'))+'|')
+                if summary.get('quoteReadError') or summary.get('rejectedQuoteGroups'):
+                    findings.append(f'{day} {sym} quote verification incomplete. Check the private recovery report.')
+                for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts',
+                          'missingReferenceMinutes', 'missingOptionBookMinutes', 'missingBackupQuotes'):
+                    if summary.get(k):
                         findings.append(f'{day} {sym} {k} '+', '.join(summary[k][:12]) + (' …' if len(summary[k]) > 12 else ''))
                 if summary['rejectedBackupRecords']:
                     findings.append(f'{day} {sym} invalid Cloudflare data withheld.')

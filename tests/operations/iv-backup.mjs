@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {fresh,usable,datedFutures,selectedContracts} from '../../operations/iv-backup/books.mjs';
 import {gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
@@ -29,6 +30,7 @@ const quotes=(key,expiry)=>Array.from({length:51},(_,i)=>{
     call_options:{instrument_key:prefix+(2*i),market_data:{oi:250000,ltp:13.25},option_greeks:{iv:14,delta:0.5,theta:-2.7,gamma:0.001}},
     put_options:{instrument_key:prefix+(2*i+1),option_greeks:{iv:18}}};
 });
+let bookFailure=false;
 let now=time('09:15:02'), outage=false, invalidIV=false, missingBack=false, forbidden=0;
 const realNow=Date.now, originalFetch=globalThis.fetch;
 Date.now=()=>now;
@@ -49,7 +51,18 @@ globalThis.fetch=async(url,opts)=>{
   else if(u.pathname==='/v2/option/contract') data=dates.flatMap(expiry=>['CE','PE'].map(instrument_type=>({
     expiry, underlying_key:key, weekly:false, instrument_type
   })));
-  else {
+  else if(u.pathname==='/v2/instruments/search') {
+    const s=u.searchParams.get('query');
+    const prefix=s==='SENSEX'?'BSE_FO|':'NSE_FO|';
+    data=dates.map((expiry,i)=>({expiry,instrument_type:'FUT',underlying_key:indices[s],instrument_key:prefix+(3000+i)}));
+  } else if(u.pathname==='/v2/market-quote/quotes') {
+    if(bookFailure) return new Response('',{status:503});
+    const requested=key.split(',');
+    assert.ok(requested.length<=250);
+    data=Object.fromEntries(requested.map((instrument_token,i)=>[String(i),{instrument_token,
+      last_price:100, timestamp:new Date(now-300).toISOString(),last_trade_time:String(now-300000),
+      depth:{buy:[{price:99,quantity:2}],sell:[{price:101,quantity:3}]}}]));
+  } else {
     assert.equal(u.pathname,'/v2/option/chain');
     assert(Object.values(indices).includes(key));
     if(outage && key===indices.SENSEX && expiry===day) return new Response('',{status:503});
@@ -145,9 +158,30 @@ try {
     const staged=rows(s,'SELECT * FROM chains ORDER BY expiry');
     assert.deepEqual(staged.map(r=>r.expiry),dates);
     assert.deepEqual(JSON.parse(gunzipSync(staged[0].payload)),quotes(indices[s],day));
+    const books=rows(s,'SELECT * FROM books ORDER BY label');
+    assert.equal(books.length,4);
+    const ref=JSON.parse(gunzipSync(books.at(-1).payload));
+    assert.deepEqual(ref.contracts.slice(2).map(c=>c[2]),dates);
+    assert.equal(books.at(-1).expected,5);
+    const sample=JSON.parse(gunzipSync(books[0].payload));
+    const q=Object.values(sample.quotes)[0];
+    assert.equal(sample.contracts[0][2],day);
+    assert(usable(q,now));
+    assert(!fresh({...q,timestamp:new Date(now+2000).toISOString()},now));
+    assert(!usable(q,now+120001));
+    assert(!usable({...q,depth:{buy:q.depth.buy,sell:q.depth.buy}},now));
+    assert.equal(q.last_trade_time,String(now-300000));
+    assert.equal(selectedContracts(s,day,quotes(indices[s],day),10000,true).length,102);
     assert.equal(rows(s,'SELECT * FROM iv WHERE minute='+minuteOf(now)).length,2);
   }
   now+=60000;
+  bookFailure=true;
+  await run();
+  for (const s of symbols) {
+    assert.equal(rows(s,'SELECT * FROM chains WHERE minute='+minuteOf(now)).length,3);
+    assert.equal(rows(s,'SELECT * FROM books WHERE minute='+minuteOf(now)).length,0);
+  }
+  bookFailure=false; now+=60000;
   dbs.SENSEX.exec('DROP TABLE chains');
   await assert.rejects(run(),/incomplete/);
   assert.equal(rows('SENSEX','SELECT * FROM iv WHERE minute='+minuteOf(now)).length,2);

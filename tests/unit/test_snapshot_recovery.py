@@ -44,6 +44,9 @@ class Fake:
     def catalogue(self, s, d):
         return [DAY, NEXT]
 
+    def read(self, *args):
+        return []
+
     def coverage(self, sym, slots):
         return self.data
 
@@ -85,7 +88,8 @@ def test_google_outage_recovery_all_five_and_storage(tmp_path):
         return {s: {} for s in r.GROUPS[group]}, 0
     msgs = r.run(DAY, START+timedelta(hours=1), tmp_path, through='09:15', db=db, archive=db,
                  source=source, windows=WINDOWS)
-    assert len(msgs) == 1 and 'storage' in msgs[0]
+    assert any('storage' in m for m in msgs)
+    assert any('missingReferenceMinutes' in m for m in msgs)
     assert len(db.calls) == 10 and all(c[-1] for c in db.calls)
     for s in r.KEYS:
         report = db.saved[DAY+'-report']['indices'][s]
