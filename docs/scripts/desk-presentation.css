@@ -229,19 +229,16 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   #regimeRankTableBody td:nth-child(2) div { font-size: 11px; }
   #panel-regime table:has(#regimeRankTableBody) tr > :first-child,
   #expiryComparisonTable tr > :first-child,
-  #expiryTable th:not([colspan], .call, .put),
-  #panel-smile tr > :nth-child(7) {
+  :is(#expiryTable,#smileTable) th:not([colspan], .call, .put) {
     position: sticky;
     left: 0;
     z-index: 1;
     background: #111c2d;
     box-shadow: 1px 0 var(--border);
   }
-  #panel-smile tr > :nth-child(7) { right: 0; }
-  #panel-smile thead { z-index: 2; }
-  #expiryChainControls label { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
-  #expiryTable thead button, .expiry-link { min-height: 44px; }
-  #expiryTable thead th { padding-block: 2px !important; }
+  :is(#expiryChainControls,#smileChainControls) label { display: inline-flex; gap: 6px; align-items: center; min-height: 44px; }
+  :is(#expiryTable,#smileTable) thead button, .expiry-link { min-height: 44px; }
+  :is(#expiryTable,#smileTable) thead th { padding-block: 2px !important; }
   .bt-form > label { display: block; }
   .bt-form > label > select, .bt-recordings select, #runBacktestBtn { width: 100%; }
   .bt-leg { padding-bottom: 12px; border-bottom: 1px solid var(--border); }

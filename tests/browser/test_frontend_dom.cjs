@@ -790,7 +790,7 @@ const server = http.createServer((request,response) => {
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
-    assert.equal(await page.locator('#panel-smile details[open]').count(),0);
+    assert.equal(await page.locator('#panel-smile details[open]').count(),1);
     assert.equal(await page.locator('#panel-smile details').count(),1);
     await page.locator('[data-tab="term"]').click();
     const displayedRisk = await page.locator('#kpiHvGarch').textContent();
@@ -814,8 +814,32 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('[data-tab="zerodte"]').evaluate(e=>getComputedStyle(e).color),
       await page.locator('[data-tab="regime"]').evaluate(e=>getComputedStyle(e).color));
     assert.equal(await page.locator('#smileRangeSelect').count(),0);
-    const all = await page.locator('#smileMainTableBody tr').count();
-    assert.equal(all,await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].chain.length));
+    const smileRowsOnDesk=page.locator('#smileMainTableBody tr');
+    assert.equal(await page.locator('#smileWidth').inputValue(),'20');
+    assert.equal(await page.locator('#smileTable thead th[scope=col]').count(),13);
+    await page.evaluate(()=>{
+      const r=window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)];
+      window.originalSmile={row:r,atm:r.atm,chain:r.chain};
+      r.atm=25000;
+      r.chain=Array.from({length:61},(_,i)=>({k:23500+i*50,uCallIv:15,uPutIv:16,
+        cLtp:11,pLtp:10,cTradeAt:1,pTradeAt:1,cOi:100+i,pOi:0}));
+      window.renderTab3Smile();
+    });
+    assert.equal(await smileRowsOnDesk.count(),41);
+    assert.equal(await smileRowsOnDesk.first().locator('th').textContent(),'24,000');
+    assert.equal(await smileRowsOnDesk.last().locator('th').textContent(),'26,000');
+    assert.equal(await page.locator('#smileMainTableBody .atm-row .call').nth(2).textContent(),'130k');
+    await page.locator('#smileTable [data-order="call-2"]').click();
+    assert.equal(await smileRowsOnDesk.first().locator('th').textContent(),'26,000');
+    await page.locator('#smileWidth').selectOption('5');
+    assert.equal(await smileRowsOnDesk.count(),11);
+    assert.equal(await smileRowsOnDesk.first().locator('th').textContent(),'25,250');
+    assert.equal(await page.locator('#expiryWidth').inputValue(),'3','0DTE keeps its own range');
+    await page.evaluate(()=>{
+      const {row,atm,chain}=window.originalSmile;
+      Object.assign(row,{atm,chain}); delete window.originalSmile;
+      window.renderTab3Smile();
+    });
     await page.locator('[data-tab="term"]').click();
     await page.setViewportSize({width:390,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'Expiry comparison must scroll inside its panel on mobile');
@@ -830,8 +854,15 @@ const server = http.createServer((request,response) => {
     await page.locator('#panel-term summary').filter({hasText:'Contract details'}).click();
     assert(await page.locator('#termMainTableBody').isVisible());
     await page.locator('[data-tab="smile"]').click();
-    await page.locator('#panel-smile summary').filter({hasText:'Option chain'}).click();
-    assert(await page.locator('#smileMainTableBody').isVisible());
+    assert(await page.locator('#smileCalls').isVisible());
+    await page.locator('#smilePuts').check();
+    assert(await page.locator('#smileTable thead .call').first().isHidden());
+    assert(await page.locator('#smileTable thead .put').first().isVisible());
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390));
+    await page.locator('#smileChainPanel summary').click();
+    assert(await page.locator('#smileTable').isHidden());
+    await page.locator('#smileChainPanel summary').click();
+    assert(await page.locator('#smileTable').isVisible());
     assert.deepEqual(errors,[]);
     // First visit with only a saved intraday snapshot and published daily closes.
     const cold = await browser.newPage();

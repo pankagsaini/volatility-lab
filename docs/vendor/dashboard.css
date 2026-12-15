@@ -520,9 +520,6 @@ video {
 .sticky {
   position: sticky;
 }
-.top-0 {
-  top: 0px;
-}
 .my-2 {
   margin-top: 0.5rem;
   margin-bottom: 0.5rem;
@@ -563,6 +560,9 @@ video {
 .inline-flex {
   display: inline-flex;
 }
+.\!table {
+  display: table !important;
+}
 .table {
   display: table;
 }
@@ -574,9 +574,6 @@ video {
 }
 .h-2 {
   height: 0.5rem;
-}
-.max-h-\[520px\] {
-  max-height: 520px;
 }
 .min-h-screen {
   min-height: 100vh;
@@ -663,9 +660,6 @@ video {
 .divide-\[\#1a2639\] > :not([hidden]) ~ :not([hidden]) {
   --tw-divide-opacity: 1;
   border-color: rgb(26 38 57 / var(--tw-divide-opacity, 1));
-}
-.overflow-auto {
-  overflow: auto;
 }
 .overflow-x-auto {
   overflow-x: auto;
@@ -804,9 +798,6 @@ video {
 }
 .text-left {
   text-align: left;
-}
-.text-center {
-  text-align: center;
 }
 .text-right {
   text-align: right;
