@@ -829,7 +829,23 @@ function snapshotBatch_(requests, started) {
   }
 }
 
-function capture_(mode) {
+function captureReceipt_(report) {
+  return JSON.stringify({
+    day: report.day,
+    target_day: report.target_day || report.day,
+    status: report.status,
+    file_id: report.file_id,
+    retrieved_at: report.retrieved_at,
+    enrichment_status: report.enrichment_status,
+    seconds: report.total_seconds,
+    fetch_seconds: report.fetch_seconds,
+    archive_seconds: report.archive_seconds,
+    errors: report.errors,
+    pending: report.pending
+  });
+}
+
+function capture_(mode, deferReceipt = false) {
   if (!['snapshot', 'test'].includes(mode)) throw new Error('Unsupported capture mode');
   const started = Date.now();
   const now = new Date();
@@ -982,20 +998,7 @@ function capture_(mode) {
   report.file_id = fileId;
   report.total_seconds = (Date.now() - started) / 1000;
 
-  const propertyKey = 'LAST_' + mode.toUpperCase();
-  properties.setProperty(propertyKey, JSON.stringify({
-    day: today,
-    target_day: report.target_day || today,
-    status: report.status,
-    file_id: fileId,
-    retrieved_at: report.retrieved_at,
-    enrichment_status: report.enrichment_status,
-    seconds: report.total_seconds,
-    fetch_seconds: report.fetch_seconds,
-    archive_seconds: report.archive_seconds,
-    errors: report.errors,
-    pending: report.pending
-  }));
+  if (!deferReceipt) properties.setProperty('LAST_' + mode.toUpperCase(), captureReceipt_(report));
 
   if (mode === 'test' && report.status === 'complete') properties.setProperty('SUCCESS_TEST', today);
 
@@ -1314,66 +1317,74 @@ function captureWorker_(properties, started) {
   // Avoid capture work and status writes on known closed holidays.
   if (marketClosed_(now)) return;
 
+  // Reserve one start per real minute. Never hold the project lock during
+  // broker requests, enrichment or Drive writes: a failed execution can
+  // otherwise block several subsequent triggers even after it has stopped.
+  const claim = Math.floor(started / 60000);
+  const slotNumber = sp?.windows ? nfoSlot_(sp,mins) : mins - snapStart;
+  const slot = today + '|' + slotNumber;
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(100)) {
+  if (!lock.tryLock(1500)) {
     properties.setProperty('COLLECTOR_STATUS', 'capture overlap; retrying next minute ' + new Date().toISOString());
     return;
   }
-
-  let failureMessage = null;
-
   try {
-    const slotNumber = sp?.windows ? nfoSlot_(sp,mins) : mins - snapStart;
-    const slot = today + '|' + slotNumber;
-    const previousSlot = properties.getProperty('LAST_SNAPSHOT_SLOT') || '';
-    if (previousSlot === slot) return;
-    const [previousDay, previousNumber] = previousSlot.split('|');
-    if (previousDay !== today) {
-      properties.deleteProperty('SNAPSHOT_GAP');
-      properties.deleteProperty('SNAPSHOT_GAP_DAY');
-    } else if (slotNumber > Number(previousNumber) + 1) {
-      properties.setProperty('SNAPSHOT_GAP', previousSlot + ' to ' + slot + ' detected ' + now.toISOString());
-      properties.setProperty('SNAPSHOT_GAP_DAY', today);
-    }
-
+    if (Number(properties.getProperty('CAPTURE_CLAIM_MINUTE')) >= claim ||
+        properties.getProperty('LAST_SNAPSHOT_SLOT') === slot) return;
     budget = readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now());
     budget.ms += Date.now() - started;
     if (budget.ms >= limit) {
       properties.setProperty('COLLECTOR_STATUS', pauseMessage);
       return;
     }
+    if (Math.floor(Date.now() / 60000) !== claim) return;
+    properties.setProperty('CAPTURE_CLAIM_MINUTE', String(claim));
+  } finally {
+    lock.releaseLock();
+  }
 
-    const result = capture_(mode);
-
-    if (result.status === 'complete') {
-      const saved = {
-        LAST_SNAPSHOT_SLOT: slot,
-        LAST_SNAPSHOT_AT_MS: String(Date.now()),
-        COLLECTOR_STATUS: 'snapshot complete ' + new Date().toISOString()
-      };
-      if (result.file_id) saved.LATEST_SNAPSHOT_FILE_ID = result.file_id;
-      try {
-        Object.assign(saved,expiryMinuteUpdates_(properties,result));
-      } catch (_) {
-        console.warn('Expiry IV history unavailable for this capture');
-      }
-      properties.setProperties(saved);
-    }
-
-    if (result.status !== 'complete') {
-      const details = (result.errors || [])
-        .map(x => x.reason)
-        .concat(result.pending || [])
-        .filter(Boolean)
-        .slice(0, 3)
-        .join('; ');
-      failureMessage = 'Capture ' + mode + ' incomplete' + (details ? ': ' + details : '');
+  let result, failure;
+  try {
+    result = capture_(mode, true);
+  } catch (err) {
+    failure = err;
+  }
+  if (!lock.tryLock(3000)) throw new Error('Snapshot publication busy');
+  try {
+    // A slow worker can finish after a newer worker. Preserve its raw archive,
+    // but never move the desk, status or expiry history back in time.
+    if (Number(properties.getProperty('CAPTURE_CLAIM_MINUTE')) !== claim) return;
+    if (failure || result.status !== 'complete') {
+      const details = failure ? safeError_(failure) : (result.errors || []).map(x => x.reason)
+        .concat(result.pending || []).filter(Boolean).slice(0, 3).join('; ');
+      const failed = {COLLECTOR_STATUS: 'failed ' + mode + ' ' + new Date().toISOString() + ' · ' + details};
+      if (result) failed.LAST_SNAPSHOT = captureReceipt_(result);
+      properties.setProperties(failed);
+      if (failure) throw failure;
       throw new Error('Capture incomplete; sanitized details in execution log and Drive archive');
     }
-  } catch (err) {
-    const message = failureMessage || safeError_(err);
-    properties.setProperty('COLLECTOR_STATUS', 'failed ' + mode + ' ' + new Date().toISOString() + ' · ' + message);
-    throw err;
+    const saved = {
+      LAST_SNAPSHOT: captureReceipt_(result),
+      LAST_SNAPSHOT_SLOT: slot,
+      LAST_SNAPSHOT_AT_MS: String(Date.now()),
+      COLLECTOR_STATUS: 'snapshot complete ' + new Date().toISOString()
+    };
+    const previousSlot = properties.getProperty('LAST_SNAPSHOT_SLOT') || '';
+    const [previousDay, previousNumber] = previousSlot.split('|');
+    if (previousDay !== today) {
+      properties.deleteProperty('SNAPSHOT_GAP');
+      properties.deleteProperty('SNAPSHOT_GAP_DAY');
+    } else if (slotNumber > Number(previousNumber) + 1) {
+      saved.SNAPSHOT_GAP = previousSlot + ' to ' + slot + ' detected ' + now.toISOString();
+      saved.SNAPSHOT_GAP_DAY = today;
+    }
+    if (result.file_id) saved.LATEST_SNAPSHOT_FILE_ID = result.file_id;
+    try {
+      Object.assign(saved,expiryMinuteUpdates_(properties,result));
+    } catch (_) {
+      console.warn('Expiry IV history unavailable for this capture');
+    }
+    properties.setProperties(saved);
   } finally {
     lock.releaseLock();
   }
