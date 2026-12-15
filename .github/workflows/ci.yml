@@ -129,6 +129,8 @@ jobs:
 
       - name: Check independent scheduler
         run: node tests/operations/scheduler.mjs
+      - name: Simulate an Apps Script outage for all five independent IV backups
+        run: node tests/operations/iv-backup.mjs
       - name: Install locked browser tools
         run: npm ci --ignore-scripts --no-audit --no-fund
 

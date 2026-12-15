@@ -1,0 +1,204 @@
+// Private IV-only archive. No dependency on Google, GitHub or the dashboard.
+export const indices = Object.freeze({
+  NIFTY:'NSE_INDEX|Nifty 50', BANKNIFTY:'NSE_INDEX|Nifty Bank',
+  SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service',
+  MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'
+});
+export const minuteOf = t => Math.floor(t / 60000) * 60000;
+export const dayOf = t => new Date(t + 19800000).toISOString().slice(0,10);
+const positive = v => Number.isFinite(v) && v > 0;
+function requireValid(test, message) {
+  if (!test) throw new Error(message);
+}
+
+export function hours(rows, day) {
+  requireValid(Array.isArray(rows),'invalid timings');
+  const result = {BFO:[], NFO:[]};
+  for (const r of rows) {
+    if (!Object.hasOwn(result,r?.exchange)) continue;
+    const {start_time:start,end_time:end} = r;
+    requireValid(Number.isSafeInteger(start) && Number.isSafeInteger(end) && end>start &&
+      dayOf(start)===day && dayOf(end)===day,'invalid hours');
+    result[r.exchange].push([start,end]);
+  }
+  for (const periods of Object.values(result)) {
+    periods.sort((a,b)=>a[0]-b[0]);
+    requireValid(periods.every(([start],i)=>!i || start>periods[i-1][1]),'overlap');
+  }
+  return result;
+}
+
+export function market(periods, at) {
+  if (!periods.some(([start,end],i)=>at>=start && (at<end ||
+      (i===periods.length-1 && at<end+60000)))) return null;
+  const day=dayOf(at), end=periods.at(-1)[1];
+  const regular = periods[0][0]===Date.parse(day+'T09:15:00+05:30');
+  const cutoff = regular ? Math.min(end,Date.parse(day+'T15:30:00+05:30')) : end;
+  return {day,cutoff,end};
+}
+
+export function expiryDates(rows, symbol, day) {
+  const sides = new Map();
+  for (const r of rows) {
+    if (r?.underlying_key!==indices[symbol] || !/^\d{4}-\d\d-\d\d$/.test(r.expiry) || r.expiry<day) continue;
+    if (!['SENSEX','NIFTY'].includes(symbol) && r.weekly!==false) continue;
+    const side=r.instrument_type==='CE'?1:r.instrument_type==='PE'?2:0;
+    sides.set(r.expiry,(sides.get(r.expiry)||0)|side);
+  }
+  const dates=[...sides.keys()].filter(d=>sides.get(d)===3).sort();
+  requireValid(dates.length>0,'no dated options');
+  return dates;
+}
+
+export function activeDates(dates, session, at) {
+  return dates.filter(d=>d>session.day || (d===session.day && at<session.cutoff)).slice(0,2);
+}
+
+function iv(o) {
+  const value=o?.option_greeks?.iv;
+  return positive(value) ? value : null;
+}
+
+export function observation(data,symbol,expiry,requested,received,session) {
+  requireValid(Object.hasOwn(indices,symbol) && Array.isArray(data) && data.length,'empty chain');
+  requireValid(received>=requested && minuteOf(received)===minuteOf(requested) &&
+    dayOf(received)===session.day && received<session.end+60000 &&
+    (expiry>session.day || (expiry===session.day && received<session.cutoff)), 'late quote');
+  const spot=data[0]?.underlying_spot_price;
+  requireValid(positive(spot),'invalid spot');
+  let step=Infinity;
+  const rows=data.slice().sort((a,b)=>a.strike_price-b.strike_price);
+  for (let i=0;i<rows.length;i++) {
+    const row=rows[i], k=row.strike_price;
+    requireValid(row.underlying_key===indices[symbol] && row.expiry===expiry &&
+      positive(k) && (!i || k>rows[i-1].strike_price),'identity or grid');
+    if (i) step=Math.min(step,k-rows[i-1].strike_price);
+  }
+  let p=rows.findIndex(r=>r.strike_price>=spot);
+  requireValid(p>=0,'unbracketed spot');
+  if (rows[p].strike_price!==spot) {
+    requireValid(p>0 && rows[p].strike_price-rows[p-1].strike_price===step,'ATM gap');
+    if (spot-rows[p-1].strike_price<=rows[p].strike_price-spot) p--;
+  }
+  const {strike_price:atm,call_options:call,put_options:put}=rows[p];
+  const prefix=symbol==='SENSEX'?'BSE_FO|':'NSE_FO|';
+  function paired(c,p) {
+    return typeof c?.instrument_key==='string' && typeof p?.instrument_key==='string' &&
+      c.instrument_key.startsWith(prefix) && p.instrument_key.startsWith(prefix) &&
+      c.instrument_key!==p.instrument_key;
+  }
+  requireValid(paired(call,put),'ATM keys');
+  const strikes=rows.slice(Math.max(p-20,0),p+21).map(r=>{
+    const c=r.call_options, p=r.put_options;
+    return paired(c,p)?[r.strike_price,iv(c),iv(p)]:[r.strike_price,null,null];
+  });
+  return [minuteOf(received),expiry,symbol,requested,received,spot,atm,call.instrument_key,
+    put.instrument_key,iv(call),iv(put),JSON.stringify(strikes)];
+}
+
+// One write per dated expiry. A replay of the cron event cannot replace a
+// receipt with an older reading or manufacture the missing side of an IV.
+export const INSERT = 'INSERT INTO iv (minute,expiry,symbol,requested_ms,received_ms,spot,atm,call_key,put_key,call_iv,put_iv,strikes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(minute,expiry) DO NOTHING';
+
+async function get(env,path,params) {
+  const suffix=params?'?'+new URLSearchParams(params):'';
+  let res;
+  try {
+    res=await fetch('https://api.upstox.com/v2/'+path+suffix,{
+      headers:{Accept:'application/json', Authorization:'Bearer '+env.UPSTOX_ANALYTICS},
+      redirect:'manual', cache:'no-store', signal:AbortSignal.timeout(8500)
+    });
+  } catch { throw new Error('transport'); }
+  requireValid(res.ok,'broker '+res.status);
+  let body;
+  try { body=await res.json(); } catch { throw new Error('invalid response'); }
+  requireValid(body.status==='success' && Array.isArray(body.data),'invalid envelope');
+  return body.data;
+}
+
+async function dated(db,id,load) {
+  const saved=await db.prepare('SELECT data FROM daily WHERE id=?').bind(id).first('data');
+  if (saved) return JSON.parse(saved);
+  const value=await load();
+  if (value) await db.prepare('INSERT OR IGNORE INTO daily(id,data) VALUES(?,?)').bind(id,JSON.stringify(value)).run();
+  return value;
+}
+
+export async function incident(db,minute,stage,error) {
+  // Never log response bodies, requests, tokens or untrusted error text.
+  const message=String(error?.message);
+  const cause=/^(broker \d{3}|transport|invalid (timings|hours|spot|response|envelope)|no dated options|empty chain|late quote|identity or grid|unbracketed spot|ATM gap|ATM keys|missing IV|overlap|missing expiry|slot expired)$/.test(message)
+    ?message:'worker or storage';
+  console.error(stage,cause);
+  try {
+    await db.prepare('INSERT OR IGNORE INTO incidents(minute,stage,reason) VALUES(?,?,?)').bind(minute,stage,cause).run();
+  } catch { console.error('receipt unavailable'); }
+}
+
+export async function captureChain(env,symbol,expiry,slot,session) {
+  const db=env[symbol];
+  try {
+    const start=Date.now();
+    requireValid(minuteOf(start)===slot,'slot expired');
+    const rows=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
+    const record=observation(rows,symbol,expiry,start,Date.now(),session);
+    await db.prepare(INSERT).bind(...record).run();
+    if (record[9]===null || record[10]===null) {
+      // The receipt is durable. This is missing broker data, never a zero IV.
+      await incident(db,slot,expiry,new Error('missing IV'));
+      return 'unpriced';
+    }
+    return true;
+  } catch (e) {
+    await incident(db,slot,expiry,e);
+    return false;
+  }
+}
+
+export async function captureIndex(env,symbol,slot,session,chain) {
+  const db=env[symbol];
+  try {
+    const dates=await dated(db,session.day,async()=>expiryDates(
+      await get(env,'option/contract',{instrument_key:indices[symbol]}),symbol,session.day));
+    const chosen=activeDates(dates,session,Date.now());
+    requireValid(chosen.length,'missing expiry');
+    const results=await Promise.allSettled(chosen.map(d=>chain(symbol,d,slot,session)));
+    // Missing front IV fails the run. A saved but unpriced back month
+    // remains visible in incidents and recovery without masking real outages.
+    const healthy=results.every((r,i)=>r.status==='fulfilled' &&
+      (r.value===true || (i>0 && r.value==='unpriced')));
+    if (results.some(r=>r.status==='rejected')) throw new Error('worker');
+    requireValid(chosen.length===2,'missing expiry');
+    return healthy;
+  } catch(e) {
+    await incident(db,slot,'index',e);
+    return false;
+  }
+}
+
+export async function runMinute(env,scheduled,startIndex) {
+  const slot=minuteOf(scheduled), now=Date.now(), day=dayOf(now);
+  if (minuteOf(now)!==slot) throw new Error('slot expired');
+  let windows;
+  const read=async()=>hours(await get(env,'market/timings/'+day),day);
+  try {
+    windows=await dated(env.NIFTY,'hours/'+day,async()=>{
+      const schedule=await read();
+      windows=schedule;
+      return schedule.NFO.length && schedule.BFO.length ? schedule : null;
+    }) || windows;
+  } catch(e) {
+    // Loss of the timing cache must not take the other four stores down.
+    if (!windows) {
+      try { windows=await read(); }
+      catch (failure) { await incident(env.NIFTY,slot,'hours',failure); throw new Error('hours unavailable'); }
+    }
+  }
+  const active=Object.keys(indices).map(s=>[s,market(windows[s==='SENSEX'?'BFO':'NFO'],now)]).filter(([,session])=>session);
+  const reports=await Promise.allSettled(active.map(([s,session])=>startIndex(s,slot,session)));
+  for (let i=0;i<reports.length;i++) {
+    if (reports[i].status==='rejected') await incident(env[active[i][0]],slot,'dispatch',reports[i].reason);
+  }
+  if (reports.some(r=>r.status==='rejected'||!r.value)) throw new Error('incomplete IV backup');
+  return active.length;
+}
