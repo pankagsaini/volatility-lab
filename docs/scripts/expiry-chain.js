@@ -194,6 +194,7 @@ const ExpiryChain = (() => {
   function visibleRows(snap, width, order, ascending) {
     if (!snap) return [];
     const center = snap.rows.findIndex(row => row.k === snap.atm);
+    if (center < 0) return [];
     const rows = snap.rows.slice(Math.max(0,center-width),center+width+1);
     const [side,i] = order.split('-');
     return rows.sort((a,b) => {
@@ -206,15 +207,39 @@ const ExpiryChain = (() => {
     });
   }
 
-  function createDesk(doc, ChartClass, now = Date.now) {
+  // The Smile graph and table use the same validated broker legs. OI in
+  // the normalized desk is in thousands; the shared table takes raw counts.
+  function smileSnapshot(item) {
+    const atm = item?.atm;
+    if (!positive(atm) || !item.chain?.some(n => n.k === atm)) return null;
+    const rows = item.chain.map(n => {
+      const row = {k:n.k};
+      for (const [side,p,label] of [['call','c','Call'],['put','p','Put']]) {
+        const issue = n[p+'SmileIssue'], price = n[p+'Ltp'], oi = n[p+'Oi'];
+        const iv = n['u'+label+'Iv'];
+        const ok = !issue && positive(iv);
+        row[side] = [ok ? iv : null, !issue && positive(price) ? price : null,
+          Number.isFinite(oi) && oi >= 0 && !['Missing leg','Duplicate leg'].includes(issue) ? Math.round(oi*1000) : null,
+          ok ? field(n['broker'+label+'Theta']) : null, ok ? field(n['u'+label+'Delta']) : null,
+          ok ? field(n['broker'+label+'Gamma']) : null];
+        row[side+'Note'] = issue || (positive(price) ? [
+          n[p+'TradeAt'] ? '' : 'undated', n[p+'Wide'] ? 'wide' : ''
+        ].filter(Boolean).join(' · ') : '');
+      }
+      return row;
+    }).sort((a,b) => a.k-b.k);
+    return {atm,rows};
+  }
+
+  function createTable(doc, prefix) {
     const el = id => doc.getElementById(id);
-    const feeds = new Map();
-    let current, chart, range, lastChain;
+    let current;
     let order = 'strike', ascending = true;
-    const width = el('expiryWidth'), table = el('expiryTable');
+    const width = el(prefix+'Width'), table = el(prefix+'Table');
+    const body = table.tBodies[0];
+    if (!table.tHead) table.prepend(el('expiryTable').tHead.cloneNode(true));
     function redrawRows() {
-      lastChain = undefined;
-      if (current) draw();
+      if (current) render(current);
     }
     function sortBy(key, asc) {
       order = key;
@@ -228,11 +253,47 @@ const ExpiryChain = (() => {
       if (button) sortBy(button.dataset.order, button.dataset.order === order ? !ascending : button.dataset.order === 'strike');
     });
     width.addEventListener('change', redrawRows);
-    for (const [id,side] of [['expiryCalls','call'],['expiryPuts','put']]) {
+    for (const [id,side] of [[prefix+'Calls','call'],[prefix+'Puts','put']]) {
       el(id).addEventListener('change',() => {
         if (order !== 'strike' && !order.startsWith(side+'-')) sortBy('strike',true);
       });
     }
+    function render(snap) {
+      current = snap;
+      const fragment = doc.createDocumentFragment();
+      for (const row of visibleRows(snap, Math.min(Number(width.value),prefix === 'smile' ? 20 : 10), order, ascending)) {
+        const tr = doc.createElement('tr'), th = doc.createElement('th');
+        th.scope = 'row';
+        th.textContent = row.k.toLocaleString('en-IN') + (row.k === snap.atm ? ' ATM' : '');
+        if (row.k === snap.atm) tr.className = 'atm-row';
+        tr.appendChild(th);
+        for (const side of ['call','put']) row[side].forEach((v,i) => {
+          const td = doc.createElement('td');
+          td.className = side;
+          td.textContent = '—';
+          if (Number.isFinite(v)) {
+            td.textContent = i === 2 ? openInterest(v) : formats[i].format(v);
+            if (i === 2) td.title = formats[2].format(v);
+          }
+          if (i === 1 && row[side+'Note']) {
+            if (Number.isFinite(v)) td.textContent += ' · ';
+            else td.textContent = '';
+            td.textContent += row[side+'Note'];
+          }
+          tr.appendChild(td);
+        });
+        fragment.appendChild(tr);
+      }
+      body.replaceChildren(fragment);
+    }
+    return {show(snap) { if (snap !== current) render(snap); }, clear() { render(null); }};
+  }
+
+  function createDesk(doc, ChartClass, now = Date.now) {
+    const el = id => doc.getElementById(id);
+    const feeds = new Map();
+    const chainTable = createTable(doc,'expiry');
+    let current, chart, range;
     function draw() {
       const {symbol,expiryChain:snap} = current;
       const state = feeds.get(range.key);
@@ -245,29 +306,7 @@ const ExpiryChain = (() => {
       if (state.failed) el('expiryIvCoverage').textContent += ' · Earlier captures unavailable';
       el('expiryChainTime').textContent = snap ? 'Chain ' + ist(snap.at) + ' IST' +
         (time-snap.at > 120000 || time>=range.end ? ' · Last recorded capture' : '') : 'Awaiting expiry-session chain.';
-      if (lastChain !== snap) {
-        const body = el('expiryChainRows'), fragment = doc.createDocumentFragment();
-        for (const row of visibleRows(snap, Number(width.value), order, ascending)) {
-          const tr = doc.createElement('tr'), th = doc.createElement('th');
-          th.scope = 'row';
-          th.textContent = row.k.toLocaleString('en-IN') + (row.k === snap.atm ? ' ATM' : '');
-          if (row.k === snap.atm) tr.className = 'atm-row';
-          tr.appendChild(th);
-          for (const side of ['call','put']) row[side].forEach((v,i) => {
-            const td = doc.createElement('td');
-            td.className = side;
-            td.textContent = '—';
-            if (Number.isFinite(v)) {
-              td.textContent = i === 2 ? openInterest(v) : formats[i].format(v);
-              if (i === 2) td.title = formats[2].format(v);
-            }
-            tr.appendChild(td);
-          });
-          fragment.appendChild(tr);
-        }
-        body.replaceChildren(fragment);
-        lastChain = snap;
-      }
+      chainTable.show(snap);
       if (!ChartClass) return;
       const data = {datasets:[{label:symbol+' ATM IV (%)',data:points,borderColor:'#38bdf8',borderWidth:2,
         pointRadius:2,pointHoverRadius:4,spanGaps:false,tension:0}]};
@@ -326,9 +365,9 @@ const ExpiryChain = (() => {
       refresh(key,state,row.expiry);
     }
     function clear() {
-      current=null; lastChain=null;
+      current=null;
       chart?.destroy(); chart=null;
-      el('expiryChainRows').replaceChildren();
+      chainTable.clear();
       el('expiryChainTime').textContent='Awaiting expiry-session chain.';
       el('expiryIvCoverage').textContent='Awaiting paired call and put IV.';
     }
@@ -339,5 +378,5 @@ const ExpiryChain = (() => {
       }
     }};
   }
-  return {atmIndex,capture,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
+  return {atmIndex,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();

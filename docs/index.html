@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Wf67ygw0IU6ZgAkKeoYfG9raBrsQcvMd2Ra2hJdaIg4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QB1IulN2F74P/RW0oX7CQCyTy4ZFk68gm0FRKnjO+FQ='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
   <script src="scripts/rolling-workspace.js?v=freeze-4"></script>
   <script src="scripts/backtest-workspace.js?v=freeze-5"></script>
   <script src="scripts/index-pilot.js?v=freeze-3"></script>
-  <script src="scripts/expiry-chain.js?v=7"></script>
+  <script src="scripts/expiry-chain.js?v=8"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=freeze-5"></script>
   <script src="scripts/eod-desk.js?v=freeze-5"></script>
@@ -167,27 +167,29 @@
     #workspaceOptions:has(#panel-zerodte:not(.hidden)) :is(#optionsKpis, #noResearchExpiry),
     body:has(#panel-zerodte:not(.hidden)) #activeExpirySelect { display:none; }
     #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview) { display:none; }
-    #expiryTable { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
-    #expiryTable th, #expiryTable td { text-align:right; padding:6px 8px; border-bottom:1px solid #24344d; }
-    #expiryTable thead th { color:#cbd5e1; }
-    #expiryTable thead th[colspan] { text-align:center; }
-    #expiryTable tbody th { text-align:left; }
-    #expiryTable .atm-row { color:#7dd3fc; background:#11263a; }
-    #expiryChainPanel > summary { cursor:pointer; color:#e2e8f0; }
-    #expiryChainTime { display:inline-block; margin-left:12px; }
-    #expiryChainControls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
-    #expiryWidth { background:#111c2e; color:#e2e8f0; padding:2px 6px; border-radius:4px; }
-    #expiryTable thead button { color:inherit; cursor:pointer; }
-    #expiryTable th[aria-sort] button, #expiryTable thead button:hover { color:#7dd3fc; }
-    #expiryTable th[aria-sort="ascending"] button::after { content:" ↑"; }
-    #expiryTable th[aria-sort="descending"] button::after { content:" ↓"; }
-    #expiryChainPanel :focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
-    #expiryChainPanel .side-choice { display:none; }
+    :is(#expiryTable,#smileTable) { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    :is(#expiryTable,#smileTable) th, :is(#expiryTable,#smileTable) td { text-align:right; padding:6px 8px; border-bottom:1px solid #24344d; }
+    :is(#expiryTable,#smileTable) thead th { color:#cbd5e1; }
+    :is(#expiryTable,#smileTable) thead th[colspan] { text-align:center; }
+    :is(#expiryTable,#smileTable) tbody th { text-align:left; }
+    :is(#expiryTable,#smileTable) .atm-row { color:#7dd3fc; background:#11263a; }
+    :is(#expiryChainPanel,#smileChainPanel) > summary { cursor:pointer; color:#e2e8f0; }
+    :is(#expiryChainTime,#smileChainTime) { display:inline-block; margin-left:12px; }
+    :is(#expiryChainControls,#smileChainControls) { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+    :is(#expiryWidth,#smileWidth) { background:#111c2e; color:#e2e8f0; padding:2px 6px; border-radius:4px; }
+    :is(#expiryTable,#smileTable) thead button { color:inherit; cursor:pointer; }
+    :is(#expiryTable,#smileTable) th[aria-sort] button, :is(#expiryTable,#smileTable) thead button:hover { color:#7dd3fc; }
+    :is(#expiryTable,#smileTable) th[aria-sort="ascending"] button::after { content:" ↑"; }
+    :is(#expiryTable,#smileTable) th[aria-sort="descending"] button::after { content:" ↓"; }
+    :is(#expiryChainPanel,#smileChainPanel) :focus-visible { outline:2px solid #38bdf8; outline-offset:2px; }
+    :is(#expiryChainPanel,#smileChainPanel) .side-choice { display:none; }
+    #smileChainPanel .overflow-x-auto { max-height: min(65vh, 620px); }
+    #smileTable thead { position: sticky; top: 0; z-index: 2; background:#101a2a; }
     @media (max-width:760px) {
-      #expiryChainPanel .side-choice { display:inline-flex; gap:12px; }
-      #expiryChainPanel:has(#expiryCalls:checked) .put, #expiryChainPanel:has(#expiryPuts:checked) .call { display:none; }
-      #expiryTable { min-width:450px; }
-      #expiryTable th, #expiryTable td { padding:5px; }
+      :is(#expiryChainPanel,#smileChainPanel) .side-choice { display:inline-flex; gap:12px; }
+      :is(#expiryChainPanel,#smileChainPanel):has(input[id$="Calls"]:checked) .put, :is(#expiryChainPanel,#smileChainPanel):has(input[id$="Puts"]:checked) .call { display:none; }
+      :is(#expiryTable,#smileTable) { min-width:450px; }
+      :is(#expiryTable,#smileTable) th, :is(#expiryTable,#smileTable) td { padding:5px; }
     }
     #regimeMainCanvas { touch-action: pan-y; }
     @media (max-width: 640px) {
@@ -230,7 +232,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=audit-2" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=chains-3" />
 </head>
 <body class="min-h-screen">
 
@@ -514,31 +516,16 @@
             </div>
           </div>
 
-          <details class="research-details">
-            <summary>Option chain &amp; Greeks</summary><p class="research-caption px-4 py-3" id="chainSource">Gamma per underlying point · vega per volatility point · theta per calendar day.</p>
-          <div class="overflow-auto max-h-[520px] rounded-xl border border-[#24344d] bg-[#080d16]">
-            <table class="w-full text-right border-collapse text-xs mono">
-              <thead class="sticky top-0">
-                <tr class="border-b border-[#24344d] bg-[#111c2d] text-white font-bold">
-                  <th class="py-2.5 px-3">Call Γ</th>
-                  <th class="py-2.5 px-3">Call vega</th>
-                  <th class="py-2.5 px-3">Call θ/day</th>
-                  <th class="py-2.5 px-3">Call price (₹)</th>
-                  <th class="py-2.5 px-3">Call Δ</th>
-                  <th class="py-2.5 px-3">Call IV %</th>
-                  <th class="py-2.5 px-3">Strike</th>
-                  <th class="py-2.5 px-3">Put IV %</th>
-                  <th class="py-2.5 px-3">Put Δ</th>
-                  <th class="py-2.5 px-3">Put price (₹)</th>
-                  <th class="py-2.5 px-3">Put θ/day</th>
-                  <th class="py-2.5 px-3">Put vega</th>
-                  <th class="py-2.5 px-3">Put Γ</th>
-                  <th class="py-2.5 px-3">OTM IV %</th>
-                </tr>
-              </thead>
-              <tbody id="smileMainTableBody" class="divide-y divide-[#1a2639]"></tbody>
-            </table>
-          </div>
+          <details open id="smileChainPanel" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
+            <summary><strong class="text-sm">Option chain</strong><span id="smileChainTime" class="text-xs mono text-slate-300"></span></summary>
+            <div id="smileChainControls" class="text-xs">
+              <label>Strikes <select id="smileWidth"><option value="3">ATM ±3</option><option value="5">ATM ±5</option><option value="10">ATM ±10</option><option value="20" selected>ATM ±20</option></select></label>
+              <fieldset class="side-choice text-xs"><legend class="sr-only">Option side</legend><label><input id="smileCalls" name="smileSide" type="radio" checked> Calls</label><label><input id="smilePuts" name="smileSide" type="radio"> Puts</label></fieldset>
+            </div>
+            <div class="overflow-x-auto"><table id="smileTable" aria-label="Smile option chain">
+              <tbody id="smileMainTableBody"></tbody>
+            </table></div>
+            <p class="research-caption" id="chainSource"></p>
           </details>
         </div>
 
@@ -2184,43 +2171,19 @@
       // ===================================================================
       function renderTab3Smile() {
         var r = currentRow();
+        const snap = ExpiryChain.smileSnapshot(r);
+        window.smileChainDesk.show(snap);
+        document.getElementById('smileChainTime').textContent = snap
+          ? 'ATM ' + snap.atm.toLocaleString('en-IN') : 'Awaiting a verified ATM strike';
         if (!r) return;
-        var allStrikes = (r.chain && r.chain.length) ? r.chain : [];
-        var chain = allStrikes;
-        var tbody = document.getElementById('smileMainTableBody');
-        var rowsHtml = '';
-
-        for (const node of chain) {
-          const k = node.k;
-          const cIv = node.cSmileIssue ? null : node.uCallIv, pIv = node.pSmileIssue ? null : node.uPutIv;
-          const otm = k === r.atm ? deskIv(r) : k < r.spot ? pIv : cIv;
-          // Keep each displayed set on the same broker IV and delta basis.
-          const greek = (side, name) => {
-            if (!((side === 'Call' ? cIv : pIv) > 0)) return '—';
-            return formatLiveNumber(node[(name === 'Delta' ? 'u' : 'broker')+side+name],
-              name === 'Gamma' ? 6 : name === 'Delta' ? 3 : 2);
-          };
-          const price = prefix => {
-            const v = node[prefix+'Ltp'], issue = node[prefix+'SmileIssue'];
-            if (issue || !(v > 0)) return issue || '—';
-            return '₹'+v.toFixed(2)+(node[prefix+'TradeAt'] ? '' : ' · undated')+(node[prefix+'Wide'] ? ' · wide' : '');
-          };
-          const cells = [greek('Call','Gamma'),greek('Call','Vega'),greek('Call','Theta'),price('c'),
-            greek('Call','Delta'),formatIv(cIv),k.toLocaleString('en-IN'),formatIv(pIv),
-            greek('Put','Delta'),price('p'),greek('Put','Theta'),greek('Put','Vega'),
-            greek('Put','Gamma'),formatIv(otm)];
-          rowsHtml += '<tr class="'+(k===r.atm?'bg-sky-500/15 font-bold':'hover:bg-[#111c2d]')+'">'+cells.map((v,i)=>
-            '<td class="py-2 px-3 '+(i===6?'text-center text-white font-bold':i===5?'text-sky-300':i===7?'text-violet-300':'text-slate-200')+'">'+escapeHtml(v)+'</td>').join('')+'</tr>';
-        }
-        tbody.innerHTML = rowsHtml;
-
+        const chain = r.chain || [];
         var ctx = document.getElementById('smileMainCanvas');
         const marks = OptionsCharts.smile(r);
         const labels = ['10Δ put','25Δ put','ATM','25Δ call','10Δ call'];
         const smileData = {labels, datasets:[{label:'Captured IV (%)', data:marks.map(m => m ? m.iv : null),
           borderColor:'#38bdf8', pointRadius:5, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0}]};
         const opts = chartOpts('%', false);
-        document.getElementById('chainSource').textContent = 'Broker IV and Greeks. Undated LTPs need a matching fresh book. Wings and skew exclude flagged legs and bid/ask spreads over 3% of midpoint. Gamma per point · vega per volatility point · theta per day.';
+        document.getElementById('chainSource').textContent = 'Broker IV and Greeks · Theta per day · Gamma per point. Undated LTPs require a matching fresh book.';
         const quality = eod.closingQuality(activeSymbol,r.expiry);
         if (quality) document.getElementById('chainSource').textContent += ' '+quality;
         document.getElementById('smileSource').textContent = r.catalogueOnly ? r.expiry + ' · awaiting first option capture' : r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
@@ -2231,7 +2194,7 @@
         if (!r.catalogueOnly && !marks.some(Boolean)) {
           const prefix = 'u';
           const hasIv = chain.some(n=>n[prefix+'CallIv'] > 0 || n[prefix+'PutIv'] > 0);
-          const reason = hasIv ? 'IV is available at other strikes in the chain table.' :
+          const reason = hasIv ? 'IV is available at other strikes.' :
             'The broker reported no positive IV for this expiry.';
           document.getElementById('smileSource').textContent += ' · No ATM or target-delta points. '+reason;
         }
@@ -3083,6 +3046,7 @@
         if (window._vlDeskInitialized) return;
         window._vlDeskInitialized = true;
         window.remainingVolDesk = RemainingVolatility.createDesk(document,ExpiryChain.keys);
+        window.smileChainDesk = ExpiryChain.createTable(document,'smile');
         window.expiryIvDesk = ExpiryChain.createDesk(document,window.Chart,() => Date.now());
         window.VL_PUBLIC_STATE = JSON.parse(document.getElementById('deskPublicState').textContent);
         window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();

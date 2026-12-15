@@ -490,15 +490,23 @@ assert.equal(charts.comparison(afterClose,'NIFTY',{...comparisonRow,ivCapturedAt
   web.smileChart=null;
   const leg={k:29650,cLtp:114.6,uCallIv:12.87,uCallDelta:.2383,brokerCallTheta:-7.1441,
     riskCallTheta:-11.47,cSmileIssue:'Outside book'};
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8'),web);
+  let displayed;
+  web.window.smileChainDesk={show:snap=>{displayed=snap;}};
+  web.marketCatalog.NIFTY[0].atm=leg.k;
   web.marketCatalog.NIFTY[0].chain=[leg];
   web.renderTab3Smile();
-  const body=element('smileMainTableBody');
-  assert.match(body.innerHTML,/Outside book/);
-  assert.doesNotMatch(body.innerHTML,/114\.60|12\.87%|-11\.47|-7\.14/);
+  assert.equal(displayed.rows[0].callNote,'Outside book');
+  assert.deepEqual([...displayed.rows[0].call],[null,null,null,null,null,null]);
   leg.cSmileIssue=null;
+  leg.cOi=105.25;
+  leg.brokerCallGamma=.000162;
   web.renderTab3Smile();
-  assert.match(body.innerHTML,/-7\.14.*undated.*12\.87%/);
-  assert.doesNotMatch(body.innerHTML,/-11\.47/);
+  assert.deepEqual([...displayed.rows[0].call],[12.87,114.6,105250,-7.1441,.2383,.000162]);
+  assert.equal(displayed.rows[0].callNote,'undated');
+  web.marketCatalog.NIFTY[0].atm=null;
+  web.renderTab3Smile();
+  assert.equal(displayed,null,'Missing ATM clears the prior strike window');
   web.Date=Date;
 }
 const smile = charts.smile({spot:100,atm:100,chain:[

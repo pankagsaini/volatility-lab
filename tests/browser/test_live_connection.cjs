@@ -209,6 +209,38 @@ cloud.apiAll_ = requests => requests.map(req => {
   function regularSession() {
     for (let slot = 554; slot <= 941; slot++) tick(slot);
   }
+  // Re-enter the worker like two timer invocations while the first fetch is stuck.
+  reset();
+  tick(624); // last complete minute before the stall
+  const originalLock = scheduler.LockService.getScriptLock;
+  const originalCapture = scheduler.capture_;
+  let held = false, starts = 0;
+  scheduler.LockService.getScriptLock = () => ({
+    tryLock() { if (held) return false; held=true; return true; },
+    releaseLock() { assert(held); held=false; }
+  });
+  scheduler.capture_ = (mode, deferReceipt) => {
+    assert(!held, 'broker and Drive work must not block later triggers');
+    assert.equal(deferReceipt, true);
+    const at = minute;
+    if (++starts === 1) {
+      tick(at); // concurrent delivery for this slot
+      assert.equal(starts,1);
+      tick(at+1);
+    }
+    return {status:'complete',day,file_id:'capture-'+at};
+  };
+  tick(625);
+  assert.equal(starts,2);
+  assert.equal(settings.get('LAST_SNAPSHOT_SLOT'),day+'|71');
+  assert.equal(settings.get('SNAPSHOT_GAP_DAY'), day);
+  assert(settings.get('SNAPSHOT_GAP').startsWith(day+'|69 to '+day+'|71 detected '));
+  assert.equal(settings.get('LATEST_SNAPSHOT_FILE_ID'),'capture-626');
+  assert.equal(JSON.parse(settings.get('LAST_SNAPSHOT')).file_id,'capture-626');
+  assert(!held);
+  scheduler.LockService.getScriptLock = originalLock;
+  scheduler.capture_ = originalCapture;
+
   reset();
   regularSession();
   assert.deepEqual(attempts, Array.from({length:386}, (_, i) => 555 + i), 'normal work covers every market minute');
@@ -248,7 +280,7 @@ cloud.apiAll_ = requests => requests.map(req => {
   tick(939);
   budgetAt(85);
   tick(940);
-  assert.equal(lockCalls, 1, 'exhausted thresholds return before acquiring a lock');
+  assert.equal(lockCalls, 2, 'only the admitted minute takes a reservation and publication lock');
 
   reset();
   budgetAt(81);

@@ -351,7 +351,7 @@ class TestExecutionSafetyFixes(unittest.TestCase):
         self.assertIn("function readRuntimeBudget_(properties, key, nowMs)", code)
         self.assertIn("windowEndMs", code)
         self.assertIn("Preserve the prior calendar-day counter during migration", code)
-        self.assertIn("properties.setProperty('SNAPSHOT_GAP_DAY', today)", code)
+        self.assertIn("saved.SNAPSHOT_GAP_DAY = today;", code)
         self.assertIn("properties.getProperty('SNAPSHOT_GAP_DAY') === String(day || '').slice(0, 10)", code)
         self.assertNotIn("budget.day !== today", code)
         self.assertNotIn("file.setTrashed(true)", code)
