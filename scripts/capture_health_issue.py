@@ -18,13 +18,16 @@ def gh(method, endpoint, data=None, paginate=False):
     return json.loads(result.stdout)
 
 
-def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False):
+def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False):
     owner = repo.split("/")[0]
     marker = "<!-- volatility-lab-capture-health" + ("-test" if test else "") + " -->"
     title = "Capture health notification test" if test else "Capture or published market data needs attention"
     if continuity:
         marker = "<!-- volatility-lab-continuity -->"
         title = "Volatility Lab automation needs attention"
+    if recovery:
+        marker = "<!-- volatility-lab-eod-recovery -->"
+        title = "End-of-day option snapshots need attention"
     collection = f"repos/{repo}/issues"
     pages = api("GET", collection + "?state=open&creator=github-actions%5Bbot%5D&per_page=100", paginate=True)
     existing = next((issue for page in pages for issue in page if "pull_request" not in issue
@@ -38,7 +41,8 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplet
         return
     if findings:
         body = marker + "\n\n" + "\n".join("- " + line for line in findings)
-        body += f"\n\n[Capture health workflow](https://github.com/{repo}/actions/workflows/capture-health.yml)"
+        workflow = "snapshot-recovery" if recovery else "capture-health"
+        body += f"\n\n[Capture health workflow](https://github.com/{repo}/actions/workflows/{workflow}.yml)"
         if not existing:
             existing = api("POST", collection, {"title": title, "body": body, "assignees": [owner]})
         elif existing["body"] != body or owner not in [a["login"] for a in existing["assignees"]]:
@@ -61,6 +65,7 @@ def main(argv=None, *, api=gh):
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--test-notification", action="store_true")
     parser.add_argument("--continuity", action="store_true")
+    parser.add_argument("--recovery", action="store_true")
     args = parser.parse_args(argv)
     incomplete = False
     if args.test_notification:
@@ -75,7 +80,7 @@ def main(argv=None, *, api=gh):
             issues = ["The capture health workflow did not produce a readable report."]
             incomplete = True
     reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification,
-              continuity=args.continuity, incomplete=incomplete, api=api)
+              continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery)
     return int(incomplete)
 
 

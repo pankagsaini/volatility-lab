@@ -6,8 +6,8 @@ export class Reader extends WorkerEntrypoint {
   async capture(symbol,slot,session) {
     return captureIndex(this.env,symbol,slot,session,(...args)=>this.ctx.exports.Reader.chain(...args));
   }
-  async chain(symbol,expiry,slot,session) {
-    return captureChain(this.env,symbol,expiry,slot,session);
+  async chain(...args) {
+    return captureChain(this.env,...args);
   }
 }
 

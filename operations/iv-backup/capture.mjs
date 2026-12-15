@@ -50,6 +50,16 @@ export function expiryDates(rows, symbol, day) {
   return dates;
 }
 
+// Mirror both collectors' listed expiries through the third monthly contract.
+// Keep the original front-pair path if the richer catalogue is unavailable.
+export function listedDates(rows,symbol,day) {
+  const dates=expiryDates(rows,symbol,day);
+  const monthly=new Set(rows.filter(r=>r?.underlying_key===indices[symbol] && r.weekly===false).map(r=>r.expiry));
+  const end=dates.filter(d=>monthly.has(d)).slice(0,3).at(-1);
+  const selected=dates.filter(d=>!end || d<=end);
+  return selected.slice(0,symbol==='SENSEX'||symbol==='NIFTY'?9:3);
+}
+
 export function activeDates(dates, session, at) {
   return dates.filter(d=>d>session.day || (d===session.day && at<session.cutoff)).slice(0,2);
 }
@@ -135,14 +145,33 @@ export async function incident(db,minute,stage,error) {
   } catch { console.error('receipt unavailable'); }
 }
 
-export async function captureChain(env,symbol,expiry,slot,session) {
+// Short-lived raw chain buffer, isolated from the permanent IV receipt.
+// No inferred trade timestamps. Keep actual receipt time even after compression.
+export async function stageChain(db,record,rows) {
+  const [minute,expiry,symbol,start,end]=record;
+  const stream=new Response(JSON.stringify(rows)).body.pipeThrough(new CompressionStream('gzip'));
+  const body=await new Response(stream).arrayBuffer();
+  await db.prepare('INSERT INTO chains VALUES(?,?,?,?,?,?) ON CONFLICT(minute,expiry) DO NOTHING')
+    .bind(minute,expiry,symbol,start,end,body).run();
+}
+
+export async function captureChain(env,symbol,expiry,slot,session,near=true) {
   const db=env[symbol];
   try {
     const start=Date.now();
     requireValid(minuteOf(start)===slot,'slot expired');
     const rows=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
     const record=observation(rows,symbol,expiry,start,Date.now(),session);
-    await db.prepare(INSERT).bind(...record).run();
+    if (near) await db.prepare(INSERT).bind(...record).run();
+    const staging=env['EOD_'+symbol];
+    if (staging) {
+      try { await stageChain(staging,record,rows); }
+      catch (err) {
+        await incident(db,slot,'stage/'+expiry,err);
+        return false;
+      }
+    }
+    if (!near) return true;
     if (record[9]===null || record[10]===null) {
       // The receipt is durable. This is missing broker data, never a zero IV.
       await incident(db,slot,expiry,new Error('missing IV'));
@@ -158,14 +187,28 @@ export async function captureChain(env,symbol,expiry,slot,session) {
 export async function captureIndex(env,symbol,slot,session,chain) {
   const db=env[symbol];
   try {
-    const dates=await dated(db,session.day,async()=>expiryDates(
+    const staging=env['EOD_'+symbol];
+    const dates=await dated(db,staging?'listed/'+session.day:session.day,async()=>listedDates(
       await get(env,'option/contract',{instrument_key:indices[symbol]}),symbol,session.day));
     const chosen=activeDates(dates,session,Date.now());
     requireValid(chosen.length,'missing expiry');
     const results=await Promise.allSettled(chosen.map(d=>chain(symbol,d,slot,session)));
     // Missing front IV fails the run. A saved but unpriced back month
     // remains visible in incidents and recovery without masking real outages.
-    const healthy=results.every((r,i)=>r.status==='fulfilled' &&
+    let extrasOK=true;
+    if (staging) {
+      // Space the extra requests away from front pairs and the Google burst.
+      const extras=dates.filter(d=>d>chosen.at(-1));
+      if (extras.length) {
+        await new Promise(resolve=>setTimeout(resolve,1600));
+        const more=await Promise.allSettled(extras.map(d=>chain(symbol,d,slot,session,false)));
+        extrasOK=more.every(r=>r.status==='fulfilled' && r.value===true);
+      }
+      // Bounded catch-up after a weekend. This table holds temporary copies only.
+      await staging.prepare('DELETE FROM chains WHERE (minute,expiry) IN (SELECT minute,expiry FROM chains WHERE minute < ? ORDER BY minute,expiry LIMIT 32)')
+        .bind(slot-5*86400000).run();
+    }
+    const healthy=extrasOK && results.every((r,i)=>r.status==='fulfilled' &&
       (r.value===true || (i>0 && r.value==='unpriced')));
     if (results.some(r=>r.status==='rejected')) throw new Error('worker');
     requireValid(chosen.length===2,'missing expiry');
