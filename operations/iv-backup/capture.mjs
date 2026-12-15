@@ -1,4 +1,5 @@
-// Private IV-only archive. No dependency on Google, GitHub or the dashboard.
+// Private archive. No dependency on Google, GitHub or the dashboard.
+import {selectedContracts,storeQuotes,storeFutures} from './books.mjs';
 export const indices = Object.freeze({
   NIFTY:'NSE_INDEX|Nifty 50', BANKNIFTY:'NSE_INDEX|Nifty Bank',
   SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service',
@@ -116,13 +117,15 @@ async function get(env,path,params) {
   try {
     res=await fetch('https://api.upstox.com/v2/'+path+suffix,{
       headers:{Accept:'application/json', Authorization:'Bearer '+env.UPSTOX_ANALYTICS},
-      redirect:'manual', cache:'no-store', signal:AbortSignal.timeout(8500)
+      redirect:'manual', cache:'no-store', signal:AbortSignal.timeout(path==='market-quote/quotes'?3800:8500)
     });
   } catch { throw new Error('transport'); }
   requireValid(res.ok,'broker '+res.status);
   let body;
   try { body=await res.json(); } catch { throw new Error('invalid response'); }
-  requireValid(body.status==='success' && Array.isArray(body.data),'invalid envelope');
+  const shape=path==='market-quote/quotes' ? body.data && typeof body.data==='object' && !Array.isArray(body.data) :
+    Array.isArray(body.data);
+  requireValid(body.status==='success' && shape,'invalid envelope');
   return body.data;
 }
 
@@ -155,7 +158,7 @@ export async function stageChain(db,record,rows) {
     .bind(minute,expiry,symbol,start,end,body).run();
 }
 
-export async function captureChain(env,symbol,expiry,slot,session,near=true) {
+export async function captureChain(env,symbol,expiry,slot,session,near=true,front=false) {
   const db=env[symbol];
   try {
     const start=Date.now();
@@ -169,6 +172,19 @@ export async function captureChain(env,symbol,expiry,slot,session,near=true) {
       catch (err) {
         await incident(db,slot,'stage/'+expiry,err);
         return false;
+      }
+    }
+    if (staging) {
+      try {
+        const anchor=await dated(db,'anchor/'+session.day+'/'+expiry,async()=>record[6]);
+        const m=(slot/60000+330)%1440;
+        const wide=front && ['NIFTY','BANKNIFTY'].includes(symbol) && [560,565,915].includes(m);
+        const plan=selectedContracts(symbol,expiry,rows,anchor,wide);
+        const until=expiry===session.day?session.cutoff:session.end+60000;
+        if(!await storeQuotes(staging,(path,params)=>get(env,path,params),symbol,slot,expiry,plan,until))
+          await incident(db,slot,'quotes/'+expiry,new Error('late quote'));
+      } catch (err) {
+        await incident(db,slot,'quotes/'+expiry,err);
       }
     }
     if (!near) return true;
@@ -192,7 +208,12 @@ export async function captureIndex(env,symbol,slot,session,chain) {
       await get(env,'option/contract',{instrument_key:indices[symbol]}),symbol,session.day));
     const chosen=activeDates(dates,session,Date.now());
     requireValid(chosen.length,'missing expiry');
-    const results=await Promise.allSettled(chosen.map(d=>chain(symbol,d,slot,session)));
+    // Outages in futures discovery or full quotes never suppress the option chain.
+    const reference=staging && storeFutures(staging,(path,params)=>get(env,path,params),symbol,slot,
+      session,indices[symbol],dates,(id,load)=>dated(db,id,load)).then(ok=>{
+        if(!ok) throw Error('missing expiry');
+      }).catch(err=>incident(db,slot,'reference',err));
+    const results=await Promise.allSettled(chosen.map((d,i)=>chain(symbol,d,slot,session,true,i===0)));
     // Missing front IV fails the run. A saved but unpriced back month
     // remains visible in incidents and recovery without masking real outages.
     let extrasOK=true;
@@ -201,11 +222,16 @@ export async function captureIndex(env,symbol,slot,session,chain) {
       const extras=dates.filter(d=>d>chosen.at(-1));
       if (extras.length) {
         await new Promise(resolve=>setTimeout(resolve,1600));
-        const more=await Promise.allSettled(extras.map(d=>chain(symbol,d,slot,session,false)));
+        // Five index calls + up to 25 child calls + the timer stay under 32.
+        const more=await Promise.allSettled(extras.map((d,i)=>i<6 ? chain(symbol,d,slot,session,false) :
+          captureChain(env,symbol,d,slot,session,false)));
         extrasOK=more.every(r=>r.status==='fulfilled' && r.value===true);
       }
+      await reference;
       // Bounded catch-up after a weekend. This table holds temporary copies only.
-      await staging.prepare('DELETE FROM chains WHERE (minute,expiry) IN (SELECT minute,expiry FROM chains WHERE minute < ? ORDER BY minute,expiry LIMIT 32)')
+      await staging.prepare('DELETE FROM chains WHERE (minute,expiry) IN (SELECT minute,expiry FROM chains WHERE minute < ? ORDER BY minute,expiry LIMIT 11)')
+        .bind(slot-5*86400000).run();
+      await staging.prepare('DELETE FROM books WHERE (minute,label) IN (SELECT minute,label FROM books WHERE minute < ? ORDER BY minute,label LIMIT 11)')
         .bind(slot-5*86400000).run();
     }
     const healthy=extrasOK && results.every((r,i)=>r.status==='fulfilled' &&
