@@ -596,12 +596,9 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "53fb615494f7e5c7e656c4bf263fe5cca62feae81c41438ed262e82d053014f3",
+    "digest": "0e108662fc762b9353808bb0e8ea36e4257cee85cf9f6c1024d0703487f526da",
     "files": 383,
     "missing": [],
-    "pendingDailyClose": [
-      "BANKNIFTY",
-      "NIFTY"
-    ]
+    "pendingDailyClose": []
   }
 }
