@@ -1,0 +1,391 @@
+"""Reconcile complete IST session minutes. Writes verified private supplements only."""
+import argparse
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta
+import gzip
+import hashlib
+from io import BytesIO
+import json
+import math
+import os
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import time as clock
+import tomllib
+import zlib
+
+import requests
+
+from scripts.replay_capture_source import fetch_captures, session_sources
+from scripts.update_session_archive import GROUPS, IST, ROOT, exchange_windows
+from scripts.import_replay_sessions import minute_ranges
+
+START = "2026-12-15"
+KEYS = {"NIFTY": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank",
+        "SENSEX": "BSE_INDEX|SENSEX", "FINNIFTY": "NSE_INDEX|Nifty Fin Service",
+        "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT"}
+SIDES = ("call_options", "put_options")
+MIN = 60000
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("Invalid snapshot evidence")
+
+
+def positive(n):
+    return type(n) in (float, int) and math.isfinite(n) and n > 0
+
+
+def as_time(ms):
+    return datetime.fromtimestamp(ms / 1000, IST)
+
+
+def minute(dt):
+    return int(dt.timestamp() // 60) * MIN
+
+
+def ranges(ms):
+    return minute_ranges({as_time(t) for t in ms})
+
+
+def unzip(raw):
+    with gzip.GzipFile(fileobj=BytesIO(raw)) as stream:
+        value = stream.read(40_000_001)
+    check(len(value) <= 40_000_000)
+    return json.loads(value)
+
+
+def calendar(periods, until):
+    slots = set()
+    for i, (start, end) in enumerate(periods):
+        limit = minute(end) + (MIN if i == len(periods)-1 else 0)
+        slots.update(range(minute(start), min(until, limit), MIN))
+    start, end = periods[0][0], periods[-1][1]
+    cutoff = min(end, start.replace(hour=15, minute=30)) if start.time() == time(9, 15) else end
+    return slots, minute(cutoff)
+
+
+def contract_check(sym, c, p):
+    prefix = 'BSE_FO|' if sym == 'SENSEX' else 'NSE_FO|'
+    check(isinstance(c, str) and isinstance(p, str) and c != p and c.startswith(prefix) and p.startswith(prefix))
+
+
+def inspect_chain(sym, expiry, rows):
+    """Return actual nearest strike and side IDs. Zero IV is a quality gap, not a missing file."""
+    check(isinstance(rows, list) and rows)
+    spot = rows[0]['underlying_spot_price']
+    check(positive(spot))
+    grid = {}
+    for row in rows:
+        k = row['strike_price']
+        check(row['underlying_key'] == KEYS[sym] and row['expiry'] == expiry and
+              positive(k) and k not in grid and positive(row.get('underlying_spot_price')))
+        grid[k] = row
+    check(min(grid) <= spot <= max(grid))
+    k = min(grid, key=lambda v: (abs(v - spot), v))
+    pair = [grid[k][s] for s in SIDES]
+    keys = [s['instrument_key'] for s in pair]
+    contract_check(sym, *keys)
+    for side in pair:
+        check(isinstance(side.get('market_data'), dict) and isinstance(side.get('option_greeks'), dict))
+    return (k, *keys), all(positive(s['option_greeks'].get('iv')) for s in pair)
+
+
+BAD = (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError, zlib.error, EOFError, OverflowError)
+
+
+def scan_google(doc, day, group, native):
+    check(doc['provider'] == 'Upstox' and doc['day'] == day and doc['mode'] == 'snapshot'
+          and doc['status'] in ('complete', 'partial') and (doc.get('feed') == 'index-pilot') == (group == 'secondary'))
+    check(isinstance(doc['records'], list))
+    for rec in doc['records']:
+        try:
+            sym, _, exp = rec['label'].partition('|')
+            if sym not in GROUPS[group]:
+                continue
+            dt = datetime.fromisoformat(rec.get('chain_retrieved_at') or rec['retrieved_at'])
+            check(dt.tzinfo is not None and dt.astimezone(IST).date().isoformat() == day)
+            check(exp >= day and exp in doc['catalogue']['indices'][sym]['option_expiries'])
+            info = inspect_chain(sym, exp, rec['data'])
+            key = (minute(dt), exp)
+            if key not in native[sym] or info[1]:
+                native[sym][key] = info
+        except BAD:
+            continue
+
+
+def native_inventory(group, day, directory):
+    native = {sym: {} for sym in GROUPS[group]}
+    rejected = 0
+    with session_sources((group,)) as sources:
+        reader = sources[group]
+        files = reader.inventory(day, day).get(day, [])
+        for i in range(0, len(files), 32):
+            batch = files[i:i+32]
+            try:
+                paths = fetch_captures(reader, day, directory, batch)
+            except (OSError, RuntimeError, ValueError):
+                paths = []
+                for item in batch:
+                    try:
+                        paths.extend(fetch_captures(reader, day, directory, [item]))
+                    except (OSError, RuntimeError, ValueError):
+                        rejected += 1
+            for path in paths:
+                try:
+                    scan_google(unzip(path.read_bytes()), day, group, native)
+                except BAD:
+                    rejected += 1
+    return native, rejected
+
+
+class D1:
+    def __init__(self):
+        account = os.environ['VL_D1_ACCOUNT_ID'].strip()
+        check(re.fullmatch(r'[a-fA-F0-9]{32}', account))
+        self.base = f'https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/'
+        self.auth = {'Authorization': 'Bearer ' + os.environ['VL_D1_READ_TOKEN'].strip()}
+        cfg = tomllib.loads((ROOT / 'operations/iv-backup/wrangler.toml').read_text())
+        listed = requests.get(self.base.rstrip('/'), headers=self.auth, timeout=(8, 25), allow_redirects=False)
+        check(listed.status_code == 200)
+        names = {item['name']: item['uuid'] for item in listed.json()['result']}
+        self.ids = {row['binding']: names[row['database_name']] for row in cfg['d1_databases']}
+        self.sizes = {}
+
+    def read(self, name, sql, params=()):
+        check(sql.startswith('SELECT ') and re.fullmatch('[0-9a-f-]{36}', self.ids[name]))
+        for attempt in range(4):
+            try:
+                r = requests.post(self.base+self.ids[name]+'/query', headers=self.auth,
+                                  json={'sql': sql, 'params': list(params)}, allow_redirects=False, timeout=(8, 60))
+                if r.status_code not in (429, 500, 502, 503, 504):
+                    if r.status_code != 200:
+                        raise RuntimeError(f'D1 read HTTP {r.status_code}')
+                    result = r.json()['result'][0]
+                    check(result['success'])
+                    self.sizes[name] = int(result['meta']['size_after'])
+                    return result['results']
+            except requests.RequestException:
+                pass
+            clock.sleep(2 ** attempt)
+        raise RuntimeError("D1 read interrupted")
+
+    def catalogue(self, sym, day):
+        rows = self.read(sym, 'SELECT data FROM daily WHERE id IN (?,?) ORDER BY length(id) DESC', ['listed/'+day, day])
+        dates = json.loads(rows[0]['data'])
+        check(dates and dates == sorted(set(dates)) and all(date.fromisoformat(d).isoformat() == d and d >= day for d in dates))
+        return dates
+
+    def coverage(self, sym, slots):
+        sql = 'SELECT minute,expiry FROM {} WHERE minute BETWEEN ? AND ?'
+        return {name: {(r['minute'], r['expiry']) for r in self.read(db, sql.format(name), [min(slots), max(slots)])}
+                for db, name in ((sym, 'iv'), ('EOD_'+sym, 'chains'))}
+
+    def fetch(self, sym, wanted, full):
+        # Bound both SQL parameter count and REST response size. Never fetch an entire healthy session.
+        keys = sorted(wanted)
+        step = 24 if full else 45
+        select = ('minute,expiry,symbol,requested_ms,received_ms,hex(payload) AS body FROM chains' if full else '* FROM iv')
+        for i in range(0, len(keys), step):
+            subset = keys[i:i+step]
+            match = ','.join(['(?,?)'] * len(subset))
+            sql = f'SELECT {select} WHERE (minute,expiry) IN (VALUES {match}) ORDER BY minute,expiry'
+            for r in self.read(('EOD_' if full else '') + sym, sql, [v for k in subset for v in k]):
+                check((r['minute'], r['expiry']) in subset)
+                yield r
+
+
+def validate(row, sym, full):
+    key = row['minute'], row['expiry']
+    check(row['symbol'] == sym and key[0] <= row['requested_ms'] <= row['received_ms'] < key[0]+MIN)
+    if full:
+        rows = unzip(bytes.fromhex(row.pop('body')))
+        details = inspect_chain(sym, key[1], rows)
+        row['chain'] = rows
+        return details
+    contract_check(sym, row['call_key'], row['put_key'])
+    grid = json.loads(row['strikes'])
+    check(0 < len(grid) <= 41 and positive(row['spot']))
+    prior = 0
+    for k, c, p in grid:
+        check(positive(k) and k > prior and all(x is None or positive(x) for x in (c, p)))
+        prior = k
+    center = min(grid, key=lambda r: (abs(r[0]-row['spot']), r[0]))
+    check(center == [row['atm'], row['call_iv'], row['put_iv']])
+    row['strikes'] = grid
+    return (row['atm'], row['call_key'], row['put_key']), all(positive(v) for v in center[1:])
+
+def reconcile(sym, day, periods, until, native, db):
+    slots, cutoff = calendar(periods, until)
+    check(slots)
+    dates = sorted(set(db.catalogue(sym, day)) | {e for t, e in native if t in slots})
+    demand = {t: [d for d in dates if d > day or (d == day and t < cutoff)] for t in slots}
+    check(all(demand.values()))
+    expected = {(t, exp) for t, ds in demand.items() for exp in ds}
+    near = {(t, exp) for t, ds in demand.items() for exp in ds[:2]}
+    front = {(t, ds[0]) for t, ds in demand.items()}
+    missing = expected - native.keys()
+    inventory = db.coverage(sym, slots)
+    backfilled, extras, rejected = {}, [], 0
+    # When an original exists with zero ATM IV, accept another observation
+    # only for exactly the same contract and keep both timestamps distinct.
+    iv_gaps = {k for k in near & native.keys() if not native[k][1]}
+    for full, table in [(True, 'chains'), (False, 'iv')]:
+        wanted = (missing if full else ((missing & near) | iv_gaps)) & inventory[table] - backfilled.keys()
+        for row in db.fetch(sym, wanted, full):
+            key = row['minute'], row['expiry']
+            try:
+                check(key in wanted and key not in backfilled)
+                identity, valid = validate(row, sym, full)
+                if key in iv_gaps and (not valid or identity != native[key][0]):
+                    continue
+            except BAD:
+                rejected += 1
+                continue
+            backfilled[key] = (full, valid)
+            extras.append(dict(row, kind='chain' if full else 'iv', reason='unpriced' if key in iv_gaps else 'absent'))
+    complete = {k for k, v in backfilled.items() if v[0]}
+    usable = {k for k, v in backfilled.items() if v[1]} | {k for k in expected & native.keys() if native[k][1]}
+    gaps = {t for t, e in missing}
+    partial = {t for t, e in missing - complete}
+    unpriced = {t for t, e in front - usable}
+    no_record = {t for t, e in front - native.keys() - backfilled.keys()}
+    missed_backup = {t for t, e in expected - inventory['chains']}
+    missed_iv = {t for t, e in near - inventory['iv']}
+    report = dict(expectedMinutes=len(slots), expectedChains=len(expected), googleMissingChains=len(missing),
+                  missingGoogleMinutes=ranges(gaps), restoredChainMinutes=len(gaps-partial),
+                  recoveredChains=len(complete), ivOnlyRecords=len(extras)-len(complete),
+                  recoveredFrontPairs=len((front & usable) & backfilled.keys()),
+                  frontAvailable=len(slots-unpriced), missingFrontIV=ranges(unpriced),
+                  missingFrontSnapshot=ranges(no_record), incompleteChains=ranges(partial),
+                  nextUnavailable=len((near-front)-usable), rejectedBackupRecords=rejected,
+                  missingBackupChains=ranges(missed_backup), missingBackupIVReceipts=ranges(missed_iv))
+    return report, sorted(extras, key=lambda r: (r['minute'], r['expiry']))
+
+
+def encode(data):
+    return json.dumps(data, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+
+
+class Archive:
+    """Content-addressed, private recovery packs. Never update a Google snapshot."""
+    def __init__(self, path):
+        from scripts.dhan_options_downloader import DriveMirror, drive_credentials
+        self.path = path
+        self.mirror = DriveMirror(os.environ['DHAN_STAGING_FOLDER_ID'], path, drive_credentials(),
+                                  history_name='upstox-eod-recovery')
+        self.folder = self.mirror.history_id
+        permissions = self.mirror.service.permissions().list(fileId=self.folder, fields='permissions(type)').execute()
+        check(permissions['permissions'] and all(p['type'] == 'user' for p in permissions['permissions']))
+        self.files = self.mirror._list_children(self.folder)
+
+    def store(self, label, payload):
+        data = gzip.compress(encode(payload), compresslevel=5, mtime=0)
+        digest = hashlib.sha256(data).hexdigest()
+        name = f'{label}-{digest}.json.gz'
+        path = self.path / name
+        path.write_bytes(data)
+        item = self.files.get(name)
+        if item is None:
+            item = self.mirror._upload_file(self.folder, path, 'application/gzip', children=self.files)
+            self.files[name] = item
+        check(item['md5Checksum'] == hashlib.md5(data, usedforsecurity=False).hexdigest())
+        verify = self.path / ('readback-' + label)
+        self.mirror._download_file(item['id'], verify)
+        check(hashlib.sha256(verify.read_bytes()).hexdigest() == digest)
+        return name
+
+
+def write_summary(line):
+    print(line, flush=True)
+    if os.getenv('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
+            print(line, file=stream)
+
+
+def run(day, now, root, *, through=None, db=None, archive=None, source=native_inventory, windows=None):
+    check(START <= date.fromisoformat(day).isoformat() == day <= now.date().isoformat())
+    if windows is None:
+        windows = exchange_windows(day)
+    until = minute(now - timedelta(minutes=1))
+    if through:
+        check(re.fullmatch(r'\d\d:\d\d', through))
+        until = minute(datetime.fromisoformat(day+'T'+through).replace(tzinfo=IST)) + MIN
+        check(until <= minute(now - timedelta(minutes=1)))
+    if not windows:
+        from volatility_lab.core.market_calendar import session_window
+        check(not session_window(day))
+        write_summary('No scheduled session on '+day)
+        return None
+    if not through and until <= minute(max(periods[-1][1] for periods in windows.values())):
+        write_summary('Session still open. Keeping prior findings for the next pass.')
+        return None
+    db = db or D1()
+    archive = archive or Archive(root)
+    report = {'day': day, 'through': through, 'schema': 1, 'indices': {}}
+    findings = []
+    write_summary(f'## {day} IST · '+('through '+through if through else 'closed session'))
+    write_summary('|Index|Expected minutes|Google missing chains|Cloudflare chains|IV-only records|Front IV minutes|')
+    write_summary('|---|---:|---:|---:|---:|---:|')
+    for group, symbols in GROUPS.items():
+        try:
+            originals, rejected = source(group, day, root / group)
+            if rejected:
+                findings.append(f'{day} {group} had {rejected} unreadable files.')
+        except Exception as err:
+            # Unknown inventory never means all slots are missing.
+            findings.append(f'{day} {group} inventory unavailable ({type(err).__name__}).')
+            continue
+        for sym in symbols:
+            try:
+                exchange = 'BFO' if sym == 'SENSEX' else 'NFO'
+                if exchange not in windows:
+                    findings.append(f'{day} {sym} has no verified exchange window.')
+                    continue
+                summary, rows = reconcile(sym, day, windows[exchange], until, originals[sym], db)
+                if rows:
+                    summary['privatePack'] = archive.store(day+'-'+sym, {
+                        'schema': 1, 'day': day, 'symbol': sym, 'source': 'Upstox via Cloudflare',
+                        'timezone': 'Asia/Kolkata', 'records': rows})
+                report['indices'][sym] = summary
+                write_summary('|'+sym+'|'+ '|'.join(str(summary[k]) for k in (
+                    'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'frontAvailable'))+'|')
+                for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts'):
+                    if summary[k]:
+                        findings.append(f'{day} {sym} {k} '+', '.join(summary[k][:12]) + (' …' if len(summary[k]) > 12 else ''))
+                if summary['rejectedBackupRecords']:
+                    findings.append(f'{day} {sym} invalid Cloudflare data withheld.')
+            except Exception as err:
+                findings.append(f'{day} {sym} verification or Drive readback failed ({type(err).__name__}).')
+    for name, size in sorted(db.sizes.items()):
+        if size >= 350_000_000:
+            findings.append(f'{name} storage at {size / 1e6:.1f} MB of 500 MB.')
+    if sum(db.sizes.values()) >= 3_500_000_000:
+        findings.append('Cloudflare D1 storage at or above 70% of 5 GB.')
+    report['findings'] = findings
+    archive.store(day+'-report', report)
+    for msg in findings:
+        write_summary('- '+msg)
+    if len(report['indices']) != len(KEYS):
+        raise RuntimeError('Not all five indices verified. See summary.')
+    return findings
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--day', type=date.fromisoformat)
+    parser.add_argument('--through', help='Optional inclusive IST minute for an intraday run')
+    parser.add_argument('--report', required=True, type=Path)
+    args = parser.parse_args()
+    now = datetime.now(IST)
+    day = args.day or (now.date()-timedelta(days=int(now.hour < 8)))
+    with TemporaryDirectory() as tmp:
+        result = run(str(day), now, Path(tmp), through=args.through)
+    if result is not None:
+        args.report.write_bytes(encode(result))
+
+
+if __name__ == '__main__':
+    main()

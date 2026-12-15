@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {recover,validate} from '../../operations/iv-backup/recover.mjs';
@@ -16,7 +17,7 @@ for (const sym of symbols) {
     const statement=db.prepare(sql);
     return {bind(...values){return {
       async first(name){return statement.get(...values)?.[name]??null;},
-      async run(){return statement.run(...values);}
+      async run(){return statement.run(...values.map(v=>v instanceof ArrayBuffer?new Uint8Array(v):v));}
     };}};
   }};
 }
@@ -25,7 +26,7 @@ const periods=['BFO','NFO'].map(exchange=>({exchange,start_time:time('09:15:00')
 const quotes=(key,expiry)=>Array.from({length:51},(_,i)=>{
   const prefix=key.startsWith('BSE')?'BSE_FO|':'NSE_FO|';
   return {underlying_key:key, expiry, underlying_spot_price:10002,strike_price:8750+i*50,
-    call_options:{instrument_key:prefix+(2*i),option_greeks:{iv:14}},
+    call_options:{instrument_key:prefix+(2*i),market_data:{oi:250000,ltp:13.25},option_greeks:{iv:14,delta:0.5,theta:-2.7,gamma:0.001}},
     put_options:{instrument_key:prefix+(2*i+1),option_greeks:{iv:18}}};
 });
 let now=time('09:15:02'), outage=false, invalidIV=false, missingBack=false, forbidden=0;
@@ -132,6 +133,25 @@ try {
   assert.throws(()=>check(data,minuteOf(now)+60000),/late quote/);
   data[25].put_options.instrument_key=data[25].call_options.instrument_key;
   assert.throws(()=>check(data),/keys/);
+  assert.equal(forbidden,1);
+  const cacheDDL=readFileSync(new URL('../../operations/iv-backup/buffer.sql',import.meta.url),'utf8');
+  for(const s of symbols){
+    dbs[s].exec(cacheDDL);
+    env['EOD_'+s]=env[s];
+    dbs[s].prepare("INSERT INTO chains VALUES(1,'old','x',1,1,x'01')").run();
+  }
+  await run();
+  for(const s of symbols){
+    const staged=rows(s,'SELECT * FROM chains ORDER BY expiry');
+    assert.deepEqual(staged.map(r=>r.expiry),dates);
+    assert.deepEqual(JSON.parse(gunzipSync(staged[0].payload)),quotes(indices[s],day));
+    assert.equal(rows(s,'SELECT * FROM iv WHERE minute='+minuteOf(now)).length,2);
+  }
+  now+=60000;
+  dbs.SENSEX.exec('DROP TABLE chains');
+  await assert.rejects(run(),/incomplete/);
+  assert.equal(rows('SENSEX','SELECT * FROM iv WHERE minute='+minuteOf(now)).length,2);
+  assert.equal(rows('NIFTY','SELECT * FROM chains WHERE minute='+minuteOf(now)).length,3);
   assert.equal(forbidden,1);
   console.log('PASS: all five indices captured during simulated Google outage. Duplicate, failure isolation, expiry roll and IV validity verified.');
 } finally {

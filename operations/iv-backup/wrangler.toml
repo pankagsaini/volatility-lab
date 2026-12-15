@@ -29,3 +29,23 @@ database_name = "vl-iv-finnifty"
 [[d1_databases]]
 binding = "MIDCPNIFTY"
 database_name = "vl-iv-midcpnifty"
+
+[[d1_databases]]
+binding = "EOD_NIFTY"
+database_name = "vl-eod-nifty"
+
+[[d1_databases]]
+binding = "EOD_BANKNIFTY"
+database_name = "vl-eod-banknifty"
+
+[[d1_databases]]
+binding = "EOD_SENSEX"
+database_name = "vl-eod-sensex"
+
+[[d1_databases]]
+binding = "EOD_FINNIFTY"
+database_name = "vl-eod-finnifty"
+
+[[d1_databases]]
+binding = "EOD_MIDCPNIFTY"
+database_name = "vl-eod-midcpnifty"
