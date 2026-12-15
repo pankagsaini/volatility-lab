@@ -16,9 +16,10 @@ from scripts.check_capture_health import GROUPS, IST, MINUTE, PUBLIC, fetch, ses
 PAGES = "pages.yml"
 IV = "expiry-iv.yml"
 DRIVE = "rolling-drive.yml"
-ACTIVE = (PAGES, IV, DRIVE, watch.ARCHIVE, watch.RECOVERY)
+SNAPSHOTS = "snapshot-recovery.yml"
+ACTIVE = (PAGES, IV, DRIVE, watch.ARCHIVE, watch.RECOVERY, SNAPSHOTS)
 HOUR = 60 * MINUTE
-MAX_AGE = {PAGES: HOUR, IV: 30 * MINUTE, DRIVE: 5 * HOUR, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR}
+MAX_AGE = {PAGES: HOUR, IV: 30 * MINUTE, DRIVE: 5 * HOUR, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR, SNAPSHOTS: 2 * HOUR}
 SCHEDULER = "volatility-lab-scheduler[bot]"
 DOMAIN = "volatilitylab.in"
 # Verified lower bound from NIXI. Avoid polling the registry on every run for most of the year.
@@ -181,6 +182,16 @@ def due(history, now, since, cooldown):
         if datetime.fromisoformat(r["updated_at"]) >= now - cooldown:
             return False
     return True
+
+
+def snapshot_cutoff(now, windows):
+    """Let the EOD cron run first. Match the audit's IST rollover at 08:00."""
+    day = now.date() - timedelta(days=int(now.hour < 8))
+    ends = [end for periods in windows.values() for _, end in periods]
+    if not ends or day < date(2026, 12, 15):
+        return None
+    ready = max(max(ends) + 2 * MINUTE, datetime.combine(day, time(16, 17), IST))
+    return ready if now >= ready + 45 * MINUTE else None
 
 
 def page_cutoff(now):
@@ -367,6 +378,12 @@ def main(*, report_only=False):
         if any(start <= now <= end + HOUR for group in windows.values() for start, end in group):
             start(IV, now - 14 * MINUTE, 10 * MINUTE)
 
+    def eod_recovery():
+        day = now.date() - timedelta(days=int(now.hour < 8))
+        since = snapshot_cutoff(now, sessions(day))
+        if since:
+            start(SNAPSHOTS, since, HOUR)
+
     def archive_backlog():
         history = running.get(watch.RECOVERY)
         if history and backlog_pending(history):
@@ -426,6 +443,7 @@ def main(*, report_only=False):
     start(PAGES, page_cutoff(now), 40 * MINUTE)
     guard("Expiry schedule", market)
     guard("Post-close archive and publication", verify)
+    guard("EOD option snapshots", eod_recovery)
     guard("Older candle recovery", archive_backlog)
     guard("Exchange calendar", lambda: alerts.extend(calendar_alerts(now, fetch("https://volatilitylab.in/exchange-calendar.json"))))
     guard("Cache and backup storage", storage)

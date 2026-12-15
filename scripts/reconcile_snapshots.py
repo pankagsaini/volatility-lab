@@ -174,6 +174,8 @@ class D1:
 
     def catalogue(self, sym, day):
         rows = self.read(sym, 'SELECT data FROM daily WHERE id IN (?,?) ORDER BY length(id) DESC', ['listed/'+day, day])
+        if not rows:
+            return []
         dates = json.loads(rows[0]['data'])
         check(dates and dates == sorted(set(dates)) and all(date.fromisoformat(d).isoformat() == d and d >= day for d in dates))
         return dates
@@ -233,7 +235,8 @@ def reconcile(sym, day, periods, until, native, db):
     # only for exactly the same contract and keep both timestamps distinct.
     iv_gaps = {k for k in near & native.keys() if not native[k][1]}
     for full, table in [(True, 'chains'), (False, 'iv')]:
-        wanted = (missing if full else ((missing & near) | iv_gaps)) & inventory[table] - backfilled.keys()
+        candidates = missing if full else ((missing & near) | iv_gaps)
+        wanted = (candidates & inventory[table]) - backfilled.keys()
         for row in db.fetch(sym, wanted, full):
             key = row['minute'], row['expiry']
             try:
@@ -256,6 +259,7 @@ def reconcile(sym, day, periods, until, native, db):
     missed_iv = {t for t, e in near - inventory['iv']}
     report = dict(expectedMinutes=len(slots), expectedChains=len(expected), googleMissingChains=len(missing),
                   missingGoogleMinutes=ranges(gaps), restoredChainMinutes=len(gaps-partial),
+                  restoredGoogleGaps=ranges(gaps-partial),
                   recoveredChains=len(complete), ivOnlyRecords=len(extras)-len(complete),
                   recoveredFrontPairs=len((front & usable) & backfilled.keys()),
                   frontAvailable=len(slots-unpriced), missingFrontIV=ranges(unpriced),
@@ -327,8 +331,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     report = {'day': day, 'through': through, 'schema': 1, 'indices': {}}
     findings = []
     write_summary(f'## {day} IST · '+('through '+through if through else 'closed session'))
-    write_summary('|Index|Expected minutes|Google missing chains|Cloudflare chains|IV-only records|Front IV minutes|')
-    write_summary('|---|---:|---:|---:|---:|---:|')
+    write_summary('|Index|Minutes|Missing Google chains|Restored chains|IV-only records|Recovered front pairs|Valid front minutes|')
+    write_summary('|---|---:|---:|---:|---:|---:|---:|')
     for group, symbols in GROUPS.items():
         try:
             originals, rejected = source(group, day, root / group)
@@ -351,7 +355,7 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                         'timezone': 'Asia/Kolkata', 'records': rows})
                 report['indices'][sym] = summary
                 write_summary('|'+sym+'|'+ '|'.join(str(summary[k]) for k in (
-                    'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'frontAvailable'))+'|')
+                    'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'recoveredFrontPairs', 'frontAvailable'))+'|')
                 for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts'):
                     if summary[k]:
                         findings.append(f'{day} {sym} {k} '+', '.join(summary[k][:12]) + (' …' if len(summary[k]) > 12 else ''))
@@ -359,6 +363,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                     findings.append(f'{day} {sym} invalid Cloudflare data withheld.')
             except Exception as err:
                 findings.append(f'{day} {sym} verification or Drive readback failed ({type(err).__name__}).')
+    # Missing sources must never be interpreted as healthy. The operator
+    # still receives the verified packs for any working indices.
     for name, size in sorted(db.sizes.items()):
         if size >= 350_000_000:
             findings.append(f'{name} storage at {size / 1e6:.1f} MB of 500 MB.')

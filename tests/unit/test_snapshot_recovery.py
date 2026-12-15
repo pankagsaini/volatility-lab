@@ -131,3 +131,14 @@ def test_own_incident():
         return {'number': 1, 'body': data['body'], 'state': 'open', 'assignees': [{'login': 'owner'}]}
     notify('owner/lab', ['coverage'], recovery=True, api=api)
     assert len(sent) == 1 and 'snapshot-recovery.yml' in sent[0]['body']
+
+
+def test_schedule_delay_and_overnight_catchup():
+    from scripts.continuity import snapshot_cutoff
+    day = START.replace(hour=16, minute=17)
+    assert snapshot_cutoff(day, WINDOWS) is None
+    assert snapshot_cutoff(day + timedelta(hours=1), WINDOWS) == day
+    assert snapshot_cutoff(day + timedelta(hours=10), WINDOWS) == day
+    assert snapshot_cutoff(day + timedelta(hours=10), {}) is None
+    late = {'BFO': [(day, day + timedelta(hours=4))]}
+    assert snapshot_cutoff(day + timedelta(hours=2), late) is None
