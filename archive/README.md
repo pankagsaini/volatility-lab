@@ -2,16 +2,16 @@
 
 ## Find a recorded trading session
 
-1. Open the [published replay manifest](https://volatilitylab.in/backtest-data/replay/manifest.json) and find the index and trading date. Each entry identifies the file, its SHA-256 digest and its recorded time range.
+1. Find the date and index in the [baseline manifest](backtest/replay/manifest.json) or the [incremental manifest](https://github.com/pankagsaini/volatility-lab/blob/backtest-session-data/replay/manifest.json). These describe the frozen research archive.
 2. Check the recorded expiries. For sessions with coverage receipts, `coverage` summarizes the index and `coverageByExpiry` summarizes each contract expiry. A recovered candle establishes a minute price. A two-sided book for a particular strike requires its own quote evidence.
-3. For the underlying data, open the [baseline sessions](backtest/replay/) or the [incremental sessions](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data/replay). When both have the same index and date, the approved incremental entry supplies the published session. The digest and archive revision in the published manifest identify the release to reproduce.
+3. Check the session bytes against the recorded SHA-256 before use. Current sessions remain in private Drive.
 
 ## Where data belongs
 
 | Collection | Location and purpose |
 | --- | --- |
 | Baseline custom Backtest data | [backtest/](backtest/) holds the checked-in replay manifest, index/day files, historical prices and dated contract inputs. The replay engine also lives here. |
-| Ongoing capture imports | The [session-data branch](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data) holds new replay files and the two collectors’ import receipts. The [archive workflow](../.github/workflows/session-archive.yml) updates it after trading sessions. |
+| Ongoing capture checks | The [session-data branch](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data) holds both collectors’ import receipts for gap recovery. |
 | Live website data | [Website source](../docs/) contains the desk and bundled snapshots. [Pages](../.github/workflows/pages.yml) assembles the public release and refreshes the market data. Use the [published checksums](https://volatilitylab.in/release.sha256) to identify the files served by the website. |
 | Python reference data | [Packaged data](../volatility_lab/data/) supplies the local runtime with dated inputs, fee schedules and reference snapshots. |
 | Historical research evidence | [Alpha study](research/alpha/) contains experiment outputs and holdout results. [Freeze study](research/freeze/) contains policy decisions, closed rows, source hashes and stress results. Their assumptions are recorded in the [study reports](../handbook/reviews/README.md). |

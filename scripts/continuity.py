@@ -15,11 +15,10 @@ from scripts.check_capture_health import GROUPS, IST, MINUTE, PUBLIC, fetch, ses
 
 PAGES = "pages.yml"
 IV = "expiry-iv.yml"
-DRIVE = "rolling-drive.yml"
 SNAPSHOTS = "snapshot-recovery.yml"
-ACTIVE = (PAGES, IV, DRIVE, watch.ARCHIVE, watch.RECOVERY, SNAPSHOTS)
+ACTIVE = (PAGES, IV, watch.ARCHIVE, watch.RECOVERY, SNAPSHOTS)
 HOUR = 60 * MINUTE
-MAX_AGE = {PAGES: HOUR, IV: 30 * MINUTE, DRIVE: 5 * HOUR, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR, SNAPSHOTS: 2 * HOUR}
+MAX_AGE = {PAGES: HOUR, IV: 30 * MINUTE, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR, SNAPSHOTS: 2 * HOUR}
 SCHEDULER = "volatility-lab-scheduler[bot]"
 DOMAIN = "volatilitylab.in"
 # Verified lower bound from NIXI. Avoid polling the registry on every run for most of the year.
@@ -46,9 +45,6 @@ def enabled(name, *, repair=True):
 def run_alerts(name, history, now):
     """Keep the failure visible while the retry is queued or running."""
     issues = []
-    if name == DRIVE and not any(r["conclusion"] == "success" and
-                                  datetime.fromisoformat(r["updated_at"]) > now - 6 * HOUR for r in history):
-        issues.append("No successful private Drive sync in six hours. Check the scheduler and Google offline access.")
     active = [r for r in history if r["status"] != "completed"]
     if any(now - datetime.fromisoformat(r["created_at"]) >= MAX_AGE[name] for r in active):
         issues.append(f"{name} has an overdue queued or running job. Check the runner and concurrency queue.")
@@ -148,20 +144,6 @@ def calendar_alerts(now, data):
     return alerts
 
 
-def release_alerts(releases):
-    alerts = []
-    for release in releases:
-        tag = release["tag_name"]
-        if not tag.startswith("replay-"):
-            continue
-        assets = release["assets"]
-        if len(assets) >= 800:
-            alerts.append(f"{tag} has reached 800 of 1,000 GitHub release assets. Review replay storage.")
-        if any(a["size"] >= 16 * 2**20 for a in assets):
-            alerts.append(f"{tag} has a replay at or above 16 MiB. The Lab transfer limit is 20 MiB.")
-    return alerts
-
-
 def api_budget():
     # Check the actual job identity, not an anonymous runner IP or a local PAT.
     if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -201,7 +183,7 @@ def page_cutoff(now):
 
 
 def replay_quality(expected, published, openings=None):
-    """Expose the public default contract's evidence even after a private recovery pass."""
+    """Check the native minute and paired quote evidence from both collectors."""
     alerts, lines = [], []
     for row in published:
         sym = row["symbol"]
@@ -211,7 +193,7 @@ def replay_quality(expected, published, openings=None):
         by_expiry = row.get("coverageByExpiry", {})
         data = by_expiry.get(row.get("expiry")) or row.get("coverage")
         if not data:
-            alerts.append(f"{sym} {row['date']} has no public replay coverage receipt.")
+            alerts.append(f"{sym} {row['date']} has no capture coverage receipt.")
             continue
         native, total = data["nativeMinutes"], data["expectedMinutes"]
         recovered = data.get("candleOnlyMinutes", 0)
@@ -251,34 +233,31 @@ def replay_quality(expected, published, openings=None):
         print("\n".join(lines))
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as report:
-                report.write("\n### Public replay coverage by default expiry\n\n")
+                report.write("\n### Session coverage by index\n\n")
                 report.writelines(f"- {line}\n" for line in lines)
     return alerts
 
 
-def replay_audit(expected, receipts, saved, published):
-    """Only a matching dated, verified session counts as published."""
-    def catalog(rows):
-        return {(r["symbol"], r["date"]): r for r in rows}
-    local, live = catalog(saved), catalog(published)
-    missing, stale, gaps = set(), set(), {}
+
+def coverage_audit(expected, receipts):
+    """Use verified collector receipts even when the desk publishes no replays."""
+    missing, rows, gaps = set(), [], {}
     for group, symbols in GROUPS.items():
         for symbol in symbols:
-            day = expected["BFO" if symbol == "SENSEX" else "NFO"].date().isoformat()
+            close = expected.get("BFO" if symbol == "SENSEX" else "NFO")
+            if not close:
+                continue
+            day = close.date().isoformat()
             entry = receipts[group].get(day, {})
             coverage = entry.get("coverage", {}).get(symbol)
-            row = local.get((symbol, day), {})
             if (not entry.get("digest") or not coverage or symbol in entry.get("missing", [])
-                    or symbol in entry.get("pendingDailyClose", []) or not row.get("sha256")
-                    or row.get("points", 0) <= 0):
+                    or symbol in entry.get("pendingDailyClose", [])):
                 missing.add((day, symbol))
                 continue
-            published_row = live.get((symbol, day), {})
-            if any(published_row.get(k) != row.get(k) for k in ("sha256", "points", "first", "last", "coverage", "coverageByExpiry")):
-                stale.add((day, symbol))
+            rows.append({"symbol": symbol, "date": day, "coverage": coverage})
             if coverage["missingNativeRanges"]:
                 gaps.setdefault(day, {})[symbol] = entry["digest"]
-    return missing, stale, gaps
+    return missing, rows, gaps
 
 
 def credential_alerts(now, env):
@@ -408,20 +387,13 @@ def main(*, report_only=False):
                 listed = ", ".join(str(day) for day in days[:8])
                 alerts.append(f"{group} has {len(days)} outstanding older archive imports. "
                               f"Oldest dates {listed}. Check {group}-imports.json and the scheduled retry.")
-        saved = watch.api("contents/replay/manifest.json?ref=backtest-session-data", raw=True)
-        live = fetch("https://volatilitylab.in/backtest-data/replay/manifest.json")
-        if live.get("pagesReplayBytes", 0) > 256 * 2**20:
-            alerts.append("Pages replay exceeds 256 MiB. Check compression and monthly release storage.")
-        missing, stale, gaps = replay_audit(expected, receipts, saved["sessions"], live["sessions"])
-        alerts.extend(replay_quality(expected, live["sessions"], openings))
+        missing, rows, gaps = coverage_audit(expected, receipts)
+        alerts.extend(replay_quality(expected, rows, openings))
         if missing:
             alerts.append("Archive incomplete for " + ", ".join(d + " " + s for d, s in sorted(missing)))
             start(watch.ARCHIVE, now, 2 * HOUR, "-f", "day=" + min(missing)[0])
         elif any(backlog.values()) and (now.hour < 7 or now.hour >= 21):
             start(watch.ARCHIVE, now - 6 * HOUR, 6 * HOUR)
-        if stale:
-            alerts.append("Replay publication behind for " + ", ".join(d + " " + s for d, s in sorted(stale)))
-            start(PAGES, now, HOUR)
         for day, sources in gaps.items():
             deadline = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(6), IST)
             if now < deadline or watch.RECOVERY not in running:
@@ -429,7 +401,7 @@ def main(*, report_only=False):
             key = watch.pass_name(day, sources, True)
             if not watch.has_receipt(key, running[watch.RECOVERY]):
                 alerts.append(f"{day} historical candle check is overdue. Native gaps remain separately recorded.")
-        print("Replay session checks:", len(missing), "missing,", len(stale), "unpublished.")
+        print("Session coverage:", len(rows), "verified,", len(missing), "missing.")
         report = Path(os.environ["RUNNER_TEMP"]) / "capture-health.json"
         if report.exists() and any(f.startswith(PUBLIC) for f in json.loads(report.read_bytes())):
             start(PAGES, now, HOUR)
@@ -439,7 +411,6 @@ def main(*, report_only=False):
             history = watch.api("actions/workflows/capture-health.yml/runs?branch=master&event=workflow_dispatch&per_page=30")
             alerts.extend(scheduler_alerts(now, history["workflow_runs"]))
 
-    start(DRIVE, now - HOUR, 50 * MINUTE)
     start(PAGES, page_cutoff(now), 40 * MINUTE)
     guard("Expiry schedule", market)
     guard("Post-close archive and publication", verify)
@@ -447,7 +418,6 @@ def main(*, report_only=False):
     guard("Older candle recovery", archive_backlog)
     guard("Exchange calendar", lambda: alerts.extend(calendar_alerts(now, fetch("https://volatilitylab.in/exchange-calendar.json"))))
     guard("Cache and backup storage", storage)
-    guard("Monthly replay releases", lambda: alerts.extend(release_alerts(watch.api("releases?per_page=3"))))
     guard("Independent scheduler", backups)
     guard("Website certificates and domain", lambda: alerts.extend(domain_alerts(now)))
     guard("GitHub API allowance", lambda: alerts.extend(api_budget()))

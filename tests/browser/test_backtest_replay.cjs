@@ -347,61 +347,6 @@ assert.equal(engine.performance([{net:-25}]).drawdown,25);
 assert.equal(engine.performance([{net:10},{net:0}]).profitFactor,null);
 assert.equal(engine.performance([]).average,null);
 
-// Period tables include verified no-entry days and withhold only groups with an unknown outcome.
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/backtest-workspace.js'),'utf8'),context);
-{
-  assert.match(context.recordedPriceTimes(waited),/100CE trade 09:19:58.673 → trade 09:21:00.327/);
-  assert.match(context.recordedPriceTimes(recovered([entry,close],receipt).row),/bar end 09:21:00.000/);
-  const coverage={nativeMinutes:3,expectedMinutes:5,bookMinutes:3,candleOnlyMinutes:1,unresolvedMinutes:1,
-    nativePoints:4,atmTradePairs:1,atmBookPairs:3,atmTradePairsAt0922:0,missingNativeRanges:['10:10','12:05']};
-  const item={expiry:'2026-11-24',coverageByExpiry:{'2026-11-24':coverage,
-    '2026-12-01':{...coverage,atmTradePairs:0,atmBookPairs:1}}};
-  const description=context.recordedCoverageSummary([item],'');
-  assert.match(description,/Expiry 2026-11-24.*3\/5 minutes captured/);
-  assert.match(description,/any strike.*1 candle-only.*1 unresolved/);
-  assert.match(description,/Moving ATM.*1\/4 snapshots.*3\/4 with synchronized/);
-  assert.match(description,/10:10.*12:05.*selected strikes and times/);
-  const alternate=context.recordedCoverageSummary([item,item,{}],'2026-12-01');
-  assert.match(alternate,/Expiry 2026-12-01.*2 of 3.*0\/8 snapshots.*2\/8 with synchronized/);
-  assert.doesNotMatch(context.recordedCoverageSummary([{coverage}],'2026-11-24'),/Moving ATM|Expiry 2026-11-24/);
-  assert.match(context.recordedCoverageSummary([{coverage}],''),/Moving ATM.*09:22 IST · 0\/1 recording/);
-  assert.equal(context.recordedCoverageSummary([{}],''),'');
-  const partial={rows:[{date:'2026-11-18',net:5}],skips:[{date:'2026-11-08',outside:true},
-    {date:'2026-11-16',incomplete:true,unclosed:true},{date:'2026-11-17',incomplete:true},{date:'2026-11-19'}]};
-  assert.deepEqual({...context.recordedSelectionCounts(partial)},
-    {eligible:4,closed:1,entered:2,outside:1,noEntry:1,unclosed:1,incomplete:2});
-  assert.equal(context.recordedPeriodStats(partial,'month')[0].noEntry,1);
-}
-const periodResult = {
-  rows: [{date:'2026-10-02', net:-12.34}, {date:'2026-10-09', net:42.99}, {date:'2026-11-06', net:100}],
-  skips: [{date:'2026-11-02', incomplete:true}, {date:'2026-11-08', incomplete:false}, {date:'2026-12-04', incomplete:false}]
-};
-const [october, november, december] = context.recordedPeriodStats(periodResult,'month');
-assert.equal(october.net,30.65);
-assert.equal(october.closed,2);
-assert.equal(october.winRate,50);
-assert.equal(october.worst,-12.34);
-assert.equal(november.incomplete,1);
-assert.equal(november.closed,1);
-assert.equal(november.noEntry,1);
-assert.equal(november.net,100);
-assert.equal(november.winRate,100);
-assert.equal(november.worst,100);
-assert.equal(december.closed,0);
-assert.equal(december.noEntry,1);
-assert.equal(december.net,0);
-assert.equal(december.winRate,null);
-assert.equal(december.worst,null);
-const [monday, friday, sunday] = context.recordedPeriodStats(periodResult,'weekday');
-assert.equal(monday.incomplete,1);
-assert.equal(monday.net,null);
-assert.equal(friday.net,130.65);
-assert.equal(friday.closed,3);
-assert.equal(friday.noEntry,1);
-assert.equal(friday.winRate,200/3);
-assert.equal(sunday.noEntry,1);
-assert.equal(sunday.net,0);
-assert.equal(context.recordedPeriodStats({rows:[],skips:[]},'month').length,0);
 assert.equal(engine.replay([session([point('09:20',100),point('15:15',120)])],manifest,{...config,weekday:'1'}).rows.length,0);
 
 // Audit every published file and exercise all real sessions with the supported structures.

@@ -1,8 +1,6 @@
 name: Dhan Historical Options Backfill
 
 on:
-  schedule:
-    - cron: "32 * * * *"  # Every hour at :02 IST
   workflow_dispatch:
     inputs:
       secondary_five_year:
@@ -43,10 +41,10 @@ jobs:
   download:
     permissions:
       contents: read
-      actions: write
+      actions: read
     if: >-
       (github.ref == 'refs/heads/master' &&
-       ((github.event_name == 'schedule' && vars.DHAN_SECONDARY_FIVE_YEAR == 'true') || inputs.secondary_five_year)) ||
+       inputs.secondary_five_year) ||
       (github.event_name == 'workflow_dispatch' && !inputs.secondary_five_year && vars.DHAN_SEED_FROZEN != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 350
@@ -75,9 +73,8 @@ jobs:
       - name: Run Dhan options downloader
         id: backfill
         env:
-          QUEUE_ROLLING_SYNC: "true"
           GITHUB_TOKEN: ${{ github.token }}
-          SECONDARY_FIVE_YEAR: ${{ github.event_name == 'schedule' || inputs.secondary_five_year }}
+          SECONDARY_FIVE_YEAR: ${{ inputs.secondary_five_year }}
           CHECK_ACCESS_ONLY: ${{ inputs.check_access_only || false }}
           PLAN_SHA: ${{ inputs.repair_plan_sha256 }}
           DRY_RUN: ${{ inputs.dry_run }}

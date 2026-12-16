@@ -40,13 +40,12 @@ def test_five_index_evidence_and_gaps():
     expected = {"NFO": NOW, "BFO": NOW}
     receipts = {g: {day: {"digest": "hash", "coverage": {s: {"missingNativeRanges": []} for s in group}}}
                 for g, group in ops.GROUPS.items()}
-    saved = [{"symbol": s, "date": day, "points": 385, "sha256": "a" * 64}
-             for group in ops.GROUPS.values() for s in group]
-    assert ops.replay_audit(expected, receipts, saved, saved) == (set(), set(), {})
+    missing, rows, gaps = ops.coverage_audit(expected, receipts)
+    assert not missing and not gaps and len(rows) == 5
     receipts["primary"][day]["coverage"]["NIFTY"]["missingNativeRanges"] = ["09:32"]
     receipts["secondary"][day]["pendingDailyClose"] = ["SENSEX"]
-    missing, stale, gaps = ops.replay_audit(expected, receipts, saved, saved[:-1])
-    assert missing == {(day, "SENSEX")} and stale == {(day, saved[-1]["symbol"])}
+    missing, rows, gaps = ops.coverage_audit(expected, receipts)
+    assert missing == {(day, "SENSEX")} and len(rows) == 4
     assert gaps == {day: {"NIFTY": "hash"}}
 
 
@@ -120,16 +119,14 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setenv("CLOUDFLARE_DISPATCH", "false")
     monkeypatch.setattr(ops, "sessions", lambda day: {"BFO": [], "NFO":[]})
     monkeypatch.setattr(ops, "targets", lambda now, calendar: (None, {}))
-    monkeypatch.setattr(ops, "replay_audit", lambda *args: (set(), set(), {}))
-    live = {"sessions": [], "pagesReplayBytes": 256 * 2**20}
+    live = {"sessions": []}
+    monkeypatch.setattr(ops, "coverage_audit", lambda *args: (set(), live["sessions"], {}))
     monkeypatch.setattr(ops, "fetch", lambda url: (
         {"schema": 1, "years": {}, "verified_through": 2026, "checked_at": NOW.isoformat()}
         if url.endswith("exchange-calendar.json") else live))
     receipts = {g: {f"2026-12-{n:02}": {"exchangeClosed": True} for n in range(4, 8)} for g in ops.GROUPS}
     monkeypatch.setattr(ops.watch, "receipt", lambda group: receipts[group])
     def api(path, **kwargs):
-        if path.startswith("releases?"):
-            return []
         if "event=workflow_dispatch" in path:
             return {"workflow_runs":[dict(display_title="Cloudflare backup", status="completed", actor={"login":ops.SCHEDULER}, run_attempt=1,
                                           conclusion="success", created_at=NOW.isoformat())]}
@@ -143,11 +140,11 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
                         if name == "capture-health.yml" else
                         [dict(id=1, status="completed", conclusion="success",
                               created_at=(NOW - timedelta(hours=5)).isoformat(), updated_at=(NOW - timedelta(hours=5)).isoformat())]
-                        if name in (ops.PAGES, ops.DRIVE) else [])
+                        if name == ops.PAGES else [])
     called = Mock()
     monkeypatch.setattr(ops, "command", called)
     assert ops.main() == 0
-    assert [call.args[0] for call in called.call_args_list] == [ops.DRIVE, ops.PAGES]
+    assert [call.args[0] for call in called.call_args_list] == [ops.PAGES]
     assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
     monkeypatch.setenv("ARCHIVE_CATCHUP", "failure")
@@ -158,13 +155,7 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIVE_CATCHUP", "success")
     monkeypatch.setenv("AFTER_PUBLICATION", "true")
     assert ops.main() == 0
-    called.assert_called_once_with(ops.DRIVE, "run", "--ref", "master")
-    live["pagesReplayBytes"] += 1
-    assert ops.main() == 1
-    assert "256 MiB" in (tmp_path / "continuity.json").read_text()
-    assert ops.main(report_only=True) == 0
-    assert "256 MiB" in (tmp_path / "continuity.json").read_text()
-    live["pagesReplayBytes"] = 0
+    called.assert_not_called()
     close = NOW.replace(hour=15, minute=45)
     monkeypatch.setattr(ops, "sessions", lambda day: {"NFO": [(NOW.replace(hour=9, minute=15), close)]})
     monkeypatch.setattr(ops, "targets", lambda now, calendar: (None, {"NFO": close}))
@@ -180,6 +171,8 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     receipts["secondary"]["2026-12-04"] = {"digest": "verified"}
     assert ops.main(report_only=True) == 0
     assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
+    monkeypatch.setenv("AFTER_PUBLICATION", "false")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     called.side_effect = RuntimeError
     assert ops.main(report_only=True) == 1
     assert "Could not dispatch" in (tmp_path / "continuity.json").read_text()
@@ -227,13 +220,6 @@ def test_renewal_deadlines_and_recovery(monkeypatch):
     assert not ops.domain_alerts(now)
 
 
-def test_failed_drive_authorization_stays_visible_until_sync_succeeds():
-    job = dict(status="completed", conclusion="success", updated_at=(NOW - 7 * ops.HOUR).isoformat())
-    retry = dict(status="queued", conclusion=None, created_at=NOW.isoformat())
-    assert "private Drive" in ops.run_alerts(ops.DRIVE, [retry, job], NOW)[0]
-    assert not ops.run_alerts(ops.DRIVE, [dict(job, updated_at=NOW.isoformat()), job], NOW)
-
-
 def test_older_work_requires_an_unexpired_full_sweep_receipt(monkeypatch):
     def artifact(n):
         return {"workflow_run":{"id": n}, "expired":False}
@@ -247,14 +233,6 @@ def test_older_work_requires_an_unexpired_full_sweep_receipt(monkeypatch):
     pending["expired"] = True
     assert not ops.backlog_pending(history)
 
-
-def test_replay_release_warnings_before_github_or_reader_limits():
-    release = dict(tag_name="replay-2026-12", assets=[{"size": 100}] * 799)
-    assert not ops.release_alerts([release])
-    release["assets"].append({"size": 16 * 2**20})
-    assert len(ops.release_alerts([release])) == 2
-    release["tag_name"] = "something-else"
-    assert not ops.release_alerts([release])
 
 
 def test_actions_api_capacity_uses_job_identity(monkeypatch):

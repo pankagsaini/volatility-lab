@@ -12,9 +12,9 @@ Run `python -m volatility_lab --health` for local JSON diagnostics. Exit 0 means
 | Official input is stale | Check the Pages refresh step and the RBI/NSE source links. A successful endpoint response must also pass parser validation. |
 | Reference checksum fails | Use the reference files and manifest from the same reviewed release. Retain existing runtime data until the reference bundle is verified. |
 
-## Storage and replay
+## Storage and recovery
 
-Pages compresses local replay files of at least 64 KiB when gzip saves space. For a manifest entry with `storage: "gzip"`, append `.gz` to the file name and verify the decompressed JSON against the session SHA-256. The release checksum covers the bytes served for each latest file. A 256 MiB replay warning calls for checking the monthly release handoff and the five recent sessions. Rebuild from the original archives if a digest fails.
+Use the dated private source files and the two import receipts to verify capture coverage. The website publishes only the Research data.
 
 New local, test, staging and production stores default to per-profile directories in the user's application state directory. An existing local installation with a recognized database or archive manifest continues using its legacy storage. Set an absolute `VOL_LAB_DATA_DIR` to choose the destination explicitly. Stop writers before switching an existing workstation. Private Drive captures remain at their original location.
 
@@ -32,7 +32,7 @@ Install the recorded uv version and run `uv sync --locked --extra dev`. For a de
 
 Python 3.11 is the minimum supported runtime. Python 3.10 resolves to vulnerable versions of Pillow and filelock whose available fixes require a newer interpreter. The CI matrix covers Python 3.11, 3.12 and 3.13.
 
-The scheduled five-index Backtest archive reads both capture folders after each session. The separate private combined broker-history workflow was manually paused as of 5 December 2026. Its most recent database can be older than the public Backtest archive. Check its run date before using it.
+The five-index session audit checks both capture folders after each session. Only the coverage receipts are committed. The candle recovery workflow reads those receipts.
 
 ## NSE derivatives calendar
 
@@ -60,13 +60,13 @@ The Cloudflare Worker in `operations/worker.mjs` is configured for minutes 11, 2
 
 From `operations/`, deploy using `wrangler deploy` with the checked-in configuration. Confirm the cron in Cloudflare, an invocation in its logs, then a first-attempt `Cloudflare backup` dispatch by `volatility-lab-scheduler[bot]` on master. A manual run cannot clear the backup alert. If access fails, check the installation, its repository selection and the encrypted key. To rotate, add the replacement key, verify a real scheduled dispatch and only then retire the old key. To stop fallback dispatch, suspend the Worker cron.
 
-Both Google watchdogs report their last execution time. GitHub alerts on a missing or older-than-100-minute receipt. The secondary account checks the primary watchdog, dated capture windows, archive writes, the published calendar timestamp, automated health runs, backup dispatches and successful Drive syncs. It uses public reads outside the capture lock. An unresolved fault on the next half-hour check generates a Google trigger failure, repeated at most daily per fault until recovery. Keep trigger-failure notifications enabled for both owners. Google controls delivery timing. Test with `node tests/browser/test_index_pilot.cjs` and `node tests/browser/test_collector_audit.cjs`.
+Both Google watchdogs report their last execution time. GitHub alerts on a missing or older-than-100-minute receipt. The secondary account checks the primary watchdog, dated capture windows, archive writes, the published calendar timestamp, automated health runs, backup dispatches and primary Drive storage. It uses public reads outside the capture lock. An unresolved fault on the next half-hour check generates a Google trigger failure, repeated at most daily per fault until recovery. Keep trigger-failure notifications enabled for both owners. Google controls delivery timing. Test with `node tests/browser/test_index_pilot.cjs` and `node tests/browser/test_collector_audit.cjs`.
 
 For Drive, check the OAuth client actually used by the hosted jobs in Google Auth Platform. A refresh token with Drive scopes issued under external Testing can expire in seven days. After moving to Production, obtain a fresh offline grant in the primary account. Verify a successful rolling sync and a fresh Pages private backup read-back. Never paste credentials into an issue. An authorization failure can require a new grant. Primary Drive reports low space below 40 GB. Confirm Google One billing separately.
 
 The health workflow validates both HTTPS hostnames, warns inside 14 days of certificate expiry and consults NIXI 60 days before the last verified registration expiry. Check GoDaddy auto-renewal and payment validity directly. A registry extension clears that warning. A successful HTTPS connection alone cannot confirm future billing or renewal.
 
-The health workflow checks recent runs, captured and published sessions, missing-minute recovery receipts, the expiry feed during exchange hours, hourly rolling sync and the three daily publishing windows. Pending runs and cooldowns suppress duplicate starts. Historical backfills are outside this allowlist. The owner receives separate incidents for collector freshness and automation health. Native gaps and candles remain distinguishable. A verified recovery receipt can include contracts with no trades and does not certify a complete order book.
+The health workflow checks recent runs, captured and published sessions, missing-minute recovery receipts, the expiry feed during exchange hours, and the three daily publishing windows. Pending runs and cooldowns suppress duplicate starts. Historical backfills are outside this allowlist. The owner receives separate incidents for collector freshness and automation health. Native gaps and candles remain distinguishable. A verified recovery receipt can include contracts with no trades and does not certify a complete order book.
 
 Pages stores seven rotating daily checkpoint sets under `publication-checkpoints-v1` in the private staging Drive. A read-back checks the seven allowed files against the local build. The public verification artifact contains only the timestamp. A cold start tries the latest valid generation and can fall back to an earlier day. The normal Actions caches can still supply fresher copies. The live site remains available during backup failures. Investigate a missed backup after 36 hours.
 
@@ -83,7 +83,7 @@ Open [capture health](https://github.com/pankagsaini/volatility-lab/actions/work
 | A queued or running job is overdue, or retries keep failing | Open the run and check runner availability, concurrency and logs before retrying. Never launch a second writer. |
 | GitHub API has 20% or less left | Inspect request volume and wait for the hourly allowance to reset before manual retries. |
 | Actions cache reaches 8 GB | Verify Drive read-back before relying on a cold rebuild. Older caches can be evicted. |
-| Repository or deployed site reaches 750 MB | Inspect the two sizes separately. Keep older replays in monthly releases. Pages publishing stops at the Lab's 1 GB guard. |
+| Repository or deployed site reaches 750 MB | Inspect repository and Pages sizes separately. Keep raw captures and generated research packs out of the site. |
 | A recent monthly release reaches 800 assets or an asset reaches 16 MiB | Review the release before the 1,000 asset limit or the Lab reader's 20 MiB compressed limit. |
 | Older candle sessions pending | Check the last full recovery log and its backlog artifact. A dated run only certifies that date. Automatic full sweeps retry between 21:00 and 07:00 IST with a two-hour cooldown. |
 

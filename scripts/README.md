@@ -6,7 +6,7 @@ Run commands from the repository root. The GitHub Actions workflows record the a
 | --- | --- |
 | Refresh forecasts, closing chains and index research | [Pages workflow](../.github/workflows/pages.yml) · [Forecast refresh](refresh_forecasts.py) · [Exchange closing chains](publish_eod_chains.py) · [Secondary index research](publish_index_research.py) |
 | Import a trading session | [Archive workflow](../.github/workflows/session-archive.yml) · [Scheduled importer](update_session_archive.py) · [Session validation and merge](import_replay_sessions.py) |
-| Build or verify public replays | [Replay export](build_replay_data.py) · [Site staging](stage_backtest.cjs) · [Published file verification](verify_session_archive.py) |
+| Preserve dated pricing inputs | [Rate and dividend receipts](retain_pricing.cjs) |
 | Reproduce a volatility forecast | [Index reliability checks](audit_index_reliability.py) |
 | Maintain private broker history | [Broker-history commands, SQL and dependencies](broker_history/) · [Guide](../handbook/broker-history.md) |
 | Recover Dhan option candles | [Backfill workflow](../.github/workflows/dhan-options-backfill.yml) · [Downloader](dhan_options_downloader.py) · [Operator guide](../handbook/dhan-backfill.md) |

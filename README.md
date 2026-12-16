@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml)
 
-Volatility Lab is an Indian index-options research desk. It shows option chains, implied and historical volatility, expiry forecasts and custom backtests for NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY.
+Volatility Lab is an Indian index-options research desk for NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY. It shows volatility, term structure, option chains and expiry-day data.
 
-[Open the desk](https://volatilitylab.in/) · [Build a backtest](https://volatilitylab.in/#backtest) · [Find recorded data](archive/README.md)
+[Open the desk](https://volatilitylab.in/) · [Research archive](archive/README.md)
 
 ## Find your way around
 
@@ -17,7 +17,7 @@ Volatility Lab is an Indian index-options research desk. It shows option chains,
 | Run a data job or diagnose a missed close | [Publishing and archive commands](scripts/README.md) · [Operator runbook](handbook/operations.md) |
 | Review a past audit or reproduce a study | [Historical reviews](handbook/reviews/README.md) · [Research evidence](archive/research/) |
 
-The default branch, `master`, supplies the application and the baseline replay archive. The scheduled importer writes new verified sessions to `backtest-session-data`. GitHub Pages combines both when publishing the desk. [Session archive branch](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data) · [Archive runs](https://github.com/pankagsaini/volatility-lab/actions/workflows/session-archive.yml)
+GitHub Pages publishes Research from `master`. A [coverage audit](.github/workflows/session-archive.yml) checks both Drive archives and records missing minutes on the [session-data branch](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data).
 
 ## Run locally
 
@@ -46,4 +46,4 @@ node tests/browser/test_frontend.cjs
 node tests/browser/test_pricing_policy.cjs
 ```
 
-CI also checks archive staging, collector behavior, the browser interface and an installed Python wheel. Standalone broker commands have their own offline fixtures. [Test suites](tests/README.md) · [Documentation index](handbook/README.md)
+CI checks capture, pricing, the browser interface and the installed Python wheel. [Test suites](tests/README.md) · [Operator guides](handbook/README.md)

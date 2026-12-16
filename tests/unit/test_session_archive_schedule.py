@@ -280,7 +280,7 @@ def test_previous_receipt_suppresses_only_known_gaps(tmp_path, monkeypatch):
         assert report(severe, {"NIFTY": severe})
 
 
-def test_unavailable_legacy_asset_preserves_new_session_proof(tmp_path, monkeypatch, capsys):
+def test_coverage_only_run_needs_no_release_or_legacy_migration(tmp_path, monkeypatch):
     proof = tmp_path / "proof.json"
     folder = tmp_path / "replay"
     folder.mkdir()
@@ -292,10 +292,6 @@ def test_unavailable_legacy_asset_preserves_new_session_proof(tmp_path, monkeypa
     monkeypatch.setattr(job, "fetch_json", lambda *a, **kw: {})
     monkeypatch.setattr(job, "process_group", lambda *a: None)
     monkeypatch.setattr(job, "storage_alerts", lambda: [])
-    def missing_asset(*args):
-        raise OSError("release unavailable")
-    monkeypatch.setattr(job, "migrate_expiry_coverage", missing_asset)
-    assert job.main() == 1
-    assert "Legacy expiry coverage update pending" in capsys.readouterr().err
-    assert json.loads(proof.read_bytes()) == sorted(rows, key=lambda r: r["symbol"])
+    assert job.main() == 0
+    assert json.loads(proof.read_bytes()) == []
     assert json.loads(manifest.read_bytes())["sessions"] == rows

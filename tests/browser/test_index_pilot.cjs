@@ -260,8 +260,8 @@ console.log('Pilot passed: five market-session slots, all three indices, private
       {watchdog_at_ms:outage ? null : at, last_snapshot_at_ms:outage || holiday ? 0 : at, archive_storage:outage?'low':'ok'},
       {status:'success',data:holiday?[]:[{exchange:'NFO',start_time:at-60*minute,end_time:at+120*minute}]},
       {workflow_runs:[outage ? {...receipt,actor:{login:'personal'}} : receipt]},
-      {workflow_runs:outage?[]:[{updated_at:stamp}]}
     ];
+    assert(!reqs.some(req=>req.url.includes("rolling-drive.yml")));
     return reqs.map((req,i)=>{
       assert.equal(req.headers,undefined);
       return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(replies[i])};
@@ -270,7 +270,7 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   const check = () => context.checkPilotContinuity_(state,at);
   check();
   at+=30*minute;
-  assert.throws(check,/website.*primary watchdog.*storage.*primary capture.*secondary capture.*Cloudflare.*automated health.*Drive sync/);
+  assert.throws(check,/website.*primary watchdog.*storage.*primary capture.*secondary capture.*Cloudflare.*automated health/);
   at+=30*minute;
   check();
   outage=false;
