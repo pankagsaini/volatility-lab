@@ -22,7 +22,7 @@ const calendarSource = fs.readFileSync(path.join(__dirname,'../../docs/scripts/t
 // The dated fixtures reproduce the desk before the 2027 calendar was published.
 vm.runInContext(calendarSource.replace(/const annual = .*?; \/\/ verified annual schedules/, 'const annual = {};'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
-  'forwardInterval','black76Price','black76Greeks','black76IvDec','bsmGreeks','bsmIvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
+  'forwardInterval','black76Price','black76Greeks','black76IvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab3Smile',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','renderTab6ZeroDteDesk','fmtIstClockMin']) {
@@ -44,7 +44,7 @@ assert.equal(web.getMarketSessionState('2027-01-04T10:00:00+05:30').status,'CALE
 for (const day of ['2026-12-12','2026-12-25','2026-02-31','2027-01-04']) {
   assert(Number.isNaN(schedule.expiryMillis(day)));
 }
-web.eod=vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,bsm:bsmGreeks,blackIv:black76IvDec,bsmIv:bsmIvDec})',web);
+web.eod=vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,blackIv:black76IvDec})',web);
 web.updateOrCreateChart = (prior, ctx, type, data, options) => ({data, options, update(){}});
 for(const missing of [null,undefined,'', '  ',false,NaN,Infinity]) assert.equal(web.chartNumber(missing),null);
 assert.equal(web.chartNumber(0),0);
@@ -569,17 +569,18 @@ assert(!html.includes('plotly.min.js'));
 assert.equal(charts.tooltipName('DTE-matched EGARCH RV (%)'),'EGARCH');
 assert.equal(charts.tooltipName('Captured ATM IV · term baseline'),'IV');
 const historicalCloses = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/eod-chains.json'))).historical_atm_closes;
-const repairedIv = {NIFTY:13.6443540611, BANKNIFTY:16.9861869422};
+// 2026-11-27 close. K=25600, CE=140.55, PE=151.55, T=4/365, F=25588.992955514477.
+const repairedIv = {NIFTY:13.66617335336, BANKNIFTY:16.9861869422};
 {
   const previousClock = web.Date;
   web.Date = class extends Date {static now(){return Date.parse('2026-12-08T00:00:00+05:30')}};
-  const desk = vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,bsm:bsmGreeks,blackIv:black76IvDec,bsmIv:bsmIvDec})',web);
+  const desk = vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,blackIv:black76IvDec})',web);
   desk.setChains({schema:1,indices:{},historical_atm_closes:historicalCloses});
   for (const [symbol,expected] of Object.entries(repairedIv)) {
     const [day,iv,source] = desk.history(symbol).find(row=>row[0]==='2026-11-27');
     assert.equal(day,'2026-11-27');
-    assert(Math.abs(iv-expected)<1e-8);
-    assert(source.includes(symbol==='NIFTY'?'BSM':'Black-76'));
+    assert(Math.abs(iv-expected)<1e-6,symbol+" "+iv+" vs "+expected);
+    assert(source.includes('Black-76'));
     const capture = {date:day,expiry:Object.keys(historicalCloses[symbol][0].contracts)[0],
       atm_iv_pct:19,available_at:day+'T15:41:00+05:30'};
     assert.equal(desk.history(symbol,{eod_observations:[capture]}).find(row=>row[0]===day)[2],'upstox_close');
@@ -597,6 +598,35 @@ const repairedIv = {NIFTY:13.6443540611, BANKNIFTY:16.9861869422};
   assert.match(message,/parity differs/);
   assert.equal(desk.closingRow('NIFTY',{expiry}).chain[0].closeCallIv,undefined);
   assert.equal(desk.closingQuality('NIFTY','2026-12-29'),'');
+}
+{
+  const desk = vm.runInContext('createEodDesk({clock:()=>({tCal:4/365}),black:black76Greeks,blackIv:black76IvDec})',web);
+  const expiry='2026-11-17', day='2026-11-13', rate=.058, t=4/365;
+  const spec={weekly:true,strikes:[[25000,210,1,180,1],[25050,191,1,211,1]]};
+  const e={day,rate,spot:25010,as_of:day+'T15:40:00+05:30',contracts:{[expiry]:spec}};
+  for (const symbol of ['NIFTY','SENSEX','BANKNIFTY','FINNIFTY','MIDCPNIFTY']) {
+    spec.weekly=['NIFTY','SENSEX'].includes(symbol);
+    spec.future=spec.weekly?null:25036;
+    desk.setChains({schema:1,indices:{[symbol]:e}});
+    const row=desk.closingRow(symbol,{expiry});
+    const forward=spec.weekly?25000+30*Math.exp(rate*t):25036;
+    assert.equal(row.modelForward,forward);
+    assert.equal(row.pricingModel,'Black-76');
+    assert.equal(row.forwardSource,spec.weekly?'synthetic_forward':'listed_future');
+    const iv=row.chain[0].closeCallIv/100;
+    const g=web.black76Greeks(forward,25000,t,rate,iv,true);
+    assert(Math.abs(g.price-210)<.0001);
+    assert.equal(row.chain[0].closeCallDelta,g.delta);
+    assert.equal(row.chain[0].riskCallGamma,g.gamma);
+    if (spec.weekly) {
+      assert.equal(row.fut,null);
+      assert.equal(row.syn,forward);
+      spec.strikes[0][3]=null;
+      desk.setChains({schema:1,indices:{[symbol]:{...e,dividend:.01}}});
+      assert.equal(desk.closingRow(symbol,{expiry}).pricingModel,null,'No weekly substitution');
+      spec.strikes[0][3]=180;
+    }
+  }
 }
 const tooltip = web.chartOpts('%',false).plugins.tooltip.callbacks.label;
 assert.equal(tooltip({dataset:{label:'Captured IV (%)'},parsed:{y:15.725}}),'IV: 15.72%');

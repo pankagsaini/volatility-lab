@@ -26,20 +26,31 @@ class TestPricingSelection(unittest.TestCase):
     def test_strict_three_percent_boundary_and_one_wide_leg(self):
         for spread in [2.999,3,3.001,20]:
             self.chain[0]['put_options']['market_data'].update(bid_price=200-spread,ask_price=200+spread)
-            model = select_model(self.chain, **self.args)['model']
-            self.assertEqual(model,'black76' if spread < 3 else 'bsm')
+            result = select_model(self.chain, **self.args)
+            self.assertEqual(result['model'], 'black76')
+            self.assertEqual(result['source'], 'synthetic_forward' if spread < 3 else 'cost_of_carry_forward')
 
     def test_stale_crossed_missing_and_desynchronized(self):
         for updates in [dict(timestamp='2026-11-13T04:27:59Z'),dict(bid_price=203),dict(bid_qty=0),
                         dict(timestamp='2026-11-13T04:29:54Z')]:
             chain=deepcopy(self.chain);chain[0]['put_options']['market_data'].update(updates)
-            self.assertEqual(select_model(chain, **self.args)['model'],'bsm')
+            self.assertEqual(select_model(chain, **self.args)['source'],'cost_of_carry_forward')
         self.args['rate']=None
         self.assertIsNone(select_model(self.chain, **self.args, future_quote=self.future)['model'])
         self.args['rate']=.06;self.args['dividend']=None
         self.assertIsNone(select_model([], **self.args)['model'])
         self.args['dividend']=.0142;self.args['spot_timestamp']='2026-11-12T04:30:00Z'
         self.assertIsNone(select_model(self.chain, **self.args)['model'])
+
+    def test_weekly_only_uses_tight_same_expiry_parity(self):
+        self.chain[0]['call_options']['market_data'].update(bid_price=216, ask_price=220)
+        args = dict(self.args, weekly=True, future_quote=self.future)
+        selected = select_model(self.chain, **args)
+        self.assertEqual(selected['source'], 'synthetic_forward')
+        self.assertAlmostEqual(selected['forward'], 25000 + 18*math.exp(.06*4/365))
+        self.future['expiry'] = '2026-11-24'
+        self.chain[0]['put_options']['market_data']['bid_qty'] = 0
+        self.assertIsNone(select_model(self.chain, **args)['model'])
 
     def test_archive_sources_cannot_look_ahead(self):
         source=dict(rate_source=dict(source='https://www.rbi.org.in/',sha256='a'*64,checked_at=self.stamp,
@@ -66,7 +77,7 @@ class TestPricingSelection(unittest.TestCase):
 
 
 class TestPricingNumerics(unittest.TestCase):
-    def test_both_models_and_immutable_observations(self):
+    def test_black76_price_and_forward_greeks_for_carry(self):
         from volatility_lab.pricing_policy import price_observed_option
         from volatility_lab.option_math import bsm_greeks, black76_greeks, DEFAULT_PRICING_MODEL
         self.assertEqual(DEFAULT_PRICING_MODEL,'black76')
@@ -75,11 +86,14 @@ class TestPricingNumerics(unittest.TestCase):
         for kind in ['CE','PE']:
             price=bsm_greeks(25000,25200,T,r,vol,kind,dividend=q)['price']
             self.assertAlmostEqual(price,black76_greeks(F,25200,T,r,vol,kind)['price'],places=8)
-            for model in ['black76','bsm']:
-                selected=dict(model=model,forward=F,rate=r,dividend=q)
-                result=price_observed_option(price,25200,T,kind,selected,spot=25000)
-                self.assertAlmostEqual(result['iv'],vol,places=7)
-                self.assertEqual(selected['model'],model)
+            selected=dict(model='black76',forward=F,rate=r,dividend=q)
+            result=price_observed_option(price,25200,T,kind,selected,spot=25000)
+            self.assertAlmostEqual(result['iv'],vol,places=7)
+            reference=black76_greeks(F,25200,T,r,vol,kind)
+            for field in ('delta', 'gamma', 'vega', 'theta'):
+                self.assertAlmostEqual(result[field], reference[field], places=6)
+            self.assertIsNone(price_observed_option(
+                price,25200,T,kind,{**selected,'forward':None},spot=25000)['iv'])
 
 
 if __name__ == '__main__':

@@ -331,10 +331,13 @@ def get_option_chain_table(symbol: str, expiry: Optional[str] = None) -> Dict[st
     # Archive valuations use inputs recorded alongside that capture; never today's inputs.
     from pricing_policy import recorded_inputs
     rate, dividend = recorded_inputs(content.get('pricing_inputs') or {}, symbol, valuation)
+    # Legacy weekly captures may carry a different month's future as context.
+    kind = content.get('expiry_kind')
+    weekly = (kind == 'Weekly' or (not kind and symbol in ('NIFTY', 'SENSEX') and not matching_futures))
     fwd_res = determine_forward(
         raw_chain, spot, future_quote=future_quote, dte_days=dte_for_pricing, years=None,
         expiry=expiry, as_of=valuation, spot_timestamp=spot_timestamp,
-        rate=rate, dividend=dividend,
+        rate=rate, dividend=dividend, weekly=weekly,
     )
     forward_value = fwd_res.get('forward')
     forward_source = fwd_res.get('source')
@@ -370,7 +373,7 @@ def get_option_chain_table(symbol: str, expiry: Optional[str] = None) -> Dict[st
         'forward_confidence': fwd_res.get('confidence'),
         'forward_status': 'Validated forward available' if observed_forward is not None else 'No validated forward available',
         'theoretical_forward': theoretical_forward,
-        'pricing_model': {'black76': 'Black-76', 'bsm': 'BSM'}.get(fwd_res.get('model'), 'Broker IV only'),
+        'pricing_model': 'Black-76' if fwd_res.get('model') == 'black76' else 'Broker IV only',
         'pricing_reason': fwd_res.get('reason'),
         'atm_strike': atm_strike,
         'straddle_ltp': atm_straddle,

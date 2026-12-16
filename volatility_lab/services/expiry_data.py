@@ -334,7 +334,7 @@ class ExpiryMonitor(base.Monitor):
                         synthetic_rows,spot,rate=rate,years=years_to_expiry,dividend=dividend,
                         future_quote=validated_future,expiry=str(expiry),as_of=received,
                         spot_timestamp=spotq.get('timestamp'),
-                        future_contract=future_contract,
+                        future_contract=future_contract, weekly=entry['kind'] == 'Weekly',
                     )
                     if contract_close is None:
                         parity.update({'Synthetic status':'Expiry clock unavailable', 'Pricing model':'Broker IV only'})
@@ -378,7 +378,7 @@ class ExpiryMonitor(base.Monitor):
                     from input_provenance import snapshot as pricing_snapshot
                     payload={'provider':getattr(client,'provider','Upstox'),'pricing_inputs':pricing_snapshot(rate,dividend,symbol),'valuation':valuation.isoformat(),'spot':spot,'spot_quote':spotq,
 
-                             'closing':closing,'config':config,
+                             'closing':closing,'config':config,'expiry_kind':entry['kind'],
 
                               'quotes':{k:q for k,q in quotes.items() if k in keys},'contracts':sub.to_dict('records')+([future_contract] if future_contract else [])}
 

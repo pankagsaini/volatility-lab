@@ -52,6 +52,7 @@ def calculate(
     spot_timestamp: Any = None,
     future_contract: dict[str, Any] | None = None,
     max_quote_age_seconds: float = 60.0,
+    weekly: bool = False,
     dividend: float | None = None,
 ) -> dict[str, Any]:
     """Use fresh, exact-expiry two-sided quote books; LTP-only data is never used."""
@@ -189,7 +190,7 @@ def calculate(
           'call_options': {'market_data': ce_row.to_dict()}, 'put_options': {'market_data': pe_row.to_dict()}}],
         spot=spot_f, expiry=expected_expiry, as_of=as_of, spot_timestamp=spot_timestamp,
         years=t_years, rate=r_val, dividend=dividend, future_quote=future_quote,
-        max_quote_age_seconds=max_quote_age_seconds,
+        max_quote_age_seconds=max_quote_age_seconds, weekly=weekly,
     )
     c_iv = price_observed_option(c_px, atm_k, t_years, 'CE', selected, spot=spot_f)['iv']
     p_iv = price_observed_option(p_px, atm_k, t_years, 'PE', selected, spot=spot_f)['iv']
@@ -208,7 +209,7 @@ def calculate(
         'Model ATM IV': round(model_iv, 2) if model_iv is not None else None,
         'Quote method': 'Bid/ask midpoint' if model_iv is not None else 'Unavailable',
         'Synthetic status': selected['reason'],
-        'Pricing model': {'black76':'Black-76', 'bsm':'BSM'}.get(selected['model'], 'Unavailable'),
+        'Pricing model': 'Black-76' if selected['model'] == 'black76' else 'Unavailable',
     }
 
 
@@ -233,12 +234,13 @@ def determine_forward(
     as_of: Any = None,
     spot_timestamp: Any = None,
     max_quote_age_seconds: float = 60.0,
+    weekly: bool = False,
 ) -> dict[str, Any]:
-    """Select a matched future, tight same-expiry parity, or explicit BSM carry."""
+    """Select a matched future, tight same-expiry parity, or a verified carry forward."""
     from pricing_policy import select_model
     return select_model(
         chain_rows, spot=spot, expiry=expiry, as_of=as_of, spot_timestamp=spot_timestamp,
         years=float(dte_days)/365 if dte_days is not None else years,
         rate=r if r is not None else rate, dividend=dividend, future_quote=future_quote,
-        max_quote_age_seconds=max_quote_age_seconds,
+        max_quote_age_seconds=max_quote_age_seconds, weekly=weekly,
     )

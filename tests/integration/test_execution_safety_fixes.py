@@ -401,7 +401,7 @@ class TestExecutionSafetyFixes(unittest.TestCase):
 
         helpers = "\n".join([
             live_helper("liveTimestamp"), live_helper("liveNumber"), live_helper("relativeBookSpread"),
-            live_helper("selectOptionPricing"), live_helper("liveDeltaIv"), live_helper("bsmGreeks"),
+            live_helper("selectOptionPricing"), live_helper("liveDeltaIv"),
             live_helper("liveBookValid"),
             function_source("computeBlack76ParityForward", "black76Greeks"),
             function_source("black76Greeks", "black76Price"),

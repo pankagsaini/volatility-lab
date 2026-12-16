@@ -8,11 +8,12 @@ const now = Date.parse('2026-11-13T04:30:00Z');
 class Clock extends Date {static now(){return now;}}
 const web = vm.createContext({Date:Clock,console, B76_RISK_FREE_RATE:NaN,B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI)});
 for (const name of ['normPdf','normCdf','liveNumber','liveTimestamp','liveBookValid','computeBlack76ParityForward',
-  'black76Greeks','black76Price','black76IvDec','bsmGreeks','bsmIvDec','relativeBookSpread',
+  'black76Greeks','black76Price','black76IvDec','relativeBookSpread',
   'selectOptionPricing','enrichItemWithBlack76','liveDeltaIv','currentPricingInputs']) {
   const a=html.indexOf('      function '+name+'('); assert(a>=0,name);
   vm.runInContext(html.slice(a,html.indexOf('\n      }',a)+8),web);
 }
+assert(!html.includes('bsmGreeks(') && !html.includes('bsmIvDec('));
 const clone = x=>JSON.parse(JSON.stringify(x));
 function item(spread=2) {
   const expiry='2026-11-17', stamp=new Date(now).toISOString();
@@ -20,6 +21,19 @@ function item(spread=2) {
     brokerAtmIv:22,chain:[{k:25000,cBid:200-spread,cAsk:200+spread,pBid:200-spread,pAsk:200+spread,
       cBidQty:100,cAskQty:100,pBidQty:100,pAskQty:100,cQuoteAt:stamp,pQuoteAt:stamp,
       uCallIv:22,uPutIv:22}], futureBook:{expiry,fBid:25019,fAsk:25021,fBidQty:100,fAskQty:100,fQuoteAt:stamp}};
+}
+for (const symbol of ['NIFTY','SENSEX']) {
+  const week={...item(),symbol,kind:'Weekly',dividend:null};
+  Object.assign(week.chain[0],{cBid:216,cAsk:220});
+  const expected=25000+18*Math.exp(.06*4/365);
+  const decision=web.selectOptionPricing(week);
+  assert.equal(decision.source,'synthetic_forward');
+  assert.equal(decision.forward,expected);
+  week.futureBook.expiry='2026-11-24';
+  week.dividend=.014;
+  week.chain[0].pQuoteAt=new Date(now-6010).toISOString();
+  assert.equal(web.selectOptionPricing(week).model,null);
+  assert.equal(web.enrichItemWithBlack76(week).brokerAtmIv,22);
 }
 let r=item();
 assert.equal(web.selectOptionPricing(r).source,'listed_future');
@@ -29,32 +43,36 @@ assert.equal(web.selectOptionPricing(r).source,'synthetic_forward','Do not use a
 assert.equal(web.selectOptionPricing(r).forward,25000);
 for(const spread of [2.999,3,3.001,20]) {
   r=item(spread);delete r.futureBook;
-  assert.equal(web.selectOptionPricing(r).model,spread<3?'black76':'bsm','3% boundary: '+spread);
+  assert.equal(web.selectOptionPricing(r).model,'black76');
+  assert.equal(web.selectOptionPricing(r).source,spread<3?'synthetic_forward':'cost_of_carry_forward','3% boundary: '+spread);
 }
 r=item(3.1);delete r.futureBook;
-const bsm=web.enrichItemWithBlack76(r);
-assert.equal(bsm.pricingModel,'BSM');assert(bsm.modelAtmIv>0);assert.equal(bsm.b76AtmIv,null);
-assert.equal(bsm.brokerAtmIv,22);assert.equal(bsm.chain[0].uCallIv,22,'Broker observation is immutable');
+const carry=web.enrichItemWithBlack76(r);
+assert.equal(carry.pricingModel,'Black-76');assert(carry.modelAtmIv>0);assert.equal(carry.b76AtmIv,carry.modelAtmIv);
+assert.equal(carry.modelForward,carry.spot*Math.exp((carry.rate-carry.dividend)*carry.dte/365));
+assert(Number.isNaN(carry.fut) && Number.isNaN(carry.syn),'Carry is neither a listed future nor observed parity');
+assert.equal(carry.brokerAtmIv,22);assert.equal(carry.chain[0].uCallIv,22,'Broker observation is immutable');
 r=item();delete r.futureBook;r.chain[0].pQuoteAt=new Date(now-6000).toISOString();
-assert.equal(web.selectOptionPricing(r).model,'bsm','Desynchronized pair is not a forward');
-r.chain[0].cBidQty=0;assert.equal(web.selectOptionPricing(r).model,'bsm');
+assert.equal(web.selectOptionPricing(r).source,'cost_of_carry_forward','Desynchronized pair is not a forward');
+r.chain[0].cBidQty=0;assert.equal(web.selectOptionPricing(r).source,'cost_of_carry_forward');
 r=item();r.rate=null;assert.equal(web.selectOptionPricing(r).model,null,'No assumed rate');
 r=item(3);delete r.futureBook;r.dividend=null;assert.equal(web.selectOptionPricing(r).model,null,'No assumed dividend');
 r=item();r.futureBook.fQuoteAt=new Date(now-121000).toISOString();r.chain[0].pBid=201;
 assert.equal(web.selectOptionPricing(r).model,'black76'); // Locked/narrow valid books still permitted.
-r.chain[0].pBid=203;assert.equal(web.selectOptionPricing(r).model,'bsm','Crossed book cannot set parity');
+r.chain[0].pBid=203;assert.equal(web.selectOptionPricing(r).source,'cost_of_carry_forward','Crossed book cannot set parity');
 r.spotQuoteAt=new Date(now-121000).toISOString();assert.equal(web.selectOptionPricing(r).model,null);
 r=item();r.dte=0;assert.equal(web.selectOptionPricing(r).model,null);
 r=item();r.dte=.01;web.enrichItemWithBlack76(r);assert(r.modelAtmIv>0,'Sub-day time is preserved');
 r=item();delete r.futureBook;r.chain[0].cAsk=r.chain[0].cBid;
-assert.equal(web.selectOptionPricing(r).source,'spot','A locked ATM call cannot supply parity');
+assert.equal(web.selectOptionPricing(r).source,'cost_of_carry_forward','A locked ATM call cannot supply parity');
 for (const call of [true,false]) {
   const S=25000,K=25200,T=30/365,rate=.058,q=.0142,vol=.22,F=S*Math.exp((rate-q)*T);
-  const g=web.bsmGreeks(S,K,T,rate,q,vol,call);
-  assert(Math.abs(g.price-web.black76Price(F,K,T,rate,vol,call))<.001,'BSM/Black equivalence');
-  assert(Math.abs(web.bsmIvDec(g.price,S,K,T,rate,q,call)-vol)<1e-6,'BSM inversion');
-  const delta=(web.bsmGreeks(S+.1,K,T,rate,q,vol,call).price-web.bsmGreeks(S-.1,K,T,rate,q,vol,call).price)/.2;
-  assert(Math.abs(g.delta-delta)<1e-5,'Dividend-adjusted spot delta: '+g.delta+' vs '+delta);
+  const g=web.black76Greeks(F,K,T,rate,vol,call);
+  assert(Math.abs(web.black76IvDec(g.price,F,K,T,rate,call)-vol)<1e-6);
+  const delta=(web.black76Price(F+.1,K,T,rate,vol,call)-web.black76Price(F-.1,K,T,rate,vol,call))/.2;
+  assert(Math.abs(g.delta-delta)<1e-5,'Forward delta');
+  const gamma=(web.black76Greeks(F+.1,K,T,rate,vol,call).delta-web.black76Greeks(F-.1,K,T,rate,vol,call).delta)/.2;
+  assert(Math.abs(g.gamma-gamma)<1e-8,'Forward gamma');
 }
 // Re-rendering must retain an interpolated 25-delta skew for both option sides.
 r=item();delete r.futureBook;
@@ -104,7 +122,7 @@ for (const [symbol,url] of Object.entries({
   web.pricingInputs.rate.checked_at=new Date(now+100).toISOString();
   assert(Number.isNaN(web.currentPricingInputs(symbol,now).rate));
 }
-console.log('Pricing policy passed: exact expiry, spread boundary, freshness, sources, BSM inversion/Greeks and immutable broker IV.');
+console.log('Pricing policy passed: exact expiry, spread boundary, freshness, sources, Black-76 forward Greeks and immutable broker IV.');
 
 for (const symbol of ['NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY','SENSEX']) {
   const div = {...(web.IndexPilot.research.indices[symbol]?.dividend || source.dividends.NIFTY),

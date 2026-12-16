@@ -124,3 +124,19 @@ def test_dated_dividends_reject_later_stale_and_invalid_checks(symbol):
     assert kept == [valid, later] and selected == valid
     assert eod.closing_dividends(symbol, [later, *bad], CLOSE, NEXT)[1] == {}
     assert eod.closing_dividends(symbol, kept, NEXT, NEXT)[1] == later
+
+
+@pytest.mark.parametrize("symbol", ["NIFTY", "SENSEX"])
+def test_traded_weekly_pair_needs_no_dividend_and_untraded_monthly_keeps_its_cycle(symbol):
+    base = dict(TckrSymb=symbol, FinInstrmTp="IDO", UndrlygPric="100", TtlTradgVol="10",
+                ClsPric="5", StrkPric="100", OpnIntrst="1")
+    rows = [dict(base, FininstrmActlXpryDt=expiry, OptnTp=side)
+            for expiry in ("2026-12-15", "2026-12-29") for side in ("CE", "PE")]
+    rows.append(dict(rows[-1], FinInstrmTp="IDF", TtlTradgVol="0"))
+    data = eod.instrument(rows, symbol, DAY)
+    assert data["contracts"]["2026-12-15"]["weekly"] is True
+    assert data["contracts"]["2026-12-29"]["weekly"] is False
+    assert data["contracts"]["2026-12-29"]["future"] is None
+    history = {}
+    eod.remember_atm_close(history, symbol, dict(data, rate=.06, dividend=None), NEXT)
+    assert list(history[symbol][0]["contracts"]) == ["2026-12-15"]
