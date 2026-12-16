@@ -25,6 +25,7 @@ def instrument(rows, symbol, day):
     spots = set()
     legs = defaultdict(dict)
     futures = {}
+    listed_futures = set()
     for r in rows:
         if r["TckrSymb"] != symbol:
             continue
@@ -37,6 +38,7 @@ def instrument(rows, symbol, day):
         close, volume, oi = (number(r[k]) for k in ("ClsPric", "TtlTradgVol", "OpnIntrst"))
         traded = close if close and close > 0 and volume and volume > 0 else None
         if r["FinInstrmTp"] == "IDF":
+            listed_futures.add(expiry)
             if traded:
                 futures[expiry] = traded
             continue
@@ -52,6 +54,13 @@ def instrument(rows, symbol, day):
         chain = [[k, *book.get((k, "CE"), (None, None)), *book.get((k, "PE"), (None, None))]
                  for k in sorted({strike for strike, _ in book})]
         contracts[expiry] = {"future": futures.get(expiry), "strikes": chain}
+        # A later, same-month listed future identifies the earlier weekly series.
+        # Missing volume on a listed monthly future does not make it a weekly.
+        if expiry in listed_futures:
+            contracts[expiry]["weekly"] = False
+        elif symbol in ("NIFTY", "SENSEX") and any(
+                d[:7] == expiry[:7] and d > expiry for d in listed_futures):
+            contracts[expiry]["weekly"] = True
     return {"day": str(day), "as_of": session_window(day)[1].isoformat(), "spot": spots.pop(), "contracts": contracts}
 
 
@@ -86,7 +95,7 @@ def remember_atm_close(history, symbol, entry, seen):
         return
     expiry = min(entry["contracts"])
     spec = entry["contracts"][expiry]
-    if expiry <= entry["day"] or not (spec.get("future") or entry.get("dividend") is not None):
+    if expiry <= entry["day"]:
         return
     strikes = sorted(spec["strikes"], key=lambda r: abs(r[0] - entry["spot"]))
     if not strikes or (len(strikes) > 1 and abs(strikes[0][0]-entry["spot"]) == abs(strikes[1][0]-entry["spot"])):

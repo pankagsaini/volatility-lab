@@ -10,7 +10,7 @@ Historical IV requires broker provenance or a verified historical source. Curren
 
 ## Pricing inputs
 
-Black-76 uses a fresh future with the exact option expiry when one is available. A synthetic forward requires synchronized at-the-money call and put books with each spread strictly below 3% of its midpoint. The alternative is dividend-aware Black–Scholes–Merton with verified inputs. The risk-free rate comes from the RBI 91-day Treasury bill auction, and dated NSE factsheets supply index dividend yields.
+Weekly options use the same-expiry ATM synthetic forward `K + exp(rT) × (C − P)`. Missing or stale live pairs withhold the weekly model. Exchange closes use the traded closing pair for that session. For monthly expiries Black-76 first uses a fresh future with the exact option expiry. A synthetic forward requires synchronized at-the-money call and put books with each spread strictly below 3% of its midpoint. For non-weekly options when neither is eligible, the Lab derives the forward as `S × exp((r − q) × T)` from verified spot, rate and dividend inputs. All three paths use Black-76 with forward sensitivities. Missing inputs leave model values unavailable. Captured broker IV and Greeks stay separate. The risk-free rate comes from the RBI 91-day Treasury bill auction, and dated NSE factsheets supply index dividend yields.
 
 ## Boundaries
 

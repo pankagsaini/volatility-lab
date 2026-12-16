@@ -70,26 +70,50 @@ function createEodDesk(math) {
     return !!session && t >= start && t < start+60000 && spot >= start && spot < start+60000 &&
       t <= Date.now() && spot <= Date.now() && row?.brokerAtmIv > 0;
   }
+  function closingForward(sym, e, spec, t, kind) {
+    const missing = {forward:null, source:null};
+    if (!(t > 0 && Number.isFinite(e.rate))) return missing;
+    const listed = Number.isFinite(spec.future) && spec.future > 0;
+    // Older dated closes have no cycle flag. Use their own ATM pair when no
+    // listed future was recorded for a weekly-capable index.
+    const weekly = spec.weekly ?? (kind === 'Weekly' ||
+      (kind !== 'Monthly' && !listed && ['NIFTY','SENSEX'].includes(sym)));
+    if (!weekly && listed) return {forward:spec.future, source:'listed_future'};
+    if (weekly) {
+      const [atm, other] = [...spec.strikes].sort((a,b)=>Math.abs(a[0]-e.spot)-Math.abs(b[0]-e.spot));
+      if (!atm || (other && Math.abs(atm[0]-e.spot) === Math.abs(other[0]-e.spot))) return missing;
+      const [k,c,,p] = atm;
+      if (![k,c,p].every(x=>Number.isFinite(x) && x > 0)) return missing;
+      const growth = Math.exp(e.rate*t);
+      const forward = k + growth * (c-p);
+      if (!Number.isFinite(forward) || forward <= 0 || p*growth >= k) return missing;
+      return {forward, source:'synthetic_forward'};
+    }
+    if (!Number.isFinite(e.dividend)) return missing;
+    const forward = e.spot * Math.exp((e.rate - e.dividend) * t);
+    return Number.isFinite(forward) && forward > 0 ? {forward, source:'cost_of_carry_forward'} : missing;
+  }
   function closingRow(sym, item, e = files[sym]) {
     if (!item) return null;
     const spec = e?.contracts[item.expiry];
     if (isClose(item) && (!e || item.sessionDate >= e.day)) return item;
     if (!spec || item.expiry <= e.day) return null;
     const key = e === files[sym] ? sym+'|'+item.expiry : sym+'|'+e.day+'|'+item.expiry;
-    if (cache.has(key)) return cache.get(key);
+    const cacheKey = key+'|'+(item.kind || '');
+    if (cache.has(cacheKey)) return cache.get(cacheKey);
     const t = math.clock(item.expiry,e.as_of)?.tCal;
-    const future = Number.isFinite(spec.future) && spec.future > 0 ? spec.future : null;
-    const model = t > 0 && Number.isFinite(e.rate) && (future || Number.isFinite(e.dividend))
-      ? (future ? 'Black-76' : 'BSM') : null;
+    const {forward, source} = closingForward(sym,e,spec,t,item.kind);
+    const future = source === 'listed_future' ? forward : null;
+    const model = forward ? 'Black-76' : null;
     const chain = [], sums = [0,0];
     for (const [k,cClose,cOi,pClose,pOi] of spec.strikes) {
       const n = {k,cClose,pClose};
       sums[0] += cOi || 0; sums[1] += pOi || 0;
       for (const [side,call,price] of [['Call',true,cClose],['Put',false,pClose]]) {
         if (!(price > 0) || !model) continue;
-        const vol = future ? math.blackIv(price,future,k,t,e.rate,call) : math.bsmIv(price,e.spot,k,t,e.rate,e.dividend,call);
+        const vol = math.blackIv(price,forward,k,t,e.rate,call);
         if (!(vol > 0) || !Number.isFinite(vol)) continue;
-        const g = future ? math.black(future,k,t,e.rate,vol,call) : math.bsm(e.spot,k,t,e.rate,e.dividend,vol,call);
+        const g = math.black(forward,k,t,e.rate,vol,call);
         Object.assign(n,{['close'+side+'Iv']:100*vol,['close'+side+'Delta']:g.delta,
           ['risk'+side+'Gamma']:g.gamma,['risk'+side+'Vega']:g.vega,['risk'+side+'Theta']:g.thetaDaily});
       }
@@ -99,18 +123,20 @@ function createEodDesk(math) {
     const atm = byDistance[0] && Math.abs(byDistance[0].k-e.spot)!==Math.abs(byDistance[1]?.k-e.spot) ? byDistance[0] : null;
     const iv = atm?.closeCallIv > 0 && atm?.closePutIv > 0 ? (atm.closeCallIv+atm.closePutIv)/2 : null;
     const row = {symbol:sym,expiry:item.expiry,kind:item.kind,lotSize:item.lotSize,dte:t*365,
-      eod:true,pricingModel:model,archivedAsOf:e.as_of,sessionDate:e.day,spot:e.spot,fut:future,
+      eod:true,pricingModel:model,modelForward:forward,
+      forwardSource:source,syn:source === 'synthetic_forward' ? forward : null,
+      archivedAsOf:e.as_of,sessionDate:e.day,spot:e.spot,fut:future,
       atm:atm?.k,eodAtmIv:iv,pcr:sums[0]>0?sums[1]/sums[0]:null,chain,intraday:[]};
-    cache.set(key,row);
+    cache.set(cacheKey,row);
     return row;
   }
-  function closingQuality(sym, expiry) {
+  function closingQuality(sym, expiry, kind) {
     const e = files[sym], spec = e?.contracts[expiry];
     if (!spec || expiry <= e.day) return '';
     const t = math.clock(expiry,e.as_of)?.tCal;
-    const future = spec.future > 0 ? spec.future : null;
-    const forward = future || (Number.isFinite(e.dividend) ? e.spot * Math.exp((e.rate-e.dividend)*t) : NaN);
-    const eligible = t > 0 && Number.isFinite(e.rate) && forward > 0;
+    const {forward} = closingForward(sym,e,spec,t,kind);
+    const future = Number.isFinite(spec.future) && spec.future > 0 ? spec.future : null;
+    const eligible = forward !== null;
     const discount = Math.exp(-e.rate*t);
     let missing = 0, invalid = 0, nearest;
     for (const strike of spec.strikes) {

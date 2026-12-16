@@ -5,7 +5,7 @@ The public static website and Python research/collection package are independent
 | Package | Owns |
 | --- | --- |
 | core | Calendar, quote/candle validation and history conventions |
-| pricing | Black-76/BSM mathematics, model selection, official inputs and surfaces |
+| pricing | Black-76 pricing, forward selection, official inputs and surfaces |
 | forecasting | Volatility forecasts, term structure and regimes |
 | backtest | Strategy simulation, fees, point-in-time signals and historical replay |
 | ingestion | Broker/cloud adapters, downloads, pacing and archive synchronization |

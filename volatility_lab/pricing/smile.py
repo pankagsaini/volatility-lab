@@ -88,7 +88,7 @@ def smile_points(chain, strikes, spot, forward=None, years=None, rate=None, use_
     out = {'version': BLACK76_VERSION if use_black76 else VERSION, 'points': points, 'metrics': metrics}
     if forward is not None and np.isfinite(forward):
         out['forward'] = float(forward)
-        out['pricing_model'] = 'Black-76' if use_black76 else 'Spot-BSM'
+        out['pricing_model'] = 'Black-76' if use_black76 else 'Observed IV'
     return out
 
 

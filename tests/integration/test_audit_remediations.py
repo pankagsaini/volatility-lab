@@ -1313,7 +1313,7 @@ class TestTrack10DataIntegrityAndPackaging(unittest.TestCase):
             self.assertIn('forward_price', chain_table)
             self.assertIn('forward_source', chain_table)
             self.assertIn('pricing_model', chain_table)
-            self.assertIn(chain_table['pricing_model'], ('Black-76', 'BSM', 'Broker IV only'))
+            self.assertIn(chain_table['pricing_model'], ('Black-76', 'Broker IV only'))
 
 
 
@@ -1477,7 +1477,7 @@ class TestV20Black76AndQuotaOptimizations(unittest.TestCase):
         self.assertIn("liveBookValid(node,prefix,item.snapshotId)", html)
         self.assertIn("VALIDATED_EVENT_TIME_TWO_SIDED_BOOK", html)
         self.assertIn("if (!(T > 0)", html)
-        self.assertIn("const sigma = !valid ? NaN", html)
+        self.assertIn("const sigma = valid ? black76IvDec(mid,decision.forward,node.k,T,decision.rate,call) : NaN", html)
         self.assertNotIn(": 0.16", html)
         self.assertNotIn("Number(item.syn || item.spot)", html)
 

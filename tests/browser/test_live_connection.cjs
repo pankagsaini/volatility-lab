@@ -37,7 +37,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/snapshot
 const forwardBands = vm.runInContext(fs.readFileSync(path.join(__dirname,'../../scripts/research/forward-bands.js'),'utf8')+'\nForwardBands',web);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8'),web);
 for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
-  'black76IvDec', 'black76Iv', 'bsmIvDec', 'bsmGreeks', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
+  'black76IvDec', 'black76Iv', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
   'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'snapshotRow', 'getMarketSessionState', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
   'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','syncDeskExpiry']) {
   vm.runInContext(browserFunction(name), web);

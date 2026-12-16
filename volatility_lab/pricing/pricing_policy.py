@@ -1,4 +1,4 @@
-"""Black-76 first; matched futures, then tight ATM parity, then dividend-aware BSM.
+"""Black-76 on matched futures, tight ATM parity or a verified carry forward.
 
 This module selects current valuation inputs. It never rewrites broker IV history.
 Spreads are percentages of each leg's midpoint; both must be strictly below 3%.
@@ -91,7 +91,7 @@ def recorded_inputs(payload, symbol, as_of):
 
 
 def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate, dividend,
-                 future_quote=None, max_quote_age_seconds=120):
+                 future_quote=None, max_quote_age_seconds=120, weekly=False):
     from volatility_lab.pricing.option_math import parity_implied_forward, forward_from_spot
     result = {'model': None, 'source': 'unavailable', 'forward': None, 'synthetic_forward': None,
               'basis': None, 'confidence': 'UNAVAILABLE', 'is_synthetic': False,
@@ -120,19 +120,21 @@ def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate
                 if math.isfinite(forward) and forward > 0:
                     result['synthetic_forward'] = forward
     future = book(future_quote, as_of, max_quote_age_seconds)
-    if future and str((future_quote or {}).get('expiry', ''))[:10] == str(expiry)[:10]:
+    if not weekly and future and str((future_quote or {}).get('expiry', ''))[:10] == str(expiry)[:10]:
         result.update(model='black76', source='listed_future', forward=future['mid'],
                       confidence='VALIDATED_BOOK', reason='Fresh future with matching expiry', expiry=str(expiry)[:10])
     elif result['synthetic_forward'] is not None:
         result.update(model='black76', source='synthetic_forward', forward=result['synthetic_forward'],
                       confidence='VALIDATED_OPTION_BOOKS', is_synthetic=True,
                       reason='Matched ATM call/put spreads below 3%', expiry=str(expiry)[:10])
+    elif weekly:
+        result['reason'] = 'Weekly ATM parity unavailable'
     elif spot_ok and result['dividend'] is not None:
         forward = forward_from_spot(spot, years, result['rate'], result['dividend'])
-        if not math.isfinite(forward):
+        if not math.isfinite(forward) or forward <= 0:
             result['reason'] = 'Pricing inputs produce an invalid forward'
             return result
-        result.update(model='bsm', source='cost_of_carry_forward', forward=forward, confidence='THEORETICAL',
+        result.update(model='black76', source='cost_of_carry_forward', forward=forward, confidence='THEORETICAL',
                       reason='No eligible matched future or tight synthetic forward')
     else:
         result['reason'] = 'Fresh spot or verified NSE dividend yield unavailable'
@@ -143,14 +145,12 @@ def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate
 
 def price_observed_option(price, strike, years, kind, selection, *, spot):
     """Return model IV and Greeks separately from any captured broker observations."""
-    from option_math import calculate_iv, calculate_greeks
-    model = selection.get('model')
-    if model not in ('black76', 'bsm'):
+    from volatility_lab.pricing.option_math import solve_black76_iv, black76_greeks
+    forward = number(selection.get('forward'))
+    if selection.get('model') != 'black76' or forward is None or forward <= 0:
         return {'iv': None, 'model': None}
-    underlying = selection['forward'] if model == 'black76' else spot
-    dividend = selection.get('dividend') if model == 'bsm' else 0.0
-    iv = calculate_iv(price, underlying, strike, years, selection['rate'], kind, model=model, dividend=dividend)
+    iv = solve_black76_iv(price, forward, strike, years, selection['rate'], kind)
     if not math.isfinite(iv):
-        return {'iv': None, 'model': model}
-    return {'iv': iv, 'model': model, **calculate_greeks(underlying, strike, years, selection['rate'], iv,
-                                                      kind, model=model, dividend=dividend)}
+        return {'iv': None, 'model': 'black76'}
+    return {'iv': iv, 'model': 'black76',
+            **black76_greeks(forward, strike, years, selection['rate'], iv, kind)}
