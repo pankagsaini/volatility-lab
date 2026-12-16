@@ -571,6 +571,7 @@ assert.equal(charts.tooltipName('Captured ATM IV · term baseline'),'IV');
 const historicalCloses = JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/eod-chains.json'))).historical_atm_closes;
 // 2026-11-27 close. K=25600, CE=140.55, PE=151.55, T=4/365, F=25588.992955514477.
 const repairedIv = {NIFTY:13.66617335336, BANKNIFTY:16.9861869422};
+const verifiedCloseIv = new Map();
 {
   const previousClock = web.Date;
   web.Date = class extends Date {static now(){return Date.parse('2026-12-08T00:00:00+05:30')}};
@@ -579,7 +580,9 @@ const repairedIv = {NIFTY:13.66617335336, BANKNIFTY:16.9861869422};
   for (const [symbol,expected] of Object.entries(repairedIv)) {
     const [day,iv,source] = desk.history(symbol).find(row=>row[0]==='2026-11-27');
     assert.equal(day,'2026-11-27');
-    assert(Math.abs(iv-expected)<1e-6,symbol+" "+iv+" vs "+expected);
+    // The solver stops at a 1e-8 interval in decimal IV. The chart reports percent.
+    assert(Math.abs(iv-expected)<5.1e-7,symbol+" "+iv+" vs "+expected);
+    verifiedCloseIv.set(symbol,iv);
     assert(source.includes('Black-76'));
     const capture = {date:day,expiry:Object.keys(historicalCloses[symbol][0].contracts)[0],
       atm_iv_pct:19,available_at:day+'T15:41:00+05:30'};
@@ -702,7 +705,7 @@ if (process.argv.includes('--published-history')) {
       }
       const calculated = web.eod.history(symbol).filter(row=>row[2].includes('closing prices'));
       for (const [day,iv] of calculated) {
-        if (day === '2026-11-27') assert(Math.abs(iv-repairedIv[symbol])<1e-8);
+        if (day === '2026-11-27') assert.equal(iv,verifiedCloseIv.get(symbol),symbol+' weekly/monthly close changed during publication');
         if (!closingIv.has(day)) closingIv.set(day,iv);
       }
       for (const row of web.REAL_HISTORICAL_1Y[symbol]) {
