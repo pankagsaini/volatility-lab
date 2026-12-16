@@ -79,6 +79,16 @@ export function usable(q,end) {
          pos(ask?.price) && ask.price>bid.price;
 }
 
+// Only for INSERT ... ON CONFLICT DO NOTHING with the same bound payload.
+export async function saveOnce(statement) {
+  try { return await statement.run(); }
+  catch (err) {
+    if (!/timeout|timed out|reset|overload|temporar|internal error|network|busy|locked|retry|disconnected/i.test(String(err?.message))) throw err;
+    await new Promise(resolve=>setTimeout(resolve,150+Math.random()*150));
+    return statement.run();
+  }
+}
+
 export async function storeQuotes(db,get,symbol,slot,label,contracts,cutoff) {
   const keys=new Set(contracts.map(c=>c[0]));
   if(!keys.size || keys.size!==contracts.length || keys.size>500 || Date.now()>=slot+60000)
@@ -118,8 +128,8 @@ export async function storeQuotes(db,get,symbol,slot,label,contracts,cutoff) {
   }
   const stream=new Response(JSON.stringify({contracts,quotes,batches})).body.pipeThrough(new CompressionStream('gzip'));
   const body=await new Response(stream).arrayBuffer();
-  await db.prepare('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(minute,label) DO NOTHING')
-    .bind(slot,label,symbol,requested,end,keys.size,count,recent,books,body).run();
+  await saveOnce(db.prepare('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(minute,label) DO NOTHING')
+    .bind(slot,label,symbol,requested,end,keys.size,count,recent,books,body));
   return count===keys.size && recent===count;
 }
 

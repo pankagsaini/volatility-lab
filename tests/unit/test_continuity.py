@@ -324,3 +324,15 @@ def test_protected_exit_follows_collector_clock(opened,closed,mark,unprotected):
     assert "protected" in ops.replay_quality({"BFO":at(closed)},[row],{"BFO":at(opened)})[0]
     row["coverage"]["missingBookRanges"] = [unprotected]
     assert not ops.replay_quality({"BFO":at(closed)},[row],{"BFO":at(opened)})
+
+
+def test_finnifty_stale_trades_do_not_imply_a_book_outage():
+    coverage = dict(expectedMinutes=391, nativeMinutes=389, nativePoints=389,
+                    atmTradePairs=90, atmBookPairs=389)
+    row = dict(symbol="FINNIFTY", date=str(NOW.date()), coverage=coverage)
+    issues = ops.replay_quality({"NFO": NOW}, [row])
+    assert len(issues) == 1 and "fresh ATM trades" in issues[0]
+    assert "sized book pairs 389/389" in issues[0]
+    coverage.update(atmTradePairs=389, atmBookPairs=90)
+    issues = ops.replay_quality({"NFO": NOW}, [row])
+    assert len(issues) == 1 and "fresh sized ATM books" in issues[0]

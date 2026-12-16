@@ -48,7 +48,27 @@ for(const spread of [2.999,3,3.001,20]) {
 }
 r=item(3.1);delete r.futureBook;
 const carry=web.enrichItemWithBlack76(r);
-assert.equal(carry.pricingModel,'Black-76');assert(carry.modelAtmIv>0);assert.equal(carry.b76AtmIv,carry.modelAtmIv);
+assert.equal(carry.modelDecision.model,'black76');
+assert.equal(carry.pricingModel,'Broker IV only');
+assert.equal(carry.modelAtmIv,null);assert.equal(carry.b76AtmIv,null);
+assert.match(carry.modelDecision.atmWarning,/Wide ATM spread 3.1%/);
+for (const symbol of ['FINNIFTY','MIDCPNIFTY','NIFTY','BANKNIFTY','SENSEX']) {
+  const wide={...item(),symbol,lotSize:65,strad:555};
+  Object.assign(wide.chain[0],{pBid:306.65,pAsk:386.35});
+  web.enrichItemWithBlack76(wide);
+  assert.equal(wide.modelDecision.source,'listed_future');
+  assert.equal(wide.modelDecision.atmWarning,'Wide ATM spread 23.0%');
+  assert.equal(wide.modelAtmIv,null);assert.equal(wide.iv,22);assert(Number.isNaN(wide.strad));
+}
+const quality=item();
+assert.match(web.selectOptionPricing(quality).atmWarning,/trades unconfirmed/);
+Object.assign(quality.chain[0],{cTradeAt:now,pTradeAt:now,cLtp:201,pLtp:200});
+assert.equal(web.selectOptionPricing(quality).atmWarning,'');
+quality.chain[0].pTradeAt=now-120001;
+assert.match(web.selectOptionPricing(quality).atmWarning,/trades unconfirmed/);
+quality.chain[0].pQuoteAt=now-120001;
+assert.equal(web.selectOptionPricing(quality).atmWarning,'ATM book unverified');
+assert.equal(web.selectOptionPricing(item(3)).atmBookOK,false);
 assert.equal(carry.modelForward,carry.spot*Math.exp((carry.rate-carry.dividend)*carry.dte/365));
 assert(Number.isNaN(carry.fut) && Number.isNaN(carry.syn),'Carry is neither a listed future nor observed parity');
 assert.equal(carry.brokerAtmIv,22);assert.equal(carry.chain[0].uCallIv,22,'Broker observation is immutable');

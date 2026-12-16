@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {fresh,usable,datedFutures,selectedContracts} from '../../operations/iv-backup/books.mjs';
+import {saveOnce,fresh,usable,datedFutures,selectedContracts} from '../../operations/iv-backup/books.mjs';
 import {gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
@@ -181,10 +181,48 @@ try {
     assert.equal(rows(s,'SELECT * FROM chains WHERE minute='+minuteOf(now)).length,3);
     assert.equal(rows(s,'SELECT * FROM books WHERE minute='+minuteOf(now)).length,0);
   }
-  bookFailure=false; now+=60000;
+  bookFailure=false;
+  const realTimer=globalThis.setTimeout, getStub=globalThis.fetch, before=now;
+  try {
+    globalThis.setTimeout=(resolve,delay)=>{now+=delay;resolve();};
+    let commits=0;
+    const stmt={async run(){if(!commits++)throw Error('D1 reset');return 42;}};
+    assert.equal(await saveOnce(stmt),42);
+    assert.equal(commits,2);
+    await assert.rejects(saveOnce({run(){throw Error('bad schema');}}),/bad schema/);
+    // Protect the initial raw chain. A second timed receipt may supply
+    // missing IV only at the same ATM with both original instrument keys.
+    for (const [clock,change,success,attempts] of [
+      ['09:15:02','same',true,2], ['09:16:02','shift',false,2],
+      ['09:17:02','key',false,2], ['09:18:56','same',false,1],
+      ['09:19:02','late',false,2], ['09:20:02','empty',false,2]]) {
+      now=time(clock);
+      const slot=minuteOf(now), s='FINNIFTY';
+      dbs[s].prepare('DELETE FROM iv WHERE minute=?').run(slot);
+      let calls=0;
+      globalThis.fetch=async (url,opts)=>{
+        if(!url.includes('/option/chain'))return getStub(url,opts);
+        const data=quotes(indices[s],day);
+        if(++calls===1 || change==='empty')data[25].put_options.option_greeks.iv=0;
+        else if(change==='shift')for(const r of data)r.underlying_spot_price=10051;
+        else if(change==='key')data[25].call_options.instrument_key='NSE_FO|123456';
+        else if(change==='late')now=slot+60000;
+        return Response.json({status:'success',data});
+      };
+      const result=await captureChain(env,s,day,slot,market([[time('09:15:00'),time('15:45:00')]],now),true,true);
+      assert.equal(result,success?true:'unpriced',clock);
+      assert.equal(calls,attempts);
+      const receipt=rows(s,'SELECT * FROM iv WHERE minute='+slot)[0];
+      const raw=rows(s,'SELECT * FROM chains WHERE minute='+slot)[0];
+      assert.equal(JSON.parse(gunzipSync(raw.payload))[25].put_options.option_greeks.iv,0);
+      assert.equal(receipt.put_iv,success?18:null);
+      if(success)assert(receipt.requested_ms>raw.received_ms);
+    }
+  } finally {globalThis.fetch=getStub; globalThis.setTimeout=realTimer; now=before+60000;}
   dbs.SENSEX.exec('DROP TABLE chains');
   await assert.rejects(run(),/incomplete/);
   assert.equal(rows('SENSEX','SELECT * FROM iv WHERE minute='+minuteOf(now)).length,2);
+  assert.equal(rows('SENSEX','SELECT * FROM books WHERE minute='+minuteOf(now)).length,4,'a chain storage error must not skip captured books');
   assert.equal(rows('NIFTY','SELECT * FROM chains WHERE minute='+minuteOf(now)).length,3);
   assert.equal(forbidden,1);
   console.log('PASS: all five indices captured during simulated Google outage. Duplicate, failure isolation, expiry roll and IV validity verified.');

@@ -202,7 +202,7 @@ def replay_quality(expected, published, openings=None):
         trades, books = data.get("atmTradePairs"), data.get("atmBookPairs")
         label = f"{sym} {row['date']} {row.get('expiry', '')}"
         line = (f"{label} · {native}/{total} native minutes, {recovered} candle-only, "
-                f"{unresolved} unresolved")
+                f"{unresolved} unresolved in native/candle archive")
         # Count scheduled minutes, not just the observations that survived.
         missing = data.get("missingNativeRanges", []) + data.get("missingBookRanges", [])
         # Both collectors reserve the earlier of 15:15 and close minus
@@ -222,10 +222,17 @@ def replay_quality(expected, published, openings=None):
         else:
             line += (f" · fresh ATM trade pairs {trades}/{points}, sized book pairs {books}/{points}, "
                      f"09:22 trade pairs {data.get('atmTradePairsAt0922', 0)}")
-            # A broad coverage failure is distinct from an individual illiquid leg.
-            if (not points or min(trades, books)*2 < max(points, total)
-                    or max(trades, books) > points):
-                alerts.append(f"{label} fewer than half of snapshots usable for paired trades or books. {line}")
+            # Book updates can be current even when one ATM leg has not traded.
+            # Never let one evidence type certify the other or hide a shortfall.
+            if (not all(type(n) is int for n in (points, trades, books)) or points <= 0
+                    or not 0 <= trades <= points or not 0 <= books <= points):
+                alerts.append(f"{label} invalid paired coverage counts. {line}")
+            else:
+                if books * 2 < max(points, total):
+                    alerts.append(f"{label} fewer than half have fresh sized ATM books. {line}")
+                if trades * 2 < max(points, total):
+                    alerts.append(f"{label} fewer than half have fresh ATM trades. "
+                                  f"A sized book does not establish a recent trade. {line}")
         if unresolved > 0:
             print(f"::warning::{line}")
         lines.append(line)

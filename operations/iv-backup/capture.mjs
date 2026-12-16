@@ -1,5 +1,5 @@
 // Private archive. No dependency on Google, GitHub or the dashboard.
-import {selectedContracts,storeQuotes,storeFutures} from './books.mjs';
+import {saveOnce,selectedContracts,storeQuotes,storeFutures} from './books.mjs';
 export const indices = Object.freeze({
   NIFTY:'NSE_INDEX|Nifty 50', BANKNIFTY:'NSE_INDEX|Nifty Bank',
   SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service',
@@ -154,8 +154,8 @@ export async function stageChain(db,record,rows) {
   const [minute,expiry,symbol,start,end]=record;
   const stream=new Response(JSON.stringify(rows)).body.pipeThrough(new CompressionStream('gzip'));
   const body=await new Response(stream).arrayBuffer();
-  await db.prepare('INSERT INTO chains VALUES(?,?,?,?,?,?) ON CONFLICT(minute,expiry) DO NOTHING')
-    .bind(minute,expiry,symbol,start,end,body).run();
+  await saveOnce(db.prepare('INSERT INTO chains VALUES(?,?,?,?,?,?) ON CONFLICT(minute,expiry) DO NOTHING')
+    .bind(minute,expiry,symbol,start,end,body));
 }
 
 export async function captureChain(env,symbol,expiry,slot,session,near=true,front=false) {
@@ -165,13 +165,21 @@ export async function captureChain(env,symbol,expiry,slot,session,near=true,fron
     requireValid(minuteOf(start)===slot,'slot expired');
     const rows=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
     const record=observation(rows,symbol,expiry,start,Date.now(),session);
-    if (near) await db.prepare(INSERT).bind(...record).run();
     const staging=env['EOD_'+symbol];
+    // The raw chain keeps its original timestamp. Only a missing front IV
+    // may use a second, independent receipt. Never mix legs or cross a minute.
+    const retryIV=near && front && staging && (record[9]===null || record[10]===null);
+    let failed=false;
+    const persist=async value=>{
+      try { await saveOnce(db.prepare(INSERT).bind(...value)); }
+      catch (err) { failed=true; await incident(db,slot,'iv/'+expiry,err); }
+    };
+    if (near && !retryIV) await persist(record);
     if (staging) {
       try { await stageChain(staging,record,rows); }
       catch (err) {
+        failed=true;
         await incident(db,slot,'stage/'+expiry,err);
-        return false;
       }
     }
     if (staging) {
@@ -187,13 +195,33 @@ export async function captureChain(env,symbol,expiry,slot,session,near=true,fron
         await incident(db,slot,'quotes/'+expiry,err);
       }
     }
-    if (!near) return true;
+    if (!near) return !failed;
+    if (retryIV) {
+      let best=record;
+      const stop=Math.min(slot+60000,expiry===session.day?session.cutoff:session.end+60000);
+      // Leave space for the regular chain and quote burst, then at most one GET per index.
+      const delay=Math.max(1200,slot+12000-Date.now());
+      if (Date.now()+delay+9000<stop) {
+        await new Promise(resolve=>setTimeout(resolve,delay));
+        const requested=Date.now();
+        if (minuteOf(requested)===slot && requested+9000<stop) {
+          try {
+            const next=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
+            const second=observation(next,symbol,expiry,requested,Date.now(),session);
+            if ([6,7,8].every(i=>second[i]===record[i]) && second[9]!==null && second[10]!==null)
+              best=second;
+          } catch (err) { await incident(db,slot,'retry/'+expiry,err); }
+        }
+      }
+      await persist(best);
+      if (best!==record) return !failed;
+    }
     if (record[9]===null || record[10]===null) {
       // The receipt is durable. This is missing broker data, never a zero IV.
       await incident(db,slot,expiry,new Error('missing IV'));
       return 'unpriced';
     }
-    return true;
+    return !failed;
   } catch (e) {
     await incident(db,slot,expiry,e);
     return false;
