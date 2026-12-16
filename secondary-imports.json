@@ -855,5 +855,93 @@
     "files": 345,
     "missing": [],
     "pendingDailyClose": []
+  },
+  "2026-12-16": {
+    "coverage": {
+      "FINNIFTY": {
+        "atmBookPairs": 389,
+        "atmTradePairs": 90,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "13:33",
+          "15:35"
+        ],
+        "missingNativeRanges": [
+          "13:33",
+          "15:35"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389,
+        "nativePoints": 389,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "13:33",
+          "15:35"
+        ]
+      },
+      "MIDCPNIFTY": {
+        "atmBookPairs": 389,
+        "atmTradePairs": 352,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "13:33",
+          "15:35"
+        ],
+        "missingNativeRanges": [
+          "13:33",
+          "15:35"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389,
+        "nativePoints": 389,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "13:33",
+          "15:35"
+        ]
+      },
+      "SENSEX": {
+        "atmBookPairs": 389,
+        "atmTradePairs": 384,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "13:33",
+          "15:35"
+        ],
+        "missingNativeRanges": [
+          "13:33",
+          "15:35"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389,
+        "nativePoints": 389,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "13:33",
+          "15:35"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "decd19a16be2d43a0a25063fa3c8f3253b9c00cbb93e3bb7019b39e33740a9d6",
+    "files": 389,
+    "missing": [],
+    "pendingDailyClose": [
+      "FINNIFTY",
+      "MIDCPNIFTY",
+      "SENSEX"
+    ]
   }
 }
