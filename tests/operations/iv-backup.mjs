@@ -218,6 +218,40 @@ try {
       assert.equal(receipt.put_iv,success?18:null);
       if(success)assert(receipt.requested_ms>raw.received_ms);
     }
+    // Replay the 15:35 MIDCPNIFTY far-chain transport failure and an
+    // independent failed book request. Successful retries must use new times.
+    now=time('15:35:35');
+    const slot=minuteOf(now), symbol='MIDCPNIFTY', expiry=dates[2];
+    const session=market([[time('09:15:00'),time('15:45:00')]],now);
+    const calls={chain:0,book:0}, attempts=[];
+    globalThis.fetch=async(url,opts)=>{
+      const key=url.includes('option/chain')?'chain':'book';
+      attempts.push([key,now]);
+      if(++calls[key]===1)throw Error('network down');
+      return getStub(url,opts);
+    };
+    assert.equal(await captureChain(env,symbol,expiry,slot,session,false),true);
+    assert.deepEqual(calls,{chain:2,book:2});
+    const chainRow=rows(symbol,'SELECT * FROM chains WHERE minute='+slot)[0];
+    const bookRow=rows(symbol,'SELECT * FROM books WHERE minute='+slot)[0];
+    assert.equal(chainRow.requested_ms,attempts[1][1]);
+    assert.equal(bookRow.requested_ms,attempts[3][1]);
+    assert(chainRow.requested_ms>attempts[0][1] && bookRow.requested_ms>attempts[2][1]);
+    assert.equal(bookRow.fresh,bookRow.expected);
+    let errors=0;
+    globalThis.fetch=async()=>{errors++;throw Error('offline');};
+    assert.equal(await captureChain(env,symbol,dates[1],slot,session,true),false);
+    assert.equal(errors,1,'a second expiry cannot consume another chain retry in this minute');
+    now=time('15:36:55');
+    assert.equal(await captureChain(env,symbol,expiry,minuteOf(now),session,false),false);
+    assert.equal(errors,2,'no retry when the minute has too little time');
+    for(const status of [401,403,429]){
+      now+=60000; now=minuteOf(now)+1000;
+      let n=0;
+      globalThis.fetch=async()=>{n++;return new Response('',{status});};
+      assert.equal(await captureChain(env,symbol,expiry,minuteOf(now),session,false),false);
+      assert.equal(n,1,'never retry authorization errors or a rate limit');
+    }
   } finally {globalThis.fetch=getStub; globalThis.setTimeout=realTimer; now=before+60000;}
   dbs.SENSEX.exec('DROP TABLE chains');
   await assert.rejects(run(),/incomplete/);
