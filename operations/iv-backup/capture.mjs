@@ -158,14 +158,37 @@ export async function stageChain(db,record,rows) {
     .bind(minute,expiry,symbol,start,end,body));
 }
 
+// The per-index database arbitrates parallel expiry workers. Reserve one
+// retry per endpoint and minute only after a transient failure. No cron replay.
+async function withTransportRetry(db,slot,until,kind,operation) {
+  try { return await operation(); }
+  catch (err) {
+    if (!/^(transport|broker (408|500|502|503|504))$/.test(String(err?.message))) throw err;
+    const stop=Math.min(slot+60000,until);
+    const budget=kind==='chain'?9000:4200;
+    const delay=650+Math.floor(Math.random()*350);
+    if (Date.now()+delay+budget>=stop) throw err;
+    const claim=await db.prepare('INSERT OR IGNORE INTO incidents(minute,stage,reason) VALUES(?,?,?)')
+      .bind(slot,'retry/'+kind,err.message).run();
+    if ((claim.meta?.changes??claim.changes)!==1) throw err;
+    await new Promise(resolve=>setTimeout(resolve,delay));
+    if (Date.now()+budget>=stop || minuteOf(Date.now())!==slot) throw err;
+    return operation();
+  }
+}
+
 export async function captureChain(env,symbol,expiry,slot,session,near=true,front=false) {
   const db=env[symbol];
   try {
-    const start=Date.now();
-    requireValid(minuteOf(start)===slot,'slot expired');
-    const rows=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
-    const record=observation(rows,symbol,expiry,start,Date.now(),session);
     const staging=env['EOD_'+symbol];
+    const until=expiry===session.day?session.cutoff:session.end+60000;
+    const readChain=async()=>{
+      const start=Date.now();
+      requireValid(minuteOf(start)===slot && start<until,'slot expired');
+      const rows=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
+      return {rows,record:observation(rows,symbol,expiry,start,Date.now(),session)};
+    };
+    const {rows,record}=staging ? await withTransportRetry(db,slot,until,'chain',readChain) : await readChain();
     // The raw chain keeps its original timestamp. Only a missing front IV
     // may use a second, independent receipt. Never mix legs or cross a minute.
     const retryIV=near && front && staging && (record[9]===null || record[10]===null);
@@ -188,8 +211,10 @@ export async function captureChain(env,symbol,expiry,slot,session,near=true,fron
         const m=(slot/60000+330)%1440;
         const wide=front && ['NIFTY','BANKNIFTY'].includes(symbol) && [560,565,915].includes(m);
         const plan=selectedContracts(symbol,expiry,rows,anchor,wide);
-        const until=expiry===session.day?session.cutoff:session.end+60000;
-        if(!await storeQuotes(staging,(path,params)=>get(env,path,params),symbol,slot,expiry,plan,until))
+        const readBooks=()=>storeQuotes(staging,(path,params)=>get(env,path,params),symbol,slot,expiry,plan,until);
+        // Do not repeat a successful first batch of a wide book.
+        const complete=plan.length<=250 ? await withTransportRetry(db,slot,until,'book',readBooks) : await readBooks();
+        if(!complete)
           await incident(db,slot,'quotes/'+expiry,new Error('late quote'));
       } catch (err) {
         await incident(db,slot,'quotes/'+expiry,err);
