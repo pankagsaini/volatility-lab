@@ -156,7 +156,7 @@ assert.deepEqual(Array.from(web.regimePlotRows(holidayRows,[]),row=>row.d),['202
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[1].data).slice(-3),[12,null,13]);
 assert.equal(web.regimeChart.data.datasets[0].spanGaps,true);
 assert(web.regimeChart.data.datasets.slice(1).every(ds => ds.spanGaps === false));
-assert.match(element('regimeCoverage').textContent,/Dotted segments/);
+assert.match(element('regimeCoverage').textContent,/IV gaps/);
 assert(element('regimeRankTableBody').innerHTML.includes('22.00%'),'Latest recorded IV comes from history, not an older selected snapshot');
 assert(element('regimeRankTableBody').innerHTML.includes('2026-11-12'),'Latest values disclose their source date');
 const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
@@ -191,7 +191,7 @@ addDay('2024-12-31',90,80,70);
 addDay('2025-01-01',10,8,9);
 web.renderTab1Regime();
 assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
-for (const [metric, mean] of [['Selected ATM IV','15.00%'],['HV10 (','10.00%'],['HV30 (','11.50%'],['VRP Spread','3.50 pp']]) {
+for (const [metric, mean] of [['Selected ATM IV','15.00%'],['HV10','10.00%'],['HV30','11.50%'],['VRP Spread','3.50 pp']]) {
   const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
   assert.deepEqual(cells.slice(2,6),[mean,mean,'100%','2'],metric+' displays the percentile beside its eligible sample size');
 }
@@ -226,7 +226,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.deepEqual(live.slice(2,6),['21.00%','21.00%','0%','2']);
   assert.match(cells('VRP Spread')[1],/2\.42 pp/);
   assert.equal(riskCells()[2],'2.42 pp');
-  assert.match(cells('HV30 (')[1],/15\.00%.*2026-11-12/);
+  assert.match(cells('HV30')[1],/15\.00%.*2026-11-12/);
   assert.equal(web.regimeChart.data.datasets[0].data.at(-1),17.42);
   assert.equal(web.regimeChart.data.datasets[1].data.at(-1),null);
   web.activeExpiryIdx=1;web.renderTab1Regime();
@@ -273,7 +273,7 @@ eodFixture.NIFTY = [['2026-11-09',20,'upstox_live']];
 historyRows[2].iv=99;
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,22]);
-assert(element('regimeCoverage').textContent.includes('Dotted segments'));
+assert(element('regimeCoverage').textContent.includes('IV gaps'));
 assert(!auditRow('Selected ATM IV').includes('99.00%'));
 web.window.VL_PUBLIC_STATE.surface_history = {NIFTY:{close_history:{
   observed_at:'2026-11-12T15:40:07+05:30',calculated_at:'2026-12-01T12:00:00+05:30',expiry:'2026-11-17',
@@ -309,7 +309,7 @@ web.window.VL_PUBLIC_STATE = {forecastObservedAt:Date.parse('2026-11-11T16:20:00
   forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',egarch:17,ewma:16}]}}};
 web.renderTab2Term();
 assert.equal(web.termChart.data.datasets[1].data[0].y,17);
-const comparisonBody = element('expiryComparisonBody'), trainingCaption = element('expiryComparisonTraining');
+const comparisonBody = element('expiryComparisonBody');
 assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
 assert.match(comparisonBody.innerHTML,/17.00%/);
 assert.match(comparisonBody.innerHTML,/Forecast pending/);
@@ -333,8 +333,6 @@ web.marketCatalog.NIFTY.pop();
 web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/2026-12-29[\s\S]*?ATM call IV unavailable/);
 assert.match(comparisonBody.innerHTML,/22.00%.*15:40 IST, 12 Nov/);
-assert.match(trainingCaption.textContent,/Last broker snapshot/);
-assert.match(element('expiryComparisonTiming').textContent,/daily forecast/);
 assert(element('termMainTableBody').innerHTML.includes('0.000133'),'Total variance must contain numeric annual variance times DTE');
 
 // Phase 1/2: minute-accurate 0DTE clock, expiry roll window and positional gate.

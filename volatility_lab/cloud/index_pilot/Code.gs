@@ -389,8 +389,7 @@ function checkPilotContinuity_(props, now) {
     'https://volatilitylab.in/exchange-calendar.json',
     'https://script.google.com/macros/s/AKfycbxDbTwpiRAE9ZRoGGWTyTncZhwUPmTnimv0HyejOiJilfS7lPnxZsF4mj701Fd4jdz5qQ/exec?action=status',
     'https://api.upstox.com/v2/market/timings/' + day,
-    actions+'capture-health.yml/runs?branch=master&per_page=30',
-    actions+'rolling-drive.yml/runs?branch=master&status=success&per_page=1'
+    actions+'capture-health.yml/runs?branch=master&per_page=30'
   ];
   let batch = [];
   try {
@@ -406,7 +405,7 @@ function checkPilotContinuity_(props, now) {
   };
   if (!batch.length) issues.push('external heartbeat unavailable');
   else {
-    const site = read(0), primary = read(1), timing = read(2), health = read(3), drive = read(4);
+    const site = read(0), primary = read(1), timing = read(2), health = read(3);
     if (!fresh(Date.parse(site.checked_at), 30*60)) issues.push('website or daily publication');
     if (!fresh(Number(primary.watchdog_at_ms), 100)) issues.push('primary watchdog');
     if (primary.archive_storage !== 'ok') issues.push('primary Drive storage');
@@ -430,7 +429,6 @@ function checkPilotContinuity_(props, now) {
     if (!runs.some(r=>backup(r) && fresh(Date.parse(r.created_at), 240))) issues.push('Cloudflare schedule');
     if (!runs.some(r=>(r.event === 'schedule' || backup(r)) && r.conclusion === 'success' &&
         fresh(Date.parse(r.created_at), 180))) issues.push('automated health check');
-    if (!fresh(Date.parse(drive.workflow_runs?.[0]?.updated_at), 360)) issues.push('Drive sync or authorization');
   }
   const key = 'CONTINUITY_WATCH';
   const previous = JSON.parse(props.getProperty(key) || '{}');

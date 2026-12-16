@@ -6,7 +6,7 @@ on:
   schedule:
     - cron: '7,37 * * * *'
   workflow_run:
-    workflows: ['Publish website and daily forecasts', 'Update five-index Backtest archive', 'Sync rolling Backtest from first Drive', 'Recover missing Upstox minute candles']
+    workflows: ['Publish website and daily forecasts', 'Audit five-index session coverage', 'Recover missing Upstox minute candles']
     branches: [master]
     types: [completed]
   workflow_dispatch:
@@ -35,7 +35,7 @@ jobs:
       github.ref == 'refs/heads/master' && !inputs.test_notification &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.name != 'Update five-index Backtest archive' &&
+        github.event.workflow_run.name != 'Audit five-index session coverage' &&
         github.event.workflow_run.name != 'Recover missing Upstox minute candles'))
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,11 +1,11 @@
-// Reconcile the course example to a separate Python calculation
+// Reconcile the dated example to a separate Python calculation
 // on real captured NIFTY quotes, using the published broker timestamps and rate.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const docs = path.resolve(__dirname, '../../docs');
-const example = JSON.parse(fs.readFileSync(path.join(docs, 'guide/nifty-option-move-2026-12-08.json')));
+const example = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/nifty-option-move-2026-12-08.json')));
 const html = fs.readFileSync(path.join(docs, 'index.html'), 'utf8');
 const web = vm.createContext({});
 for (const script of ['trading-sessions','forward-bands','option-move']) {

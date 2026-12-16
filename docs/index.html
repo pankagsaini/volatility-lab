@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QB1IulN2F74P/RW0oX7CQCyTy4ZFk68gm0FRKnjO+FQ='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-wsdIrcRkQ+LHLblRfTqa4uTCNdYBCEUFTRWwAS72uAY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -42,9 +42,9 @@
   <link rel="stylesheet" href="vendor/dashboard.css?v=20261206" />
   <script src="scripts/snapshot-metrics.js?v=20261127-book-coverage"></script>
   <script src="scripts/trading-sessions.js?v=freeze-4"></script>
-  <script src="scripts/rolling-replay.js?v=freeze-3"></script>
-  <script src="scripts/rolling-workspace.js?v=freeze-4"></script>
-  <script src="scripts/backtest-workspace.js?v=freeze-5"></script>
+
+
+
   <script src="scripts/index-pilot.js?v=freeze-3"></script>
   <script src="scripts/expiry-chain.js?v=8"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
@@ -213,16 +213,6 @@
     .research-details > summary { padding: 13px 16px; color: #cbd5e1; cursor: pointer; font-size: 13px; }
     .research-details[open] > summary { border-bottom: 1px solid var(--border); }
     summary:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
-    #workspaceBacktest[hidden], #workspaceOptions[hidden], #btContent[hidden], #btRetry[hidden],
-    .lab-shell:has(#wsBacktestBtn.active) :is(.data-status-bar, #headerOptionsControls, .header-actions) { display: none; }
-    .workspace-nav a { white-space: nowrap; }
-    #workspaceBacktest .overflow-x-auto { max-width: 100%; }
-    #workspaceBacktest .desk-input { color-scheme: dark; }
-    @media (max-width: 640px) {
-      .lab-header:has(.workspace-nav) { flex-wrap: wrap; }
-      .workspace-nav { order: 3; }
-      #workspaceBacktest table { min-width: 720px; }
-    }
     #expiryComparisonTable { min-width: 760px; }
     #expiryComparisonTable td { padding: 13px 14px; }
     .expiry-link { color: #7dd3fc; text-decoration: underline; text-underline-offset: 4px; }
@@ -233,7 +223,11 @@
     }
   </style>
   <link rel="stylesheet" href="scripts/desk-presentation.css?v=chains-3" />
-</head>
+<style>
+    #regimeCoverage:empty,#phoneCoverage:empty,#smileSource:empty{display:none}
+    @media(max-width:760px){#regimeCoverage{display:none}#phoneCoverage:not(:empty){display:block}}
+    @media(min-width:761px){#phoneCoverage{display:none!important}}
+    </style></head>
 <body class="min-h-screen">
 
   <div class="lab-shell">
@@ -246,11 +240,7 @@
         <svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><defs><linearGradient id="vlMarkCurve" x1="8" y1="14" x2="32" y2="14" gradientUnits="userSpaceOnUse"><stop stop-color="#38bdf8"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs><rect x="1" y="1" width="38" height="38" rx="11" fill="#152439" stroke="#354f6d"/><path d="M8 14C12 30 28 30 32 14" stroke="url(#vlMarkCurve)" stroke-width="3.4" stroke-linecap="round"/><circle cx="20" cy="26" r="2.6" fill="#f5b544"/></svg>
         <span>Volatility Lab<span class="brand-caption block">Indian index options</span></span>
       </a>
-      <nav class="seg-group workspace-nav" aria-label="Workspace">
-        <a id="wsOptionsBtn" class="seg-btn active" href="#research" aria-current="page">Research</a>
-        <a id="wsBacktestBtn" class="seg-btn" href="#backtest">Backtest</a>
-        <a class="seg-btn" href="documentation.html" target="_blank" rel="noopener" title="Opens in a new tab or window">Documentation</a>
-      </nav>
+
       <div class="header-actions">
         <span id="marketClockPill"><span id="livePulseDot" class="hidden"></span><span id="marketClockText">Checking market status</span></span>
         <button type="button" id="syncDesk" aria-label="Refresh market data" title="Check for the latest captured market data" aria-busy="false" class="refresh-button">
@@ -259,7 +249,7 @@
       </div>
     </header>
     <section class="workspace-intro" aria-labelledby="workspaceTitle">
-      <div><h1 id="workspaceTitle">Volatility research</h1><p id="workspaceDescription">Indian index option volatility by expiry.</p></div>
+      <div><h1 id="workspaceTitle">Research</h1></div>
       <div id="headerOptionsControls" class="context-controls">
         <div class="seg-group" id="symbolSegmented" aria-label="Market index"><button type="button" data-sym="NIFTY" class="sym-btn seg-btn active">NIFTY 50</button><button type="button" data-sym="BANKNIFTY" class="sym-btn seg-btn">BANKNIFTY</button></div>
         <select id="phoneSymbol" class="phone-only desk-select" aria-label="Market index"></select>
@@ -281,7 +271,7 @@
       <!-- ROW 1: 6 PURE QUANTITATIVE KPI CARDS (Zero Trading Tips) -->
       <div id="optionsKpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <div class="kpi-card border-t-2 border-t-sky-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">Spot / matched forward</span><span class="phone-only">Spot</span></div>
+          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">Spot / Forward</span><span class="phone-only">Spot</span></div>
           <div id="kpiSpot" class="text-lg mono font-extrabold text-white mt-0.5">—</div>
           <button type="button" class="phone-only phone-toggle quote-toggle" aria-expanded="false"
                   aria-controls="kpiForwardSub kpiExpMove kpiSafeBandSub kpiSkew25 kpiSkewSub"
@@ -290,31 +280,31 @@
         </div>
 
         <div class="kpi-card border-t-2 border-t-sky-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300" id="atmIvHeading">Captured ATM IV</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300" id="atmIvHeading">ATM IV</div>
           <div id="kpiAtmIv" class="text-lg mono font-extrabold text-sky-300 mt-0.5">—</div>
           <div id="kpiIvRankSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
 
         <div class="kpi-card border-t-2 border-t-emerald-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">Realized volatility · 10 / 30D</span><span class="phone-only">HV10 / HV30</span></div>
+          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">HV10 / HV30</span><span class="phone-only">HV10 / HV30</span></div>
           <div id="kpiHvGarch" class="text-lg mono font-extrabold text-emerald-300 mt-0.5">—</div>
           <div id="kpiHvAsOf" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
 
         <div class="kpi-card border-t-2 border-t-emerald-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">IV − realized volatility</span><span class="phone-only">IV − HV30</span></div>
+          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">IV − HV30</span><span class="phone-only">IV − HV30</span></div>
           <div id="kpiVrpSpread" class="text-lg mono font-extrabold text-emerald-400 mt-0.5">—</div>
           <div id="kpiGarchGapSub" class="text-[11px] mono text-sky-300 mt-0.5">—</div>
         </div>
 
         <div class="kpi-card border-t-2 border-t-purple-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300">1σ move to expiry</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300">1σ move</div>
           <div id="kpiExpMove" class="text-lg mono font-extrabold text-white mt-0.5">—</div>
           <div id="kpiSafeBandSub" class="text-[11px] mono text-violet-300 mt-0.5">—</div>
         </div>
 
         <div class="kpi-card border-t-2 border-t-purple-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300">25Δ skew / butterfly</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300">25Δ RR / BF</div>
           <div id="kpiSkew25" class="text-lg mono font-extrabold text-violet-300 mt-0.5">—</div>
           <div id="kpiSkewSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
@@ -358,17 +348,14 @@
               <span id="regimeGraphHeading" class="text-xs font-bold uppercase tracking-wider text-slate-200">
                 NIFTY · ATM IV (%) vs. HV10 (%) &amp; HV30 (%)
               </span>
-              <button type="button" class="phone-only phone-toggle chart-help" aria-expanded="false"
-                      aria-controls="regimeCoverage regimeExplanation regimeDistributionBasis" aria-label="Chart notes">
-                <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>
-              </button>
+
             </div>
             <div class="relative" style="height: 410px;">
               <canvas id="regimeMainCanvas" aria-describedby="phoneCoverage regimeCoverage"></canvas>
             </div>
             <p id="phoneCoverage" class="phone-only research-caption" aria-live="polite"></p>
             <p id="regimeCoverage" class="mt-2 text-xs text-slate-400" aria-live="polite"></p>
-            <p id="regimeExplanation" class="research-caption">HV10 and HV30 measure recent index moves. ATM IV reflects the move priced into options through expiry.</p>
+
           </div>
 
           <section id="closeForecastDetails" hidden class="rounded-xl border border-[#24344d] bg-[#080d16] p-4">
@@ -393,7 +380,7 @@
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div class="lg:col-span-7 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
               <div class="px-3.5 py-2 bg-[#111c2d] border-b border-[#24344d] flex justify-between items-center">
-                <span class="text-xs font-bold uppercase text-white">Volatility vs. prior closes · up to 2Y</span>
+                <span class="text-xs font-bold uppercase text-white">Distribution</span>
                 <span id="regimeHistoryDates" class="text-xs mono text-slate-400"></span>
               </div>
               <table class="w-full text-left border-collapse text-xs mono">
@@ -410,7 +397,7 @@
                 </thead>
                 <tbody id="regimeRankTableBody" class="divide-y divide-[#1a2639]"></tbody>
               </table>
-              <p id="regimeDistributionBasis" class="research-caption px-3 py-2"></p>
+
             </div>
 
             <div class="lg:col-span-5 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
@@ -455,13 +442,13 @@
           <section aria-labelledby="expiryComparisonHeading">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 id="expiryComparisonHeading" class="research-heading">Expiry comparison</h2>
-              <span id="expiryComparisonTraining" class="research-caption"></span>
+
             </div>
             <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
               <table id="expiryComparisonTable" class="w-full text-right text-xs mono">
                 <thead class="bg-[#111c2d] text-slate-300"><tr>
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
-                  <th class="py-3 px-3 text-sky-300" scope="col">Broker ATM IV</th>
+                  <th class="py-3 px-3 text-sky-300" scope="col">ATM IV</th>
                   <th class="py-3 px-3 text-violet-300" scope="col"><span class="wide-label">DTE-matched EGARCH</span><span class="phone-only">EGARCH</span></th>
                   <th class="py-3 px-3 text-left" scope="col">Forecast trained through</th>
                   <th class="py-3 px-3 text-left" scope="col">Option books at capture</th>
@@ -469,12 +456,12 @@
                 <tbody id="expiryComparisonBody" class="divide-y divide-[#1a2639]"></tbody>
               </table>
             </div>
-            <p id="expiryComparisonTiming" class="research-caption mt-2"></p>
+
           </section>
           <details class="research-details">
             <summary>Contract details &amp; forward volatility</summary>
-            <button type="button" class="phone-only phone-toggle" aria-expanded="false" aria-controls="forwardNote">What is forward volatility?</button>
-            <p id="forwardNote" class="research-caption px-4 py-3">Forward volatility is the volatility implied between two expiries by the change in total implied variance. It is not a prediction of future ATM IV.</p>
+
+
           <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
             <table class="w-full text-left border-collapse text-xs mono">
               <thead>
@@ -512,8 +499,7 @@
             <div id="smile2dPanel" class="relative" style="height: 390px;">
               <canvas id="smileMainCanvas"></canvas>
             </div>
-            <div id="smileSource" class="text-xs text-slate-300 mt-2">
-            </div>
+            <div id="smileSource" class="text-xs text-slate-300 mt-2"></div>
           </div>
 
           <details open id="smileChainPanel" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
@@ -550,7 +536,7 @@
             <p id="expiryIvCoverage" class="text-xs mono text-slate-300"></p>
           </section>
           <section aria-labelledby="remainingVolTitle" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
-            <h3 id="remainingVolTitle" class="text-sm font-bold text-white">Estimated index volatility to close</h3>
+            <h3 id="remainingVolTitle" class="text-sm font-bold text-white">Volatility to close</h3>
             <p id="remainingVolValue" class="text-xl mono font-bold text-white">—</p>
             <p id="remainingVolNote" class="text-xs mono text-slate-300">Awaiting a listed expiry session.</p>
           </section>
@@ -570,167 +556,9 @@
       </div>
     </main>
 
-    <main id="workspaceBacktest" class="space-y-3.5" hidden aria-labelledby="workspaceTitle">
-      <div class="bt-picker" aria-label="Backtest data source">
-        <button type="button" id="rollingMode" class="seg-btn" aria-pressed="true">Rolling options</button>
-        <button type="button" id="recordedMode" class="seg-btn" aria-pressed="false">Recorded chains</button>
-      </div>
-      <section id="rollingPanel" class="space-y-3.5">
-        <form id="rollingForm" class="desk-panel bt-form">
-          <p class="research-caption">Test a short pair at fixed strikes using minute closes. For custom legs and estimated charges in rupees, choose Recorded chains.</p>
-          <fieldset><legend>Rolling options archive</legend>
-            <p class="research-caption" id="rollingSource" role="status">Loading verified windows from the first Drive…</p>
-            <button type="button" id="rollingRefresh" class="seg-btn">Refresh coverage</button>
-          </fieldset>
-          <div class="bt-picker">
-            <label>Index<select id="rollingIndex" class="desk-select"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>FINNIFTY</option><option value="MIDCPNIFTY">MIDCPNIFTY (MIDNIFTY)</option></select></label>
-            <label>Expiry series<select id="rollingCycle" class="desk-select"></select></label>
-            <label>Sell<select id="rollingShape" class="desk-select"><option value="straddle">ATM straddle</option><option value="strangle">OTM strangle</option></select></label>
-            <label>Short distance from ATM (steps)<input id="rollingDistance" class="desk-input" type="number" min="1" max="10" value="1" required></label>
-          </div>
-          <div class="bt-picker">
-            <label>From date<input type="date" class="desk-input" id="rollingFrom" required></label><label>To date<input type="date" class="desk-input" id="rollingTo" required></label>
-            <label>Entry signal (IST)<input type="time" class="desk-input" id="rollingStart" value="09:25" required></label><label>Close at (IST)<input type="time" class="desk-input" id="rollingExit" value="15:15" required></label>
-          </div>
-          <details class="research-details bt-more"><summary>Volatility filters and slippage</summary><div class="bt-picker">
-            <label>HV30 min (%)<input type="number" min="0" step="any" id="rollingHvMin" class="desk-input"></label><label>HV30 max (%)<input type="number" min="0" step="any" id="rollingHvMax" class="desk-input"></label>
-            <label>ATM IV − HV30 min (pp)<input type="number" step="any" id="rollingSpreadMin" class="desk-input"></label><label>ATM IV − HV30 max (pp)<input type="number" step="any" id="rollingSpreadMax" class="desk-input"></label>
-            <label>Slippage per fill (premium points)<input type="number" min="0" step="0.01" id="rollingSlip" value="0" class="desk-input" required></label>
-          </div><p class="research-caption">HV30 uses 30 prior session returns and 245 trading days per year. Blank bounds allow any value.</p></details>
-          <p class="research-caption">The signal fixes both strikes. Entry uses the close one minute later. Exit uses the scheduled close. These prices cannot confirm a bid or ask fill.</p>
-          <button class="seg-btn" type="submit" id="rollingRun" disabled>Run rolling backtest</button>
-          <p id="rollingStatus" role="status" aria-live="polite"></p>
-        </form>
-        <section class="desk-panel bt-outcome" id="rollingResults" hidden aria-label="Rolling backtest results">
-          <h2>Result after slippage, before fees</h2>
-          <strong id="rollingAmount" tabindex="-1"></strong>
-          <p id="rollingCounts"></p>
-          <p id="rollingIssues" class="research-caption" hidden></p>
-          <dl class="bt-performance" id="rollingStats" hidden>
-            <div><dt>Average trade</dt><dd id="rollingAverage"></dd></div>
-            <div><dt>Win rate</dt><dd id="rollingWins"></dd></div>
-            <div><dt>Worst trade</dt><dd id="rollingWorst"></dd></div>
-            <div><dt>Max drawdown at trade close</dt><dd id="rollingDrawdown"></dd></div>
-          </dl>
-          <p id="rollingCosts" class="research-caption" hidden></p>
-          <section id="rollingComparison" hidden>
-            <h3 class="font-semibold mt-4">What did the filters change?</h3>
-            <div class="overflow-x-auto"><table class="bt-days" aria-label="Same dates with and without volatility filters">
-              <thead><tr><th scope="col">Entry filters</th><th scope="col">Closed</th><th scope="col">Missing</th><th scope="col">Total points</th><th scope="col">Drawdown</th></tr></thead>
-              <tbody id="rollingComparisonRows"></tbody>
-            </table></div>
-            <p id="rollingChange" class="research-caption"></p>
-          </section>
-          <details><summary>Trades and skipped days</summary><div class="overflow-x-auto"><table class="w-full"><thead><tr><th>Date</th><th>Status</th><th>Legs and fills (IST)</th><th>Points</th><th>Reason</th></tr></thead><tbody id="rollingLedger"></tbody></table></div></details>
-          <button type="button" id="rollingCsv" class="seg-btn">Download results (CSV)</button>
-        </section>
-      </section>
-      <div id="recordedPanel" hidden>
-      <p id="btLoadStatus" role="status" aria-live="polite"></p>
-      <button id="btRetry" type="button" class="seg-btn" hidden>Retry archive</button>
-      <div id="btContent" hidden>
-        <details class="desk-panel bt-more" id="btSavedSetups"><summary>Saved setups on this device</summary>
-          <div class="bt-picker">
-            <label>Setup name<input id="btSetupName" class="desk-input" maxlength="80" autocomplete="off"></label>
-            <button type="button" class="seg-btn" id="btSaveSetup">Save current setup</button>
-            <label>Saved setup<select id="btSetupPicker" class="desk-select"></select></label>
-            <button type="button" class="seg-btn" id="btLoadSetup" disabled>Load setup</button>
-            <button type="button" class="seg-btn" id="btDeleteSetup" disabled>Delete saved setup</button>
-          </div>
-          <p class="research-caption" id="btSetupStatus" role="status" aria-live="polite"></p>
-        </details>
-        <form id="btForm" class="desk-panel bt-form">
-          <label for="btSymbolSelect">Index</label>
-          <select id="btSymbolSelect" class="desk-select"><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option><option>FINNIFTY</option><option value="MIDCPNIFTY">MIDCPNIFTY (MIDNIFTY)</option></select>
-          <fieldset><legend>Build your trade</legend>
-            <div class="bt-picker">
-              <label>Template to apply<select class="desk-select" id="btTemplate">
-                <option value="shortStraddle">Short ATM straddle</option><option value="longStraddle">Long ATM straddle</option>
-                <option value="stoppedStraddle">Short ATM straddle · 25% stop per leg</option>
-                <option value="shortStrangle">Short strangle · one step OTM</option><option value="bullCall">Bull call spread · one step wide</option>
-              </select></label>
-              <button type="button" class="seg-btn" id="btApplyTemplate">Replace legs with template</button>
-            </div>
-            <div id="btLegs"></div><button type="button" class="seg-btn" id="btAddLeg">Add an option</button>
-            <button type="button" class="phone-only phone-toggle" aria-expanded="false" aria-controls="legNotes">Strike and stop rules</button>
-            <div id="legNotes">
-              <p class="research-caption">An offset of 0 picks the nearest strike (ATM). Premium and delta use the closest recorded option within the range available at entry.</p>
-              <p class="research-caption">A leg stop closes that option at its first observed adverse premium move from the entry fill. Other legs keep their own exit rules. Leave the stop blank to hold the leg until a strategy exit.</p>
-            </div>
-          </fieldset>
-          <div class="bt-picker"><label>From date<input id="cxFrom" type="date" class="desk-input" required></label>
-            <label>To date<input id="cxTo" type="date" class="desk-input" required></label>
-            <label>Open at (IST)<input id="cxStart" type="time" class="desk-input" required></label>
-            <label>Close at (IST)<input id="cxExit" type="time" class="desk-input" required></label></div>
-          <details class="research-details bt-more" id="btAdvanced"><summary>More settings</summary><div class="space-y-3.5">
-            <div class="bt-picker"><label>Lots<input class="desk-input" id="btLotsInput" type="number" min="1" max="50" value="1" required></label>
-              <label>Reference equity per trade (₹)<input class="desk-input" id="btReferenceEquity" type="number" min="0.01" step="0.01" placeholder="Optional"></label>
-              <label>Expiry<select id="btExpirySelect" class="desk-select"></select></label>
-              <label>Backtest prices<select id="btPriceMode" class="desk-select"><option value="verified">Recent trades and traded minute closes</option><option value="marks">Historical marks (trade time may be unknown)</option></select></label>
-              <label>Slippage unit<select id="btSlipUnit" class="desk-select"><option value="ticks">Ticks (₹0.05 each)</option><option value="percent">% of each option premium</option></select></label>
-              <label>Slippage per fill (<span id="btSlipLabel">ticks</span>)<input class="desk-input" id="btSlippageTicks" type="number" min="0" max="10" step="0.5" value="0" required></label>
-              <label>Latest entry (IST)<input id="cxEnd" type="time" class="desk-input"></label>
-              <label>Weekday<select id="cxWeekday" class="desk-select"><option value="ALL">All days</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
-              <label>Entry rules<select id="cxLogic" class="desk-select"><option value="AND">Match all</option><option value="OR">Match any</option></select></label></div>
-            <details><summary class="cursor-pointer text-sm font-bold text-sky-300">Entry conditions</summary><p class="text-xs text-slate-400 my-2">Optional bounds, checked at each capture. Missing inputs fail the condition. HV uses prior completed closes.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_vrp" class="accent-sky-400" />IV − HV30 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_vrp" aria-label="IV − HV30 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_vrp" aria-label="IV − HV30 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_dte" class="accent-sky-400" />Days to expiry</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_dte" aria-label="Days to expiry minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_dte" aria-label="Days to expiry maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_iv" class="accent-sky-400" />ATM IV (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_iv" aria-label="ATM IV (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_iv" aria-label="ATM IV (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv30" class="accent-sky-400" />HV30 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv30" aria-label="HV30 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv30" aria-label="HV30 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_hv10" class="accent-sky-400" />HV10 (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_hv10" aria-label="HV10 (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_hv10" aria-label="HV10 (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhv10" class="accent-sky-400" />IV − HV10 (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhv10" aria-label="IV − HV10 (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhv10" aria-label="IV − HV10 (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_rr25" class="accent-sky-400" />25Δ risk reversal (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_rr25" aria-label="25Δ risk reversal (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_rr25" aria-label="25Δ risk reversal (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_bf25" class="accent-sky-400" />25Δ butterfly (pp)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_bf25" aria-label="25Δ butterfly (pp) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_bf25" aria-label="25Δ butterfly (pp) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_ivhvRatio" class="accent-sky-400" />IV / HV30</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_ivhvRatio" aria-label="IV / HV30 minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_ivhvRatio" aria-label="IV / HV30 maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_spotChange" class="accent-sky-400" />Spot vs prior close (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_spotChange" aria-label="Spot vs prior close (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_spotChange" aria-label="Spot vs prior close (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_netDelta" class="accent-sky-400" />Absolute net delta / unit</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_netDelta" aria-label="Absolute net delta / unit minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_netDelta" aria-label="Absolute net delta / unit maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_minOi" class="accent-sky-400" />Minimum leg OI (units)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_minOi" aria-label="Minimum leg OI (units) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_minOi" aria-label="Minimum leg OI (units) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div><div class="rounded-lg border border-[#24344d] bg-[#080d16] p-3"><label class="flex gap-2 text-xs text-slate-200"><input type="checkbox" id="cx_on_maxSpread" class="accent-sky-400" />Maximum leg bid/ask spread (%)</label><div class="grid grid-cols-2 gap-2 mt-2"><input id="cx_min_maxSpread" aria-label="Maximum leg bid/ask spread (%) minimum" type="number" step="any" placeholder="Min" class="desk-input w-full"/><input id="cx_max_maxSpread" aria-label="Maximum leg bid/ask spread (%) maximum" type="number" step="any" placeholder="Max" class="desk-input w-full"/></div></div></div></details>
-            <label class="flex gap-2 text-sm"><input type="checkbox" id="btCompareRules" disabled>Compare with entry conditions switched off</label>
-        <details open><summary class="cursor-pointer text-sm font-bold text-sky-300">Exit conditions</summary><p class="text-xs text-slate-400 my-2">The first recorded trigger closes the position. Limits use profit or loss after estimated costs. Leave unused limits blank.</p>
-            <label>Stop and target units<select id="btExitUnit" class="desk-select"><option value="cash">Rupees per strategy lot</option><option value="premiumPercent">Percentage of net entry premium</option></select></label>
-            <p class="research-caption">Percentage limits use the combined premium paid or received after entry slippage, before charges.</p><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"><label class="text-xs text-slate-300">Stop loss · <span data-exit-unit>₹ per lot</span><input id="cxStop" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Profit target · <span data-exit-unit>₹ per lot</span><input id="cxTarget" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Trailing loss from peak · <span data-exit-unit>₹ per lot</span><input id="cxTrail" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Maximum hold · minutes<input id="cxHold" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute spot move · %<input id="cxSpotMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label><label class="text-xs text-slate-300">Absolute ATM IV change · pp<input id="cxIvMove" type="number" min="0" step="any" placeholder="Off" class="desk-input w-full mt-1"/></label></div></details>
-            <p class="research-caption">Replays use recorded option prices and estimated costs. Missing prices can leave trades open. Volatility uses 245 trading days.</p>
-          </div></details>
-          <button type="submit" id="runBacktestBtn" class="seg-btn active">Run my backtest</button>
-          <p id="cxReplayStatus" role="status" aria-live="polite" class="research-caption"></p>
-        </form>
-        <section class="desk-panel bt-outcome" id="btResults" hidden aria-labelledby="btResultTitle">
-            <h2 id="btResultTitle">Result after estimated costs</h2><strong id="btSimpleAmount" tabindex="-1"></strong><p id="btSimpleTrades"></p>
-            <p id="btTotals" class="research-caption"></p>
-          <p id="btCoverageReason" class="research-caption" hidden></p>
-          <button type="button" id="btRetryMarks" class="seg-btn" hidden>Rerun with historical marks (trade times may be unknown)</button>
-          <section id="btRuleComparison" hidden aria-labelledby="btComparisonTitle">
-            <h3 id="btComparisonTitle" class="font-semibold mt-4">Entry condition comparison</h3>
-            <p class="research-caption">Both runs use the same dates, option setup, prices, exits and costs. Entry conditions can change which day or minute a trade opens.</p>
-            <div class="overflow-x-auto"><table class="bt-days" aria-labelledby="btComparisonTitle">
-              <thead><tr><th scope="col">Entry conditions</th><th scope="col">Trades</th><th scope="col">No entry</th><th scope="col">Incomplete days</th><th scope="col">After costs</th></tr></thead>
-              <tbody id="btComparisonRows"></tbody>
-            </table></div>
-            <p id="btComparisonChange" class="research-caption"></p>
-          </section>
-            <dl id="btPerformance" class="bt-performance" hidden>
-              <div><dt>Average trade after costs</dt><dd id="btAvgTrade"></dd></div>
-              <div><dt>Max drawdown at trade close</dt><dd id="btDrawdown"></dd></div>
-              <div><dt>Profit factor</dt><dd id="btProfitFactor"></dd></div>
-              <div><dt>Best net trade</dt><dd id="btBestTrade"></dd></div>
-              <div><dt>Worst net trade</dt><dd id="btWorstTrade"></dd></div>
-              <div><dt>Longest win / loss streak</dt><dd id="btStreaks"></dd></div>
-            </dl>
-            <div id="btChartFrame" style="position:relative;height:220px" hidden><canvas id="btEquity" role="img" aria-label="Cumulative profit or loss after estimated costs"></canvas></div>
-            <details class="bt-trade-details"><summary>Trades, costs and skipped days</summary>
-            <div id="btRecent"></div>
-            <p class="research-caption">Fills are simulated. In recent-trades mode, entry trades can be up to two minutes old. For timed exits, each open leg needs a trade or bar close from the deadline through the next five minutes.</p>
-            <section id="btPeriods" hidden aria-labelledby="btPeriodTitle">
-              <h3 id="btPeriodTitle" class="font-semibold mt-4">Performance by period</h3>
-              <label>Group trades by <select class="desk-select" id="btGroupBy"><option value="month">Calendar month</option><option value="weekday">Weekday</option></select></label>
-              <p class="research-caption">P&amp;L, win rate and worst trade use completed trades only. The last column shows any gaps in each period.</p>
-              <div class="overflow-x-auto"><table class="w-full" aria-labelledby="btPeriodTitle">
-                <thead><tr><th scope="col">Period</th><th scope="col">Closed trades</th><th scope="col">Net after costs</th><th scope="col">Win rate</th><th scope="col">Worst net trade</th><th scope="col">Trading days</th></tr></thead>
-                <tbody id="btPeriodRows"></tbody>
-              </table></div>
-            </section>
-            <div class="overflow-x-auto"><table class="w-full"><thead><tr><th>Date</th><th>Options</th><th>Entry / exit (IST)</th><th>Exit reason</th><th>Costs</th><th>After costs</th></tr></thead><tbody id="btLedgerBody"></tbody></table></div>
-            <ul id="cxSkipped"></ul><button type="button" class="seg-btn" id="downloadBtCsvBtn">Download trades (CSV)</button>
-          </details>
-        </section>
-        <section class="desk-panel bt-recordings" aria-labelledby="btCoverageTitle"><h2 id="btCoverageTitle">Available recordings</h2>
-          <p id="btLatest"></p><p id="btCaptureCoverage" hidden></p><details id="btPriceHistory" hidden><summary>Explore older prices</summary>
-          <label for="btPriceDate">Trading day</label><select id="btPriceDate" class="desk-select"></select>
-          <p id="btPricePair"></p><p id="btPriceResult" class="research-caption"></p></details>
-        </section>
-      </div>
-      </div>
-    </main>
 
-    <footer class="workspace-footnote"><strong>Volatility Lab · Indian index options</strong><span>Captured data &amp; research estimates</span></footer>
+
+
   </div>
 
   <script>
@@ -1632,7 +1460,7 @@
         enrichItemWithBlack76(r, true);
         const completed = displayedClosingRisk(activeSymbol, r);
         var capturedIv = deskIv(r);
-        document.getElementById('atmIvHeading').textContent = 'Broker ATM IV';
+        document.getElementById('atmIvHeading').textContent = 'ATM IV';
         var vrp30 = observedSpread(capturedIv, completed.h30);
         var vrp10 = observedSpread(capturedIv, completed.h10);
         var movePts = r.spot > 0 && capturedIv > 0 && r.dte >= 0 ? r.spot * (capturedIv / 100.0) * Math.sqrt(r.dte / 365.0) : NaN;
@@ -1664,7 +1492,7 @@
       }
 
       // ===================================================================
-      // REQUIREMENT 3, 4, 5, 6: TAB 1 (Real 1Y HV10 & HV30 + Captured ATM IV Only)
+      // REQUIREMENT 3, 4, 5, 6: TAB 1 (Real 1Y HV10 & HV30 + ATM IV Only)
       // ===================================================================
       function chartNumber(value) {
         if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
@@ -1805,8 +1633,7 @@
         const slice = regimeLookback(plotSeries, activeRange);
         const captureSummary = (window.VL_PUBLIC_STATE?.surface_archive_status === 'retained' ? 'Retained archive · ' : '') +
           (sessionDay && slice.at(-1)?.snapshotLabel ? (r.expiry ? shortDeskDate(r.expiry) + ' expiry · ' : '') + slice.at(-1).snapshotLabel + '. ' : '');
-        const coverage = captureSummary +
-          (activeMetric === 'spread' ? 'ATM IV minus completed daily HV.' : 'Historical IV uses the front expiry.');
+        const coverage = captureSummary.trim().replace(/\.$/,'');
 
         var labels = [], ivArr = [], hv10Arr = [], hv30Arr = [], spread30Arr = [], spread10Arr = [];
         for (var i = 0; i < slice.length; i++) {
@@ -1824,17 +1651,14 @@
         const plottedIv = activeMetric === 'spread' ? [spread30Arr, spread10Arr] : [ivArr];
         const crossesGap = plottedIv.some(values =>
           values.slice(values.findIndex(Number.isFinite), values.findLastIndex(Number.isFinite)).includes(null));
-        document.getElementById('regimeCoverage').textContent = coverage +
-          (crossesGap ? ' · Dotted segments connect observations across missing sessions.' : '');
+
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
           ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
         const estimated = slice.filter(pt => pt.ivBasis);
-        document.getElementById('phoneCoverage').textContent = captureSummary +
-          (crossesGap ? 'Dotted lines span gaps. ' : '') +
-          (estimated.length ? 'Calculated IV on ' + estimated.length + (estimated.length === 1 ? ' session.' : ' sessions.') : '');
-        if (estimated.length) {
-          document.getElementById('regimeCoverage').textContent += ' ' + estimated.map(pt => pt.l + ' IV calculated from ' + pt.ivBasis + '.').join(' ');
-        }
+        const messages = [coverage, crossesGap ? 'IV gaps' : '',
+          estimated.length ? 'Calculated IV · '+estimated.length : ''].filter(Boolean).join(' · ');
+        document.getElementById('regimeCoverage').textContent = messages;
+        document.getElementById('phoneCoverage').textContent = messages;
         const options = activeMetric === 'spread' ? chartOpts(' pp', true) : chartOpts('%', false);
         options.plugins.tooltip.callbacks.footer = items => {
           const pt = slice[items[0]?.dataIndex];
@@ -1932,8 +1756,6 @@
         const sample = recordedDistributionRows(fullSeries, market.isOpen ? market.day : null);
         document.getElementById('regimeHistoryDates').textContent = sample.length
           ? sample[0].d + ' – ' + sample.at(-1).d : 'No eligible observations';
-        document.getElementById('regimeDistributionBasis').textContent =
-          (reading.expiry ? shortDeskDate(reading.expiry) + ' expiry · ' : '') + 'IV and spread use the latest broker snapshot. Historical IV uses front-expiry closes.';
         const latestIv = {d:reading.quoteDay || market.day, label:quoteLabel, dailyIv:recordedIv};
         const latestPair = {...latestIv, h30:spreadIv === null ? null : risk?.h30};
         const latestH10 = {d:riskDay, h10:risk?.h10};
@@ -1950,8 +1772,8 @@
 
         document.getElementById('regimeRankTableBody').innerHTML = [
           { m: 'Selected ATM IV (%)', s: stIv, date:latestIv?.label || latestIv?.d },
-          { m: 'HV10 (10-Day Realized)', s: stH10, date:latestH10?.d },
-          { m: 'HV30 (30-Day Realized)', s: stH30, date:latestH30?.d },
+          { m: 'HV10', s: stH10, date:latestH10?.d },
+          { m: 'HV30', s: stH30, date:latestH30?.d },
           { m: 'VRP Spread (IV − HV30)', s: stVrp, date:latestPair?.label || latestPair?.d }
         ].map(function(row) {
           return '<tr class="hover:bg-[#111c2d]">' +
@@ -2048,7 +1870,7 @@
         for (const {reason} of comparisons) if (reason) reasons.set(reason, (reasons.get(reason) || 0) + 1);
         document.getElementById('termForecastSource').textContent = [
           'DTE-matched EGARCH', ready + ' of ' + list.length + ' expiries' + (ready === 1 ? ' (single point)' : ''),
-          estimated ? '▲ ' + estimated + ' with estimated sessions (weekdays until holidays are confirmed)' : '',
+          estimated ? '▲ ' + estimated + ' with estimated sessions' : '',
           ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')'),
           training.length === 1 ? 'Trained through ' + training[0] + ' close' : ''
         ].filter(Boolean).join(' · ');
@@ -2089,8 +1911,7 @@
         }
         tbody.innerHTML = rowsHtml;
         const market = getMarketSessionState(undefined, activeSymbol);
-        document.getElementById('expiryComparisonTraining').textContent = market.isOpen ? 'Latest broker snapshot by expiry' : 'Last broker snapshot by expiry';
-        document.getElementById('expiryComparisonTiming').textContent = 'Each daily forecast uses the prior close and must have been available by the IV capture (IST). Forecast-only rows have no capture.';
+
         document.getElementById('expiryComparisonBody').innerHTML = list.map((item,i) => {
           const c = comparisons[i];
           const at = istDayAndMinute(item.ivCapturedAt);
@@ -2180,16 +2001,16 @@
         var ctx = document.getElementById('smileMainCanvas');
         const marks = OptionsCharts.smile(r);
         const labels = ['10Δ put','25Δ put','ATM','25Δ call','10Δ call'];
-        const smileData = {labels, datasets:[{label:'Captured IV (%)', data:marks.map(m => m ? m.iv : null),
+        const smileData = {labels, datasets:[{label:'IV (%)', data:marks.map(m => m ? m.iv : null),
           borderColor:'#38bdf8', pointRadius:5, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0}]};
         const opts = chartOpts('%', false);
-        document.getElementById('chainSource').textContent = 'Broker IV and Greeks · Theta per day · Gamma per point. Undated LTPs require a matching fresh book.';
+        document.getElementById('chainSource').textContent = 'Θ/day · Γ/pt';
         const quality = eod.closingQuality(activeSymbol,r.expiry);
         if (quality) document.getElementById('chainSource').textContent += ' '+quality;
         document.getElementById('smileSource').textContent = r.catalogueOnly ? r.expiry + ' · awaiting first option capture' : r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
           ' · Captured broker IV';
         if (chain.some(n => n.cSmileIssue || n.pSmileIssue || n.cWide || n.pWide))
-          document.getElementById('smileSource').textContent += ' · Wings and skew exclude flagged legs and spreads over 3%.';
+          document.getElementById('smileSource').textContent += ' · Flagged or wide quotes excluded';
         if (!r.catalogueOnly && !marks[2]) document.getElementById('smileSource').textContent += ' · '+missingAtmIv(r)+'.';
         if (!r.catalogueOnly && !marks.some(Boolean)) {
           const prefix = 'u';
@@ -2230,7 +2051,7 @@
           if (r && inSession) window.expiryIvDesk?.show({symbol:activeSymbol,expiry:r.expiry},start,end,hours);
           else window.expiryIvDesk?.clear();
           if (badge) badge.textContent = r ? activeSymbol + ' ' + r.expiry + ' · active' : 'No listed expiry for ' + deskSessionDay;
-          if (subtitle) subtitle.textContent = r ? 'Awaiting the first expiry-session broker capture.' : 'This desk activates at the market close preceding a listed expiry.';
+          if (subtitle) subtitle.textContent = r ? 'Awaiting quotes' : 'No expiry session';
           if (r) {
             const cutoff = istDayAndMinute(end);
             document.getElementById('zerodteSessionHours').textContent = hours && cutoff
@@ -3142,7 +2963,7 @@
         else setLiveCaptureIntegrity('Chart library unavailable · verify the current broker book');
       }
 
-      initBacktestWorkspace(chartOpts, updateOrCreateChart, CLOUD_EXEC_URL);
+
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', initVolatilityLabDesk);
       } else {

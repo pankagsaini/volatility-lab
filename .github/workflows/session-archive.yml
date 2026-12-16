@@ -1,4 +1,4 @@
-name: Update five-index Backtest archive
+name: Audit five-index session coverage
 
 on:
   schedule:
@@ -24,7 +24,6 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: write
-      actions: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,13 +38,9 @@ jobs:
             /secondary-imports.json
             /historical-prices.json
             /replay/manifest.json
-            /replay/verified-index.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Install locked archive dependencies
         run: |
           python -m pip install uv==0.13.8
@@ -75,44 +70,14 @@ jobs:
           day_args=()
           if [[ -n "$IMPORT_DAY" ]]; then day_args=(--day "$IMPORT_DAY"); fi
           python -u scripts/update_session_archive.py --data .session-archive --proof "$RUNNER_TEMP/proof.json" "${day_args[@]}"
-      - name: Verify and archive changed public replays before committing their pointers
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/stage_backtest.cjs --publish-assets
-      - name: Prepare candidate session data and receipts
-        id: save
+      - name: Retain only the two coverage receipts used by recovery
         working-directory: .session-archive
         run: |
           test -s "$RUNNER_TEMP/proof.json"
-          git add -- replay
-          for file in primary-imports.json secondary-imports.json historical-prices.json; do
-            if [[ -e "$file" ]]; then git add -- "$file"; fi
-          done
+          git add -- primary-imports.json secondary-imports.json
           if ! git diff --cached --quiet; then
-            if ! git diff --cached --quiet -- replay historical-prices.json; then
-              echo "changed=true" >> "$GITHUB_OUTPUT"
-            fi
-            git -c user.name=github-actions\[bot\] -c user.email=41898282+github-actions\[bot\]@users.noreply.github.com commit -m "Import verified options replay sessions"
-          fi
-      - name: Validate the combined archive before publishing the candidate
-        id: validate
-        run: |
-          node scripts/stage_backtest.cjs --record-receipts
-          git -C .session-archive add -- replay/verified-index.json
-          if ! git -C .session-archive diff --cached --quiet; then
-            git -C .session-archive -c user.name=github-actions\[bot\] -c user.email=41898282+github-actions\[bot\]@users.noreply.github.com commit -m "Record verified replay metadata"
-          fi
-          git -C .session-archive push origin HEAD:refs/heads/backtest-session-data
-          echo "revision=$(git -C .session-archive rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Publish changed sessions or retry a delayed deployment
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CHANGED: ${{ steps.save.outputs.changed }}
-          REVISION: ${{ steps.validate.outputs.revision }}
-        run: |
-          if [[ "$CHANGED" == true ]] || ! python scripts/verify_session_archive.py "$RUNNER_TEMP/proof.json" --revision "$REVISION"; then
-            gh workflow run pages.yml --ref master
-            python scripts/verify_session_archive.py "$RUNNER_TEMP/proof.json" --wait 2100 --revision "$REVISION"
+            git -c user.name=github-actions\[bot\] -c user.email=41898282+github-actions\[bot\]@users.noreply.github.com commit -m "Update verified five-index capture coverage"
+            git push origin HEAD:refs/heads/backtest-session-data
           fi
       - name: Report groups that need a retry
         if: steps.import.outcome == 'failure'

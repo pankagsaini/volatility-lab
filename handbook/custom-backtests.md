@@ -1,4 +1,6 @@
-# Custom backtests
+# Archived backtest methodology
+
+The public Backtest workspace has been retired. These rules describe historical studies only.
 
 The default **Rolling options** workspace uses completed Dhan windows from Pankaj1’s historical Drive for all five indices. Choose the index, dates and trade, then select **Run rolling backtest**. The page checks the catalogue again on each run. **Recorded chains** opens the separate custom-leg replay.
 

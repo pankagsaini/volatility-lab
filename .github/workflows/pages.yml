@@ -22,17 +22,6 @@ jobs:
       dashboard_script: ${{ steps.state_digest.outputs.dashboard_script }}
     steps:
       - uses: actions/checkout@v6
-      - name: Check out the persistent recorded-session archive
-        uses: actions/checkout@v6
-        with:
-          ref: backtest-session-data
-          path: .session-archive
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /historical-prices.json
-            /replay/manifest.json
-            /replay/verified-index.json
-          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -41,8 +30,6 @@ jobs:
           node-version: '22'
       - name: Verify browser calculations
         run: |
-          node tests/browser/test_stage_backtest.cjs
-          node scripts/stage_backtest.cjs
           node tests/browser/test_live_connection.cjs
           node tests/browser/test_collector_audit.cjs
           node tests/browser/test_index_pilot.cjs
@@ -161,10 +148,13 @@ jobs:
           restore-keys: eod-chains-v1-
       - name: Publish official exchange closing option chains
         run: python scripts/publish_eod_chains.py --checkpoint "$RUNNER_TEMP/eod-checkpoint/eod-chains.json"
-      - name: Retain dated pricing receipts for recorded replay
-        run: node scripts/stage_backtest.cjs --refresh-pricing "$RUNNER_TEMP/eod-checkpoint/replay-pricing.json"
-      - name: Verify paper data is absent from the Pages artifact
+      - name: Keep dated rate and dividend observations for closing IV
+        run: node scripts/retain_pricing.cjs "$RUNNER_TEMP/eod-checkpoint/replay-pricing.json"
+      - name: Verify the Research-only Pages artifact
         run: |
+          test ! -e docs/documentation.html
+          test ! -e docs/guide
+          test ! -e docs/backtest-data
           test ! -e docs/paper-ledger.json
           test ! -e docs/paper-risk-history.json
           python -c "import json; from pathlib import Path; assert 'ledger' not in json.loads(Path('docs/live_state.json').read_bytes())"
@@ -174,21 +164,7 @@ jobs:
         run: |
           node ../scripts/dashboard-assets.cjs --seal
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
-          sha256sum favicon-192.png sitemap.xml documentation.html guide/*.png guide/*.json expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* backtest-data/backtest-replay.js backtest-data/replay/manifest.json backtest-data/historical-prices.json > release.sha256
-          python - <<'PY' >> release.sha256
-          import hashlib
-          import json
-          from pathlib import Path
-          sessions = json.loads(Path('backtest-data/replay/manifest.json').read_bytes())['sessions']
-          for symbol in ('NIFTY', 'BANKNIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY'):
-              latest = max((s for s in sessions if s['symbol'] == symbol), key=lambda s: s['date'])
-              name = 'backtest-data/replay/' + latest['file']
-              if latest.get('storage') == 'gzip':
-                  name += '.gz'
-                  print(hashlib.sha256(Path(name).read_bytes()).hexdigest(), '', name)
-              else:
-                  print(latest['sha256'], '', name)
-          PY
+          sha256sum favicon-192.png sitemap.xml expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* > release.sha256
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Measure the uncompressed site before deployment
         id: site_size
@@ -202,7 +178,7 @@ jobs:
               Path(os.environ['RUNNER_TEMP'], 'site-size.txt').write_text(str(total))
               with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
                   print('warn=true', file=output)
-              print('::warning::Pages exceeds 750 MB. Review replay retention.')
+              print('::warning::Pages exceeds 750 MB. Review asset sizes.')
           if total >= 1_000_000_000:
               raise SystemExit('Pages build exceeds 1 GB. Preserve the previous deployment.')
           PY

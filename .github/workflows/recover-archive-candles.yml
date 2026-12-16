@@ -2,7 +2,7 @@ name: Recover missing Upstox minute candles
 
 on:
   workflow_run:
-    workflows: [Update five-index Backtest archive]
+    workflows: [Audit five-index session coverage]
     types: [completed]
     branches: [master]
   workflow_dispatch:

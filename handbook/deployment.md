@@ -2,7 +2,7 @@
 
 ## Local research
 
-Install the package and run `python -m volatility_lab --health`. For a Python-based website preview, first run `node scripts/stage_backtest.cjs`, then `python -m http.server 8000 --directory docs`. Tested Python versions are 3.11, 3.12 and 3.13.
+Install the package and run `python -m volatility_lab --health`. For a Python-based website preview, run `python -m http.server 8000 --directory docs`. Tested Python versions are 3.11, 3.12 and 3.13.
 
 Broker tokens are optional for saved research. Direct collection requires an Upstox analytics token through the supported environment variable or encrypted local store. Export settings in the process environment or point `VOL_LAB_ENV_FILE` at a local file with `KEY=value` lines. Exported values take precedence. Never put credentials in public HTML, URL query strings, committed settings or logs.
 
@@ -29,16 +29,6 @@ Follow [cloud setup](../volatility_lab/cloud/apps_script/SETUP.md). Tokens and t
 After a collector release, record the active script version, trigger owner, recent execution times and remaining runtime quota. Check front-chain quote coverage at 09:20, 09:25 and 15:15 IST and reconcile partial captures against their catalogue dates.
 
 ContentService responses use application status fields; an authorization failure is not necessarily HTTP 401. Public reads must remain separate from privileged collection/configuration actions.
-
-### Rolling Backtest reader
-
-The rolling Backtest has a dedicated versioned web-app deployment in Pankaj1’s already-authorized Apps Script project. The private Drive catalogue retains schema 1. The public reader uses schema 2. A catalogue response includes the calculation version, a frozen session calendar, a SHA-256 generation and verified windows. The generation covers the entire private catalogue, effective calendar and calculation version. The website never receives Drive credentials, raw closes or raw packs.
-
-Pin every replay request to the generation from `action=catalog` along with its window, revision and strategy. Check the same generation and calculation version in every reply. A mismatch invalidates the run. Bump `RollingReplay.version` when changing execution, filter or aggregate logic. Coordinate the reader and Pages release because an old client or gateway cannot verify the new protocol. For a rollback, restore the matching pair of versions.
-
-For a reader release, include `volatility_lab/cloud/rolling_backtest/Gateway.gs`, `docs/scripts/rolling-replay.js` and `docs/scripts/trading-sessions.js` in the version snapshot. Route its `doGet(e)` exclusively to the gateway. When updating this deployment in the shared project, save the exact current editor source before staging the version and restore that source after versioning. Verify that the normal collector deployment still points at its original version. A reader change and a Pages release are independent. Test `action=catalog` and real `action=replay` outputs for all five symbols. The endpoint URL is in `docs/scripts/rolling-workspace.js`.
-
-The **Sync rolling Backtest from first Drive** workflow reads the same Pankaj1 staging folder and credentials as the Dhan downloader. Packs live in the private `verified-rolling-replay-v1` subfolder. Per-window catalogue publication occurs after the uploaded pack checksum has been verified. A failed or interrupted sync resumes from the catalogue on the next run. Trigger the workflow manually to reconcile immediately.
 
 ### Fixed-clock option history
 
