@@ -243,21 +243,35 @@ def reconcile(sym, day, periods, until, native, db):
     # When an original exists with zero ATM IV, accept another observation
     # only for exactly the same contract and keep both timestamps distinct.
     iv_gaps = {k for k in near & native.keys() if not native[k][1]}
+    unpriced_chains = {}
     for full, table in [(True, 'chains'), (False, 'iv')]:
         candidates = missing if full else ((missing & near) | iv_gaps)
         wanted = (candidates & inventory[table]) - backfilled.keys()
+        if not full:
+            wanted |= unpriced_chains.keys() & inventory[table]
+        pending = set(wanted)
         for row in db.fetch(sym, wanted, full):
             key = row['minute'], row['expiry']
             try:
-                check(key in wanted and key not in backfilled)
+                check(key in pending)
+                pending.remove(key)
                 identity, valid = validate(row, sym, full)
+                # A later complete IV pair may supplement the original chain.
+                # Neither its contract nor its receipt time may be substituted.
+                if key in unpriced_chains:
+                    original, received = unpriced_chains[key]
+                    if not valid or identity != original or row['requested_ms'] < received:
+                        continue
                 if key in iv_gaps and (not valid or identity != native[key][0]):
                     continue
             except BAD:
                 rejected += 1
                 continue
-            backfilled[key] = (full, valid)
-            extras.append(dict(row, kind='chain' if full else 'iv', reason='unpriced' if key in iv_gaps else 'absent'))
+            if full and not valid and key in near:
+                unpriced_chains[key] = identity, row['received_ms']
+            supplement = not full and (key in iv_gaps or key in unpriced_chains)
+            backfilled[key] = (full or key in unpriced_chains, valid)
+            extras.append(dict(row, kind='chain' if full else 'iv', reason='unpriced' if supplement else 'absent'))
     complete = {k for k, v in backfilled.items() if v[0]}
     usable = {k for k, v in backfilled.items() if v[1]} | {k for k in expected & native.keys() if native[k][1]}
     gaps = {t for t, e in missing}

@@ -731,6 +731,9 @@ async function main() {
     Object.assign(leg.market_data,{bid_price:10,ask_price:12,bid_qty:65,ask_qty:65,quote_timestamp:books.retrieved_at});
   assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad), 'One-lot straddle requires a known lot size');
   books.catalogue = {indices:{NIFTY:{option_lot_sizes:{[expiry]:65}}}};
+  assert(Number.isNaN(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad),'Wide books cannot mark the straddle');
+  for (const row of legRows) for (const leg of [row.call_options,row.put_options])
+    Object.assign(leg.market_data,{bid_price:10.9,ask_price:11.1});
   assert.equal(web.normalizeLiveSnapshot(books).catalog.NIFTY[0].strad,22);
   const late=clone(books);
   for (const r of late.records) {

@@ -146,3 +146,37 @@ def test_schedule_delay_and_overnight_catchup():
     assert snapshot_cutoff(day + timedelta(hours=10), {}) is None
     late = {'BFO': [(day, day + timedelta(hours=4))]}
     assert snapshot_cutoff(day + timedelta(hours=2), late) is None
+
+
+def test_raw_unpriced_chain_and_followup_iv_are_distinct():
+    class Delayed(Fake):
+        def __init__(self, shifted=False, early=False):
+            super().__init__()
+            self.shifted, self.early = shifted, early
+
+        def fetch(self, s, wanted, full):
+            for row in super().fetch(s, wanted, full):
+                if row["expiry"] == DAY:
+                    if full:
+                        data = chain(s, DAY)
+                        data[0]["call_options"]["option_greeks"]["iv"] = 0
+                        row["body"] = gzip.compress(json.dumps(data).encode()).hex()
+                    else:
+                        if self.shifted:
+                            row["put_key"] = "NSE_FO|1234"
+                        if not self.early:
+                            row.update(requested_ms=T+12000, received_ms=T+12300)
+                yield row
+
+    for db, ok in [(Delayed(), True), (Delayed(shifted=True), False), (Delayed(early=True), False)]:
+        report, rows = r.reconcile("FINNIFTY", DAY, PERIOD, T+r.MIN, {}, db)
+        assert report["missingFrontIV"] == ([] if ok else ["09:15"])
+        assert report["incompleteChains"] == []
+        assert report["recoveredChains"] == 2
+        pair = [x for x in rows if x["expiry"] == DAY]
+        assert pair[0]["kind"] == "chain"
+        assert pair[0]["chain"][0]["call_options"]["option_greeks"]["iv"] == 0
+        assert len(pair) == 1 + int(ok)
+        if ok:
+            assert pair[1]["reason"] == "unpriced"
+            assert pair[1]["received_ms"] == T+12300
