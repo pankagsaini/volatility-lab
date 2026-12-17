@@ -173,7 +173,7 @@ def snapshot_cutoff(now, windows):
     if not ends or day < date(2026, 12, 15):
         return None
     ready = max(max(ends) + 2 * MINUTE, datetime.combine(day, time(16, 17), IST))
-    return ready if now >= ready + 45 * MINUTE else None
+    return ready if now >= ready + 5 * MINUTE else None
 
 
 def page_cutoff(now):

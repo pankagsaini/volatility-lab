@@ -90,7 +90,7 @@ def parity_rates(day, observations, cache):
     return result
 
 
-def publish(group, reader, day, cache, output, settlement_reader=official_settlements):
+def publish(group, reader, day, cache, output, settlement_reader=official_settlements, recovery=None):
     files = reader.inventory(day, day).get(day, [])
     if group == "primary":
         files = [f for f in files if f["name"].endswith("_complete.json.gz")]
@@ -118,7 +118,7 @@ def publish(group, reader, day, cache, output, settlement_reader=official_settle
     # A dated listing on both ends avoids downloading thousands of non-expiry chains.
     for f in (files[0], files[-1]):
         scan([f])
-    points, basis, windows = {}, {}, {}
+    points, basis, windows, identities = {}, {}, {}, {}
     if not (known[files[0]["name"]]["outsideExpiry"] and known[files[-1]["name"]]["outsideExpiry"]
             and not any(r["windows"] for r in known.values())):
         for i in range(0, len(files), 36):
@@ -132,6 +132,7 @@ def publish(group, reader, day, cache, output, settlement_reader=official_settle
                 series = points.setdefault(sym, {})
                 if minute not in series or point[0] > series[minute][0]:
                     series[minute] = point
+                    identities[sym, minute] = row.get("identities", {}).get(sym)
             for sym, quote in row["basis"].items():
                 minute = quote[1] // 60000
                 minutes = basis.setdefault(sym, {})
@@ -140,6 +141,10 @@ def publish(group, reader, day, cache, output, settlement_reader=official_settle
                         previous[5] is not None, previous[1], previous[0]):
                     minutes[minute] = quote
     save(checkpoint, known)
+    if recovery:
+        from scripts.recovered_observations import merge_expiry
+        for sym, window in windows.items():
+            merge_expiry(day, sym, window, points.setdefault(sym, {}), identities, recovery)
     series = {sym: [rows[m] for m in sorted(rows)] for sym, rows in points.items()}
     observations = {sym: [rows[m] for m in sorted(rows)] for sym, rows in basis.items()}
     settlements = settlement_reader(day, windows, cache) if windows else {}
@@ -159,11 +164,16 @@ if __name__ == "__main__":
     if args.day > datetime.now(IST).date():
         parser.error("The requested session is in the future")
     day = args.day.isoformat()
+    import os
+    recovery = None
+    if os.environ.get("VL_RECOVERY_ENABLED") == "1":
+        from scripts.recovered_observations import read_report
+        recovery = read_report(day)
     failures = []
     for group in ("primary", "secondary"):
         try:
             with session_sources([group]) as readers:
-                publish(group, readers[group], day, args.cache, args.output)
+                publish(group, readers[group], day, args.cache, args.output, recovery=recovery)
         except Exception as exc:
             failures.append(f"{group}: {type(exc).__name__}: {exc}")
     if failures:
