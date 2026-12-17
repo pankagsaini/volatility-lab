@@ -44,8 +44,11 @@ def publish(group, folder=DOCS):
     else:
         temp.write_bytes(a.encode(validated(doc, now)))
     public = json.loads(temp.read_bytes())
-    public["capture_source"] = "Cloudflare"
-    temp.write_bytes(a.encode(public))
+    # The independent monitor streams only the first 8 KiB. Keep the
+    # capture header before the option chain, even for the secondary feed.
+    head = {k: public.pop(k) for k in ("schema", "provider", "mode", "status", "day", "retrieved_at")}
+    temp.write_text(json.dumps(dict(head, capture_source="Cloudflare", **public),
+                               separators=(",", ":"), allow_nan=False), encoding="utf-8")
     temp.replace(dest)
     print(group, "validated Cloudflare", doc["retrieved_at"], len(doc["records"])-1, "chains")
 

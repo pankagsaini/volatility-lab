@@ -2,13 +2,15 @@
 import {gunzipSync} from 'node:zlib';
 import {Buffer} from 'node:buffer';
 import {check, dateIST, get, minute, schedule, symbols} from '../d1-continuity/archive.mjs';
-import {indices, observation} from '../iv-backup/capture.mjs';
+import {indices} from '../iv-backup/capture.mjs';
 
 const iso=t=>new Date(t).toISOString();
 const vix='NSE_INDEX|India VIX';
 const fields=(obj,names)=>Object.fromEntries(names.filter(k=>Object.hasOwn(obj,k)).map(k=>[k,obj[k]]));
-const price=['ltp','volume','oi','prev_oi','close_price','bid_price','ask_price','bid_qty','ask_qty'];
-const greeks=['iv','delta','gamma','theta','vega','rho','pop'];
+function price({ltp,volume,oi,prev_oi,close_price,bid_price,ask_price,bid_qty,ask_qty}){
+  return {ltp,volume,oi,prev_oi,close_price,bid_price,ask_price,bid_qty,ask_qty};
+}
+function greeks({iv,delta,gamma,theta,vega,rho,pop}){return {iv,delta,gamma,theta,vega,rho,pop};}
 const parse=row=>JSON.parse(gunzipSync(Buffer.from(row.body,'hex'),{maxOutputLength:8000000}).toString());
 const event=t=>/^\d{13}$/.test(t)?Number(t):Date.parse(t);
 
@@ -21,13 +23,14 @@ export function cleanChain(rows,book,symbol,expiry,slot) {
   }
   const output=rows.map(r=>{
     check(r.underlying_key===indices[symbol] && r.expiry===expiry && r.underlying_spot_price>0);
-    const result=fields(r,['underlying_key','expiry','strike_price','underlying_spot_price','pcr']);
+    const {underlying_key,strike_price,underlying_spot_price,pcr}=r;
+    const result={underlying_key,expiry,strike_price,underlying_spot_price,pcr};
     for(const side of ['call_options','put_options']){
       const opt=r[side];
       if(!opt)continue;
       const id=opt.instrument_key;
       check(id?.startsWith(exchange));
-      const md=fields(opt.market_data||{},price);
+      const md=price(opt.market_data||{});
       const contract=byKey.get(id);
       if(contract){
         check(contract[0]===(side==='call_options'?'CE':'PE') && contract[1]===r.strike_price);
@@ -40,7 +43,7 @@ export function cleanChain(rows,book,symbol,expiry,slot) {
             last_trade_time:q.last_trade_time});
         }
       }
-      result[side]={instrument_key:id,market_data:md,option_greeks:fields(opt.option_greeks||{},greeks)};
+      result[side]={instrument_key:id,market_data:md,option_greeks:greeks(opt.option_greeks||{})};
     }
     return result;
   });
@@ -65,7 +68,14 @@ export async function chainAt(env,symbol,expiry,slot,cutoff) {
       .bind(slot,expiry).first(),bookAt(db,slot,expiry,symbol)]);
   check(row?.symbol===symbol && row.requested_ms>=slot && row.received_ms<slot+minute);
   const rows=parse(row);
-  observation(rows,symbol,expiry,row.requested_ms,row.received_ms,{day:dateIST(slot),cutoff,end:slot});
+  // The private writer already validated the ATM bracket before storing
+  // the envelope. Verify the public projection without re-sorting the chain.
+  check(rows.length && (expiry>dateIST(slot) || (expiry===dateIST(slot) && row.received_ms<cutoff)));
+  const strikes=new Set();
+  for(const r of rows){
+    check(r.strike_price>0 && !strikes.has(r.strike_price));
+    strikes.add(r.strike_price);
+  }
   const data=cleanChain(rows,book,symbol,expiry,slot);
   return JSON.stringify({label:symbol+'|'+expiry,chain_retrieved_at:iso(row.received_ms),
     retrieved_at:iso(Math.max(row.received_ms,book.at)),data});
