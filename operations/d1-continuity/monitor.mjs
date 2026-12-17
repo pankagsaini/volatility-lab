@@ -1,0 +1,118 @@
+import {check,minute,dateIST,get,put,schedule} from './archive.mjs';
+export async function inspect(env,symbol,day,hours,now){
+  const {slots,cutoff}=schedule(hours,day,symbol);
+  const last=now-2*minute;
+  const times=[last-minute,last].filter(t=>slots.includes(t));
+  const dates=await get(env[symbol],'listed/'+day);
+  const result=await env[symbol].prepare('SELECT minute,expiry,call_iv,put_iv FROM iv WHERE minute BETWEEN ? AND ?')
+    .bind(times[0],last).all();
+  const index=env['EOD_'+symbol];
+  const rows=await index.prepare("SELECT minute,COUNT(*) AS n FROM chains WHERE minute BETWEEN ? AND ? GROUP BY minute")
+    .bind(times[0],last).all();
+  const books=await index.prepare("SELECT minute,COUNT(*) AS n FROM books WHERE minute BETWEEN ? AND ? GROUP BY minute")
+    .bind(times[0],last).all();
+  const count=times.filter(t=>{
+    const listed=dates.filter(d=>d>day||t<cutoff);
+    return listed.length && result.results.some(r=>r.minute===t && r.expiry===listed[0] && r.call_iv>0 && r.put_iv>0)
+      && rows.results.some(r=>r.minute===t&&r.n>=listed.length)
+      && books.results.some(r=>r.minute===t&&r.n>=listed.length+1);
+  }).length;
+  const ok=(count>0||times.length<2)&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
+  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count});
+  return {ok};
+}
+export function match(symbol,day,frame,up,now) {
+  const fresh=t=>Number.isSafeInteger(t)&&now-t<=6000&&t<=now+1000;
+  if(!up||up.symbol!==symbol||frame?.source!=='Nubra'||frame.symbol!==symbol||frame.day!==day||
+    !['live','partial'].includes(frame.mode)||!fresh(frame.spotAt)||!fresh(frame.asof)||
+    !(frame.spot>0&&up.spot>0&&up.call_iv>0&&up.put_iv>0)||
+    dateIST(up.received_ms)!==day || Math.abs(frame.asof-up.received_ms)>30000)return 'clock';
+  const row=frame.rows?.find(r=>r.expiry===up.expiry);
+  const atm=row?.chain?.find(x=>x[0]===up.atm);
+  if(!atm||!atm.slice(1,3).every(x=>fresh(x?.statsAt)&&x.iv>0)||!atm[2])return 'unpaired';
+  const ts=[frame.spotAt,atm[1].statsAt,atm[2].statsAt];
+  if(Math.max(...ts)-Math.min(...ts)>3000||ts.some(t=>Math.floor(t/minute)!==up.minute/minute))return 'clock';
+  // Alert only. A broker discrepancy must never alter a source observation.
+  const delta=Math.abs((atm[1].iv+atm[2].iv-up.call_iv-up.put_iv)/2);
+  return delta<=2 && Math.abs(frame.spot/up.spot-1)<=0.003 ? 'matched':'divergence';
+}
+export async function compare(env,symbol,day){
+  const host='https://live.volatilitylab.in';
+  const res=await fetch(host+'/live?symbol='+symbol,{headers:{Upgrade:'websocket',Origin:host},
+    redirect:'manual',signal:AbortSignal.timeout(8000)});
+  const ws=res.webSocket;
+  if(!ws)return 'no_stream';
+  ws.binaryType='arraybuffer';
+  return new Promise(resolve=>{
+    let done=false,busy=false;
+    const finish=result=>{
+      if(done)return;
+      done=true;clearTimeout(timer);
+      try{ws.close(1000,'done');}catch{}
+      resolve(result);
+    };
+    const timer=setTimeout(()=>finish('timeout'),17000);
+    ws.addEventListener('error',()=>finish('offline'));
+    ws.addEventListener('close',()=>finish('closed'));
+    ws.addEventListener('message',async ({data})=>{
+      if(done||busy)return;
+      if(data==='offline')return finish('offline');
+      if(!(data instanceof ArrayBuffer)||data.byteLength>1048576)return;
+      busy=true;
+      try{
+        const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
+        const frame=await new Response(stream).json();
+        const t=Math.floor(frame.asof/minute)*minute;
+        const up=await env[symbol].prepare('SELECT symbol,minute,expiry,spot,atm,call_iv,put_iv,received_ms FROM iv WHERE minute=? ORDER BY expiry LIMIT 1').bind(t).first();
+        const verdict=match(symbol,day,frame,up,Date.now());
+        if(verdict==='matched'||verdict==='divergence')finish(verdict);
+        else await new Promise(r=>setTimeout(r,2200));
+      }catch{finish('invalid');}
+      finally{busy=false;}
+    });
+    ws.accept();
+  });
+}
+export async function heartbeat(env,status,send=(url,init)=>fetch(url,init)){
+  if(!env.HEARTBEAT)return;
+  check(/^https:\/\/hc-ping\.com\/[0-9a-f-]{36}$/.test(env.HEARTBEAT),'Invalid monitor');
+  const failed=status.findings.length>0;
+  const resp=await send(env.HEARTBEAT+(failed?'/fail':''),{method:'POST',redirect:'manual',
+    body:failed?status.findings.join(' | '):'OK',signal:AbortSignal.timeout(5000)});
+  check(resp.ok,'Monitor offline');
+  await resp.body?.cancel();
+}
+
+export async function checkDesk(url,group,now,request=(url,init)=>fetch(url,init)){
+  check(/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url),'Unknown relay');
+  const res=await request(url+'?action=status',{signal:AbortSignal.timeout(12000)});
+  if(!res.ok)return false;
+  const data=await res.json();
+  const at=group==='primary'?Number(data.last_snapshot_at_ms):Date.parse(data.last_archived_at);
+  if(!(at>=now-180000&&at<=now+30000))return false;
+  return group==='primary'?data.mode==='intraday'&&Number(data.interval)===1&&
+    ['scheduledCapture','scheduledWatchdog'].every(t=>data.triggers?.includes(t)):
+    data.minute_schedule==='enabled'&&data.watchdog_installed===true&&data.archive_folder_ready===true&&
+    data.primary_archive_configured===true&&data.last_archive_writer?.writer==='primary'&&
+    ['SENSEX','FINNIFTY','MIDCPNIFTY'].every(s=>data.last_archived_symbols?.includes(s));
+}
+
+export async function siteAvailable(host,request=(url,init)=>fetch(url,init)){
+  const res=await request('https://'+host+'/',{redirect:'manual',signal:AbortSignal.timeout(8000)});
+  await res.body?.cancel();
+  return res.ok;
+}
+
+export async function sessionDue(day,request=(url,init)=>fetch(url,init)){
+  const weekend=[0,6].includes(new Date(day+'T06:00:00Z').getUTCDay());
+  const defaults=!weekend && !day.endsWith('-12-25');
+  try {
+    const calendar=await (await request('https://volatilitylab.in/exchange-calendar.json',
+      {signal:AbortSignal.timeout(6000)})).json();
+    const entry=calendar.years?.[day.slice(0,4)];
+    if(calendar.schema!==1||!entry)return defaults;
+    if(entry.special?.[day])return true;
+    if(entry.closed?.includes(day))return false;
+  }catch{}
+  return defaults;
+}

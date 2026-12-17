@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import {symbols,minute,schedule,quality,frame,digest} from '../../operations/d1-continuity/archive.mjs';
+import {authorize,upload} from '../../operations/d1-continuity/drive.mjs';
+import {match,heartbeat} from '../../operations/d1-continuity/monitor.mjs';
+import {gzipSync,gunzipSync} from 'node:zlib';
+const day='2026-12-17', start=Date.parse(day+'T09:15:00+05:30'),end=start+390*minute;
+const hours={BFO:[[start,end]],NFO:[[start,end]]};
+const auth={folder:'0123456789abcdef',token:'fake'};
+const details={id:'a',ownedByMe:true,shared:false,trashed:false};
+const dates=[day,'2026-12-24'];
+const ts=start+1040;
+for(const symbol of symbols){
+  const {slots,cutoff}=schedule(hours,day,symbol);
+  assert.equal(slots.length,391);
+  assert.equal(cutoff,start+375*minute);
+  const base={symbol,minute:start,requested_ms:start+10,received_ms:ts};
+  const payload=gzipSync('verified '+symbol);
+  const chains=dates.map(expiry=>({...base,expiry,body:payload.toString('hex')}));
+  const books=[...dates,'reference'].map(label=>({...base,label,body:payload.toString('hex')}));
+  const up={...base,call_iv:14,put_iv:16,spot:100,atm:100,call_key:'a',put_key:'b',expiry:day};
+  const {bytes,hash,stats}=await frame(symbol,day,dates,[start],cutoff,[up],chains,books);
+  assert.equal(stats.full,1);
+  assert.equal(quality(symbol,day,dates,[start],cutoff,[up],chains,[]).full,0);
+  assert.equal(quality(symbol,day,dates,[start],cutoff,[],chains,books).front,0);
+  assert.equal(quality(symbol,day,dates,[start],cutoff,[{...up,call_iv:null}],chains,books).front,0);
+  const offset=bytes.indexOf(10)+1;
+  for(const item of JSON.parse(bytes.subarray(0,offset-1)).entries){
+    const a=offset+item.offset;
+    assert.equal(gunzipSync(bytes.subarray(a,a+item.size)).toString(),'verified '+symbol);
+  }
+  assert.equal(await digest(bytes),hash);
+  const receipt={...details,sha256Checksum:hash,size:bytes.length};
+  let count=0;
+  await upload(auth,'day.vl1',bytes,hash,async (url,opts)=>{
+    count++;
+    if(!opts.method)return Response.json({files:[]});
+    assert.equal(opts.method,'POST');
+    const data=Buffer.from(await opts.body.arrayBuffer());
+    assert.ok(data.includes(bytes));return Response.json(receipt);
+  });
+  assert.equal(count,2);
+  await upload(auth,'day.vl1',bytes,hash,()=>Response.json({files:[receipt]}));
+  for(const file of [{...receipt,shared:true},{...receipt,sha256Checksum:'unknown'}]){
+    await assert.rejects(upload(auth,'day.vl1',bytes,hash,()=>Response.json({files:[file]})));
+  }
+  const leg={statsAt:ts,iv:15};
+  const sample={source:'Nubra',symbol,day,mode:'live',spot:100,spotAt:ts,asof:ts,rows:[{expiry:day,chain:[[100,leg,leg]]}]};
+  assert.equal(match(symbol,day,sample,up,ts),'matched');
+  assert.equal(match(symbol,day,sample,{...up,atm:90},ts),'unpaired');
+  assert.equal(match(symbol,day,sample,{...up,expiry:dates[1]},ts),'unpaired');
+  assert.equal(match(symbol,day,sample,up,ts+7000),'clock');
+  assert.equal(match(symbol,day,sample,{...up,spot:110},ts),'divergence');
+}
+assert.throws(()=>schedule({NFO:[]},day,'NIFTY'));
+assert.equal(schedule({NFO:[[start,start+minute],[end-minute,end]]},day,'NIFTY').slots.length,3);
+await assert.rejects(authorize(JSON.stringify(auth),async()=>Response.json({scope:'full',access_token:'fake'})));
+let seen;
+await heartbeat({HEARTBEAT:'https://hc-ping.com/'+crypto.randomUUID()},{findings:['NIFTY capture']},(url,init)=>{
+  seen=url;assert.equal(init.body,'NIFTY capture');return new Response('ok');
+});
+assert.ok(seen.endsWith('/fail'));
+console.log('Five indices passed. Session, close, missing side, books, binary round-trip, authentication, retry, alert and memory-only comparison verified.');
+
+import {orderedReceipts,readyParts,writeIndex,archive} from '../../operations/d1-continuity/transfer.mjs';
+import {checkDesk,inspect,sessionDue,siteAvailable} from '../../operations/d1-continuity/monitor.mjs';
+import {clock} from '../../operations/d1-continuity/archive.mjs';
+const slots=schedule(hours,day,'NIFTY').slots;
+assert.deepEqual(readyParts(slots,0,start+2*minute,1),[]);
+assert.equal(readyParts(slots,0,start+3*minute,1).length,1);
+assert.equal(readyParts(slots,0,end,5).flat().length,10);
+assert.throws(()=>readyParts(slots,392,end,5));
+const dbRows=new Map([['listed/'+day,JSON.stringify(dates)]]);
+const db={
+  prepare(sql){return {bind(...args){return {
+    async first(){return dbRows.has(args[0])?{data:dbRows.get(args[0])}:null;},
+    async all(){return {results:Array.from(dbRows.keys()).filter(k=>k>=args[0]&&k<args[1]).sort().map(k=>({data:dbRows.get(k)}))};},
+    async run(){
+      if(sql.includes("'$.at'")&&dbRows.has(args[0])&&JSON.parse(dbRows.get(args[0])).at>=args[2])return {meta:{changes:0}};
+      dbRows.set(args[0],args[1]);return {meta:{changes:1}};
+    }
+  };}};},
+  async batch(writes){for(const w of writes)await w.run();}
+};
+const key='d1-export/v1/'+day;
+const write=async(s,d,dates,times)=>({name:d+'-'+s+'-'+clock(times[0])+'-xyz.vl1',hash:'xyz',
+  stats:{expected:times.length,front:times.length,full:times.length}});
+const baseArgs=[db,'NIFTY',day,hours,auth];
+const later=end+3*minute;
+await assert.rejects(writeIndex(...baseArgs,later,5,async(...args)=>{
+  if(args[3][0]===start+2*minute)throw Error('Drive 503');
+  return write(...args);
+}));
+assert.equal(dbRows.has(key),false);
+assert.equal(await writeIndex(...baseArgs,later,5,write),'busy');
+for(let i=1;i<=40;i++)await writeIndex(...baseArgs,later+i*minute,5,write);
+assert.equal(JSON.parse(dbRows.get(key)).next,391);
+const seal=async(auth,data)=>{
+  assert.deepEqual(data.slots,slots);
+  assert.equal(data.files.length,196);
+  assert.throws(()=>orderedReceipts(slots,data.files.slice(1),day,'NIFTY'));
+  assert.throws(()=>orderedReceipts(slots,[...data.files,data.files[0]],day,'NIFTY'));
+  return {hash:'verified'};
+};
+assert.equal(await writeIndex(...baseArgs,later+41*minute,5,write,seal),'sealed');
+assert.equal(await writeIndex(...baseArgs,later+42*minute,5,write,seal),'verified');
+assert.equal(await archive(Object.fromEntries(symbols.map(s=>[s,db])),{},day,hours,later),'current');
+const url='https://script.google.com/macros/s/test/exec';
+const reply=d=>()=>Response.json(d);
+assert.equal(await checkDesk(url,'primary',start,reply({interval:'1',mode:'intraday',triggers:['scheduledCapture','scheduledWatchdog'],last_snapshot_at_ms:start})),true);
+assert.equal(await checkDesk(url,'primary',start,reply({interval:'1',mode:'intraday',triggers:['scheduledCapture','scheduledWatchdog'],last_snapshot_at_ms:start-4*minute})),false);
+const secondary={watchdog_installed:true,archive_folder_ready:true,primary_archive_configured:true,last_archive_writer:{writer:'primary'},
+  minute_schedule:'enabled',last_archived_at:new Date(start).toISOString(),last_archived_symbols:symbols.slice(2)};
+assert.equal(await checkDesk(url,'secondary',start,reply(secondary)),true);
+assert.equal(await checkDesk(url,'secondary',start,reply({...secondary,last_archived_symbols:['SENSEX']})),false);
+assert.equal(await siteAvailable('volatilitylab.in',async()=>new Response(null,{status:503})),false);
+assert.equal(await sessionDue(day,reply({schema:1,years:{2026:{closed:[day]}}})),false);
+const probe={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),all:()=>({results:[],meta:{size_after:1}}),run:()=>true})})};
+assert.equal((await inspect({NIFTY:probe,EOD_NIFTY:probe},'NIFTY',day,hours,start+3*minute)).ok,false);
+await heartbeat({HEARTBEAT:'https://hc-ping.com/'+crypto.randomUUID()},{findings:[]},(url,init)=>{
+  assert.equal(url.endsWith('/fail'),false);assert.equal(init.body,'OK');return new Response('received');
+});
+console.log('Drive outage, lease, full-session catch-up, sealing, clocks, both collectors and recovery ping passed.');
+import {checkPublication,publication} from '../../operations/d1-continuity/publication.mjs';
+const due=Date.parse(day+'T19:30:00+05:30'),final=due+180*minute;
+const snapshot={provider:'Upstox',status:'complete',day,mode:'snapshot',retrieved_at:new Date(end).toISOString()};
+for(const file of ['latest-snapshot.json','secondary-latest-snapshot.json']){
+  assert.equal(await publication(file,day,hours,due,reply(snapshot)),true);
+  assert.equal(await publication(file,day,hours,due,reply({...snapshot,retrieved_at:new Date(start).toISOString()})),false);
+}
+const valid=Object.fromEntries(symbols.map(s=>[s,{day,contracts:{'2026-12-24':[]},forecast:{training_through:day}}]));
+assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:valid})),true);
+valid.NIFTY.day='2026-12-16';
+assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:valid})),false);
+assert.equal(await publication('index-research.json',day,hours,final,reply({indices:valid})),true);
+let calls=0;
+const runner={async publication(file){calls++;return file!=='eod-chains.json';}};
+assert.deepEqual(await checkPublication(db,day,hours,due-1,runner),[]);
+assert.equal(calls,0);
+assert.deepEqual(await checkPublication(db,day,hours,due,runner),[]);
+assert.equal(calls,4);
+assert.deepEqual(await checkPublication(db,day,hours,final,runner),['eod-chains.json']);
+assert.equal(calls,9);
+assert.deepEqual(await checkPublication(db,day,hours,final+minute,runner),['eod-chains.json']);
+assert.equal(calls,9);
+assert.deepEqual(await checkPublication(db,day,hours,final+15*minute,{async publication(){return true;}}),[]);
+console.log('Publication dates checked independently of the deployment job.');
