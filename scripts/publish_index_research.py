@@ -189,6 +189,8 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
         refresh_marks(baseline, through)
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
         print("Retaining dated research marks:", type(exc).__name__)
+    from scripts.primary_publication import secondary
+    secondary(baseline, through)
     with TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=8) as pool:
         data = Path(folder)
         frames = {}

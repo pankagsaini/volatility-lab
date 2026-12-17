@@ -133,6 +133,8 @@ jobs:
         run: node tests/operations/iv-backup.mjs
       - name: Test the D1 archive and independent monitor
         run: node tests/operations/d1-continuity.mjs
+      - name: Check the read-only Cloudflare desk and Google fallback
+        run: node tests/operations/desk-reader.mjs
       - name: Install locked browser tools
         run: npm ci --ignore-scripts --no-audit --no-fund
 

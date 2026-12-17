@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   build:
+    env:
+      VL_CAPTURE_SOURCE: ${{ vars.VL_CAPTURE_SOURCE || 'cloudflare' }}
     runs-on: ubuntu-latest
     outputs:
       manifest_sha256: ${{ steps.state_digest.outputs.sha256 }}
@@ -57,6 +59,25 @@ jobs:
           DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
         run: PYTHONPATH="$RUNNER_TEMP/drive-client" python -m scripts.publication_backup restore
+      - name: Use sealed Cloudflare marks with dated Google fallback
+        if: github.ref == 'refs/heads/master' && env.VL_CAPTURE_SOURCE == 'cloudflare'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/verified-marks
+          key: verified-marks-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: verified-marks-v1-
+      - name: Read verified five-index history
+        if: github.ref == 'refs/heads/master' && env.VL_CAPTURE_SOURCE == 'cloudflare'
+        timeout-minutes: 5
+        env:
+          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+          DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
+        run: |
+          export VL_PRIMARY_CACHE="$RUNNER_TEMP/verified-marks"
+          echo "VL_PRIMARY_CACHE=$VL_PRIMARY_CACHE" >> "$GITHUB_ENV"
+          python -m scripts.primary_publication || echo "::warning::Primary history unavailable. Using previously verified marks and dated Google captures."
       - name: Restore verified annual exchange calendars
         uses: actions/cache/restore@v4
         with:
@@ -115,6 +136,13 @@ jobs:
         run: python scripts/publish_index_research.py --checkpoint "$RUNNER_TEMP/index-checkpoint/index-research.json"
       - name: Publish the latest complete secondary capture for first visits
         run: python scripts/publish_secondary_snapshot.py --checkpoint "$RUNNER_TEMP/index-checkpoint/secondary-latest-snapshot.json"
+      - name: Select the validated dashboard source
+        run: |
+          if [[ "$VL_CAPTURE_SOURCE" == cloudflare ]]; then
+            python -m scripts.publish_desk_snapshot
+          else
+            sed -i "s|const origin = 'https://vl-desk-reader[^']*';|const origin = '';|" docs/scripts/d1-feed.js
+          fi
       - name: Save the secondary-index publication
         uses: actions/cache/save@v4
         with:

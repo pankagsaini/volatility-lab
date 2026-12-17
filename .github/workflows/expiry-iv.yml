@@ -47,6 +47,7 @@ jobs:
       - name: Read archived chains for this session
         id: collect
         env:
+          VL_CAPTURE_SOURCE: ${{ vars.VL_CAPTURE_SOURCE || 'cloudflare' }}
           VL_RECOVERY_ENABLED: '1'
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
           CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
