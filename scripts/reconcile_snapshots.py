@@ -73,6 +73,17 @@ def contract_check(sym, c, p):
     check(isinstance(c, str) and isinstance(p, str) and c != p and c.startswith(prefix) and p.startswith(prefix))
 
 
+def atm_strike(strikes, spot):
+    """Share the dashboard's exact strike / contiguous bracket rule."""
+    grid = sorted(strikes)
+    check(positive(spot) and grid and grid[0] <= spot <= grid[-1])
+    if spot in grid:
+        return spot
+    hi = next(i for i, k in enumerate(grid) if k > spot)
+    check(grid[hi] - grid[hi-1] == min(b-a for a, b in zip(grid, grid[1:])))
+    return min(grid[hi-1:hi+1], key=lambda v: (abs(v - spot), v))
+
+
 def inspect_chain(sym, expiry, rows):
     """Return actual nearest strike and side IDs. Zero IV is a quality gap, not a missing file."""
     check(isinstance(rows, list) and rows)
@@ -84,8 +95,7 @@ def inspect_chain(sym, expiry, rows):
         check(row['underlying_key'] == KEYS[sym] and row['expiry'] == expiry and
               positive(k) and k not in grid and positive(row.get('underlying_spot_price')))
         grid[k] = row
-    check(min(grid) <= spot <= max(grid))
-    k = min(grid, key=lambda v: (abs(v - spot), v))
+    k = atm_strike(grid, spot)
     pair = [grid[k][s] for s in SIDES]
     keys = [s['instrument_key'] for s in pair]
     contract_check(sym, *keys)
@@ -217,13 +227,14 @@ def validate(row, sym, full):
         row['chain'] = rows
         return details
     contract_check(sym, row['call_key'], row['put_key'])
-    grid = json.loads(row['strikes'])
+    grid = json.loads(row['strikes']) if isinstance(row['strikes'], str) else row['strikes']
     check(0 < len(grid) <= 41 and positive(row['spot']))
     prior = 0
     for k, c, p in grid:
         check(positive(k) and k > prior and all(x is None or positive(x) for x in (c, p)))
         prior = k
-    center = min(grid, key=lambda r: (abs(r[0]-row['spot']), r[0]))
+    k = atm_strike([r[0] for r in grid], row['spot'])
+    center = next(r for r in grid if r[0] == k)
     check(center == [row['atm'], row['call_iv'], row['put_iv']])
     row['strikes'] = grid
     return (row['atm'], row['call_key'], row['put_key']), all(positive(v) for v in center[1:])
