@@ -1,0 +1,52 @@
+name = "vl-d1-continuity"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["enable_ctx_exports","nodejs_compat"]
+workers_dev = false
+preview_urls = false
+[triggers]
+crons = ["* * * * *"]
+[vars]
+PRIMARY_STATUS = "https://script.google.com/macros/s/AKfycbxDbTwpiRAE9ZRoGGWTyTncZhwUPmTnimv0HyejOiJilfS7lPnxZsF4mj701Fd4jdz5qQ/exec"
+SECONDARY_STATUS = "https://script.google.com/macros/s/AKfycbxcpUyR41lDOZ-DzSyNg58aA_BUNXuBfzjTGnzToH5jvglG9tUE7ox3lUC3v5EM6h8M/exec"
+START_DAY = "2026-12-17"
+
+[[d1_databases]]
+binding = "NIFTY"
+database_name = "vl-iv-nifty"
+
+[[d1_databases]]
+binding = "BANKNIFTY"
+database_name = "vl-iv-banknifty"
+
+[[d1_databases]]
+binding = "SENSEX"
+database_name = "vl-iv-sensex"
+
+[[d1_databases]]
+binding = "FINNIFTY"
+database_name = "vl-iv-finnifty"
+
+[[d1_databases]]
+binding = "MIDCPNIFTY"
+database_name = "vl-iv-midcpnifty"
+
+[[d1_databases]]
+binding = "EOD_NIFTY"
+database_name = "vl-eod-nifty"
+
+[[d1_databases]]
+binding = "EOD_BANKNIFTY"
+database_name = "vl-eod-banknifty"
+
+[[d1_databases]]
+binding = "EOD_SENSEX"
+database_name = "vl-eod-sensex"
+
+[[d1_databases]]
+binding = "EOD_FINNIFTY"
+database_name = "vl-eod-finnifty"
+
+[[d1_databases]]
+binding = "EOD_MIDCPNIFTY"
+database_name = "vl-eod-midcpnifty"
