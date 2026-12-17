@@ -1,0 +1,46 @@
+name = "vl-desk-reader"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["enable_ctx_exports","nodejs_compat"]
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "NIFTY"
+database_name = "vl-iv-nifty"
+
+[[d1_databases]]
+binding = "BANKNIFTY"
+database_name = "vl-iv-banknifty"
+
+[[d1_databases]]
+binding = "SENSEX"
+database_name = "vl-iv-sensex"
+
+[[d1_databases]]
+binding = "FINNIFTY"
+database_name = "vl-iv-finnifty"
+
+[[d1_databases]]
+binding = "MIDCPNIFTY"
+database_name = "vl-iv-midcpnifty"
+
+[[d1_databases]]
+binding = "EOD_NIFTY"
+database_name = "vl-eod-nifty"
+
+[[d1_databases]]
+binding = "EOD_BANKNIFTY"
+database_name = "vl-eod-banknifty"
+
+[[d1_databases]]
+binding = "EOD_SENSEX"
+database_name = "vl-eod-sensex"
+
+[[d1_databases]]
+binding = "EOD_FINNIFTY"
+database_name = "vl-eod-finnifty"
+
+[[d1_databases]]
+binding = "EOD_MIDCPNIFTY"
+database_name = "vl-eod-midcpnifty"

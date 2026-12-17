@@ -17,10 +17,10 @@ def verified(data, name, label):
 
 
 def read_report(day):
-    if day < audit.START:
+    if day and day < audit.START:
         return None
     root = os.environ["DHAN_STAGING_FOLDER_ID"]
-    audit.check(audit.date.fromisoformat(day).isoformat() == day)
+    audit.check(day is None or audit.date.fromisoformat(day).isoformat() == day)
     headers = {"Authorization": "Bearer " + existing_archive_token()}
 
     def read(path="", **params):
@@ -30,21 +30,31 @@ def read_report(day):
 
     def listing(folder, condition):
         audit.check(re.fullmatch(r"[a-zA-Z0-9_-]+", folder))
-        result = read(q=f"'{folder}' in parents and trashed = false and {condition}",
-                      orderBy="createdTime desc", pageSize=100,
-                      fields="incompleteSearch,nextPageToken,files(id,name,size)").json()
-        audit.check(not result.get("incompleteSearch") and not result.get("nextPageToken"))
-        return result.get("files", [])
+        token, entries = None, []
+        while True:
+            result = read(q=f"'{folder}' in parents and trashed = false and {condition}",
+                          orderBy="createdTime desc", pageSize=1000, pageToken=token,
+                          fields="incompleteSearch,nextPageToken,files(id,name,size)").json()
+            audit.check(not result.get("incompleteSearch"))
+            entries.extend(result.get("files", []))
+            token = result.get("nextPageToken")
+            if not token:
+                return entries
 
     folders = listing(root, "name = 'upstox-eod-recovery' and mimeType = 'application/vnd.google-apps.folder'")
     if not folders:
-        return None
+        return None if day else ([], None)
     audit.check(len(folders) == 1)
-    entries = listing(folders[0]["id"], f"name contains '{day}-'")
+    condition = f"name contains '{day}-'" if day else "mimeType = 'application/gzip'"
+    entries = listing(folders[0]["id"], condition)
 
     def load(item, label):
         audit.check(0 < int(item["size"]) <= 40_000_000 and re.fullmatch(r"[a-zA-Z0-9_-]+", item["id"]))
-        return verified(read("/" + item["id"], alt="media").content, item["name"], label)
+        data = read("/" + item["id"], alt="media").content
+        return verified(data, item["name"], label)
+
+    if not day:
+        return entries, load
 
     def pack(name, label):
         matches = [e for e in entries if e["name"] == name]

@@ -1,0 +1,104 @@
+// Each live refresh uses one complete group. Never join partial chains from different clocks.
+const D1Feed = (() => {
+  const origin = 'https://vl-desk-reader.pankajsaini2148.workers.dev';
+  const groups = {primary:['NIFTY','BANKNIFTY'], secondary:['SENSEX','FINNIFTY','MIDCPNIFTY']};
+  const keys={NIFTY:'NSE_INDEX|Nifty 50',BANKNIFTY:'NSE_INDEX|Nifty Bank',SENSEX:'BSE_INDEX|SENSEX',
+    FINNIFTY:'NSE_INDEX|Nifty Fin Service',MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
+  const check = ok => { if(!ok) throw Error('Primary capture unavailable'); };
+  const stamp = t => /^\d{13}$/.test(t) ? +t : Date.parse(t);
+  const iso = ms=>new Date(ms).toISOString();
+  const metadata = {};
+  function remember(group,doc){
+    if(doc?.provider==='Upstox' && doc.catalogue?.indices) metadata[group]=doc.catalogue.indices;
+  }
+  function combine(group,rows,listing,now,allowClosed=false) {
+    const names=groups[group], first=rows[0], {day,slot}=first;
+    const records=[],indices={},exchanges={},quotes={},series={};
+    const inside = ms=>Number.isFinite(ms) && ms>=slot && ms<slot+60000 && ms<=now;
+    check(rows.length===names.length && Number.isSafeInteger(slot) && slot%60000===0 &&
+      day===iso(slot+19800000).slice(0,10));
+    let quoteAt=0, captured=0, start=Infinity, end=0;
+    for(const [i,row] of rows.entries()){
+      const s=names[i], exchange=s==='SENSEX'?'BFO':'NFO',w=row.session;
+      check(row.schema===1 && row.via==='Cloudflare' && row.symbol===s && row.day===day && row.slot===slot);
+      check(w.windows.some(p=>p.start<=slot && (slot<p.end || slot===w.end && p.end===w.end)) &&
+        (!exchanges[exchange] || JSON.stringify(exchanges[exchange])===JSON.stringify(w)));
+      start=Math.min(start,w.start);
+      end=Math.max(end,w.end);
+      exchanges[exchange]=w;
+      const expires=row.expiries, spec=listing?.[s];
+      check(expires.length && expires.length===row.records.length);
+      const meta=indices[s]={option_expiries:expires,futures:row.futures};
+      if(group==='secondary') meta.contracts={};
+      else meta.option_lot_sizes={};
+      const at=stamp(row.quotes.retrieved_at), spot=row.quotes.data[keys[s]];
+      check(inside(at) && spot?.last_price>0 && spot.instrument_token===keys[s] && inside(stamp(spot.timestamp)) &&
+        stamp(spot.timestamp)<=at);
+      quoteAt=Math.max(quoteAt,at);
+      for(const [key,q] of Object.entries(row.quotes.data)){
+        check(q.instrument_token===key && inside(stamp(q.timestamp)) && stamp(q.timestamp)<=at);
+        if(!quotes[key] || stamp(q.timestamp)>stamp(quotes[key].timestamp)) quotes[key]=q;
+      }
+      for(const [j,rec] of row.records.entries()){
+        const expiry=expires[j], received=stamp(rec.retrieved_at), chain=stamp(rec.chain_retrieved_at);
+        check(/^\d{4}-\d\d-\d\d$/.test(expiry) && expiry>=day && (!j||expiry>expires[j-1]) &&
+          rec.label===s+'|'+expiry && inside(received) && inside(chain) && chain<=received &&
+          rec.data?.length && rec.data.every(r=>r.expiry===expiry && r.underlying_key===keys[s]));
+        const contract=spec?.contracts?.[expiry];
+        if(group==='secondary'){
+          check(Number.isInteger(contract?.lot_size) && contract.lot_size>0 && typeof contract.weekly==='boolean');
+          meta.contracts[expiry]={weekly:contract.weekly,lot_size:contract.lot_size};
+        } else {
+          const lot=spec?.option_lot_sizes?.[expiry];
+          if(Number.isInteger(lot)&&lot>0)meta.option_lot_sizes[expiry]=lot;
+        }
+        records.push(rec);
+        captured=Math.max(captured,received);
+      }
+      if(row.series?.length && expires[0]===day)series[s]=row.series;
+    }
+    captured=Math.max(captured,quoteAt);
+    check(allowClosed ? slot===end : now-captured<=120000);
+    records.unshift({label:'quotes',data:quotes,retrieved_at:iso(quoteAt)});
+    const nfo=exchanges.NFO, midnight=Date.parse(day+'T00:00:00+05:30');
+    const mins=w=>({startMins:(w.start-midnight)/60000,endMins:(w.end-midnight)/60000});
+    const report={schema:1,provider:'Upstox',mode:'snapshot',day,status:'complete',capture_source:'Cloudflare',
+      catalogue:{day,indices},records,retrieved_at:iso(captured),capture_integrity:{age_seconds:(now-captured)/1000},
+      exchange_session:{day,start,end,exchanges},expiry_iv_history:{day,series},
+      capture_slot:slot===end?'close':'minute'};
+    if(group==='secondary')report.feed='index-pilot';
+    else {
+      report.nfo_session_validated=true;
+      report.nfo_window={day,...mins(nfo),...(nfo.windows.length>1?{windows:nfo.windows.map(mins)}:{})};
+    }
+    return report;
+  }
+
+  async function latest(group, previous, fallback, research) {
+    try {
+      check(origin);
+      const signal=AbortSignal.timeout(6500);
+      const rows=await Promise.all(groups[group].map(async s=>{
+        const r=await fetch(origin+'/v1/'+s,{signal,credentials:'omit'});
+        check(r.ok);
+        return r.json();
+      }));
+      const spec={...metadata[group]};
+      if(group==='secondary')for(const s of groups[group]){
+        spec[s]={contracts:{...spec[s]?.contracts,...research?.indices?.[s]?.contracts}};
+      }
+      const closed=rows.every(r=>r.slot===r.session.end);
+      const doc=combine(group,rows,spec,Date.now(),closed);
+      check(!(Date.parse(previous)>Date.parse(doc.retrieved_at)));
+      // Never mask today's market with yesterday's complete close.
+      if(closed)check(iso(Date.now()+19800000).slice(0,10)===doc.day);
+      return doc;
+    } catch {
+      const doc=await fallback();
+      remember(group,doc);
+      return doc;
+    }
+  }
+  return {combine,remember,latest,origin,groups};
+})();
+if(typeof module!=='undefined')module.exports=D1Feed;

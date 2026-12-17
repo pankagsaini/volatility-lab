@@ -117,6 +117,7 @@ window.IndexPilot = (() => {
       if (!response.ok) return;
       const payload = await response.json();
       await handlers.loadPricingInputs();
+      if (typeof D1Feed !== 'undefined') D1Feed.remember('secondary',payload);
       if (accept(payload, 'published')) handlers.afterRefresh();
     } catch (_) { /* The direct broker refresh runs independently. */ }
   }
@@ -134,9 +135,13 @@ window.IndexPilot = (() => {
     lastPoll = Date.now();
     request = (async () => {
       try {
-        const r = await fetch(url + '?since=' + encodeURIComponent(lastArchiveStamp || feed.stamp || ''), {cache:'no-store',signal:AbortSignal.timeout(30000)});
-        if (!r.ok) throw new Error('Pilot unavailable');
-        const p = await r.json();
+        const backup = async () => {
+          const r = await fetch(url + '?since=' + encodeURIComponent(lastArchiveStamp || feed.stamp || ''), {cache:'no-store',signal:AbortSignal.timeout(30000)});
+          if (!r.ok) throw new Error('Pilot unavailable');
+          return r.json();
+        };
+        const p = typeof D1Feed === 'undefined' ? await backup() :
+          await D1Feed.latest('secondary',lastArchiveStamp || feed.stamp,backup,research);
         if (p.feed === 'index-pilot' && p.status === 'awaiting_capture' && !feed.stamp) { feed.kind = 'waiting'; return; }
         if (p.feed === 'index-pilot' && p.unchanged === true && p.retrieved_at && p.retrieved_at === (lastArchiveStamp || feed.stamp)) {
           feed.kind = 'unchanged';

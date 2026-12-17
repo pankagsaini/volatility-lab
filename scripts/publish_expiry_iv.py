@@ -91,6 +91,16 @@ def parity_rates(day, observations, cache):
 
 
 def publish(group, reader, day, cache, output, settlement_reader=official_settlements, recovery=None):
+    from scripts.primary_publication import expiry
+    chosen = expiry(group, day, recovery)
+    if chosen is not None:
+        windows, series, observations = chosen
+        settlements = settlement_reader(day, windows, cache) if windows else {}
+        save(output / f"{day}-{group}.json", {"schema": 1, "day": day, "series": series, "windows": windows,
+                                             "basis": observations, "settlements": settlements,
+                                             "rates": parity_rates(day, observations, cache)})
+        print(day, group, "verified primary", {s: len(v) for s, v in series.items()}, flush=True)
+        return
     files = reader.inventory(day, day).get(day, [])
     if group == "primary":
         files = [f for f in files if f["name"].endswith("_complete.json.gz")]

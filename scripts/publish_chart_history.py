@@ -281,7 +281,8 @@ def publish(bundle_path, archive=None, root=ROOT, capture_days=None, prior_close
             observations = _observations(files, read, start, through, as_of)
         else:
             observations = _daily_observations(files, read, start, through, as_of, capture_days)
-        latest, captures, close_marks, eod_marks, final_minute_marks = observations
+        from scripts.primary_publication import primary
+        latest, captures, close_marks, eod_marks, final_minute_marks = primary(observations, through)
         for day, symbol, mark in latest:
             existing = row(symbol, day)
             if not existing.get("snapshotId") or timestamp(mark["snapshotId"]) >= timestamp(existing["snapshotId"]):
