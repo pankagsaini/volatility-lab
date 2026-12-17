@@ -316,11 +316,19 @@ export async function runMinute(env,scheduled,startIndex) {
       catch (failure) { await incident(env.NIFTY,slot,'hours',failure); throw new Error('hours unavailable'); }
     }
   }
+  // Never cache incomplete hours as authoritative. Preserve the good
+  // segment for the exporter, retry upstream next minute, and signal loss.
+  const partial=!!windows.NFO.length!==!!windows.BFO.length;
+  if(partial){
+    try { await dated(env.NIFTY,'partial-hours/'+day,async()=>windows); }
+    catch { console.error('partial hours receipt unavailable'); }
+  }
   const active=Object.keys(indices).map(s=>[s,market(windows[s==='SENSEX'?'BFO':'NFO'],now)]).filter(([,session])=>session);
   const reports=await Promise.allSettled(active.map(([s,session])=>startIndex(s,slot,session)));
   for (let i=0;i<reports.length;i++) {
     if (reports[i].status==='rejected') await incident(env[active[i][0]],slot,'dispatch',reports[i].reason);
   }
   if (reports.some(r=>r.status==='rejected'||!r.value)) throw new Error('incomplete IV backup');
+  if(partial)throw new Error(windows.NFO.length?'BFO hours absent':'NFO hours absent');
   return active.length;
 }

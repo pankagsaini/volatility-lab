@@ -4,6 +4,8 @@ import {checkPublication,publication} from './publication.mjs';
 import {archive,part,writeIndex} from './transfer.mjs';
 import {heartbeat,inspect,compare,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
 
+import {opening,closing,verifyClose} from './health.mjs';
+
 export class Task extends WorkerEntrypoint {
   async archive(symbol,day,hours,auth,now,limit) {
     return writeIndex(this.env[symbol],symbol,day,hours,auth,now,limit,(...args)=>this.ctx.exports.Task.part(...args));
@@ -14,9 +16,11 @@ export class Task extends WorkerEntrypoint {
   }
   async desk(group,now) {
     const relay=group==='primary'?this.env.PRIMARY_STATUS:this.env.SECONDARY_STATUS;
-    return checkDesk(relay,group,now);
+    return checkDesk(relay,group,now,undefined,true);
   }
   async publication(...args) {return publication(...args);}
+  async probe(symbol,day,connect) {return compare(this.env,symbol,day,connect?'connect':'ticks');}
+  async closing(symbol,day,end) {return closing(this.env,symbol,day,end);}
   async compare(symbol,day) {return compare(this.env,symbol,day);}
 }
 
@@ -28,7 +32,9 @@ export default {
     let active=[],window;
     try {
       window=await get(env.NIFTY,'hours/'+day);
+      window ||= await get(env.NIFTY,'partial-hours/'+day);
       if(window){
+        for(const k of ['NFO','BFO'])if(!window[k]?.length)findings.push(k+' hours absent');
         const target=now-2*minute;
         active=symbols.filter(s=>window[s==='SENSEX'?'BFO':'NFO']?.some(([a,b],i,list)=>target>=a&&
           (target<b || target===b&&i===list.length-1)));
@@ -39,11 +45,14 @@ export default {
         if(active.length && now/minute%3===0){
           const checks=['primary','secondary','volatilitylab.in','live.volatilitylab.in'];
           const results=await Promise.allSettled(checks.map((k,i)=>i<2?runner.desk(k,Date.now()):siteAvailable(k)));
-          const bad=checks.filter((_,i)=>!results[i].value);
+          const bad=checks.flatMap((k,i)=>results[i].value===true?[]:[k+(results[i].value==='runtime'?' runtime':'')]);
           await put(env.NIFTY,'desk/'+day,{at:now,bad});
         }
         const desk=await get(env.NIFTY,'desk/'+day);
-        if(active.length && desk?.bad?.length && now-desk.at<=4*minute)findings.push('stale '+desk.bad.join(','));
+        if(active.length && desk?.bad?.length && now-desk.at<=4*minute)findings.push('check '+desk.bad.join(','));
+        if(Object.values(window).some(periods=>periods.some(([a,b])=>now>=a-2*minute&&now<b))){
+          findings.push(...await opening(env.NIFTY,day,window,now,runner));
+        }
         // Only compare in memory, after the two source clocks have advanced.
         const streaming=active.filter(s=>{
           const {cutoff,slots}=schedule(window,day,s);
@@ -91,6 +100,7 @@ export default {
         const target=hhmm>='1930'?day:dateIST(now-86400000);
         const hours=target===day?window:await get(env.NIFTY,'hours/'+target);
         if(hours && target>=env.START_DAY){
+          findings.push(...await verifyClose(env.NIFTY,target,hours,now,runner));
           const bad=await checkPublication(env.NIFTY,target,hours,now,runner);
           if(bad.length)findings.push('publication behind '+bad.join(','));
         }

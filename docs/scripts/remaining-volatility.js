@@ -108,7 +108,8 @@ const RemainingVolatility = (() => {
       const model=models[s.symbol];
       if (!model || model.through>=s.day) return display('—','No calibration dated before this expiry.');
       const label = model.method==='expiry_profile' ? 'Historical expiry profile' : 'Expiry-adjusted EGARCH';
-      const details = label+' · Trained through '+model.through;
+      const review = Date.parse(s.day)-Date.parse(model.through)>90*86400000;
+      const details = (review?'Review calibration · ':'')+label+' · Trained through '+model.through;
       if (model.method==='egarch' && s.count!==count) {
         display('—','Awaiting complete Upstox index candles through '+clock(s.start+count*minute)+' IST · '+details);
         fetchCandles(s,count);

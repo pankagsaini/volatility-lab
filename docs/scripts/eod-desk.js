@@ -1,6 +1,6 @@
 // Official traded closing prices. Derived IV stays separate from broker observations.
 function createEodDesk(math) {
-  let files = {}, seed = {}, historicalCloses = {}, forecasts = {}, cache = new Map();
+  let files = {}, seed = {}, listed = {}, historicalCloses = {}, forecasts = {}, cache = new Map();
   let publishedAt, rateObservations = [], dividendObservations = {};
   function setChains(data) {
     if (data?.schema !== 1 || !data.indices) return false;
@@ -39,16 +39,16 @@ function createEodDesk(math) {
       (!row.exchangeListing || row.expiry >= sessionDay));
   }
   function setHistory(data) {
-    if (data?.schema === 1 && data.source === 'Dhan closing-minute IV') seed = data.series || {};
+    if (data?.schema === 1 && data.source === 'Dhan closing-minute IV') { seed = data.series || {}; listed = data.listed || {}; }
   }
   function history(sym, surface) {
     const now = Date.now(), today = new Date(now+19800000).toISOString().slice(0,10);
     const dates = new Map((seed[sym] || []).filter(([day,iv]) =>
       iv > 0 && (day < today || (day === today && now >= Date.parse(day+'T00:00:00+05:30')+TradingSessions.session(day)?.endMins*60000))
-    ).map(([day,iv]) => [day,[day,iv,'dhan_close']]));
+    ).map(([day,iv]) => [day,[day,iv,'dhan_close',(listed[sym]||[]).find(d=>d>day)||null,null]]));
     for (const r of surface?.eod_observations || []) {
       if (r.expiry > r.date && r.atm_iv_pct > 0 && Date.parse(r.available_at) <= now)
-        dates.set(r.date,[r.date,r.atm_iv_pct,'upstox_close']);
+        dates.set(r.date,[r.date,r.atm_iv_pct,'upstox_close',r.expiry,r.quote_at||r.chain_at||null]);
     }
     for (const close of historicalCloses[sym] || []) {
       const session = TradingSessions.session(close.day);
@@ -58,7 +58,7 @@ function createEodDesk(math) {
           !(Date.parse(close.as_of) <= Date.parse(close.available_at))) continue;
       const [expiry] = Object.keys(close.contracts).sort();
       const row = closingRow(sym, {expiry}, close);
-      if (row?.eodAtmIv > 0) dates.set(close.day,[close.day,row.eodAtmIv,close.exchange+' closing prices ('+row.pricingModel+')']);
+      if (row?.eodAtmIv > 0) dates.set(close.day,[close.day,row.eodAtmIv,close.exchange+' closing prices ('+row.pricingModel+')',expiry,close.as_of]);
     }
     return Array.from(dates.values()).sort((a,b)=>a[0].localeCompare(b[0]));
   }

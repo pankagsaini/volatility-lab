@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-y8DCg/jTxcJKnNagG+1Ar+lrwEEC0+J2UlXxPR4oroA='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-reader.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-UzkSrOoUcdnMxIP7Mntyc8GzH6TCEw30BjNsAyHrevw='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-reader.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -1567,12 +1567,13 @@
         }]));
         const format = new Intl.DateTimeFormat('en-GB', {day:'2-digit', month:'short', timeZone:'UTC'});
         for (const point of Array.isArray(observations) ? observations : []) {
-          if (!Array.isArray(point) || point.length !== 3) continue;
-          const [day, value, source] = point;
+          if (!Array.isArray(point) || point.length < 3 || point.length > 5) continue;
+          const [day, value, source, expiry, markAt] = point;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
               !Number.isFinite(value) || value <= 0) continue;
           const row = rows.get(day) || {d:day, l:format.format(Date.parse(day))};
-          rows.set(day, {...row, dailyIv:value, ivBasis:typeof source === 'string' && /^(NSE|BSE) closing prices \(/.test(source) ? source : null});
+          rows.set(day, {...row, dailyIv:value, ivExpiry:expiry||null, markAt:markAt||null,
+            rollingClose:source==='dhan_close', ivBasis:typeof source === 'string' && /^(NSE|BSE) closing prices \(/.test(source) ? source : null});
         }
         for (const archived of nativeRows) {
           const value = observedIv(archived), at = istDayAndMinute(archived.snapshotId);
@@ -1583,7 +1584,7 @@
           if (!session || at.mins < session.startMins || at.mins > session.endMins) continue;
           const risk = at.mins < session.endMins ? rows.get(TradingSessions.previous(at.day)) || {} : prior;
           rows.set(at.day,{...prior,d:at.day,l:format.format(Date.parse(at.day)),dailyIv:value,
-            archiveLabel:'Broker snapshot · '+fmtIstClockMin(at.mins)+' IST · '+archived.expiry+' expiry',
+            ivExpiry:archived.expiry,markAt:archived.snapshotId,archiveLabel:'Broker snapshot · '+fmtIstClockMin(at.mins)+' IST · '+archived.expiry+' expiry',
             spreadRisk:risk, intradayArchive:at.mins < session.endMins});
         }
         const dates = Array.from(rows.keys()).sort();
@@ -1625,13 +1626,16 @@
         const market = getMarketSessionState(undefined, activeSymbol);
         const fullSeries = regimePlotRows(nativeRows, observations).filter(pt => pt.d <= market.day && (!market.isOpen || pt.d < market.day));
         const reading = tableVolatilityReading(r, fullSeries, market);
+        const front = researchExpiries(activeSymbol).map(x=>x.expiry).sort()[0];
+        reading.vsFront = !!r.expiry && (front ? r.expiry!==front : userSelectedExpiryManually);
         const {quoteDay,quoteLabel,risk} = reading;
         const sessionDay = market.isOpen || (fullSeries.at(-1)?.d === market.day && fullSeries.at(-1).ivBasis) ? market.day : quoteDay;
         let plotSeries = fullSeries;
         const last = fullSeries.at(-1);
-        if (sessionDay && (!last || sessionDay >= last.d)) {
+        const differentClose = last?.d===sessionDay && last.ivExpiry && r.expiry && last.ivExpiry!==r.expiry;
+        if (!reading.vsFront && !differentClose && sessionDay && (!last || sessionDay >= last.d)) {
           const today = last?.d === sessionDay ? last : {d:sessionDay,l:new Date(sessionDay).toLocaleDateString('en-GB',{day:'2-digit',month:'short',timeZone:'UTC'})};
-          const snapshot = {...today, dailyIv:sessionDay === quoteDay ? reading.recordedIv : null, ivBasis:null,
+          const snapshot = {...today, ivExpiry:r.expiry, markAt:r.ivCapturedAt, rollingClose:false, dailyIv:sessionDay === quoteDay ? reading.recordedIv : null, ivBasis:null,
             snapshotLabel:sessionDay === quoteDay ? quoteLabel : 'Awaiting broker IV',
             spreadRisk:reading.spreadIv === null ? {} : risk};
           plotSeries = last?.d === sessionDay ? [...fullSeries.slice(0,-1),snapshot] :
@@ -1662,14 +1666,20 @@
         const gapSegment = {borderDash: ctx => ctx.p0.skip || ctx.p1.skip
           ? [2, 4] : (ctx.chart.data.datasets[ctx.datasetIndex].borderDash || [])};
         const estimated = slice.filter(pt => pt.ivBasis);
-        const messages = [coverage, crossesGap ? 'IV gaps' : '',
+        const messages = [coverage, reading.vsFront ? 'Front history · selected expiry excluded' : '', differentClose ? 'Close '+last.ivExpiry+' · selected '+r.expiry : '', crossesGap ? 'IV gaps' : '',
           estimated.length ? 'Calculated IV · '+estimated.length : ''].filter(Boolean).join(' · ');
         document.getElementById('regimeCoverage').textContent = messages;
         document.getElementById('phoneCoverage').textContent = messages;
         const options = activeMetric === 'spread' ? chartOpts(' pp', true) : chartOpts('%', false);
         options.plugins.tooltip.callbacks.footer = items => {
           const pt = slice[items[0]?.dataIndex];
-          return pt?.snapshotLabel || pt?.archiveLabel || (pt?.ivBasis ? 'IV calculated from ' + pt.ivBasis : '');
+          if (!pt?.dailyIv) return '';
+          const at = pt.markAt && istDayAndMinute(pt.markAt);
+          const time = at?.day===pt.d ? fmtIstClockMin(at.mins)+' IST' : pt.rollingClose ? 'Last trading minute' : 'Time unavailable';
+          const contract = pt.ivExpiry ? (pt.rollingClose?'Listed front ':'Expiry ')+pt.ivExpiry : 'Expiry unverified';
+          const prior = slice.slice(0,items[0].dataIndex).findLast(p=>p.dailyIv>0);
+          const roll = prior?.ivExpiry && pt.ivExpiry && prior.ivExpiry!==pt.ivExpiry ? 'Roll from '+prior.ivExpiry : '';
+          return [contract+' · '+time,roll,pt.ivBasis?'IV calculated from '+pt.ivBasis:''].filter(Boolean).join(' · ');
         };
         var ctx = document.getElementById('regimeMainCanvas');
         var labelStep = Math.max(2, Math.floor(totalLabels / 7));
@@ -1763,13 +1773,15 @@
         const sample = recordedDistributionRows(fullSeries, market.isOpen ? market.day : null);
         document.getElementById('regimeHistoryDates').textContent = sample.length
           ? sample[0].d + ' – ' + sample.at(-1).d : 'No eligible observations';
-        const latestIv = {d:reading.quoteDay || market.day, label:quoteLabel, dailyIv:recordedIv};
+        const quoteContract = reading.expiry ? reading.expiry+' · '+quoteLabel : quoteLabel;
+        const latestIv = {d:reading.quoteDay || market.day, label:quoteContract, dailyIv:recordedIv};
         const latestPair = {...latestIv, h30:spreadIv === null ? null : risk?.h30};
         const latestH10 = {d:riskDay, h10:risk?.h10};
         const latestH30 = {d:riskDay, h30:risk?.h30};
         function priorStats(latest, metric, unit) {
           const cutoff = latest?.d || (market.isOpen ? market.day : null);
-          const prior = sample.filter(pt => cutoff && pt.d < cutoff).map(metric);
+          const prior = reading.vsFront && (latest===latestIv || latest===latestPair) ? [] :
+            sample.filter(pt => cutoff && pt.d < cutoff).map(metric);
           return distribution(prior, latest ? metric(latest) : null, unit);
         }
         const stIv = priorStats(latestIv, pt => pt.dailyIv, '%');
@@ -1778,10 +1790,10 @@
         const stVrp = priorStats(latestPair, pt => observedSpread(pt.dailyIv, pt.h30), ' pp');
 
         document.getElementById('regimeRankTableBody').innerHTML = [
-          { m: 'Selected ATM IV (%)', s: stIv, date:latestIv?.label || latestIv?.d },
+          { m: reading.vsFront?'Selected ATM IV · no front rank':'Selected ATM IV (%)', s: stIv, date:latestIv?.label || latestIv?.d },
           { m: 'HV10', s: stH10, date:latestH10?.d },
           { m: 'HV30', s: stH30, date:latestH30?.d },
-          { m: 'VRP Spread (IV − HV30)', s: stVrp, date:latestPair?.label || latestPair?.d }
+          { m: reading.vsFront?'VRP Spread · no front rank':'VRP Spread (IV − HV30)', s: stVrp, date:latestPair?.label || latestPair?.d }
         ].map(function(row) {
           return '<tr class="hover:bg-[#111c2d]">' +
             '<td class="py-2 px-3 font-bold text-white">' + row.m + '</td>' +

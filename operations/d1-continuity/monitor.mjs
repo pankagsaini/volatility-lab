@@ -1,4 +1,5 @@
 import {check,minute,dateIST,get,put,schedule} from './archive.mjs';
+import {streamTest} from './health.mjs';
 export async function inspect(env,symbol,day,hours,now){
   const {slots,cutoff}=schedule(hours,day,symbol);
   const last=now-2*minute;
@@ -11,15 +12,16 @@ export async function inspect(env,symbol,day,hours,now){
     .bind(times[0],last).all();
   const books=await index.prepare("SELECT minute,COUNT(*) AS n FROM books WHERE minute BETWEEN ? AND ? GROUP BY minute")
     .bind(times[0],last).all();
-  const count=times.filter(t=>{
+  const complete=times.filter(t=>{
     const listed=dates.filter(d=>d>day||t<cutoff);
     return listed.length && result.results.some(r=>r.minute===t && r.expiry===listed[0] && r.call_iv>0 && r.put_iv>0)
       && rows.results.some(r=>r.minute===t&&r.n>=listed.length)
       && books.results.some(r=>r.minute===t&&r.n>=listed.length+1);
-  }).length;
-  const ok=(count>0||times.length<2)&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
-  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count});
-  return {ok};
+  });
+  const count=complete.length,missing=times.filter(t=>!complete.includes(t));
+  const ok=times.length>0&&!missing.length&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
+  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count,missing});
+  return {ok,missing};
 }
 export function match(symbol,day,frame,up,now) {
   const fresh=t=>Number.isSafeInteger(t)&&now-t<=6000&&t<=now+1000;
@@ -36,12 +38,13 @@ export function match(symbol,day,frame,up,now) {
   const delta=Math.abs((atm[1].iv+atm[2].iv-up.call_iv-up.put_iv)/2);
   return delta<=2 && Math.abs(frame.spot/up.spot-1)<=0.003 ? 'matched':'divergence';
 }
-export async function compare(env,symbol,day){
+export async function compare(env,symbol,day,mode='compare'){
+  const probe=mode==='ticks'?streamTest(symbol,day):null;
   const host='https://live.volatilitylab.in';
   const res=await fetch(host+'/live?symbol='+symbol,{headers:{Upgrade:'websocket',Origin:host},
     redirect:'manual',signal:AbortSignal.timeout(8000)});
   const ws=res.webSocket;
-  if(!ws)return 'no_stream';
+  if(!ws)return mode==='compare'?'no_stream':{ok:false,reason:'no_stream'};
   ws.binaryType='arraybuffer';
   return new Promise(resolve=>{
     let done=false,busy=false;
@@ -49,19 +52,27 @@ export async function compare(env,symbol,day){
       if(done)return;
       done=true;clearTimeout(timer);
       try{ws.close(1000,'done');}catch{}
-      resolve(result);
+      if(mode==='compare')return resolve(result);
+      if(mode==='connect')return resolve({connected:result==='frame'||result==='idle'});
+      resolve({...probe(),reason:result});
     };
-    const timer=setTimeout(()=>finish('timeout'),17000);
+    const timer=setTimeout(()=>finish(mode==='connect'?'idle':'timeout'),mode==='connect'?3000:17000);
     ws.addEventListener('error',()=>finish('offline'));
     ws.addEventListener('close',()=>finish('closed'));
     ws.addEventListener('message',async ({data})=>{
       if(done||busy)return;
       if(data==='offline')return finish('offline');
       if(!(data instanceof ArrayBuffer)||data.byteLength>1048576)return;
+      if(mode==='connect')return finish('frame');
       busy=true;
       try{
         const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
         const frame=await new Response(stream).json();
+        if(probe){
+          if(probe(frame,Date.now())?.ok)finish('advanced');
+          else await new Promise(r=>setTimeout(r,800));
+          return;
+        }
         const t=Math.floor(frame.asof/minute)*minute;
         const up=await env[symbol].prepare('SELECT symbol,minute,expiry,spot,atm,call_iv,put_iv,received_ms FROM iv WHERE minute=? ORDER BY expiry LIMIT 1').bind(t).first();
         const verdict=match(symbol,day,frame,up,Date.now());
@@ -83,16 +94,22 @@ export async function heartbeat(env,status,send=(url,init)=>fetch(url,init)){
   await resp.body?.cancel();
 }
 
-export async function checkDesk(url,group,now,request=(url,init)=>fetch(url,init)){
+export function runtimeRisk(data){
+  const limit=data.runtime_limit_minutes,used=data.runtime_used_ms;
+  return !(Number.isFinite(limit)&&limit>5&&Number.isFinite(used)&&used>=0&&used<(limit-5)*minute);
+}
+
+export async function checkDesk(url,group,now,request=(url,init)=>fetch(url,init),detail=false){
   check(/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url),'Unknown relay');
   const res=await request(url+'?action=status',{signal:AbortSignal.timeout(12000)});
   if(!res.ok)return false;
   const data=await res.json();
+  if(detail&&group==='secondary'&&runtimeRisk(data))return 'runtime';
   const at=group==='primary'?Number(data.last_snapshot_at_ms):Date.parse(data.last_archived_at);
   if(!(at>=now-180000&&at<=now+30000))return false;
   return group==='primary'?data.mode==='intraday'&&Number(data.interval)===1&&
     ['scheduledCapture','scheduledWatchdog'].every(t=>data.triggers?.includes(t)):
-    data.minute_schedule==='enabled'&&data.watchdog_installed===true&&data.archive_folder_ready===true&&
+    !runtimeRisk(data)&&data.minute_schedule==='enabled'&&data.watchdog_installed===true&&data.archive_folder_ready===true&&
     data.primary_archive_configured===true&&data.last_archive_writer?.writer==='primary'&&
     ['SENSEX','FINNIFTY','MIDCPNIFTY'].every(s=>data.last_archived_symbols?.includes(s));
 }
