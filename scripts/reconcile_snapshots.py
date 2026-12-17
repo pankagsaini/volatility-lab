@@ -137,6 +137,9 @@ def scan_google(doc, day, group, native):
 
 def native_inventory(group, day, directory):
     native = {sym: snapshot_books.Original() for sym in GROUPS[group]}
+    from scripts import primary_archive
+    for data in native.values():
+        data.paths, data.spec = {}, {}
     rejected = 0
     with session_sources((group,)) as sources:
         reader = sources[group]
@@ -154,7 +157,11 @@ def native_inventory(group, day, directory):
                         rejected += 1
             for path in paths:
                 try:
-                    scan_google(unzip(path.read_bytes()), day, group, native)
+                    doc = unzip(path.read_bytes())
+                    if primary_archive.enabled(day):
+                        primary_archive.original(doc, path, group, native, day)
+                    else:
+                        scan_google(doc, day, group, native)
                 except BAD:
                     rejected += 1
     return native, rejected
@@ -371,6 +378,9 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
         return None
     db = db or D1()
     archive = archive or Archive(root)
+    from scripts import primary_archive
+    primary = primary_archive.enabled(day) and not through
+    marks = {}
     report = {'day': day, 'through': through, 'schema': 1, 'indices': {}}
     findings = []
     write_summary(f'## {day} IST · '+('through '+through if through else 'closed session'))
@@ -384,14 +394,30 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
         except Exception as err:
             # Unknown inventory never means all slots are missing.
             findings.append(f'{day} {group} inventory unavailable ({type(err).__name__}).')
-            continue
+            if not primary:
+                continue
+            originals = {sym: snapshot_books.Original() for sym in symbols}
+            for data in originals.values():
+                data.paths, data.spec = {}, {}
         for sym in symbols:
             try:
                 exchange = 'BFO' if sym == 'SENSEX' else 'NFO'
                 if exchange not in windows:
                     findings.append(f'{day} {sym} has no verified exchange window.')
                     continue
-                summary, rows = reconcile(sym, day, windows[exchange], until, originals[sym], db)
+                if primary:
+                    try:
+                        summary, marks[sym] = primary_archive.build(
+                            sym, day, windows[exchange], until, originals[sym], db, archive, root)
+                        rows = []
+                    except Exception as exc:
+                        import traceback
+                        frame = traceback.extract_tb(exc.__traceback__)[-1]
+                        findings.append(f'{day} {sym} primary pending ({type(exc).__name__} at '
+                                        f'{Path(frame.filename).name}:{frame.lineno}). Running legacy recovery.')
+                        summary, rows = reconcile(sym, day, windows[exchange], until, originals[sym], db)
+                else:
+                    summary, rows = reconcile(sym, day, windows[exchange], until, originals[sym], db)
                 if rows:
                     summary['privatePack'] = archive.store(day+'-'+sym, {
                         'schema': 2, 'day': day, 'symbol': sym, 'source': 'Upstox via Cloudflare',
@@ -400,6 +426,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                 write_summary('|'+sym+'|'+ '|'.join(str(summary.get(k, 'unknown')) for k in (
                     'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'recoveredFrontPairs', 'frontAvailable',
                     'recoveredQuoteGroups', 'recoveredReferences', 'completeSnapshotMinutes'))+'|')
+                if primary and summary.get('googleFallbackChains'):
+                    findings.append(f"{day} {sym} used {summary['googleFallbackChains']} Google fallback chains.")
                 if summary.get('quoteReadError') or summary.get('rejectedQuoteGroups'):
                     findings.append(f'{day} {sym} quote verification incomplete. Check the private recovery report.')
                 for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts',
@@ -417,6 +445,9 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
             findings.append(f'{name} storage at {size / 1e6:.1f} MB of 500 MB.')
     if sum(db.sizes.values()) >= 3_500_000_000:
         findings.append('Cloudflare D1 storage at or above 70% of 5 GB.')
+    if primary and set(marks) == set(KEYS):
+        report['primaryMarks'] = marks
+        report['source'] = 'cloudflare'
     report['findings'] = findings
     archive.store(day+'-report', report)
     for msg in findings:

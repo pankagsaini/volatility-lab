@@ -40,9 +40,11 @@ jobs:
           uv export --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
           python -m pip install google-api-python-client==2.202.0 google-auth==2.63.1
-      - name: Verify Drive and recover only missing records from private D1
+      - name: Verify daily Cloudflare archive against both Google collectors
         id: audit
         env:
+          VL_CAPTURE_SOURCE: ${{ vars.VL_CAPTURE_SOURCE || 'cloudflare' }}
+          VL_D1_ARCHIVE_FOLDER: ${{ vars.VL_D1_ARCHIVE_FOLDER }}
           REPLAY_DAY: ${{ inputs.day }}
           THROUGH: ${{ inputs.through }}
           CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}

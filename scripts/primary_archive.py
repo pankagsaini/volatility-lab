@@ -1,0 +1,378 @@
+"""Build one private verified session index per underlying, reusing immutable originals."""
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+import gzip
+from hashlib import sha256
+import json
+import os
+import re
+import subprocess
+import time
+
+import requests
+
+from scripts import reconcile_snapshots as a, snapshot_books as books
+from scripts.replay_capture_source import existing_archive_token
+
+DRIVE = "https://www.googleapis.com/drive/v3/files"
+START = "2026-12-17"
+
+
+def enabled(day):
+    return day >= START and os.environ.get("VL_CAPTURE_SOURCE") == "cloudflare"
+
+
+def original(doc, path, group, native, day):
+    """Index separately so an unrelated partial capture cannot replace a good chain."""
+    own = {s: books.Original() for s in a.GROUPS[group]}
+    a.scan_google(doc, day, group, own)
+    for symbol, data in own.items():
+        dest = native[symbol]
+        spec = doc.get("catalogue", {}).get("indices", {}).get(symbol, {})
+        for exp, contract in (spec.get("contracts") or {}).items():
+            if contract.get("lot_size"):
+                dest.spec[exp] = contract["lot_size"]
+        dest.spec.update(spec.get("option_lot_sizes") or {})
+        for key, info in data.items():
+            if key not in dest or info[1]:
+                dest[key] = info
+                dest.paths[key] = path
+                dest.grids[key] = data.grids.get(key, {})
+                dest.books.discard(key)
+                if key in data.books:
+                    dest.books.add(key)
+        for t, futures in data.futures.items():
+            key = t, "reference"
+            if key in data.books:
+                dest.futures[t] = futures
+                dest.paths[key] = path
+                dest.books.add(key)
+
+
+def download(day, sym, db, folder):
+    # Drive contains immutable two-minute gzip blocks. A D1 receipt alone is
+    # insufficient. Recompute every SHA and require an unbroken slot sequence.
+    root = os.environ["VL_D1_ARCHIVE_FOLDER"]
+    a.check(re.fullmatch(r"[\w-]+", root))
+    auth = {"Authorization": "Bearer " + existing_archive_token()}
+    index = {}
+    def get(path="", **params):
+        for attempt in range(4):
+            try:
+                r = requests.get(DRIVE+path, headers=auth, params=params, timeout=(10, 50), allow_redirects=False)
+                if r.status_code == 200:
+                    return r
+                if r.status_code not in (429, 500, 502, 503, 504):
+                    raise RuntimeError(f"Archive HTTP {r.status_code}")
+            except requests.RequestException:
+                pass
+            time.sleep(2 ** attempt)
+        raise RuntimeError("Archive unavailable")
+    token = None
+    while True:
+        page = get(q=f"'{root}' in parents and trashed=false and name contains '{day}-{sym}-'",
+                   fields="files(id,name,size,sha256Checksum,shared,ownedByMe),nextPageToken,incompleteSearch",
+                   pageSize=1000, pageToken=token).json()
+        a.check(not page.get("incompleteSearch"))
+        for item in page.get("files", []):
+            a.check(item["name"] not in index and item.get("ownedByMe") and item.get("shared") is False)
+            index[item["name"]] = item
+        token = page.get("nextPageToken")
+        if not token:
+            break
+
+    def fetch(file):
+        name, digest = file["name"], file["hash"]
+        item = index[name]
+        a.check(re.fullmatch(r"[\w-]+", item["id"]) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                and item["sha256Checksum"] == digest and int(item["size"]) == file["size"] < 5_000_000)
+        raw = get("/"+item["id"], alt="media").content
+        a.check(sha256(raw).hexdigest() == digest)
+        return raw
+
+    result = db.read(sym, "SELECT data FROM daily WHERE id=?", ["d1-export/v1/"+day])
+    state = json.loads(result[0]["data"]) if result else {}
+    if not state.get("done"):
+        raise RuntimeError("Cloudflare export still pending")
+    receipt = state["receipt"]
+    a.check(receipt["name"] == f'{day}-{sym}-manifest-{receipt["hash"]}.json')
+    manifest = json.loads(fetch(receipt))
+    a.check(manifest["day"] == day and manifest["symbol"] == sym and manifest["source"] == "Upstox via Cloudflare")
+    def save(file):
+        a.check(re.fullmatch(day+"-"+sym+r"-\d{4}-"+file["hash"]+r"\.vl1", file["name"]))
+        raw = fetch(file)
+        (folder/file["name"]).write_bytes(raw)
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(save, manifest["files"]))
+    return receipt, manifest
+
+
+def unpack(raw, sym, day, dates, cutoff, slots):
+    header, sep, data = raw.partition(b"\n")
+    doc = json.loads(header)
+    a.check(sep and doc["schema"] == 1 and doc["symbol"] == sym and doc["day"] == day
+            and doc["broker"] == "Upstox" and doc["via"] == "Cloudflare"
+            and doc["dates"] == dates and doc["cutoff"] == cutoff and doc["times"] == slots)
+    result = defaultdict(dict)
+    offset = 0
+    for row in doc["entries"]:
+        size, kind = row.pop("size"), row.pop("kind")
+        a.check(kind in ("chain", "book") and row.pop("offset") == offset and size > 0)
+        key = kind, row.get("label" if kind == "book" else "expiry")
+        t = row["minute"]
+        a.check(t in slots and key not in result[t] and row["symbol"] == sym
+                and t <= row["requested_ms"] <= row["received_ms"] < t + a.MIN)
+        row["body"] = data[offset:offset+size].hex()
+        result[t][key] = row
+        offset += size
+    a.check(offset == len(data))
+    for row in doc["iv"]:
+        t, key = row["minute"], ("iv", row["expiry"])
+        a.check(t in slots and key not in result[t])
+        result[t][key] = row
+    return result
+
+
+def stamp(t):
+    return a.as_time(t).isoformat(timespec="milliseconds")
+
+
+def choose(cloud, google):
+    """Use one independent chain, including its own spot, ATM and both sides."""
+    if cloud and cloud[1]:
+        return "D1"
+    if google and google[1]:
+        return "Google"
+    return "D1" if cloud else "Google" if google else None
+
+
+def observation(rec, key):
+    row = next(r for r in rec["data"] if r["strike_price"] == key[0])
+    sides = [row[s]["option_greeks"].get("iv") for s in a.SIDES]
+    at = books.millis(rec.get("chain_retrieved_at") or rec["retrieved_at"])
+    return [at, key[0], sum(sides)/2 if all(map(a.positive, sides)) else None]
+
+
+def sample(sym, day, periods, t, dates, futures, records, reference):
+    exchange = "BFO" if sym == "SENSEX" else "NFO"
+    windows = [dict(start=a.minute(start), end=a.minute(end)) for start, end in periods]
+    w = dict(start=windows[0]["start"], end=windows[-1]["end"], windows=windows)
+    spec = dict(option_expiries=dates, futures=[dict(expiry=d, instrument_key=k) for d, k in futures.items()])
+    if reference:
+        records = [*records, reference]
+    result = dict(day=day, provider="Upstox", schema=1, mode="snapshot", records=records,
+                  status="complete" if len(records) == len(dates)+1 else "partial",
+                  catalogue=dict(day=day, indices={sym: spec}), nfo_session_validated=exchange == "NFO",
+                  exchange_session=dict(day=day, start=w["start"], end=w["end"], exchanges={exchange: w}),
+                  retrieved_at=stamp(max(books.millis(r["retrieved_at"]) for r in records)))
+    if sym in a.GROUPS["secondary"]:
+        result["feed"] = "index-pilot"
+    return result
+
+
+def quoted(rec, book):
+    """Attach only matching full quotes to the selected chain. Keep its Greek clock."""
+    fresh = set(book["fresh_keys"])
+    for row in rec["data"]:
+        for side in a.SIDES:
+            option = row.get(side) or {}
+            token = option.get("instrument_key")
+            if token not in fresh:
+                continue
+            quote = book["quotes"][token]
+            depth = quote.get("depth") or {}
+            bid = (depth.get("buy") or [{}])[0]
+            ask = (depth.get("sell") or [{}])[0]
+            option.setdefault("market_data", {}).update(
+                quote_timestamp=quote["timestamp"], quote_source=books.SOURCE,
+                bid_price=bid.get("price"), bid_qty=bid.get("quantity"),
+                ask_price=ask.get("price"), ask_qty=ask.get("quantity"))
+    rec.setdefault("chain_retrieved_at", rec["retrieved_at"])
+    rec["retrieved_at"] = stamp(max(books.millis(rec["retrieved_at"]), book["available_ms"]))
+
+
+def build(sym, day, periods, until, native, db, archive, root):
+    from scripts.close_surface_history import close_observation, front_close_mark
+    from scripts.publish_chart_history import captured_iv
+    from volatility_lab.storage.unified_history import capture_surface
+
+    slots, cutoff = a.calendar(periods, until)
+    slots = sorted(slots)
+    dates = db.catalogue(sym, day)
+    a.check(dates)
+    folder = root / sym
+    folder.mkdir(exist_ok=True)
+    receipt, manifest = download(day, sym, db, folder)
+    a.check(manifest["slots"] == slots)
+    raw = db.read(sym, "SELECT data FROM daily WHERE id=?", ["futures/"+day])
+    catalogue = json.loads(raw[0]["data"]) if raw else []
+    evidence = dict(schema=1, day=day, symbol=sym, primary=receipt, expiries=dates, cutoff=cutoff,
+                    contracts=catalogue, originals={}, minutes=[])
+    desk = dict(schema=1, day=day, symbol=sym, marks={}, series=[], basis=[])
+    if day in dates:
+        desk["window"] = dict(start=slots[0], end=slots[-1])
+    absent = defaultdict(set)
+    counts = defaultdict(int)
+    group = "primary" if sym in a.GROUPS["primary"] else "secondary"
+    basis_files = []
+    offset = 0
+    for file in manifest["files"]:
+        times = slots[offset:offset+file["stats"]["expected"]]
+        a.check(times and file["name"].startswith(day+"-"+sym+"-"+a.as_time(times[0]).strftime("%H%M")+"-"))
+        offset += len(times)
+        chunk = unpack((folder/file["name"]).read_bytes(), sym, day, dates, cutoff, times)
+        for t in times:
+            active = [d for d in dates if d > day or t < cutoff]
+            a.check(active)
+            futures = {d: k for k, kind, d, _ in catalogue if kind == "FUT" and (d > day or t < cutoff)}
+            row = chunk[t]
+            records, choices, docs = [], {}, {}
+            def google(label):
+                path = native.paths[t, label]
+                if path not in docs:
+                    data = path.read_bytes()
+                    evidence["originals"][path.name] = sha256(data).hexdigest()
+                    docs[path] = a.unzip(data)
+                return next(r for r in docs[path]["records"] if r["label"] == (
+                    "quotes" if label == "reference" else sym+"|"+label))
+            def book(label, grid):
+                if ("book", label) in row:
+                    try:
+                        result = books.decode(row["book", label], sym, a.KEYS[sym], grid, futures)
+                        if result["complete"]:
+                            return result
+                    except a.BAD:
+                        counts["rejectedQuoteGroups"] += 1
+                absent["missingBackupQuotes"].add(t)
+                return None
+            reference = None
+            ref = book("reference", {})
+            if ref:
+                reference = dict(label="quotes", retrieved_at=stamp(ref["available_ms"]), data=ref["quotes"])
+                choices["reference"] = "D1"
+                counts["recoveredReferences"] += int((t, "reference") not in native.books)
+            elif (t, "reference") in native.books and (not futures or native.futures[t] == futures):
+                reference = google("reference")
+                futures = native.futures[t]
+                choices["reference"] = native.paths[t, "reference"].name
+            else:
+                absent["missingReferenceMinutes"].add(t)
+            for i, exp in enumerate(active):
+                counts["expectedChains"] += 1
+                key = (t, exp)
+                orig = native.get(key)
+                if not orig:
+                    counts["googleMissingChains"] += 1
+                    absent["missingGoogleMinutes"].add(t)
+                cloud = None
+                raw = row.get(("chain", exp))
+                if raw:
+                    try:
+                        cloud = a.validate(raw, sym, True)
+                    except a.BAD:
+                        counts["rejectedBackupRecords"] += 1
+                if not cloud:
+                    absent["missingBackupChains"].add(t)
+                src = choose(cloud, orig)
+                rec = point = identity = None
+                if src == "D1":
+                    identity = cloud[0]
+                    rec = dict(label=sym+"|"+exp, retrieved_at=stamp(raw["received_ms"]), data=raw["chain"])
+                    counts["cloudChains"] += 1
+                    counts["recoveredChains"] += int(not orig)
+                elif src:
+                    identity = orig[0]
+                    rec = google(exp)
+                    counts["googleFallbackChains"] += 1
+                else:
+                    absent["incompleteChains"].add(t)
+                line = {"chain": native.paths[key].name if src == "Google" else src}
+                choices[exp] = line
+                grid = books.legs(rec["data"]) if rec else {}
+                overlay = book(exp, grid)
+                if overlay and rec:
+                    line["book"] = "D1"
+                    counts["recoveredQuoteGroups"] += int(key not in native.books)
+                    quoted(rec, overlay)
+                elif rec and key in native.books and grid == native.grids.get(key):
+                    line["book"] = native.paths[key].name
+                    orig_rec = google(exp)
+                    if src == "D1":
+                        md = {leg["instrument_key"]: leg["market_data"] for r in orig_rec["data"]
+                              for s in a.SIDES if (leg := r.get(s)) and leg.get("market_data", {}).get("quote_source") == books.SOURCE}
+                        for r in rec["data"]:
+                            for side in a.SIDES:
+                                leg = r.get(side) or {}
+                                old = md.get(leg.get("instrument_key"))
+                                if old and books.fresh(old.get("quote_timestamp"), t, books.millis(orig_rec["retrieved_at"]),
+                                                       books.millis(orig_rec["retrieved_at"])):
+                                    leg["market_data"].update({k: old.get(k) for k in (
+                                        "quote_source", "quote_timestamp", "bid_price", "ask_price", "bid_qty", "ask_qty")})
+                        rec["chain_retrieved_at"] = rec["retrieved_at"]
+                        rec["retrieved_at"] = max(rec["retrieved_at"], stamp(books.millis(orig_rec["retrieved_at"])))
+                else:
+                    absent["missingOptionBookMinutes"].add(t)
+                if rec:
+                    records.append(rec)
+                    point = observation(rec, identity)
+                if i < 2:
+                    compact = row.get(("iv", exp))
+                    try:
+                        a.check(compact)
+                        ident, valid = a.validate(compact, sym, False)
+                        if valid and (not point or (point[2] is None and ident == identity and compact["requested_ms"] >= point[0])):
+                            point = [compact["received_ms"], ident[0], (compact["call_iv"]+compact["put_iv"])/2]
+                            line["ivOnly"] = True
+                            counts["ivOnlyRecords"] += 1
+                    except a.BAD:
+                        absent["missingBackupIVReceipts"].add(t)
+                if i == 0:
+                    if not point or point[2] is None:
+                        absent["missingFrontIV"].add(t)
+                    else:
+                        counts["recoveredFrontPairs"] += int(not orig or not orig[1])
+                    if point and exp == day:
+                        desk["series"].append(point)
+            evidence["minutes"].append([t, choices])
+            if all(t not in absent[k] for k in ("missingFrontIV", "incompleteChains",
+                                                 "missingReferenceMinutes", "missingOptionBookMinutes")):
+                counts["completeSnapshotMinutes"] += 1
+            if not records:
+                continue
+            doc = sample(sym, day, periods, t, active, futures, records, reference)
+            if day in active and reference:
+                listing = doc["catalogue"]["indices"][sym]
+                if native.spec.get(day):
+                    listing["option_lot_sizes"] = {day: native.spec[day]}
+                small = dict(doc, records=[r for r in doc["records"] if r["label"] in ("quotes", sym+"|"+day)])
+                dest = folder / f"{t}.json.gz"
+                dest.write_bytes(gzip.compress(a.encode(small), compresslevel=1))
+                basis_files.append(str(dest))
+            marks = desk["marks"]
+            if a.as_time(t).strftime("%H%M") == "1515":
+                marks["surface"] = capture_surface(doc, sym)
+            if t == slots[-1]:
+                origin = a.as_time(t)
+                marks["close"] = close_observation(doc, sym, origin)
+                marks["eod"] = front_close_mark(doc, sym, origin, marks["close"])
+                if group == "primary":
+                    marks["latest"] = captured_iv(doc, sym, day+"-"+sym+"-verified")
+    a.check(offset == len(slots))
+    if basis_files:
+        out = subprocess.run(["node", str(a.ROOT/"scripts/expiry_iv_captures.cjs"), day, group],
+                             input=json.dumps(basis_files), text=True, stdout=subprocess.PIPE, check=True)
+        desk["basis"] = [r["basis"][sym] for r in json.loads(out.stdout).values() if sym in r["basis"]]
+    counts["frontAvailable"] = len(slots)-len(absent["missingFrontIV"])
+    for k in ("googleMissingChains", "recoveredChains", "recoveredFrontPairs", "ivOnlyRecords",
+              "recoveredQuoteGroups", "recoveredReferences", "rejectedBackupRecords", "completeSnapshotMinutes",
+              "cloudChains", "googleFallbackChains"):
+        counts.setdefault(k, 0)
+    stats = dict(counts, expectedMinutes=len(slots), **{k: a.ranges(v) for k, v in absent.items()})
+    evidence["quality"] = stats.copy()
+    stats["verifiedArchive"] = archive.store(day+"-"+sym+"-verified", evidence)
+    desk["archive"] = stats["verifiedArchive"]
+    stats["primaryPack"] = archive.store(day+"-"+sym+"-desk", desk)
+    a.write_summary(f'{sym} · {counts["cloudChains"]} D1 chains · {counts["googleFallbackChains"]} Google fallback · '
+                    f'{len(desk["series"])} expiry minutes · {len(desk["basis"])} basis · marks '+
+                    ", ".join(k for k, v in desk["marks"].items() if v))
+    return stats, desk["marks"]
