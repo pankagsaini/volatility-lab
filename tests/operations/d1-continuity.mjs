@@ -108,10 +108,11 @@ const url='https://script.google.com/macros/s/test/exec';
 const reply=d=>()=>Response.json(d);
 assert.equal(await checkDesk(url,'primary',start,reply({interval:'1',mode:'intraday',triggers:['scheduledCapture','scheduledWatchdog'],last_snapshot_at_ms:start})),true);
 assert.equal(await checkDesk(url,'primary',start,reply({interval:'1',mode:'intraday',triggers:['scheduledCapture','scheduledWatchdog'],last_snapshot_at_ms:start-4*minute})),false);
-const secondary={watchdog_installed:true,archive_folder_ready:true,primary_archive_configured:true,last_archive_writer:{writer:'primary'},
+const secondary={runtime_limit_minutes:85,runtime_used_ms:79*minute,watchdog_installed:true,archive_folder_ready:true,primary_archive_configured:true,last_archive_writer:{writer:'primary'},
   minute_schedule:'enabled',last_archived_at:new Date(start).toISOString(),last_archived_symbols:symbols.slice(2)};
 assert.equal(await checkDesk(url,'secondary',start,reply(secondary)),true);
 assert.equal(await checkDesk(url,'secondary',start,reply({...secondary,last_archived_symbols:['SENSEX']})),false);
+assert.equal(await checkDesk(url,'secondary',start,reply({...secondary,runtime_used_ms:80*minute})),false);
 assert.equal(await siteAvailable('volatilitylab.in',async()=>new Response(null,{status:503})),false);
 assert.equal(await sessionDue(day,reply({schema:1,years:{2026:{closed:[day]}}})),false);
 const probe={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),all:()=>({results:[],meta:{size_after:1}}),run:()=>true})})};
@@ -144,3 +145,36 @@ assert.deepEqual(await checkPublication(db,day,hours,final+minute,runner),['eod-
 assert.equal(calls,9);
 assert.deepEqual(await checkPublication(db,day,hours,final+15*minute,{async publication(){return true;}}),[]);
 console.log('Publication dates checked independently of the deployment job.');
+
+import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-continuity/health.mjs';
+{
+  const cache=new Map();
+  const db={prepare:()=>({bind:(key,data)=>({first:()=>cache.has(key)?{data:cache.get(key)}:null,run:()=>cache.set(key,data)})})};
+  const unavailable={probe:async()=>({connected:false,ok:false})};
+  assert.equal((await opening(db,day,hours,start-minute,unavailable)).length,1);
+  assert.equal((await opening(db,day,hours,start+2*minute,unavailable)).length,5);
+  assert.deepEqual(await opening(db,day,hours,start+7*minute,{probe:async()=>({ok:true})}),[]);
+  assert.equal(JSON.parse(cache.get('opening/'+day)).checks.NIFTY.attempts,2);
+  for(const symbol of symbols){
+    const test=streamTest(symbol,day);
+    const quote=t=>({source:'Nubra',mode:'live',symbol,day,front:dates[1],asof:t,spotAt:t,spot:100,
+      rows:[{expiry:dates[1],atm:100,iv:12,chain:[[100,{statsAt:t,iv:11},{statsAt:t,iv:13}]]}]});
+    test(quote(ts),ts);test(quote(ts),ts+1);test(quote(ts+1000),ts+10000);
+    assert.deepEqual(test(),{ok:false,spots:1,pairs:1});
+    assert.equal(test(quote(ts+2000),ts+2000).ok,true);
+    const close={source:'Nubra',kind:'capture',symbol,day,close:end,
+      rows:{[dates[1]]:{at:end-100,atm:100,spot:100,chain:[[100,[11],[13]]]}}};
+    assert.equal(closeQuality(close,symbol,day,dates,end).ok,true);
+    assert.deepEqual(closeQuality(close,symbol,day,[...dates,'2027-01-05'],end).missing,['2027-01-05']);
+    assert.equal(closeQuality(close,symbol,day,dates,end+minute).ok,false);
+  }
+  const model={through:day,variance:Array(375).fill(1)};
+  const profiles={indices:Object.fromEntries(symbols.map(s=>[s,model]))};
+  assert.deepEqual(modelReview(profiles,day),[]);
+  assert.deepEqual(modelReview(profiles,'2027-04-01'),symbols);
+  const missing=[start+minute];
+  const db2={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),run:()=>true,
+    all:()=>({results:[{minute:start,expiry:day,call_iv:11,put_iv:12,n:3}],meta:{size_after:10}})})})};
+  assert.deepEqual(await inspect({NIFTY:db2,EOD_NIFTY:db2},'NIFTY',day,hours,start+3*minute),{ok:false,missing});
+  console.log('Startup failure, retry, stale replay, single missed trigger, close omissions and profile expiry passed.');
+}

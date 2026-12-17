@@ -231,16 +231,17 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.equal(web.regimeChart.data.datasets[1].data.at(-1),null);
   web.activeExpiryIdx=1;web.renderTab1Regime();
   assert.match(cells('Selected ATM IV')[1],/25\.00%/);
-  assert.deepEqual(cells('Selected ATM IV').slice(4,6),['100%','2']);
+  assert.deepEqual(cells('Selected ATM IV').slice(4,6),['—','0']);
   assert.match(cells('VRP Spread')[1],/10\.00 pp/);
   assert.equal(riskCells()[2],'10.00 pp');
   second.brokerAtmIv=24;web.renderTab1Regime();
   assert.match(cells('VRP Spread')[1],/9\.00 pp/);
   web.window._simulatedNowIST=today+'T17:00:00+05:30';web.renderTab1Regime();
   assert.match(cells('Selected ATM IV')[1],/24.00%.*11:05 IST/);
-  assert.equal(web.regimeChart.data.datasets[0].data.at(-1),24);
+  assert.equal(web.regimeChart.data.datasets[0].data.at(-1),22,'Do not join a deferred expiry to front history');
   web.activeMetric='spread';web.renderTab1Regime();
-  assert.equal(web.regimeChart.data.datasets[0].data.at(-1),9);
+  assert.notEqual(web.regimeChart.data.datasets[0].data.at(-1),9);
+  assert.deepEqual(cells('VRP Spread').slice(4,6),['—','0']);
   web.activeMetric='levels';web.window._simulatedNowIST=stamp;
   for(const invalid of [{eod:true,eodAtmIv:19},{brokerAtmIv:null},{ivCapturedAt:'2026-11-12T15:40:00+05:30',sessionDate:'2026-11-12'},
       {ivCapturedAt:today+'T11:06:00+05:30'}]){
@@ -248,7 +249,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
     assert.match(cells('Selected ATM IV')[1],/—.*Awaiting broker IV/);
     assert.match(cells('VRP Spread')[1],/—/);
     assert.equal(riskCells()[2],'—');
-    assert.deepEqual(cells('Selected ATM IV').slice(2,6),['21.00%','21.00%','—','2']);
+    assert.deepEqual(cells('Selected ATM IV').slice(2,6),['—','—','—','0']);
   }
   web.activeExpiryIdx=0;web.marketCatalog=originalCatalogue;web.Date=originalClock;
   web.window._simulatedNowIST=originalDay;web.renderTab1Regime();
@@ -262,6 +263,22 @@ for (const [range, expected] of [['1Y',[20,22]],['10D',[20,22]]]) {
   if (range === '10D') assert.equal(sets[0].data.length,10);
   assert(!/Dhan|Upstox/.test(element('regimeCoverage').textContent));
   assert.equal(element('regimeRankTableBody').innerHTML,ranks);
+}
+{
+  const original=web.Date;
+  web.Date=class extends Date {static now(){return Date.parse('2026-12-17T20:00:00+05:30')}};
+  const desk=vm.runInContext('createEodDesk({clock:expiryClock,black:black76Greeks,blackIv:black76IvDec})',web);
+  for(const [symbol,date,expiry,iv,next,rolled] of [
+    ['NIFTY','2026-12-14','2026-12-15',18.66,'2026-12-22',14.71],
+    ['SENSEX','2026-12-16','2026-12-17',16.19,'2026-12-24',14.80]]){
+    const stamp=date+'T15:45:00+05:30';
+    const marks=desk.history(symbol,{eod_observations:[{date,expiry,quote_at:stamp,available_at:stamp,atm_iv_pct:iv}]});
+    const pt=web.regimePlotRows([],marks).at(-1);
+    assert.deepEqual([pt.ivExpiry,pt.markAt,pt.dailyIv],[expiry,stamp,iv]);
+    assert.notEqual(pt.dailyIv,rolled);
+    assert.notEqual(pt.ivExpiry,next);
+  }
+  web.Date=original;
 }
 const beforeRollHistory = web.regimePlotRows([], [['2026-10-26',16,'dhan_historical'], ['2026-11-12',22,'upstox_live']]);
 const beforeRolledQuote = web.regimeLookback(beforeRollHistory, '10D', '2026-11-16');

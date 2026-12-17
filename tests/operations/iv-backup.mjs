@@ -259,6 +259,16 @@ try {
   assert.equal(rows('SENSEX','SELECT * FROM books WHERE minute='+minuteOf(now)).length,4,'a chain storage error must not skip captured books');
   assert.equal(rows('NIFTY','SELECT * FROM chains WHERE minute='+minuteOf(now)).length,3);
   assert.equal(forbidden,1);
+  for (const missing of ['NFO','BFO']){
+    dbs.NIFTY.exec("DELETE FROM daily WHERE id LIKE '%hours/%'");
+    const removed=periods.splice(periods.findIndex(p=>p.exchange===missing),1);
+    const ok=[];
+    await assert.rejects(runMinute(env,now,async s=>{ok.push(s);return true;}),new RegExp(missing+' hours absent'));
+    assert.deepEqual(ok,symbols.filter(s=>(s==='SENSEX')===(missing==='NFO')));
+    assert.equal(rows('NIFTY',"SELECT * FROM daily WHERE id LIKE 'partial-hours/%'").length,1);
+    periods.push(...removed);
+  }
+  assert.equal(await runMinute(env,now,async()=>true),5,'restore both segments on the next invocation');
   console.log('PASS: all five indices captured during simulated Google outage. Duplicate, failure isolation, expiry roll and IV validity verified.');
 } finally {
   Date.now=realNow;

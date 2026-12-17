@@ -13,6 +13,14 @@ from scripts import dhan_chart_history as chart
 from scripts.export_secondary_atm_history import STRIKE_STEPS, listed_expiries
 
 
+def schedule_metadata():
+    listed = chart.listed_expiries()
+    for family, values in listed_expiries().items():
+        if family != "SENSEX_MONTH":
+            listed[family.split("_")[0]] = values
+    return {s: sorted(dates) for s, dates in listed.items()}
+
+
 def build(primary, extra, since, through):
     jobs = []
     symbols = {}
@@ -40,7 +48,7 @@ def build(primary, extra, since, through):
     with ThreadPoolExecutor(max_workers=3) as pool:
         for symbol, rows in pool.map(extract, jobs):
             symbols[symbol].update(rows)
-    return {"schema": 1, "source": "Dhan closing-minute IV", "series": {
+    return {"schema": 1, "source": "Dhan closing-minute IV", "listed": schedule_metadata(), "series": {
         s: sorted(by_day.items()) for s, by_day in symbols.items()}}
 
 
