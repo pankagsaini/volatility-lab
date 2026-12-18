@@ -200,7 +200,7 @@ def replay_quality(expected, published, openings=None):
         unresolved = total - native - recovered
         points = data.get("nativePoints")
         trades, books = data.get("atmTradePairs"), data.get("atmBookPairs")
-        label = f"{sym} {row['date']} {row.get('expiry', '')}"
+        label = f"{sym} {row['date']} {row.get('expiry', '')}".rstrip()
         line = (f"{label} · {native}/{total} native minutes, {recovered} candle-only, "
                 f"{unresolved} unresolved in native/candle archive")
         # Count scheduled minutes, not just the observations that survived.
@@ -265,6 +265,23 @@ def coverage_audit(expected, receipts):
             if coverage["missingNativeRanges"]:
                 gaps.setdefault(day, {})[symbol] = entry["digest"]
     return missing, rows, gaps
+
+
+def historical_status(day, sources, now, receipts, history):
+    """Keep the finding visible during the live-session pause and after a capped run."""
+    target = date.fromisoformat(day)
+    if now < watch.history_start(target) + 2 * HOUR:
+        return []
+    refresh = any(watch.needs_proof(target, rows.get(day, {})) for rows in receipts.values())
+    key = watch.pass_name(day, sources, True)
+    if not refresh and watch.has_receipt(key, history):
+        return []
+    if not refresh and watch.has_receipt(key + "-incomplete", history):
+        return [f"{day} historical recovery incomplete. Verify missing bars and contract maps."]
+    reason = "Needs a fresh contract and session inventory." if refresh else "No matching completion receipt."
+    if watch.history_deferred(target, now):
+        return [f"{day} historical candle recovery pending. {reason} Paused for live IV until at least 16:30 IST."]
+    return [f"{day} historical candle check is overdue. {reason} Native gaps remain separately recorded."]
 
 
 def credential_alerts(now, env):
@@ -420,16 +437,20 @@ def main(*, report_only=False):
             start(watch.ARCHIVE, now, 2 * HOUR, "-f", "day=" + min(missing)[0])
         elif any(backlog.values()) and (now.hour < 7 or now.hour >= 21):
             start(watch.ARCHIVE, now - 6 * HOUR, 6 * HOUR)
-        for day, sources in gaps.items():
-            deadline = watch.history_start(date.fromisoformat(day)) + 2 * HOUR
-            if now < deadline or watch.RECOVERY not in running:
-                continue
-            key = watch.pass_name(day, sources, True)
-            if not watch.has_receipt(key, running[watch.RECOVERY]):
-                if watch.has_receipt(key + "-incomplete", running[watch.RECOVERY]):
-                    alerts.append(f"{day} historical recovery incomplete. Verify missing bars and contract maps.")
-                else:
-                    alerts.append(f"{day} historical candle check is overdue. Native gaps remain separately recorded.")
+        if watch.RECOVERY in running:
+            # Publication can advance before a capped prior session is done.
+            # Retain that recovery finding through the evening handover.
+            yesterday = now.date() - timedelta(days=1)
+            if yesterday >= watch.PROOF_FROM and yesterday.isoformat() not in gaps and any(
+                    close.date() == now.date() for close in expected.values()):
+                for group, symbols in GROUPS.items():
+                    entry = receipts[group].get(yesterday.isoformat(), {})
+                    if entry.get("digest"):
+                        for symbol in symbols:
+                            if entry.get("coverage", {}).get(symbol, {}).get("missingNativeRanges"):
+                                gaps.setdefault(yesterday.isoformat(), {})[symbol] = entry["digest"]
+            for day, sources in gaps.items():
+                alerts.extend(historical_status(day, sources, now, receipts, running[watch.RECOVERY]))
         print("Session coverage:", len(rows), "verified,", len(missing), "missing.")
         report = Path(os.environ["RUNNER_TEMP"]) / "capture-health.json"
         if report.exists() and any(f.startswith(PUBLIC) for f in json.loads(report.read_bytes())):

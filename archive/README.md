@@ -2,6 +2,8 @@
 
 [Browse recorded sessions by trading date and index](sessions.md)
 
+For the 17 December 2026 session, see the [reconciliation and data limitations](incidents/2026-12-17.md) before using expiry IV or trade evidence.
+
 The date index is generated from the baseline manifest. Run `python scripts/session_index.py --write` after an approved baseline change. Existing CI checks that every file matches its recorded SHA-256, that each index and date appears only once, and that the index is current. Private daily captures remain in Drive.
 
 ## Find a recorded trading session

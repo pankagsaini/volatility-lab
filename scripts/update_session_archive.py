@@ -15,7 +15,9 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.archive_watchdog import FIRST_SESSION, SCAN_DAYS, import_backlog  # noqa: E402
+from scripts.archive_watchdog import (  # noqa: E402
+    FIRST_SESSION, PROOF_FROM, SCAN_DAYS, history_deferred, import_backlog, needs_proof,
+)
 from scripts.import_replay_sessions import (  # noqa: E402
     import_sessions, minute_coverage, trading_periods,
 )
@@ -164,6 +166,10 @@ def receipt_digest(files, closes, day, windows):
     marks = {s: [row for row in values if row[0] <= day][-31:] for s, values in closes.items()}
     periods = {s: [[start.isoformat(), end.isoformat()] for start, end in hours] for s, hours in windows.items()}
     payload = [f"quote-evidence-v{COVERAGE_VERSION}", items, marks, periods]
+    # Keep settled older imports intact. A pre-grid pass cannot certify an
+    # inventory rebuilt under the stronger contract and session requirements.
+    if day >= PROOF_FROM.isoformat():
+        payload.append("full-session-grid-v1")
     return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -250,8 +256,12 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     continue
                 if len(files) < previous.get("files", 0):
                     raise ValueError("Previously recorded captures missing from folder inventory")
+                refresh = needs_proof(day, previous)
+                if refresh and history_deferred(day, now):
+                    print(group, key, "contract inventory refresh deferred for live capture", flush=True)
+                    continue
                 signature = receipt_digest(files, references, key, windows)
-                unchanged = current_receipt(previous, signature, symbols)
+                unchanged = current_receipt(previous, signature, symbols) and not refresh
                 if unchanged:
                     print(group, key, "unchanged", previous["files"], "verified source files", flush=True)
                     missing = set(previous["missing"])

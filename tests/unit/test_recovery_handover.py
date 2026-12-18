@@ -1,0 +1,158 @@
+"""Regression checks for the 17 December history pass. No provider traffic."""
+from contextlib import nullcontext
+from datetime import date, datetime
+from hashlib import sha256
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from scripts import archive_watchdog as watch, continuity, update_session_archive as archive
+
+
+DAY = "2026-12-17"
+NEXT = "2026-12-18"
+
+
+def at(clock, day=NEXT):
+    return datetime.fromisoformat(f"{day}T{clock}:00+05:30")
+
+
+def hours(day):
+    periods = [(at("09:15", day), at("15:45", day))] if str(day) in (DAY, NEXT) else []
+    return {"NFO": periods, "BFO": periods}
+
+
+def inventories():
+    def entry(group, day):
+        return {"files": 333, "digest": day + group, "coverage": {
+            sym: {"missingNativeRanges": ["10:42"] if day == DAY else []} for sym in watch.GROUPS[group]}}
+    return {g: {d: entry(g, d) for d in (DAY, NEXT)} for g in watch.GROUPS}
+
+
+def prove(rows, day=DAY):
+    for group, entries in rows.items():
+        entries[day]["recoveryProof"] = {s: {"periods": [["09:15", "15:30"]], "grid": "a"*64}
+                                        for s in watch.GROUPS[group]}
+
+
+def completed(clock="07:46"):
+    return dict(id=1, status="completed", conclusion="success", updated_at=at(clock).isoformat())
+
+
+def decide(rows, when, recovery=None, archives=None, checked=(), calendar=hours):
+    runs = {watch.ARCHIVE: archives or [], watch.RECOVERY: recovery if recovery is not None else [completed()]}
+    return watch.decide(at(when), rows.__getitem__, runs.__getitem__, calendar, lambda name, _: name in checked)
+
+
+def test_old_receipt_cannot_certify_new_contract_checks():
+    old = sha256(json.dumps(["quote-evidence-v2", [], {}, {}], sort_keys=True).encode()).hexdigest()
+    assert archive.receipt_digest([], {}, "2026-12-16", {}) == old
+    new = archive.receipt_digest([], {}, DAY, {})
+    assert new != old
+    assert watch.pass_name(DAY, {"NIFTY":new}, True) != watch.pass_name(DAY, {"NIFTY":old}, True)
+    rows = inventories()
+    primary = rows["primary"][DAY]
+    assert watch.needs_proof(date.fromisoformat(DAY), primary)
+    prove(rows)
+    primary["recoveryProof"]["NIFTY"]["grid"] = None
+    assert not watch.needs_proof(date.fromisoformat(DAY), primary)
+    del primary["recoveryProof"]["BANKNIFTY"]["periods"]
+    assert watch.needs_proof(date.fromisoformat(DAY), primary)
+
+
+def test_rollover_repairs_inventory_before_history_and_preserves_market_pause():
+    rows = inventories()
+    for when in ("09:15", "12:45", "16:29", "16:47", "17:14"):
+        assert decide(rows, when) is None
+    assert decide(rows, "17:15") == (watch.ARCHIVE, DAY)
+    assert decide(rows, "17:15", archives=[completed("16:47")]) is None
+    prove(rows)
+    assert decide(rows, "17:15") == (watch.RECOVERY, DAY)
+    assert decide(rows, "17:15", recovery=[completed("17:00")]) is None
+    assert decide(rows, "17:15", recovery=[dict(completed(), status="queued")]) is None
+    assert decide(rows, "17:15", recovery=[dict(completed("16:31"),conclusion="failure")]) is None
+    assert decide(rows, "17:15", archives=[dict(completed(),status="in_progress")]) is None
+
+
+def test_matching_inventory_gets_proof_once_after_close(tmp_path, monkeypatch):
+    day = date.fromisoformat(DAY)
+    listing = [{"name": "source", "size": 100, "md5Checksum": "same"}]
+    symbols = watch.GROUPS["primary"]
+    periods = hours(day)["NFO"]
+    closes = {s: [(DAY, 100)] for s in symbols}
+    signature = archive.receipt_digest(listing, closes, DAY, dict.fromkeys(symbols, periods))
+    counts = dict(expectedMinutes=391, nativeMinutes=390, bookMinutes=390, bookAtClose=True,
+                  nativePoints=390, atmTradePairs=390, atmBookPairs=390, atmTradePairsAt0922=1,
+                  missingNativeRanges=["10:42"], missingBookRanges=["10:42"])
+    coverage = dict.fromkeys(symbols, counts)
+    path = tmp_path / "primary-imports.json"
+    archive.save(path, {DAY: dict(files=1, digest=signature, coverageVersion=archive.COVERAGE_VERSION,
+                                 missing=[], pendingDailyClose=[], coverage=coverage)})
+    before = path.read_bytes()
+    reader = Mock()
+    reader.inventory.return_value = {DAY: listing}
+    monkeypatch.setattr(archive, "session_sources", lambda *_: nullcontext({"primary":reader}))
+    monkeypatch.setattr(archive, "exchange_windows", lambda *_: {"NFO": periods})
+    monkeypatch.setattr(archive, "published_closes", lambda *_: closes)
+    monkeypatch.setattr(archive, "fetch_captures", Mock())
+    rows = inventories()
+    prove(rows)
+    proof = rows["primary"][DAY]["recoveryProof"]
+    importer = Mock(return_value=dict(availableSymbols=list(symbols), writtenSymbols=[], coverage=coverage,
+                                      recoveryProof=proof))
+    monkeypatch.setattr(archive, "import_sessions", importer)
+    def scan(when):
+        errors = []
+        archive.process_group("primary", tmp_path, None, None, at(when), errors, set(), day)
+        assert not errors
+    scan("13:15")
+    assert path.read_bytes() == before and not importer.called
+    scan("17:00")
+    saved = json.loads(path.read_bytes())[DAY]
+    assert saved["recoveryProof"] == proof and saved["coverage"] == coverage
+    scan("21:00")
+    assert importer.call_count == 1 and archive.fetch_captures.call_count == 1
+
+
+def test_late_session_blocks_previous_history():
+    def late(day):
+        windows = hours(day)
+        if str(day) == NEXT:
+            windows["BFO"] = [(at("09:15"), at("18:15"))]
+        return windows
+    assert decide(inventories(), "17:20", calendar=late) is None
+
+
+def test_current_session_first_and_no_duplicate_or_incomplete_loops():
+    rows = inventories()
+    prove(rows)
+    prove(rows, NEXT)
+    rows["primary"][NEXT]["coverage"]["NIFTY"]["missingNativeRanges"] = ["10:15"]
+    assert decide(rows, "18:00") == (watch.RECOVERY, NEXT)
+    today = watch.pass_name(NEXT, {"NIFTY":NEXT+"primary"}, False)
+    prior = watch.pass_name(DAY, {s:DAY+g for g,syms in watch.GROUPS.items() for s in syms}, True)
+    assert decide(rows, "18:00", checked={today}) == (watch.RECOVERY, DAY)
+    for result in (prior, prior+"-incomplete"):
+        assert decide(rows, "18:00", checked={today, result}) is None
+
+
+@pytest.mark.parametrize("phase", ["legacy", "capped", "partial", "done"])
+def test_report_keeps_pause_visible_and_requires_matching_receipt(monkeypatch, phase):
+    rows = inventories()
+    if phase != "legacy":
+        prove(rows)
+    sources = {s:DAY+g for g,syms in watch.GROUPS.items() for s in syms}
+    key = watch.pass_name(DAY, sources, True)
+    monkeypatch.setattr(watch, "has_receipt", lambda name, _: name == {
+        "legacy":key, "capped":None, "partial":key+"-incomplete", "done":key}[phase])
+    def status(clock):
+        return " ".join(continuity.historical_status(DAY, sources, at(clock), rows, [completed()]))
+    assert not status("07:45")
+    if phase == "done":
+        assert not status("12:00") and not status("18:00")
+    elif phase == "partial":
+        assert "incomplete" in status("12:00")
+    else:
+        assert "Paused for live IV" in status("12:00") and "overdue" in status("18:00")
+        assert ("contract" in status("12:00")) == (phase == "legacy")
