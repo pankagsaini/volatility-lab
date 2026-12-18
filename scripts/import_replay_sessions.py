@@ -174,7 +174,33 @@ def expiry_coverage(contract, window):
             **paired_coverage(dict(contract, points=points))}
 
 
-def inspect_capture(path, day, group, market_windows, now, observations=None):
+def grid_digest(contracts, listed):
+    """Fingerprint the paired strike grid, including both broker instrument keys."""
+    sides = {}
+    keys = set()
+    for expiry, strike, kind, key in contracts:
+        cell = sides.setdefault((expiry, float(strike)), {})
+        if kind in cell or key in keys:
+            return None
+        cell[kind] = key
+        keys.add(key)
+    if (not sides or any(set(cell) != {"CE", "PE"} for cell in sides.values())
+            or {d for d, _ in sides} != set(listed)):
+        return None
+    return digest(encode([[d, k, cell["CE"], cell["PE"]] for (d, k), cell in sorted(sides.items())]))
+
+
+def recovery_proof(inventory, periods):
+    """Reuse the whole import, independently of the two neighbours used for recovery."""
+    first, end = periods[0][0], periods[-1][1]
+    if len(periods) == 1 and first.time() == time(9, 15):
+        end = min(end, first.replace(hour=15, minute=30))
+    complete = inventory.get("strikes", set()) <= {(e, k) for e, k, _, _ in inventory["contracts"]}
+    return {"grid": grid_digest(inventory["contracts"], inventory["listed"]) if complete else None,
+            "periods": [[s.isoformat(), min(e, end).isoformat()] for s, e in periods]}
+
+
+def inspect_capture(path, day, group, market_windows, now, observations=None, inventory=None):
     match = SNAPSHOT.fullmatch(path.name)
     if not match or match[1] != day:
         raise ValueError("Unexpected capture filename")
@@ -206,6 +232,10 @@ def inspect_capture(path, day, group, market_windows, now, observations=None):
         indices = book.get("catalogue", {}).get("indices", {}) if book is doc else book.get("indices", {})
         if set(indices).difference(GROUPS[group]):
             raise ValueError("Unexpected index in capture catalogue")
+        if inventory is not None:
+            for symbol, listing in indices.items():
+                if symbol in inventory:
+                    inventory[symbol]["listed"].update(listing["option_expiries"])
         for rec in book.get("records", []):
             label = rec["label"]
             if label == "quotes":
@@ -255,12 +285,17 @@ def inspect_capture(path, day, group, market_windows, now, observations=None):
                 ):
                     raise ValueError("Invalid source contract or duplicate strike")
                 strikes.add(k)
+                if inventory is not None:
+                    inventory[sym]["strikes"].add((expiry, k))
                 for side in ("call_options", "put_options"):
                     leg = row.get(side)
                     if leg and not re.fullmatch(
                         ("BSE_FO" if sym == "SENSEX" else "NSE_FO") + r"\|\d+", leg["instrument_key"]
                     ):
                         raise ValueError("Unknown option contract identifier")
+                    if inventory is not None and leg:
+                        kind = "CE" if side == "call_options" else "PE"
+                        inventory[sym]["contracts"].add((expiry, k, kind, leg["instrument_key"]))
                     if (observations is not None and leg and minute not in observations[sym]["books"]
                             and timestamped_book(leg, at, start_ms=start_ms, receipt_ms=receipt_ms,
                                                  full_quotes=full_quotes)):
@@ -541,6 +576,7 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
     files = sorted(archive.glob(day + "_snapshot_*.json.gz"))
     rejected, empty, available, changed, updates, seen = [], [], [], [], {}, set()
     observations = {sym: {"native": set(), "books": set()} for sym in symbols}
+    inventory = {sym: {"contracts": set(), "listed": set(), "strikes": set()} for sym in symbols}
     coverage = {}
     closes = checked_closes(symbols, day, candles, research)
     with tempfile.TemporaryDirectory() as tmp:
@@ -548,7 +584,7 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
         raw.mkdir()
         for f in files:
             try:
-                observed = inspect_capture(f, day, group, market_windows, now, observations)
+                observed = inspect_capture(f, day, group, market_windows, now, observations, inventory)
                 if observed is None:
                     empty.append(f.name)
                     continue
@@ -647,6 +683,7 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
         "rawFiles": len(files),
         "expectedSymbols": symbols,
         "availableSymbols": available,
+        "recoveryProof": {sym: recovery_proof(inventory[sym], market_windows[sym]) for sym in symbols},
         "coverage": {sym: coverage.get(sym) or minute_coverage(market_windows[sym], **observations[sym], candle_points=())
                      for sym in symbols},
         "writtenSymbols": changed,

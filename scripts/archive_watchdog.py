@@ -67,11 +67,13 @@ def pass_name(day, sources, historical):
     digest = sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:20]
     # Earlier history receipts could be issued for an unpublished day.
     phase = "history-v3" if historical else "intraday"
+    if day >= "2026-12-18":
+        phase = "history-v4" if historical else "intraday-v4"
     return f"upstox-checked-{day}-{digest}-{phase}"
 
 
 def has_receipt(name, runs):
-    trusted = {r["id"] for r in runs if r["status"] == "completed"}
+    trusted = {r["id"] for r in runs if r["status"] == "completed" and r.get("conclusion") == "success"}
     return any(not a["expired"] and a["workflow_run"]["id"] in trusted
                for a in api(f"actions/artifacts?name={name}")["artifacts"])
 

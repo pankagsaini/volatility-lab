@@ -91,7 +91,8 @@ def test_missing_front_is_counted_without_rewriting_export(tmp_path, monkeypatch
     assert info["catalogueOmissions"] == ["2026-12-22"] and info["exportBytes"] == 126
 
 
-def test_headroom_warns_before_exhaustion_and_handles_missing_quota(tmp_path):
+def test_headroom_warns_before_exhaustion_and_handles_missing_quota(tmp_path, monkeypatch):
+    from scripts import archive_capacity as storage
     from unittest.mock import Mock
     service = Mock()
     result = service.about.return_value.get.return_value.execute
@@ -100,11 +101,14 @@ def test_headroom_warns_before_exhaustion_and_handles_missing_quota(tmp_path):
         (tmp_path/g).mkdir()
         (tmp_path/g/"original.json.gz").write_bytes(b"x"*50)
     (tmp_path/(DAY+"-pack.json.gz")).write_bytes(b"x"*10)
-    db = SimpleNamespace(sizes={s: 100 for s in p.a.KEYS}, read=lambda *_: [{"bytes": 1000}])
+    db = SimpleNamespace(sizes={k: 100 for s in p.a.KEYS for k in (s, "EOD_"+s)},
+                         read=lambda *_: [{"chains": T, "books": T}])
+    monkeypatch.setattr(storage, "measure", lambda *_: (1000, 2000))
+    monkeypatch.setattr(storage, "previous", lambda *_: {"day": "2026-12-16", "driveUsageBytes": 1})
     def check():
-        return p.a.capacity(report, tmp_path, service, db)
-    result.return_value = {"storageQuota": {"limit": "149451", "usage": "1"}}
-    assert check() == [] and report["capacity"]["driveSessionsLeft"] == 245
+        return p.a.capacity(report, tmp_path, service, db, object())
+    result.return_value = {"storageQuota": {"limit": "298901", "usage": "1"}}
+    assert check() == [] and report["capacity"]["driveSessionsLeft"] == 490
     result.return_value["storageQuota"]["usage"] = "2"
     assert "below 245" in check()[0]
     result.side_effect = RuntimeError("private failure")

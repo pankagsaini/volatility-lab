@@ -31,12 +31,10 @@ def original(doc, path, group, native, day):
         spec = doc.get("catalogue", {}).get("indices", {}).get(symbol, {})
         if doc.get("catalogue", {}).get("day") == day:
             for exp in spec.get("option_expiries", []):
-                if isinstance(exp, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", exp) and exp >= day:
-                    dest.spec.setdefault(exp, None)
-        for exp, contract in (spec.get("contracts") or {}).items():
-            if contract.get("lot_size"):
-                dest.spec[exp] = contract["lot_size"]
-        dest.spec.update(spec.get("option_lot_sizes") or {})
+                if isinstance(exp, str) and exp >= day and a.date.fromisoformat(exp).isoformat() == exp:
+                    contract = (spec.get("contracts") or {}).get(exp) or {}
+                    lot = (spec.get("option_lot_sizes") or {}).get(exp) or contract.get("lot_size")
+                    dest.spec[exp] = lot or dest.spec.get(exp)
         for key, info in data.items():
             if key not in dest or info[1]:
                 dest[key] = info
@@ -195,6 +193,28 @@ def quoted(rec, book):
     rec["retrieved_at"] = stamp(max(books.millis(rec["retrieved_at"]), book["available_ms"]))
 
 
+def listing_review(db, sym, day, exported, witnessed):
+    """Prior listings may veto silent promotion, never supply today's contracts."""
+    result = {"catalogueOmissions": sorted(witnessed.difference(exported)),
+              "unconfirmedExpiries": sorted(set(exported).difference(witnessed))}
+    since = (a.date.fromisoformat(day) - a.timedelta(days=7)).isoformat()
+    try:
+        rows = db.read(sym, "SELECT id,data FROM daily WHERE id>=? AND id<? ORDER BY id DESC LIMIT 1",
+                       ["listed/"+since, "listed/"+day])
+        if not rows:
+            result["priorCatalogueUnavailable"] = True
+        else:
+            prior = json.loads(rows[0]["data"])
+            recorded = rows[0]["id"].removeprefix("listed/")
+            a.check(since <= recorded < day and prior and prior == sorted(set(prior))
+                    and all(a.date.fromisoformat(d).isoformat() == d and d >= recorded for d in prior))
+            result["priorCatalogueDay"] = recorded
+            result["pendingListingChanges"] = sorted(d for d in prior if d >= day and d not in exported)
+    except Exception:
+        result["priorCatalogueUnavailable"] = True
+    return result
+
+
 def build(sym, day, periods, until, native, db, archive, root):
     from scripts.close_surface_history import close_observation, front_close_mark
     from scripts.publish_chart_history import captured_iv
@@ -208,7 +228,8 @@ def build(sym, day, periods, until, native, db, archive, root):
     a.check(exported)
     session_slots = set(slots)
     witnessed = {exp for t, exp in native if t in session_slots and exp >= day}
-    witnessed.update(exp for exp in getattr(native, "spec", {}) if day <= exp < exported[-1])
+    witnessed.update(exp for exp in getattr(native, "spec", {}) if day <= exp)
+    review = listing_review(db, sym, day, exported, witnessed)
     dates = sorted(set(exported) | witnessed)
     folder = root / sym
     folder.mkdir(exist_ok=True)
@@ -378,7 +399,7 @@ def build(sym, day, periods, until, native, db, archive, root):
               "cloudChains", "googleFallbackChains"):
         counts.setdefault(k, 0)
     stats = dict(counts, expectedMinutes=len(slots), **{k: a.ranges(v) for k, v in absent.items()})
-    stats["catalogueOmissions"] = sorted(witnessed.difference(exported))
+    stats.update(review)
     stats["exportBytes"] = sum(f.get("size", 0) for f in [receipt, *manifest["files"]])
     evidence["quality"] = stats.copy()
     stats["verifiedArchive"] = archive.store(day+"-"+sym+"-verified", evidence)
