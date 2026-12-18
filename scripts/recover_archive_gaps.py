@@ -19,7 +19,7 @@ from urllib.parse import quote
 import requests
 
 from scripts.archive_watchdog import history_deferred, pass_name
-from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, stamp
+from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, grid_digest, stamp, trading_periods
 from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
 from scripts.recover_session_candles import REQUEST_TIMES, WINDOW_LIMIT, WINDOW_SECONDS, throttle
 from scripts.replay_capture_source import fetch_captures, session_sources
@@ -107,14 +107,12 @@ def plan(state, sym, day, clocks, files, reader):
         paths = fetch_captures(reader, day, tmp, list(selected.values()))
         by_name = {p.name: read_contracts(p, day, sym) for p in paths}
     scope = {}
-    option_minutes = set()
     for clock, rows in neighbours.items():
         group = {SPOT_TOKENS[sym]: {"kind": "index"}}
         for row in rows:
             for key, identity in by_name[row["name"]].items():
                 if group.setdefault(key, identity) != identity:
                     raise ValueError("Option identity changed between adjacent captures")
-                option_minutes.add(clock)
         for key, identity in group.items():
             item = instruments.setdefault(key, {"contract": identity, "bars": {}, "empty": []})
             if item["contract"] != identity:
@@ -127,7 +125,47 @@ def plan(state, sym, day, clocks, files, reader):
             item.pop(field, None)
     state.pop("historyReady", None)
     state.pop("truncatedIndex", None)
-    state["minutesWithoutContractMap"] = sorted(set(clocks) - option_minutes)
+
+
+def unmapped_minutes(instruments, clocks, expected):
+    """An index and one mapped option cannot establish coverage of a chain."""
+    if not expected:
+        return sorted(clocks)
+    groups = {}
+    indices = set()
+    for key, item in instruments.items():
+        c = item["contract"]
+        if c.get("kind") == "index":
+            indices.update(item["wanted"])
+            continue
+        if item["wanted"]:
+            groups.setdefault(tuple(item["wanted"]), set()).add((c["expiry"], c["strike"], c["kind"], key))
+    checked = {}
+    missing = []
+    for clock in clocks:
+        scope = tuple(g for g in groups if clock in g)
+        if scope not in checked:
+            rows = set().union(*(groups[g] for g in scope))
+            checked[scope] = grid_digest(rows, {r[0] for r in rows}) == expected
+        if clock not in indices or not checked[scope]:
+            missing.append(clock)
+    return sorted(missing)
+
+
+def index_window(day, proof):
+    """Minute-start observations in the dated index windows, excluding exchange breaks."""
+    if not proof.get("periods"):
+        return []
+    periods = trading_periods([(stamp(s), stamp(e)) for s, e in proof["periods"]])
+    result = []
+    for start, end in periods:
+        if (start.date().isoformat() != day or start.second or end.second
+                or start.microsecond or end.microsecond):
+            raise ValueError("Invalid history window")
+        while start < end:
+            result.append(start.strftime("%H:%M"))
+            start += timedelta(minutes=1)
+    return result
 
 
 def expired(expiry, today):
@@ -236,7 +274,7 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
         if expired(expiry, today):
             continue
         wanted = pending(item, today == day)
-        if wanted and item.get("retryEmptyAfter") and now < datetime.fromisoformat(item["retryEmptyAfter"]):
+        if item.get("retryEmptyAfter") and now < datetime.fromisoformat(item["retryEmptyAfter"]):
             continue
         if wanted or (is_index and day != today and phase == "index" and not state.get("historyReady")):
             queue.append((key, item, wanted))
@@ -261,16 +299,16 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
             if day != today and index:
                 # Do not dispatch thousands of option requests on an early
                 # partial index publication. Recheck the index before resuming.
-                if not bars:
-                    state.pop("historyReady", None)
-                    continue
-                if item["wanted"] and max(bars) < max(item["wanted"]):
+                required = state.get("indexWindow")
+                # Legacy checkpoints have no archived session proof. The
+                # conservative close veto cannot qualify them for a receipt.
+                if not bars or not set(required or ["15:29"]).issubset(bars):
                     state.pop("historyReady", None)
                     if item.get("retryEmptyAfter"):
                         state["truncatedIndex"] = True
                     else:
                         item["retryEmptyAfter"] = (now + EMPTY_CONFIRMATION).isoformat()
-                    item["bars"].update({t: v for t, v in bars.items() if t in wanted})
+                    item["bars"].update({t: v for t, v in (bars or {}).items() if t in wanted})
                     continue
                 state["historyReady"] = True
             received = {t: v for t, v in (bars or {}).items() if t in wanted}
@@ -335,6 +373,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     today = now.date().isoformat()
     deadline = time.monotonic() + (45 if REQUEST_TIMES else 20) * 60
     tasks = []
+    proofs = {}
     latest_archive = None
     for group in GROUPS:
         receipts = directory / (group + "-imports.json")
@@ -350,6 +389,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     raise ValueError("Invalid symbol in collector receipt")
                 wanted = minutes(day, coverage["missingNativeRanges"])
                 if wanted:
+                    proofs[day, sym] = receipt.get("recoveryProof", {}).get(sym, {})
                     tasks.append((day, group, sym, wanted, receipt["files"], receipt["digest"]))
     latest = max((task[0] for task in tasks), default=None)
     sources = {sym: digest for day, _, sym, _, _, digest in tasks if day == latest}
@@ -372,8 +412,15 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 break
             path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
             signature = [wanted, digest]
-            settlement = [*signature, "history-v3"] if day in RECHECK_DAYS else signature
+            proof = proofs[day, sym]
+            window = index_window(day, proof)
+            if proof:
+                signature.append(hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest())
+            settlement = [*signature, "history-v4"] if proof else (
+                [*signature, "history-v3"] if day in RECHECK_DAYS else signature)
             if store and store.finished(path, settlement):
+                if not proof.get("grid") or not window:
+                    incomplete.add((day, sym))
                 unfinished.discard((day, sym))
                 continue
             if history_deferred(date.fromisoformat(day), now):
@@ -386,7 +433,8 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 "source": "Upstox", "day": day, "symbol": sym, "interval": "1 minute",
                 "timeBasis": "bar start IST", "fields": FIELDS, "instruments": {},
             }
-            if state.get("plan") != signature:
+            replanned = state.get("plan") != signature
+            if replanned:
                 try:
                     if group not in readers:
                         readers.update(stack.enter_context(session_sources((group,))))
@@ -401,6 +449,11 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     problems.append(f"{sym} {day}: contract mapping pending ({type(exc).__name__})")
                     continue
                 state["plan"] = signature
+            state["indexWindow"] = window
+            unmapped_before = state.get("minutesWithoutContractMap")
+            state["minutesWithoutContractMap"] = unmapped_minutes(
+                state["instruments"], wanted, proof.get("grid") if window else None)
+            if replanned:
                 write(path, state)
             recheck = day in RECHECK_DAYS and state.get("historyVersion") != 3
             if recheck:
@@ -422,13 +475,13 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase)
             unknown = sum(len(set(v["wanted"]).intersection(v.get("unverifiedMinutes", ()))) for v in values)
             unmapped = len(state.get("minutesWithoutContractMap", ()))
-            if skipped or recheck or budget[0] != before:
+            excluded = sum(len(set(v["wanted"]).intersection(v.get("skippedExpired", ()))) for v in values)
+            if skipped or recheck or budget[0] != before or unmapped_before != state["minutesWithoutContractMap"]:
                 state["counts"] = {
                     "requestedInstrumentMinutes": sum(len(v["wanted"]) for v in values),
                     "brokerCandles": sum(len(set(v["wanted"]) & v["bars"].keys()) for v in values),
                     "confirmedEmpty": sum(len(set(v["wanted"]).intersection(v["empty"])) for v in values),
                 }
-                excluded = sum(len(set(v["wanted"]).intersection(v.get("skippedExpired", ()))) for v in values)
                 if excluded:
                     state["counts"]["skippedExpired"] = excluded
                     state["counts"]["requestedInstrumentMinutes"] -= excluded
@@ -454,10 +507,10 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     prepared.add((day, sym))
             if not any(pending(v, today == day) for v in values):
                 historical_pending = any(pending(v, False) for v in values)
-                if unmapped or unknown:
+                if unmapped or unknown or excluded or any(set(v["wanted"]).intersection(v["empty"]) for v in values):
                     incomplete.add((day, sym))
                     print(f"::warning::{sym} {day}: {unknown} instrument minutes unverified, "
-                          f"{unmapped} minutes without contract mapping. No completion receipt.")
+                          f"{unmapped} minutes without contract mapping, {excluded} expired skips. No completion receipt.")
                 elif store and not historical_pending:
                     store.finish(path, settlement)
                 unfinished.discard((day, sym))

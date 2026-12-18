@@ -46,10 +46,28 @@ def test_dated_requests_and_no_reused_exchange_id():
             job.endpoint(key, '2026-12-15', '2026-12-10', today)
 
 
+def recovery_fixture(day, sym, times):
+    from scripts.import_replay_sessions import recovery_proof
+    contracts = {("2099-12-31", 100, kind, "NSE_FO|"+key) for kind, key in [("CE", "321"), ("PE", "322")]}
+    start = datetime.fromisoformat(day+"T"+times[0]+":00+05:30")
+    proof = recovery_proof({"contracts": contracts, "listed": {"2099-12-31"}},
+                           [(start, start+timedelta(minutes=len(times)))])
+    bars = {t: [day+"T"+t+":00+05:30", 1, 1, 1, 1, 0, 0] for t in times}
+    options = {key: {"contract": dict(kind=k, strike=s, expiry=d), "empty": [], "wanted": times, "bars": bars}
+               for d, s, k, key in contracts}
+    return proof, {sym: {"contract": {"kind": "index"}, "empty": [], "wanted": times, "bars": {}}, **options}
+
+
+def signature(times, uuid, proof):
+    import hashlib
+    return [times, uuid, hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()]
+
+
 def test_automatic_run_batches_missing_minutes_and_resumes_without_new_api_calls(tmp_path, monkeypatch):
     day = (date.today() - timedelta(days=4)).isoformat()
     clock = ['10:38', '10:39']
     receipt = {'digest': 'verified', 'files': 2, 'coverage': {'NIFTY': {'missingNativeRanges': ['10:38–10:39']}}}
+    receipt["recoveryProof"] = {"NIFTY": recovery_fixture(day, "NIFTY", clock)[0]}
     (tmp_path/'primary-imports.json').write_text(json.dumps({day: receipt}))
     (tmp_path/'secondary-imports.json').write_text('{}')
     listing = [{'name': f'{day}_snapshot_{t}_complete.json.gz'} for t in ['103741', '104041']]
@@ -126,7 +144,8 @@ def test_intraday_missing_is_revisited_once_and_rate_limits_leave_work_pending(t
         monkeypatch.setattr(job, 'download', lambda *a: {})
         assert not run('2026-12-11',set())
         assert item['empty'] == [] and job.pending(item, False) == {'10:39'}
-        monkeypatch.setattr(job, 'download', lambda *a: {'10:39': [1]})
+        item["retryEmptyAfter"] = (job.datetime.now(job.IST)-timedelta(seconds=1)).isoformat()
+        monkeypatch.setattr(job, 'download', lambda *a: {'10:39': [1], '15:29': [1]})
         assert not run('2026-12-11', set())
         assert not job.pending(item, False)
 
@@ -137,6 +156,7 @@ def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_al
     symbols = ["NIFTY", "BANKNIFTY"]
     coverage = {k: {"missingNativeRanges": [clock]} for k in symbols}
     receipt = {"digest": "abc", "files": 2, "coverage": coverage}
+    receipt["recoveryProof"] = {sym: recovery_fixture(day, sym, [clock])[0] for sym in symbols}
     (tmp_path / "primary-imports.json").write_text(json.dumps({day: receipt}))
     (tmp_path / "secondary-imports.json").write_text("{}")
     output = tmp_path / "output"
@@ -149,8 +169,8 @@ def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_al
 
     for sym in symbols:
         path = tmp_path / "gap-candles" / f"{sym}-{day}.json.gz"
-        state = {"day": day, "plan": [[clock], "abc"], "instruments": {
-            sym: {"bars": {}, "empty": [], "contract": {}, "wanted": [clock]}}}
+        proof, instruments = recovery_fixture(day, sym, [clock])
+        state = {"day": day, "plan": signature([clock], "abc", proof), "instruments": instruments}
         job.save(path, state)
     monkeypatch.setattr(job, "download", download)
     job.run(tmp_path, request_limit=1)
@@ -167,14 +187,15 @@ def test_latest_receipt_does_not_hide_older_capped_sessions(tmp_path, monkeypatc
     old, latest = "2026-12-09", "2026-12-10"
     clock = "10:38"
     data = {"digest": "verified", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": [clock]}}}
-    (tmp_path / "primary-imports.json").write_text(json.dumps({old: data, latest: data}))
+    (tmp_path / "primary-imports.json").write_text(json.dumps({
+        d: dict(data, recoveryProof={"NIFTY": recovery_fixture(d, "NIFTY", [clock])[0]}) for d in (old, latest)}))
     (tmp_path / "secondary-imports.json").write_text("{}")
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     for day in (old, latest):
         path = tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz"
-        job.save(path, {"day": day, "plan": [[clock], "verified"], "instruments": {
-            "NIFTY": {"bars": {}, "empty": [], "contract": {"kind": "index"}, "wanted": [clock]}}})
+        proof, instruments = recovery_fixture(day, "NIFTY", [clock])
+        job.save(path, {"day": day, "plan": signature([clock], "verified", proof), "instruments": instruments})
     seen = []
     def fetch(key, item, day, today, wanted):
         seen.append(day)
@@ -210,13 +231,14 @@ def test_clean_latest_session_does_not_hide_older_unfinished_recovery(tmp_path, 
 def test_empty_intraday_pass_issues_only_an_intraday_receipt(tmp_path, monkeypatch):
     day = job.datetime.now(job.IST).date().isoformat()
     data = {"digest": "verified", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": ["09:15"]}}}
+    proof, instruments = recovery_fixture(day, "NIFTY", ["09:15"])
+    data["recoveryProof"] = {"NIFTY": proof}
     (tmp_path / "primary-imports.json").write_text(json.dumps({day: data}))
     (tmp_path / "secondary-imports.json").write_text("{}")
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     job.save(tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz", {
-        "day": day, "plan": [["09:15"], "verified"],
-        "instruments": {"index": {"bars": {}, "empty": [], "contract": {}, "wanted": ["09:15"]}},
+        "day": day, "plan": signature(["09:15"], "verified", proof), "instruments": instruments,
     })
     monkeypatch.setattr(job, "download", lambda *args: {})
     job.run(tmp_path)
@@ -240,7 +262,7 @@ def test_latest_index_candles_are_saved_before_any_option_even_on_resume(tmp_pat
 
     def download(key, *args):
         seen.append(key)
-        return {"09:15": [1]}
+        return {"09:15": [1], "15:29": [1]}
 
     monkeypatch.setattr(job, "download", download)
     job.run(tmp_path, request_limit=2)
@@ -290,7 +312,8 @@ def test_old_checkpoint_skips_expired_without_losing_bars_or_spending_budget(tmp
     assert old["bars"] == {"15:06": [1]} and old["empty"] == []
     assert old["skippedExpired"] == ["15:17"] and "awaitingHistory" not in old
     assert not job.pending(old, False)
-    assert result["counts"] == dict(requestedInstrumentMinutes=5, brokerCandles=5, confirmedEmpty=0, skippedExpired=1)
+    assert result["counts"] == dict(requestedInstrumentMinutes=5, brokerCandles=5, confirmedEmpty=0,
+                                    skippedExpired=1, unmappedMinutes=2)
 
 
 def test_expired_only_does_not_call_broker_or_stay_pending(monkeypatch, tmp_path):
@@ -360,18 +383,22 @@ def test_unpublished_history_cannot_settle_or_trigger_option_sweep(tmp_path, mon
 
     def packet(rows):
         return {"status": "success", "data": {"candles": rows}}
-    reply.side_effect = [packet([good, missing]), packet([]), packet([]), packet([good, missing]), packet([missing])]
+    closing = [good[0].replace("09:15", "15:29"), *good[1:]]
+    reply.side_effect = [packet([good, missing, closing]), packet([]), packet([]),
+                         packet([good, missing, closing]), packet([missing])]
     assert "checked=" not in attempt("07:20")
+    assert broker.call_count == 1
+    assert "checked=" not in attempt("07:45")
     assert broker.call_count == 3
     assert read()["instruments"][index]["bars"] == {"09:15": good, "09:16": missing}
     assert read()["instruments"][option]["empty"] == []
     assert "checked=" not in attempt("07:49")
     assert broker.call_count == 3
     store.finish.assert_not_called()
-    assert "checked=" not in attempt("07:50")
+    assert "checked=" not in attempt("08:15")
     store.finish.assert_not_called()
     assert broker.call_count == 4
-    result = attempt("08:21")
+    result = attempt("16:31")
     assert "checked=" not in result and "history-v3-incomplete" in result
     assert broker.call_count == 6
     assert read()["instruments"][option]["bars"] == {"09:16": missing}

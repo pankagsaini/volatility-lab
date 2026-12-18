@@ -140,9 +140,11 @@ def test_only_unexpired_receipts_from_trusted_recovery_runs_count(monkeypatch):
     artifacts = [{"workflow_run": {"id": 2}, "expired": False}, {"workflow_run": {"id": 1}, "expired": True}]
     api = Mock(return_value={"artifacts": artifacts})
     monkeypatch.setattr(job, "api", api)
-    trusted = [{"id": 1, "status": "completed"}]
+    trusted = [{"id": 1, "status": "completed", "conclusion": "failure"}]
     assert not job.has_receipt("checked", trusted)
     api.assert_called_once_with("actions/artifacts?name=checked")
     artifacts[1]["expired"] = False
+    assert not job.has_receipt("checked", trusted)
+    trusted[0]["conclusion"] = "success"
     assert job.has_receipt("checked", trusted)
     assert job.pass_name(FRIDAY, {"NIFTY": "first"}, True) != job.pass_name(FRIDAY, {"NIFTY": "replacement"}, True)

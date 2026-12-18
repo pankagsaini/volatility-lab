@@ -285,6 +285,8 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     pending = sorted(s for s in symbols if key not in dict(references.get(s, ())))
                     receipts[key] = {"files": len(files), "digest": signature, "missing": sorted(missing),
                                      "pendingDailyClose": pending, "coverageVersion": COVERAGE_VERSION, "coverage": coverage}
+                    if files and result.get("recoveryProof"):
+                        receipts[key]["recoveryProof"] = result["recoveryProof"]
                     save(state_file, receipts)
                 row = receipts[key]
                 if day <= cutoff and (missing or row["pendingDailyClose"]):

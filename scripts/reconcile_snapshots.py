@@ -370,40 +370,52 @@ class Archive:
         return name
 
 
-def capacity(report, root, service, db):
+def capacity(report, root, service, db, archive=None):
     """Post-close only. Keep quota values private and never gate a write on a forecast."""
+    from scripts import archive_capacity as storage
     estimates = report["capacity"] = {}
     warnings = []
     day = report["day"]
+    prior = {}
+    if archive is not None:
+        try:
+            prior = storage.previous(archive, day)
+            if not storage.compare_day(day, prior):
+                warnings.append("No recent private storage baseline. Verify growth after the next session.")
+        except Exception:
+            warnings.append("Prior storage baseline unavailable. Check private report integrity.")
     try:
         exports = [report["indices"][s]["exportBytes"] for s in KEYS]
         originals = [sum(f.stat().st_size for f in (root / g).rglob("*.json.gz")) for g in GROUPS]
         packs = sum(f.stat().st_size for f in root.glob(day+"-*.json.gz"))
         check(min(*exports, *originals, packs) > 0)
         daily = sum(exports) + sum(originals) + packs
-        estimates.update(driveSessionBytes=daily, driveYearBytes=daily*245)
         quota = service.about().get(fields="storageQuota(limit,usage)").execute()["storageQuota"]
-        remaining = int(quota["limit"]) - int(quota["usage"])
-        check(0 <= remaining <= int(quota["limit"]))
-        estimates["driveSessionsLeft"] = remaining // daily
-        if remaining < daily * 245:
-            warnings.append("Drive free space below 245 sessions at today's measured archive volume.")
+        warnings.extend(storage.drive(estimates, quota, daily, prior))
     except Exception:
         warnings.append("Drive annual headroom unverified. Check quota and session inventory.")
     start = minute(datetime.fromisoformat(day).replace(tzinfo=IST))
+    total = 0
     for sym in KEYS:
         try:
-            # Scan only this session's permanent receipts once. Payload alone
-            # excludes indexes and page overhead, so this is a lower bound.
-            rows = db.read(sym, "SELECT SUM(length(strikes)) AS bytes FROM iv WHERE minute>=? AND minute<?",
-                           [start, start + 86400000])
-            size = rows[0]["bytes"]
-            check(positive(size))
-            estimates[sym] = dict(ivPayloadBytes=size, databaseBytes=db.sizes[sym])
-            if db.sizes[sym] + size*245 >= 500_000_000:
-                warnings.append(f"{sym} D1 annual IV payload projection exceeds remaining capacity.")
+            # Permanent sizes come from the existing catalogue reads. Two
+            # primary-key seeks replace the full-day payload scan.
+            name = "EOD_"+sym
+            oldest = db.read(name, "SELECT (SELECT minute FROM chains ORDER BY minute LIMIT 1) AS chains, "
+                                   "(SELECT minute FROM books ORDER BY minute LIMIT 1) AS books")[0]
+            if any(not positive(oldest[k]) or oldest[k] < start - 5*86400000 for k in ("chains", "books")):
+                warnings.append(f"{sym} D1 staging retention unverified or overdue.")
+            sample = storage.measure(root/sym, day, sym)
+            row, alerts = storage.project(sym, db.sizes[sym], db.sizes[name], sample, prior.get(sym, {}))
+            estimates[sym] = row
+            total += row["ivYearBytes"] + row["rollingBytes"]
+            warnings.extend(alerts)
         except Exception:
-            warnings.append(f"{sym} annual IV storage projection unavailable.")
+            warnings.append(f"{sym} D1 annual or rolling storage projection unavailable.")
+    if all(sym in estimates for sym in KEYS):
+        estimates["projectedAccountBytes"] = total
+        if total >= storage.ACCOUNT_BYTES:
+            warnings.append("Projected D1 allocation reaches the free account limit.")
     return warnings
 
 
@@ -485,6 +497,14 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                     findings.append(f"{day} {sym} used {summary['googleFallbackChains']} Google fallback chains.")
                 if summary.get('catalogueOmissions'):
                     findings.append(f"{day} {sym} omitted listed expiries " + ", ".join(summary['catalogueOmissions']))
+                if summary.get("unconfirmedExpiries"):
+                    findings.append(f"{day} {sym} expiries without dated Google evidence " +
+                                    ", ".join(summary["unconfirmedExpiries"]))
+                if summary.get("pendingListingChanges"):
+                    findings.append(f"{day} {sym} previously listed unexpired dates need review " +
+                                    ", ".join(summary["pendingListingChanges"]))
+                if summary.get("priorCatalogueUnavailable"):
+                    findings.append(f"{day} {sym} has no verified previous listing in the last seven days.")
                 if summary.get('quoteReadError') or summary.get('rejectedQuoteGroups'):
                     findings.append(f'{day} {sym} quote verification incomplete. Check the private recovery report.')
                 for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts',
@@ -498,7 +518,7 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     # Missing sources must never be interpreted as healthy. The operator
     # still receives the verified packs for any working indices.
     if primary and isinstance(archive, Archive):
-        findings.extend(capacity(report, root, archive.mirror.service, db))
+        findings.extend(capacity(report, root, archive.mirror.service, db, archive))
     for name, size in sorted(db.sizes.items()):
         if size >= 350_000_000:
             findings.append(f'{name} storage at {size / 1e6:.1f} MB of 500 MB.')
