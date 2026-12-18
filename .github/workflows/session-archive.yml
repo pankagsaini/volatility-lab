@@ -19,11 +19,18 @@ permissions: {}
 
 jobs:
   update:
+    permissions:
+      contents: read
+    outputs:
+      imported: ${{ steps.import.outcome }}
+      digest: ${{ steps.handoff.outputs.digest }}
+      part0: ${{ steps.handoff.outputs.part0 }}
+      part1: ${{ steps.handoff.outputs.part1 }}
+      part2: ${{ steps.handoff.outputs.part2 }}
+      part3: ${{ steps.handoff.outputs.part3 }}
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -73,19 +80,36 @@ jobs:
           day_args=()
           if [[ -n "$IMPORT_DAY" ]]; then day_args=(--day "$IMPORT_DAY"); fi
           python -u scripts/update_session_archive.py --data .session-archive --proof "$RUNNER_TEMP/proof.json" "${day_args[@]}"
-      - name: Retain only the two coverage receipts used by recovery
-        working-directory: .session-archive
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Validate the two public coverage receipts
+        id: handoff
         run: |
           test -s "$RUNNER_TEMP/proof.json"
-          git add -- primary-imports.json secondary-imports.json
-          if ! git diff --cached --quiet; then
-            git -c user.name=github-actions\[bot\] -c user.email=41898282+github-actions\[bot\]@users.noreply.github.com commit -m "Update verified five-index capture coverage"
-            git -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/backtest-session-data
-          fi
+          python -I scripts/publish_checked_data.py pack archive .session-archive
+
+  publish:
+    needs: update
+    if: github.ref == 'refs/heads/master' && needs.update.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/publish_checked_data.py
+          sparse-checkout-cone-mode: false
+      - name: Commit validated data to its fixed publication branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.update.outputs.digest }}
+          PART0: ${{ needs.update.outputs.part0 }}
+          PART1: ${{ needs.update.outputs.part1 }}
+          PART2: ${{ needs.update.outputs.part2 }}
+          PART3: ${{ needs.update.outputs.part3 }}
+        run: python3 -I scripts/publish_checked_data.py publish archive
       - name: Report groups that need a retry
-        if: steps.import.outcome == 'failure'
+        if: needs.update.outputs.imported != 'success'
         run: |
           echo "::error::A collector or session is incomplete. Verified data and gap receipts were retained. Scheduled runs revisit the past week. Older dates can be retried with the day input."
           exit 1

@@ -51,7 +51,8 @@ for(const [group,names] of Object.entries(reader.groups)){
       return {ok:true,json:async()=>rows.find(r=>url.endsWith('/'+r.symbol))};
     };
     const get=()=>reader.latest(group,null,()=>assert.fail('unexpected fallback'));
-    await Promise.all([get(),get()]);
+    const burst=await Promise.all(Array.from({length:256},get));
+    for(const result of burst)assert.deepEqual(result,burst[0]);
     Date.now=()=>slot+31000;
     await get();
     assert.equal(calls,names.length);

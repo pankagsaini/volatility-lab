@@ -111,3 +111,39 @@ def test_endpoint_verification_accounts_for_shared_depth_atomically():
     with pytest.raises(ExecutionEvidenceError):
         verify_execution_evidence(report, first, "entry", used_depth=used)
     assert used == after
+
+
+def test_atomic_round_trip_reconciliation():
+    from volatility_lab.backtest.execution_evidence import verify_round_trip
+    import json
+
+    start, first = execution("entry")
+    start = json.loads(json.dumps(start).replace("-19T", "-18T"))
+    end, trade = execution("exit")
+    for leg, bought in zip(trade["legs"], first["legs"]):
+        leg.update(entryPx=bought["entryPx"], entryQuoteAt=QUOTE.replace("-19T", "-18T"))
+    fees = compute_position_charges(trade["session_date"], "NIFTY", trade["legs"], lots=2,
+                                    exit_day=trade["exit_session_date"])
+    trade.update(gross=-520, charges=fees, net=round(-520 - fees, 2))
+    used = {}
+    with pytest.raises(ExecutionEvidenceError):
+        verify_round_trip(start, end, dict(trade, charges=fees+1), used_depth=used)
+    assert not used
+    trade["legs"][0]["entryPx"] += 1
+    with pytest.raises(ExecutionEvidenceError):
+        verify_round_trip(start, end, trade, used_depth=used)
+    assert not used
+    trade["legs"][0]["entryPx"] -= 1
+    verify_round_trip(start, end, trade, used_depth=used)
+    assert len(used) == 4 and set(used.values()) == {260}
+    with pytest.raises(ExecutionEvidenceError):
+        verify_round_trip(start, end, trade, used_depth=used)
+
+
+def test_fractional_strikes_cannot_collide_in_depth_keys():
+    report, trade = execution("entry")
+    report["records"][0]["data"][0]["strike_price"] += .5
+    for leg in trade["legs"]:
+        leg["strike"] += .5
+    with pytest.raises(ExecutionEvidenceError, match="strike"):
+        verify_execution_evidence(report, trade, "entry")

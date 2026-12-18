@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from volatility_lab.ingestion.snapshot_risk import prior_close_metrics  # noqa: E402
 from volatility_lab.core.vol_lib import rv_snapshot  # noqa: E402
-from volatility_lab.core.market_calendar import BASE_YEAR, LAST_SOURCED_HOLIDAY_YEAR, completed_session, is_trading_day, session_window  # noqa: E402
+from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR, completed_session, is_trading_day, session_window  # noqa: E402
 from volatility_lab.forecasting.expiry_forecast import ESTIMATED_CALENDAR, HORIZON_CAP, TermStructureForecast, estimated_session_count  # noqa: E402
 
 
@@ -30,6 +30,22 @@ def build(html, data, as_of=None, catalogue=None):
     return build_catalog(catalog, data, as_of)
 
 
+def _verified_horizon(point, expiry):
+    """Count sessions after the training close using the current calendar revision."""
+    try:
+        through = date.fromisoformat(point["training_through"])
+        window = session_window(through)
+        if not window or through >= expiry or (expiry - through).days > 3660:
+            return False
+        if point.get("as_of") is not None and datetime.fromisoformat(point["as_of"]) != window[1]:
+            return False
+    except (TypeError, KeyError, ValueError):
+        return False
+    count = sum(is_trading_day(through + timedelta(days=i), include_special=True)
+                for i in range(1, (expiry - through).days + 1))
+    return type(point.get("sessions")) is int and count == point["sessions"] and 0 < count <= HORIZON_CAP
+
+
 def withhold_provisional_forecasts(points):
     """Reapply today's sourced calendar gates to forecasts retained from older releases."""
     for point in points:
@@ -37,6 +53,8 @@ def withhold_provisional_forecasts(points):
         if expiry.year <= LAST_SOURCED_HOLIDAY_YEAR:
             if point.get('calendar_status') == ESTIMATED_CALENDAR:
                 point.update(status='Official calendar available; forecast refresh required')
+                for field in ('egarch', 'sessions', 'observed_surface'):
+                    point.pop(field, None)
             point.pop('estimated_egarch', None)
             point.pop('estimated_sessions', None)
         if expiry.year > LAST_SOURCED_HOLIDAY_YEAR:
@@ -47,11 +65,8 @@ def withhold_provisional_forecasts(points):
             point.update(calendar_status='Provisional future holidays', status='Awaiting sourced exchange calendar')
         elif session_window(expiry) is None:
             point.update(calendar_status='Closed or unverified session', status='Expiry is not a verified trading session.')
-        elif expiry.year > BASE_YEAR and point.get('egarch') is not None:
-            through = date.fromisoformat(point['training_through'])
-            count = sum(is_trading_day(through + timedelta(days=i), include_special=True)
-                        for i in range(1, (expiry - through).days + 1))
-            if point.get('sessions') == count:
+        elif point.get('egarch') is not None:
+            if _verified_horizon(point, expiry):
                 continue
             point.update(status='Calendar revised; forecast refresh required')
         else:
@@ -71,6 +86,16 @@ def verify_forecast_availability(points, *, require_estimates=False):
             raise ValueError(f'Duplicate EGARCH forecast for {expiry}.')
         seen.add(expiry)
         value = row.get('egarch')
+        if require_estimates or 'as_of' in row:
+            close = session_window(date.fromisoformat(row.get('training_through') or ''))
+            if not close or datetime.fromisoformat(row.get('as_of') or '') != close[1]:
+                raise ValueError(f'Invalid EGARCH training close for {expiry}.')
+        if expiry.year <= LAST_SOURCED_HOLIDAY_YEAR:
+            if (row.get('calendar_status') == ESTIMATED_CALENDAR
+                    or any(key in row for key in ('estimated_sessions', 'estimated_egarch'))):
+                raise ValueError(f'Superseded estimate for {expiry}.')
+            if value is not None and (require_estimates or 'sessions' in row) and not _verified_horizon(row, expiry):
+                raise ValueError(f'Invalid EGARCH horizon for {expiry}.')
         if expiry.year > LAST_SOURCED_HOLIDAY_YEAR:
             if value is not None:
                 raise ValueError(f'Unverified EGARCH session for {expiry}.')

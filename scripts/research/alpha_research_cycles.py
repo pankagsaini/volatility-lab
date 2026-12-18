@@ -1,4 +1,4 @@
-"""Run gated development cycles. Holdout requires an explicit saved finalist manifest."""
+"""Run gated development cycles. This candle study cannot qualify a new holdout."""
 
 import argparse
 from dataclasses import asdict, replace
@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.research.alpha_research_replay import BASES, TICKS, Candidate, Tape, run
+from scripts.research.alpha_research_replay import BASES, TICKS, Tape, run
 
 
 def metrics(frame, tick):
@@ -44,6 +44,8 @@ def metrics(frame, tick):
         closed_drawdown=(peak - equity).max(),
         drawdown=np.nan,  # Candle-only research has no continuous executable liquidation path.
         execution_evidence="candle_marks",
+        strike_convention="legacy spot BSM, zero rate, nearest absolute delta within 0.05",
+        live_eligible=False,
         worst=daily.min(),
         without_best=total - daily.max(),
     )
@@ -68,13 +70,15 @@ def main():
     args.add_argument("out", type=Path)
     args.add_argument("--finalists", type=Path)
     a = args.parse_args()
-    a.out.mkdir(parents=True, exist_ok=True)
-    configs = [Candidate(**c) for c in json.loads(a.finalists.read_text())] if a.finalists else BASES
-    if not configs:
+    if a.finalists:
+        if json.loads(a.finalists.read_text()) != []:
+            raise ValueError("Candle-only candidates cannot open a holdout, even with a finalist manifest")
         print("No qualified candidates. Holdout not opened.")
         return
+    a.out.mkdir(parents=True, exist_ok=True)
+    configs = BASES
     features = pd.read_csv(a.features)
-    splits = ("holdout",) if a.finalists else ("train", "validation")
+    splits = ("train", "validation")
     tapes = [Tape(a.folder, features, s) for s in ("NIFTY", "BANKNIFTY")]
     events = []
     overview = []
@@ -124,55 +128,49 @@ def main():
             if row["strategy"] == c.name and row["split"] == split and row["ticks"] == 2 and row["factor"] == factor
         )
 
-    if a.finalists and (a.out / "metrics.csv").exists():
-        raise FileExistsError("Final verification already recorded in this output directory")
     for c in configs:
         evaluate(c)
-        if a.finalists:
-            for scale in (0.85, 1.15):
-                evaluate(replace(c, factor=scale))
-    if not a.finalists:
-        survivors = [
-            c
-            for c in configs
-            if result(c, "train")["net"] > 0
-            and result(c, "validation")["net"] > 0
-            and result(c, "validation")["pf"] >= 1.25
-        ]
-        advanced = []
-        for c in survivors:
-            # A skew vertical already uses minimal geometry. Repeating it would duplicate evidence.
-            geometries = ["original"] if c.family in ("skew", "curvature") else ["original", "alternative"]
-            for geometry in geometries:
-                for target in (False, True):
-                    variant = replace(c, geometry=geometry, target=target)
-                    if variant != c:
-                        evaluate(variant)
-                    if (
-                        result(variant, "train")["net"] > 0
-                        and result(variant, "validation")["net"] > 0
-                        and result(variant, "validation")["pf"] >= 1.25
-                    ):
-                        advanced.append(variant)
-        # Measure neighborhood sensitivity for every baseline, including rejected controls.
-        for c in dict.fromkeys(list(configs) + advanced):
-            for scale in (0.85, 1.15):
-                evaluate(replace(c, factor=scale))
-            stable = all(result(c, "validation", scale)["net"] > 0 for scale in (0.85, 1.0, 1.15))
-            admitted = c in advanced and stable and sufficient(result(c, "validation"))
-            stresses.append(
-                dict(
-                    strategy=c.name,
-                    cycle4_eligible=c in survivors,
-                    cycle4_pass=c in advanced,
-                    stable=stable,
-                    finalist=admitted,
-                )
+    survivors = [
+        c
+        for c in configs
+        if result(c, "train")["net"] > 0
+        and result(c, "validation")["net"] > 0
+        and result(c, "validation")["pf"] >= 1.25
+    ]
+    advanced = []
+    for c in survivors:
+        # A skew vertical already uses minimal geometry. Repeating it would duplicate evidence.
+        geometries = ["original"] if c.family in ("skew", "curvature") else ["original", "alternative"]
+        for geometry in geometries:
+            for target in (False, True):
+                variant = replace(c, geometry=geometry, target=target)
+                if variant != c:
+                    evaluate(variant)
+                if (
+                    result(variant, "train")["net"] > 0
+                    and result(variant, "validation")["net"] > 0
+                    and result(variant, "validation")["pf"] >= 1.25
+                ):
+                    advanced.append(variant)
+    # Measure neighborhood sensitivity for every baseline, including rejected controls.
+    for c in dict.fromkeys(list(configs) + advanced):
+        for scale in (0.85, 1.15):
+            evaluate(replace(c, factor=scale))
+        stable = all(result(c, "validation", scale)["net"] > 0 for scale in (0.85, 1.0, 1.15))
+        admitted = c in advanced and stable and sufficient(result(c, "validation"))
+        stresses.append(
+            dict(
+                strategy=c.name,
+                cycle4_eligible=c in survivors,
+                cycle4_pass=c in advanced,
+                stable=stable,
+                finalist=admitted,
             )
-            if admitted:
-                finalists.append(asdict(c))
-        (a.out / "finalists.json").write_text(json.dumps(finalists, indent=2))
-        pd.DataFrame(stresses).to_csv(a.out / "gates.csv", index=False)
+        )
+        if admitted:
+            finalists.append(asdict(c))
+    (a.out / "finalists.json").write_text(json.dumps(finalists, indent=2))
+    pd.DataFrame(stresses).to_csv(a.out / "gates.csv", index=False)
     pd.DataFrame(overview).to_csv(a.out / "metrics.csv", index=False)
     pd.DataFrame(statuses).to_csv(a.out / "coverage.csv", index=False)
     pd.DataFrame(breakdown).to_csv(a.out / "partitions.csv", index=False)

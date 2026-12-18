@@ -272,6 +272,7 @@ def load(symbol, start, end):
 
 
 def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offset=0,wings=0,quantity=1,slip_bps=5,order_fee=25,turnover_bps=0,min_dte=1,max_dte=35,use_upstox_fees=True,signal_rows=None,filters=()):
+ if isinstance(quantity,bool) or not float(quantity).is_integer():raise ValueError('Whole units required')
  if entry>=exit or not 0<=slip_bps<10000 or quantity<=0 or offset<0 or wings<0:raise ValueError('Invalid strategy settings')
  trades=[];skips=[];spot=series.get(spotkey,{})
  exchange = 'BSE' if spotkey == LIVE_SPEC['SENSEX'][2] else 'NSE'
@@ -308,6 +309,12 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
    if not c or not p or float(c['strike_price'])<=float(call['strike_price']) or float(p['strike_price'])>=float(put['strike_price']):record_skip(skips,day,'Protective strikes unavailable');continue
    legs.extend([(c,1),(p,1)])
   fills=[];gross=slippage=turnover=0.;reason=None;cost_parts={}
+  def supported(bar):
+   try:
+    px,vol=float(bar[3]),float(bar[4])
+    return math.isfinite(px) and px>0 and math.isfinite(vol) and vol>=quantity
+   except (ValueError,TypeError,IndexError,KeyError,OverflowError):return False
+  entry_supported=all(supported(series.get(r['instrument_key'],{}).get(day+' '+entry)) for r,_ in legs)
   for r,side in legs:
    data=series.get(r['instrument_key'],{});a=data.get(day+' '+entry);b=data.get(day+' '+exit)
    if a is None or b is None:reason='Missing exact entry/exit minute';break
@@ -316,17 +323,21 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
     if not all(math.isfinite(x) and x>0 for x in (raw_a,raw_b)):raise ValueError()
     if not all(math.isfinite(x) and x>=quantity for x in (volume_a,volume_b)):
      reason='Insufficient traded minute volume';break
-   except (ValueError,TypeError,IndexError):reason='Invalid price or missing minute volume';break
+   except (ValueError,TypeError,IndexError,KeyError,OverflowError):reason='Invalid price or missing minute volume';break
    buy_a=raw_a*(1+side*slip_bps/10000);sell_b=raw_b*(1-side*slip_bps/10000)
    gross+=side*(raw_b-raw_a)*quantity
    slippage+=(raw_a+raw_b)*slip_bps/10000*quantity
    turnover+=(buy_a+sell_b)*quantity
    if use_upstox_fees:
-    from broker_charges import charge
+    from volatility_lab.backtest.broker_charges import charge
     for px,action in [(buy_a,'buy' if side==1 else 'sell'),(sell_b,'sell' if side==1 else 'buy')]:
      for label,value in charge(day,'Options',px,quantity,action,exchange=exchange).items():cost_parts[label]=cost_parts.get(label,0)+value
    fills.append({'contract':r['trading_symbol'],'key':r['instrument_key'],'side':side,'entry':buy_a,'exit':sell_b,'quantity':quantity})
-  if reason:record_skip(skips,day,reason);continue
+  if reason:
+   record_skip(skips,day,reason)
+   skips[-1].update({'Execution model':EXECUTION_MODEL_VERSION,'Eligible for live promotion':False,
+                     'Unresolved exposure':entry_supported,'Net':None,'Expiry':exp,'Contracts':json.dumps([r['instrument_key'] for r,_ in legs])})
+   continue
   charges=sum(cost_parts.values()) if use_upstox_fees else 2*len(legs)*order_fee+turnover*turnover_bps/10000
   trades.append({'Date':day,'Expiry':exp,'Spot signal':price,'Gross':gross,'Slippage':slippage,'Charges':charges,'Net':gross-slippage-charges,'Legs':json.dumps(fills),'Execution model':EXECUTION_MODEL_VERSION,'Eligible for live promotion':False,'Fee model':'upstox_statutory' if use_upstox_fees else 'legacy_order_fee',**cost_parts})
   if signal_evidence:
