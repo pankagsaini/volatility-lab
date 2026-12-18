@@ -123,6 +123,7 @@ def test_workflow_locks_cover_existing_clients_and_bootstrap():
     tools = ROOT / '.github/tools'
     packages = tomllib.loads((tools / 'uv.lock').read_text(encoding='utf-8'))['package']
     locked = {p['name']: p['version'] for p in packages}
+    assert 'orjson' not in locked
     for row in (ROOT / 'scripts/broker_history/requirements.txt').read_text().splitlines():
         if row.strip() and not row.startswith('#'):
             name, version = row.strip().split('==')

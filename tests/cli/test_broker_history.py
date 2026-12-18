@@ -9,7 +9,7 @@ import unittest
 
 import duckdb
 from broker_history_database import init, load, resolve_expiries
-from broker_history_store import COLUMNS, write_shard, quote_records
+from broker_history_store import COLUMNS, write_shard, quote_records, load_archive_json, revision, quote_revision
 from collections import Counter
 from broker_history_legacy import legacy_records
 from broker_history_year import copy_year, publish_years, year_plan
@@ -24,6 +24,25 @@ T = int(datetime.fromisoformat(DAY + "T09:15:00+05:30").timestamp())
 
 
 class BrokerHistoryTests(unittest.TestCase):
+    def test_preserve_prior_archive_revision_digests(self):
+        self.assertEqual(quote_revision([("NIFTY/2026-12-17.json.gz", "c4eed")]),
+                         "013fb3b70c2e289e09059692eab2f15602290ae53490afca1740bbb02c68315f")
+        self.assertEqual(revision(["legacy-books-v1", [("\u20b9.json", 4294967295, 17890)]]),
+                         "83557c5e5fc52d78fcf167c914a361d475b4706579907590448f20e74066a8d8")
+        self.assertEqual(revision([("SENSEX", "2026-12-17", None, True)]),
+                         "e082fec70890e00fdd071573d62d3fc16ba288beda1f38d3d133ff6ea3a8edf4")
+        meta = {"strike": 25750.0, "side": "CE", "weekly": False}
+        self.assertEqual(revision([("NIFTY.json.gz", 512, 7058, 3, meta)]),
+                         "ab883b2b27a178df1b5f45daa55e9eedd9fdddc6353539d55b665c8efabbaff6")
+
+    def test_archive_json_refuses_ambiguous_or_invalid_members(self):
+        self.assertEqual(load_archive_json(b'{"iv":null}'), {"iv": None})
+        self.assertEqual(load_archive_json('{"strike":25750.0}'), {"strike": 25750.0})
+        for raw in [b'{"iv":NaN}', b'{"iv":Infinity}', b'{"iv":-Infinity}', b'[1e999]',
+                    b'{"a":{"iv":11,"iv":12}}', b'"\xff"', b'{"truncated":']:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                load_archive_json(raw)
+
     def test_command_entry_points_run_outside_the_checkout(self):
         commands = Path(__file__).resolve().parents[2] / "scripts" / "broker_history"
         with tempfile.TemporaryDirectory() as work:

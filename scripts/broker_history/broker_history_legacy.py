@@ -6,9 +6,7 @@ from pathlib import Path
 import re
 import zipfile
 
-import orjson
-
-from broker_history_store import IST, START, SYMBOLS, quote_records, revision, stamp_us, valid_number, write_shard
+from broker_history_store import IST, load_archive_json, START, SYMBOLS, quote_records, revision, stamp_us, valid_number, write_shard
 
 
 def legacy_records(obj, name, symbol, expiry, stats, kind):
@@ -102,7 +100,7 @@ def build_legacy(path, out):
 
                 def produce(write, stats):
                     for i in members:
-                        obj = orjson.loads(z.read(i))
+                        obj = load_archive_json(z.read(i))
                         rows = list(legacy_records(obj, path.name + "/" + i.filename, symbol, expiry, stats, kind))
                         if rows:
                             write(zip(*rows))

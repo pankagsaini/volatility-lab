@@ -6,7 +6,7 @@ requires-python = ">=3.11,<3.13"
 
 [dependency-groups]
 drive = ["requests==2.34.2", "google-api-python-client==2.202.0", "google-auth==2.63.1"]
-broker = [{include-group = "drive"}, "duckdb==2.0.1", "pyarrow==26.0.1", "orjson==3.13.0", "tzdata==2026.6"]
+broker = [{include-group = "drive"}, "duckdb==2.0.1", "pyarrow==26.0.1", "tzdata==2026.6"]
 
 [tool.uv]
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

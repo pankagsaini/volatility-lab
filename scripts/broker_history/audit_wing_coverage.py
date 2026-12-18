@@ -8,9 +8,7 @@ import json
 from pathlib import Path
 from statistics import mean, median, quantiles
 
-import orjson
-
-from broker_history_store import IST, SYMBOLS, calendar_records, stamp_us, valid_number
+from broker_history_store import IST, load_archive_json, SYMBOLS, calendar_records, stamp_us, valid_number
 
 
 def positive(value):
@@ -113,7 +111,7 @@ def audit(directory, start, end):
         day, _, clock, *_ = path.stem.split("_")
         if not (start <= day <= end and clock[2:4] in {"00", "01", "02", "03", "04", "15", "16", "17", "18", "19"}):
             continue
-        obj = orjson.loads(gzip.decompress(path.read_bytes()))
+        obj = load_archive_json(gzip.decompress(path.read_bytes()))
         if obj.get("day") != day or obj.get("status") not in ("complete", "partial"):
             continue
         scopes = defaultdict(list)
