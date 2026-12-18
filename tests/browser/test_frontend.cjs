@@ -330,10 +330,10 @@ const comparisonBody = element('expiryComparisonBody');
 assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
 assert.match(comparisonBody.innerHTML,/17.00%/);
 assert.match(comparisonBody.innerHTML,/Forecast pending/);
-assert.match(element('termForecastSource').textContent,/1 of 2 expiries .*single point/);
+  assert.match(element('termForecastSource').textContent,/1\/2 ATM IVs .*1\/2 forecasts .*single point/);
 web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[1],expiry:'2027-01-05',sessionDate:'2026-11-12',dte:null});
 web.renderTab2Term();
-assert.match(element('termForecastSource').textContent,/1 of 3 expiries .*2027 calendar pending/);
+  assert.match(element('termForecastSource').textContent,/1\/3 forecasts .*2027 calendar pending/);
 assert.match(comparisonBody.innerHTML,/54 days.*2027 calendar pending/);
 assert.equal(web.termChart.data.datasets[1].data[2].y,null);
 const references = web.window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries;
@@ -341,7 +341,7 @@ references.push({expiry:'2027-01-05',as_of:'2026-11-11T15:40:00+05:30',training_
   status:'Ready',calendar_status:'Estimated weekday horizon',estimated_egarch:16.25,estimated_sessions:37});
 web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/16.25%.*37 estimated sessions/);
-assert.match(element('termForecastSource').textContent,/2 of 3 expiries .*1 with estimated sessions/);
+  assert.match(element('termForecastSource').textContent,/2\/3 forecasts .*1 with estimated sessions/);
 assert.equal(web.termChart.data.datasets[1].data[2].y,16.25);
 assert.equal(web.termChart.data.datasets[1].pointStyle[2],'triangle');
 assert.equal(web.termChart.data.datasets[0].data[2].y,null);
@@ -512,13 +512,35 @@ assert.equal(charts.comparison(afterClose,'NIFTY',{...comparisonRow,ivCapturedAt
   web.marketCatalog.NIFTY[0].chain=[leg];
   web.renderTab3Smile();
   assert.equal(displayed.rows[0].callNote,'Outside book');
-  assert.deepEqual([...displayed.rows[0].call],[null,null,null,null,null,null]);
+  assert.deepEqual([...displayed.rows[0].call],[12.87,null,null,null,null,null]);
+  assert.equal(displayed.rows[0].callFlag,'Outside book');
+  assert.equal(web.smileChart.data.datasets[0].data[0].y,null,'No single-leg ATM');
   leg.cSmileIssue=null;
   leg.cOi=105.25;
   leg.brokerCallGamma=.000162;
   web.renderTab3Smile();
   assert.deepEqual([...displayed.rows[0].call],[12.87,114.6,105250,-7.1441,.2383,.000162]);
   assert.equal(displayed.rows[0].callNote,'undated');
+  web.marketCatalog.NIFTY[0].chain=[
+    {k:29500,uPutIv:19,pSmileIssue:'Old trade',uPutDelta:-.10},
+    {k:29550,uPutIv:18,pSmileIssue:'Duplicate leg'},
+    {k:29600,uPutIv:14,pWide:true},
+    {...leg,uPutIv:13.13},
+    {k:29700,uCallIv:16,cSmileIssue:'Missing leg'},
+    {k:29750,uCallIv:15,cSmileIssue:'No trade'},
+    {k:29800,uCallIv:0,modelCallIv:14},
+    {k:29850,uCallIv:12.5}
+  ];
+  web.renderTab3Smile();
+  const series=web.smileChart.data.datasets[0];
+  assert.equal(series.spanGaps,false);
+  assert.deepEqual(Array.from(series.data,p=>p.y),[19,null,14,13,null,15,null,12.5]);
+  assert.equal(series.data[2].flag,'Wide spread');
+  assert.equal(series.data[5].flag,'No trade');
+  assert.equal(charts.smile({...web.marketCatalog.NIFTY[0],spot:29650})[0],null);
+  element('smileWidth').value='3';
+  web.renderTab3Smile();
+  assert.equal(web.smileChart.data.datasets[0].data.length,7);
   web.marketCatalog.NIFTY[0].atm=null;
   web.renderTab3Smile();
   assert.equal(displayed,null,'Missing ATM clears the prior strike window');

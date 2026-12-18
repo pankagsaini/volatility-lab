@@ -20,6 +20,22 @@ const OptionsCharts = (() => {
     }
     return [wing(false,.10), wing(false,.25), atmIv === null ? null : {strike:atm.k,iv:atmIv}, wing(true,.25), wing(true,.10)];
   }
+  // Work on the original strike grid. Taking a slice before checking IV keeps
+  // absent legs as gaps and prevents a thin chain from pulling in distant tails.
+  function strikeSmile(snap, atmMark, width) {
+    if (!snap) return [];
+    const mid = snap.rows.findIndex(r => r.k === snap.atm);
+    if (mid < 0) return [];
+    const radius = [3,5,10,20].includes(width) ? width : 20;
+    return snap.rows.slice(Math.max(0,mid-radius),mid+radius+1).map(row => {
+      const x = row.k;
+      const atm = x === snap.atm;
+      const leg = x < snap.atm ? 'put' : 'call';
+      const value = atm ? atmMark?.iv : row[leg][0];
+      const flag = atm ? row.callFlag || row.putFlag : row[leg+'Flag'];
+      return {x, y:positive(value) ? value : null, side:atm ? 'ATM' : leg, flag:flag || ''};
+    });
+  }
   function straddleSeries(row) {
     const points = (row.intraday || []).filter(p => p.expiry === row.expiry && p.atm === (row.straddleStrike || row.atm) &&
       Number.isFinite(Date.parse(p.markAt || p.snapshotId)) && p.ivSource === 'Upstox option_greeks.iv')
@@ -75,7 +91,7 @@ const OptionsCharts = (() => {
     const iv = positive(row.brokerAtmIv) ? row.brokerAtmIv : null;
     const sessionDay = day(captured);
     const release = archive?.forecastAt(symbol, row.expiry, sessionDay, captured);
-    if (release) return {iv, egarch:release.values[row.expiry], context:'Available at capture',
+    if (release) return {iv, egarch:release.values[row.expiry], context:iv === null ? 'Forecast only' : 'Available at capture',
       training:release.training, available:release.available_at, estimatedSessions:null, egarchGap:null};
     const {record, reason, estimated} = resolveForecast(state, symbol, row);
     const forecastAt = Date.parse(record?.as_of);
@@ -95,10 +111,10 @@ const OptionsCharts = (() => {
       else if (!cutoff || !hasGeneration || !(generated <= seen && seen <= cutoff)) blocked = 'Timing unverified';
       else if (record.training_through !== TradingSessions.previous(sessionDay)) blocked = 'Training session mismatch';
     }
-    const context = blocked || (standalone ? 'Forecast only' : 'Available at capture');
+    const context = blocked || (iv === null ? 'Forecast only' : 'Available at capture');
     const egarch = blocked ? null : estimated ? record.estimated_egarch : record.egarch;
     return {iv, egarch, reason:blocked, context, estimatedSessions:!blocked && estimated ? record.estimated_sessions : null,
       training:!blocked ? record.training_through : null, egarchGap:null}; // Broker annualization is unverified.
   }
-  return {smile, straddleSeries, tooltipName, forecast, comparison};
+  return {smile, strikeSmile, straddleSeries, tooltipName, forecast, comparison};
 })();
