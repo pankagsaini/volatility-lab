@@ -133,8 +133,8 @@ jobs:
         run: node tests/operations/iv-backup.mjs
       - name: Test the D1 archive and independent monitor
         run: node tests/operations/d1-continuity.mjs
-        - name: Verify overnight D1 retention safety and quota bounds
-          run: node tests/operations/eod-retention.mjs
+      - name: Verify overnight D1 retention safety and quota bounds
+        run: node tests/operations/eod-retention.mjs
       - name: Check the read-only Cloudflare desk and Google fallback
         run: node tests/operations/desk-reader.mjs
       - name: Check the private publisher and atomic static feed
