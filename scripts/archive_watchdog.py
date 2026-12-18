@@ -1,6 +1,7 @@
 """Start a missed post-close import or candle pass from the capture health check."""
 
 from datetime import date, datetime, time, timedelta
+from functools import cache
 from hashlib import sha256
 import json
 import os
@@ -12,7 +13,22 @@ ARCHIVE = "session-archive.yml"
 RECOVERY = "recover-archive-candles.yml"
 HOUR = timedelta(hours=1)
 FIRST_SESSION = date(2026, 12, 4)  # Last session in the five-index manual archive.
+# The last open inventory at the introduction of full-session contract checks.
+PROOF_FROM = date(2026, 12, 17)
 SCAN_DAYS = 7
+
+
+def needs_proof(day, row):
+    """Rebuild a legacy gap inventory once. An explicit null grid is an audited failure."""
+    if day < PROOF_FROM or not row.get("digest") or not row.get("files"):
+        return False
+    proofs = row.get("recoveryProof") or {}
+    for symbol, coverage in row.get("coverage", {}).items():
+        if coverage.get("missingNativeRanges"):
+            proof = proofs.get(symbol)
+            if not isinstance(proof, dict) or "grid" not in proof or not proof.get("periods"):
+                return True
+    return False
 
 
 def history_start(day):
@@ -79,12 +95,34 @@ def has_receipt(name, runs):
 
 
 def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt):
+    calendar, read_receipt, list_runs = cache(calendar), cache(read_receipt), cache(list_runs)
     session = latest_session(now, calendar)
     if not session:
         return None
     day, _, expected = session
+    # A later close or a second segment can extend beyond the regular pause.
+    # The dated exchange clock wins over the wall-clock recovery window.
+    if day != now.date() and any(start - timedelta(minutes=30) <= now < end + timedelta(minutes=30)
+                                 for periods in calendar(now.date()).values() for start, end in periods):
+        return None
+    action = session_action(now, day, expected, read_receipt, list_runs, checked)
+    # A capped morning history pass must not be forgotten when the current
+    # session takes over. Give today's import and intraday pass first refusal.
+    yesterday = now.date() - timedelta(days=1)
+    if action or day != now.date() or yesterday < PROOF_FROM:
+        return action
+    hours = calendar(yesterday)
+    prior = {s for symbols in GROUPS.values() for s in symbols
+             if hours["BFO" if s == "SENSEX" else "NFO"]}
+    if prior:
+        return session_action(now, yesterday, prior, read_receipt, list_runs, checked, prior=True)
+    return None
+
+
+def session_action(now, day, expected, read_receipt, list_runs, checked, *, prior=False):
     key = day.isoformat()
     gaps = {}
+    refresh = False
     for group, symbols in GROUPS.items():
         required = expected.intersection(symbols)
         if not required:
@@ -92,10 +130,13 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
         row = read_receipt(group).get(key, {})
         coverage = row.get("coverage", {})
         if not row.get("digest") or row.get("missing") or not required.issubset(coverage):
+            if prior:
+                return None
             # A red run can still have saved every symbol. Trust the receipts first.
             if not recent(list_runs(ARCHIVE), now - 2 * HOUR):
                 return ARCHIVE, key
             return None
+        refresh |= needs_proof(day, row)
         for symbol in required:
             if coverage[symbol]["missingNativeRanges"]:
                 gaps[symbol] = row["digest"]
@@ -110,6 +151,8 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
         return None
     if recent([r for r in recovery if r["conclusion"] != "success"], now - 2 * HOUR):
         return None
+    if refresh:
+        return None if recent(list_runs(ARCHIVE), now - 2 * HOUR) else (ARCHIVE, key)
     if recovery:
         if checked(pass_name(key, gaps, True), recovery):
             return None
