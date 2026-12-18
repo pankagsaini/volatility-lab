@@ -1,5 +1,9 @@
 # Data catalog
 
+[Browse recorded sessions by trading date and index](sessions.md)
+
+The date index is generated from the baseline manifest. Run `python scripts/session_index.py --write` after an approved baseline change. Existing CI checks that every file matches its recorded SHA-256, that each index and date appears only once, and that the index is current. Private daily captures remain in Drive.
+
 ## Find a recorded trading session
 
 1. Find the date and index in the [baseline manifest](backtest/replay/manifest.json) or the [incremental manifest](https://github.com/pankagsaini/volatility-lab/blob/backtest-session-data/replay/manifest.json). These describe the frozen research archive.

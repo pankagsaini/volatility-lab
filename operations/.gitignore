@@ -1,0 +1,15 @@
+# Local Cloudflare files for every project in this directory
+.wrangler/
+.dev.vars*
+.env*
+*.sqlite*
+
+# Never commit capture or recovery payloads
+/iv-backup/*.json
+/iv-backup/*.jsonl
+/d1-continuity/*.json
+/d1-continuity/*.jsonl
+/iv-backup/**/*.json
+/iv-backup/**/*.jsonl
+/d1-continuity/**/*.json
+/d1-continuity/**/*.jsonl

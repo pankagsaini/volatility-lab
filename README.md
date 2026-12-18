@@ -4,7 +4,7 @@
 
 Volatility Lab is an Indian index-options research desk for NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY. It shows volatility, term structure, option chains and expiry-day data.
 
-[Open the desk](https://volatilitylab.in/) · [Research archive](archive/README.md)
+[Open the desk](https://volatilitylab.in/) · [Browse by date](archive/sessions.md) · [Data catalog](archive/README.md) · [Collectors and hosting](operations/README.md) · [Automation](.github/workflows/)
 
 ## Find your way around
 
