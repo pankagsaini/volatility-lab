@@ -934,5 +934,99 @@
     "files": 333,
     "missing": [],
     "pendingDailyClose": []
+  },
+  "2026-12-18": {
+    "coverage": {
+      "BANKNIFTY": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 391,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 387,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:12",
+          "11:44",
+          "14:05",
+          "15:34"
+        ],
+        "missingNativeRanges": [
+          "10:12",
+          "11:44",
+          "14:05",
+          "15:34"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 387,
+        "nativePoints": 391,
+        "unresolvedMinutes": 4,
+        "unresolvedRanges": [
+          "10:12",
+          "11:44",
+          "14:05",
+          "15:34"
+        ]
+      },
+      "NIFTY": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 391,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 387,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:12",
+          "11:44",
+          "14:05",
+          "15:34"
+        ],
+        "missingNativeRanges": [
+          "10:12",
+          "11:44",
+          "14:05",
+          "15:34"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 387,
+        "nativePoints": 391,
+        "unresolvedMinutes": 4,
+        "unresolvedRanges": [
+          "10:12",
+          "11:44",
+          "14:05",
+          "15:34"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "a808588c5a951a6a875c2cdeffbfa8fbe273ae2cc02b4d9427193b28befbecc2",
+    "files": 391,
+    "missing": [],
+    "pendingDailyClose": [
+      "BANKNIFTY",
+      "NIFTY"
+    ],
+    "recoveryProof": {
+      "BANKNIFTY": {
+        "grid": "a4b9241eeda8a2cca1b4c97bd6636d7519b71b390aa38716a309feeeded2fa2a",
+        "periods": [
+          [
+            "2026-12-18T09:15:00+05:30",
+            "2026-12-18T15:30:00+05:30"
+          ]
+        ]
+      },
+      "NIFTY": {
+        "grid": "56ade8a1f3df9547d7cd6cc0ccd9872972ad8bf4b15f57fa203c78590af0f8ee",
+        "periods": [
+          [
+            "2026-12-18T09:15:00+05:30",
+            "2026-12-18T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
