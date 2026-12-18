@@ -290,17 +290,36 @@ def credential_alerts(now, env):
     return warnings
 
 
+class HistoryPending(ValueError):
+    """Successful API call without any candles for the requested session."""
+
+
 def probe_candles(day, today):
     """Check the same public index route used when the optional recovery secret is absent."""
     root = "https://api.upstox.com/v3/historical-candle/"
     key = "NSE_INDEX%7CNifty%2050/minutes/1"
     url = root + ("intraday/" + key if day == today else f"{key}/{day}/{day}")
     data = fetch(url)
+    if day < today and data.get("status") == "success" and data.get("data", {}).get("candles") == []:
+        raise HistoryPending("Historical index candles are unavailable")
     if data.get("status") != "success" or not any(
             isinstance(row, list) and len(row) == 7 and str(row[0]).startswith(str(day) + "T")
             for row in data.get("data", {}).get("candles", [])):
         raise ValueError("No dated index candles")
     print("Upstox returned dated NIFTY minute candles.")
+
+
+def candle_alerts(day, now):
+    if day < now.date() and now < watch.history_start(day):
+        print(f"{day} Upstox historical candles deferred until 07:15 IST.")
+        return []
+    try:
+        probe_candles(day, now.date())
+    except HistoryPending:
+        # Escalate a delayed dataset through the issue without failing the
+        # scheduler heartbeat. Invalid responses and access errors still fail.
+        return [f"{day} Upstox NIFTY history returned no candles. Recovery remains unverified."]
+    return []
 
 
 def main(*, report_only=False):
@@ -386,7 +405,7 @@ def main(*, report_only=False):
                     for ex, close in expected.items()}
         if not os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip():
             guard("Upstox candle access without an optional recovery token",
-                  lambda: probe_candles(expected["NFO"].date(), now.date()))
+                  lambda: alerts.extend(candle_alerts(expected["NFO"].date(), now)))
         receipts = {group: watch.receipt(group) for group in GROUPS}
         backlog = {g: watch.import_backlog(rows, now.date()) for g, rows in receipts.items()}
         for group, days in backlog.items():
@@ -402,7 +421,7 @@ def main(*, report_only=False):
         elif any(backlog.values()) and (now.hour < 7 or now.hour >= 21):
             start(watch.ARCHIVE, now - 6 * HOUR, 6 * HOUR)
         for day, sources in gaps.items():
-            deadline = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time(6), IST)
+            deadline = watch.history_start(date.fromisoformat(day)) + 2 * HOUR
             if now < deadline or watch.RECOVERY not in running:
                 continue
             key = watch.pass_name(day, sources, True)

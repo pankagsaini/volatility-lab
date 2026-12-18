@@ -78,7 +78,7 @@ def test_active_or_recent_attempt_prevents_duplicate_dispatch():
 
 
 def test_saved_archive_with_native_gaps_only_catches_up_recovery():
-    now = at(SATURDAY, "07:00")
+    now = at(SATURDAY, "07:15")
     history = {job.ARCHIVE: [run(at(FRIDAY, "17:22"), conclusion="failure")], job.RECOVERY: []}
     receipts = set()
     def check(when):
@@ -92,11 +92,27 @@ def test_saved_archive_with_native_gaps_only_catches_up_recovery():
     receipts.add(job.pass_name(FRIDAY, {"NIFTY": "verified"}, False))
     assert check(at(FRIDAY, "21:00")) is None
     assert check(at(SATURDAY, "02:59")) is None
+    assert check(at(SATURDAY, "07:14")) is None
     assert check(now) == (job.RECOVERY, FRIDAY)
     history[job.RECOVERY].insert(0, run(at(SATURDAY, "03:01")))
     receipts.add(job.pass_name(FRIDAY, {"NIFTY": "verified"}, True))
     assert check(now) is None
     assert job.decide(now, receipt, Mock(side_effect=AssertionError), market) is None
+
+
+def test_overnight_gate_without_receipt_and_historical_cooldown():
+    runs = []
+    def check(hm):
+        return job.decide(at(SATURDAY, hm), with_gap, lambda name: runs if name == job.RECOVERY else [],
+                          market, lambda *args: False)
+    for hm in ("00:11", "03:41", "06:26", "07:14", "08:30", "09:15", "15:45"):
+        assert check(hm) is None
+    assert check("07:15") == (job.RECOVERY, FRIDAY)
+    runs.append(run(at(SATURDAY, "07:16")))
+    assert check("07:41") is None
+    assert check("07:47") == (job.RECOVERY, FRIDAY)
+    assert check("16:30") == (job.RECOVERY, FRIDAY)
+    assert job.decide(at(SATURDAY, "00:11"), lambda g: {}, lambda w: [], market) == (job.ARCHIVE, FRIDAY)
 
 
 def test_dispatch_is_pinned_to_master_and_scoped_to_the_session(monkeypatch):

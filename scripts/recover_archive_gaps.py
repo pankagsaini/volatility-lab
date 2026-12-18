@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 import requests
 
-from scripts.archive_watchdog import pass_name
+from scripts.archive_watchdog import history_deferred, pass_name
 from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, stamp
 from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
 from scripts.recover_session_candles import REQUEST_TIMES, WINDOW_LIMIT, WINDOW_SECONDS, throttle
@@ -27,6 +27,10 @@ from scripts.replay_capture_source import fetch_captures, session_sources
 BASE = "https://api.upstox.com"
 REQUEST_LIMIT = 1650
 FIELDS = ["start", "open", "high", "low", "close", "volume", "open_interest"]
+# The two overnight incidents can have legacy "settled" receipts. Revisit
+# only missing bars from those passes, never the recorded IV or valid bars.
+RECHECK_DAYS = {"2026-12-16", "2026-12-17"}
+EMPTY_CONFIRMATION = timedelta(minutes=30)
 
 
 def previous_usage(completions, now, monotonic):
@@ -147,7 +151,7 @@ def select_bars(rows, day, wanted):
         if start.date().isoformat() != day or start.second or start.microsecond:
             raise ValueError("Unexpected candle timestamp")
         clock = start.strftime("%H:%M")
-        if clock not in wanted:
+        if wanted is not None and clock not in wanted:
             continue
         if not all(type(v) in (int, float) and math.isfinite(v) for v in row[1:]):
             raise ValueError("Non-numeric candle values")
@@ -169,7 +173,15 @@ def download(key, item, day, today, wanted):
     body = response.json()
     if body.get("status") != "success":
         raise ValueError("Unsuccessful broker response")
-    return select_bars(body["data"]["candles"], day, wanted)
+    rows = body["data"]["candles"]
+    # A whole-day empty reply differs from a populated day with no trades
+    # at the requested minutes. Never infer publication from HTTP status.
+    if day != today and rows == []:
+        return None
+    if day != today and item["contract"].get("kind") == "index":
+        data = select_bars(rows, day, None)
+        return {clock: data[clock] for clock in wanted if clock in data}
+    return select_bars(rows, day, wanted)
 
 
 def save(path, state):
@@ -201,6 +213,14 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
     day = state["day"]
     failures = set()
     queue = []
+    now = datetime.now(IST)
+    if phase == "index" and day != today and any(
+        item.get("retryEmptyAfter") and now >= datetime.fromisoformat(item["retryEmptyAfter"])
+        for item in state["instruments"].values()
+    ):
+        # A second empty response only counts while the underlying's dated
+        # history is still available. The check shares the request budget.
+        state.pop("historyReady", None)
     for key, item in state["instruments"].items():
         is_index = item["contract"].get("kind") == "index"
         if phase != "all" and is_index != (phase == "index"):
@@ -209,7 +229,9 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
         if expired(expiry, today):
             continue
         wanted = pending(item, today == day)
-        if wanted:
+        if wanted and item.get("retryEmptyAfter") and now < datetime.fromisoformat(item["retryEmptyAfter"]):
+            continue
+        if wanted or (is_index and day != today and phase == "index" and not state.get("historyReady")):
             queue.append((key, item, wanted))
     queue.sort(key=lambda row: row[1]["contract"].get("expiry", ""))
     for i in range(0, len(queue), 8):
@@ -228,6 +250,19 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
                 if code in (401, 403, 429):
                     blocked.add("all")
                 continue
+            if bars is None:
+                if item["contract"].get("kind") == "index":
+                    state.pop("historyReady", None)
+                    continue
+                if not state.get("historyReady"):
+                    continue
+                if not item.get("retryEmptyAfter"):
+                    item["retryEmptyAfter"] = (datetime.now(IST) + EMPTY_CONFIRMATION).isoformat()
+                    continue
+                bars = {}
+            if day != today and item["contract"].get("kind") == "index":
+                state["historyReady"] = True
+            item.pop("retryEmptyAfter", None)
             item["bars"].update(bars)
             missing = wanted - bars.keys()
             if today == day:
@@ -278,7 +313,8 @@ class DriveCandles:
 
 
 def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
-    today = datetime.now(IST).date().isoformat()
+    now = datetime.now(IST)
+    today = now.date().isoformat()
     deadline = time.monotonic() + (45 if REQUEST_TIMES else 20) * 60
     tasks = []
     latest_archive = None
@@ -307,18 +343,22 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
         # Save every affected index on the latest date before spending the
         # window on its option chains. Reuse the prepared local checkpoint.
         ordered = sorted(tasks, reverse=True)
-        passes = [(task, "index") for task in ordered if task[0] == latest]
-        passes.extend((task, "options" if task[0] == latest else "all") for task in ordered)
+        passes = [(task, phase) for phase in ("index", "options") for task in ordered if task[0] == latest]
+        passes.extend((task, phase) for task in ordered if task[0] != latest for phase in ("index", "options"))
         prepared = set()
         for (day, group, sym, wanted, count, digest), phase in passes:
-            if phase == "options" and sym not in prepared:
+            if phase == "options" and (day, sym) not in prepared:
                 continue
             if budget[0] <= 0 or time.monotonic() >= deadline or "all" in blocked:
                 break
             path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
             signature = [wanted, digest]
-            if store and store.finished(path, signature):
+            settlement = [*signature, "history-v2"] if day in RECHECK_DAYS else signature
+            if store and store.finished(path, settlement):
                 unfinished.discard((day, sym))
+                continue
+            if history_deferred(date.fromisoformat(day), now):
+                print(f"{sym} {day}: historical recovery deferred outside the recovery window.")
                 continue
             if store and phase != "options":
                 store.restore(path)
@@ -343,15 +383,20 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     continue
                 state["plan"] = signature
                 write(path, state)
-            if phase == "index":
-                prepared.add(sym)
+            recheck = day in RECHECK_DAYS and state.get("historyVersion") != 2
+            if recheck:
+                for item in state["instruments"].values():
+                    if item["empty"]:
+                        item["unverifiedEmpty"] = item["empty"]
+                        item["empty"] = []
+                state["historyVersion"] = 2
             skipped = skip_expired(state, today)
             if skipped:
                 print(f"{sym} {day}: skipped {skipped} expired contracts", flush=True)
             values = state["instruments"].values()
             before = budget[0]
             failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase)
-            if skipped or budget[0] != before:
+            if skipped or recheck or budget[0] != before:
                 state["counts"] = {
                     "requestedInstrumentMinutes": sum(len(v["wanted"]) for v in values),
                     "brokerCandles": sum(len(set(v["wanted"]) & v["bars"].keys()) for v in values),
@@ -362,15 +407,23 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     state["counts"]["skippedExpired"] = excluded
                     state["counts"]["requestedInstrumentMinutes"] -= excluded
                 write(path, state)
+            if failures:
+                problems.append(f"{sym} {day}: {', '.join(sorted(failures))}")
+            if phase == "index":
+                if day != today and not state.get("historyReady") and any(
+                    v["contract"].get("kind") == "index" for v in values
+                ):
+                    print(f"{sym} {day}: waiting for dated index history. Options deferred.")
+                    continue
+                if any(pending(v, today == day) for v in values):
+                    prepared.add((day, sym))
             if not any(pending(v, today == day) for v in values):
                 historical_pending = any(pending(v, False) for v in values)
                 if store and not historical_pending:
-                    store.finish(path, signature)
+                    store.finish(path, settlement)
                 unfinished.discard((day, sym))
                 if day == latest:
                     awaiting_history |= historical_pending
-            if failures:
-                problems.append(f"{sym} {day}: {', '.join(sorted(failures))}")
             if budget[0] != before:
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
