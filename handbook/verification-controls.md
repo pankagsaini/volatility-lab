@@ -8,6 +8,12 @@ For a listed future the desk requires a matching expiry, at least one verified l
 
 GARCH and EGARCH receive up to 750 completed returns and the preceding close. The receipt covers the ordered dates and exact close values. For comparisons check the digest, observation count, training cutoff, expiry, calendar and horizon. The one-year EWMA remains a separate estimate. A missing completed session invalidates the training window. A candle-only review cannot promote a candidate to executable status.
 
+## Workflow dependencies
+
+The GitHub Ubuntu x86_64 runners verify the uv wheel against `.github/tools/bootstrap.txt`. For an update, check the new wheel digest against its PyPI publication and test on the three supported Python versions. Keep the separate `.github/tools/uv.lock` for the Drive client and broker fixtures. Regenerate it with `uv lock --project .github/tools` using Python 3.12. Keep the broker fixture inputs consistent with `scripts/broker_history/requirements.txt`.
+
+Recovery installs the research lock last to preserve the existing numerical environment. CI checks that combined installation without credentials. CI also audits the locked Python environments and the browser package lock. Review high and critical findings before releasing. The Vite server is for local preview only. Keep it on loopback.
+
 ## Offline restore
 
 Run `python -m scripts.verify_d1_archive MANIFEST --expected-sha256 DIGEST` in a private recovery directory with the exported members. Obtain the digest from a separately trusted export receipt. Omitting the digest only checks internal consistency. Verify the dated exchange schedule and expiry inventory independently before treating a restore as complete.

@@ -5,6 +5,7 @@ from math import log, sqrt
 from pathlib import Path
 import re
 from statistics import mean, variance
+import tomllib
 
 import pandas as pd
 import pytest
@@ -116,6 +117,31 @@ def test_candle_review_cannot_promote_a_diagnostic(tmp_path):
     gates = pd.read_csv(tmp_path/'gates.csv').iloc[0]
     assert not gates.finalist and not gates.strict_validation_pass
     assert not json.loads((tmp_path/'finalists.json').read_text())
+
+
+def test_workflow_locks_cover_existing_clients_and_bootstrap():
+    tools = ROOT / '.github/tools'
+    packages = tomllib.loads((tools / 'uv.lock').read_text(encoding='utf-8'))['package']
+    locked = {p['name']: p['version'] for p in packages}
+    for row in (ROOT / 'scripts/broker_history/requirements.txt').read_text().splitlines():
+        if row.strip() and not row.startswith('#'):
+            name, version = row.strip().split('==')
+            assert locked[name] == version
+    for package in packages:
+        if 'registry' in package.get('source', {}):
+            assert package['wheels']
+            assert all(re.fullmatch(r'sha256:[0-9a-f]{64}', w['hash']) for w in package['wheels'])
+    assert re.search(r'^uv==[0-9.]+ --hash=sha256:[a-f0-9]{64}$',
+                     (tools / 'bootstrap.txt').read_text(), re.M)
+    for path in (ROOT / '.github/workflows').glob('*.yml'):
+        text = path.read_text()
+        assert 'pip install uv==' not in text and 'pip install --upgrade pip' not in text
+        assert 'google-api-python-client==' not in text
+        if 'uv export ' in text:
+            assert '--require-hashes -r .github/tools/bootstrap.txt' in text
+    ci = (ROOT / '.github/workflows/ci.yml').read_text()
+    assert 'npm audit --package-lock-only --audit-level=high' in ci
+    assert 'pip_audit --requirement "$RUNNER_TEMP/broker.txt"' in ci
 
 
 def test_release_controls():
