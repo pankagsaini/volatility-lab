@@ -1,7 +1,7 @@
 name = "vl-desk-publisher"
-main = "publisher.mjs"
+main = "publisher-worker.mjs"
 compatibility_date = "2026-12-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat","enable_ctx_exports"]
 workers_dev = false
 preview_urls = false
 keep_vars = true

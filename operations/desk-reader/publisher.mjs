@@ -42,13 +42,26 @@ async function request(send,url,method,token,body,json=false) {
   return reply.result;
 }
 
+// Keep the cost of encoding each upload separate from the cron coordinator.
+export async function uploadBucket(url,token,entries,send=fetch) {
+  const body=new FormData();
+  for(const [hash,bytes] of entries){
+    const encoded=Buffer.from(bytes).toString('base64');
+    body.append(hash,new Blob([encoded],{type:'application/json'}),hash);
+  }
+  const done=await request(send,url,'POST',token,body);
+  return done?.jwt;
+}
+
 // One complete manifest and one atomic switch. No individual file is live before commit.
-export async function publish(env,files,scheduled,send=fetch,clock=Date.now) {
+export async function publish(env,files,scheduled,send=fetch,clock=Date.now,upload=uploadBucket) {
   requireThat(typeof env.STATIC_EDITOR==='string' && env.STATIC_EDITOR.length>0 &&
     /^[0-9a-f]{32}$/.test(env.ACCOUNT),'configuration');
   requireThat(files.length===names.length && files.every((f,i)=>f?.symbol===names[i] &&
     f.slot===files[0].slot && f.slot<=scheduled),'incomplete projection');
-  const stop=scheduled+50000;
+  // The next reader pass is not due until +104s. Leave room for one timed
+  // HTTP request to finish before any later minute can replace this release.
+  const stop=scheduled+70000;
   const within=()=>requireThat(clock()>=scheduled && clock()<stop,'late publisher');
   within();
   const root='https://api.cloudflare.com/client/v4/accounts/'+env.ACCOUNT+'/workers';
@@ -64,15 +77,12 @@ export async function publish(env,files,scheduled,send=fetch,clock=Date.now) {
   for(const bucket of session.buckets){
     within();
     requireThat(Array.isArray(bucket)&&bucket.length>0,'empty bucket');
-    const body=new FormData();
-    for(const hash of bucket){
+    const entries=bucket.map(hash=>{
       requireThat(byHash.has(hash)&&!seen.has(hash),'unknown asset');
       seen.add(hash);
-      const encoded=Buffer.from(byHash.get(hash)).toString('base64');
-      body.append(hash,new Blob([encoded],{type:'application/json'}),hash);
-    }
-    const done=await request(send,root+'/assets/upload?base64=true','POST',session.jwt,body);
-    receipt=done?.jwt;
+      return [hash,byHash.get(hash)];
+    });
+    receipt=await upload(root+'/assets/upload?base64=true',session.jwt,entries,send);
   }
   requireThat(typeof receipt==='string' && receipt.length>0,'missing receipt');
   within();
@@ -91,14 +101,15 @@ export async function refresh(env,scheduled,seed=false,commit=publish){
 }
 
 export default {
-  async scheduled(event,env){
+  async scheduled(event,env,ctx){
     event.noRetry();
     const scheduled=Math.floor(event.scheduledTime/minute)*minute;
-    const delay=scheduled+22000-Date.now();
+    const delay=scheduled+44000-Date.now();
     if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay));
-    if(Date.now()>=scheduled+38000)throw Error('late trigger');
+    if(Date.now()>=scheduled+55000)throw Error('late trigger');
     const seed=scheduled===Number(env.SEED_MINUTE);
-    const slot=await refresh(env,scheduled,seed);
+    const upload=(url,token,entries)=>ctx.exports.AssetUpload.send(url,token,entries);
+    const slot=await refresh(env,scheduled,seed,(e,f,t)=>publish(e,f,t,fetch,Date.now,upload));
     if(slot)console.log('Static projection',slot);
   }
 };

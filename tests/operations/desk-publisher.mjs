@@ -34,7 +34,7 @@ assert.equal(await refresh(env,slot,false,async(e,f,t)=>{
 assert.equal(reads,5);
 assert.equal(commits,1);
 assert.equal(await refresh(env,slot+60000,false,()=>assert.fail('stale commit')),null);
-const phase=()=>slot+25000;
+const phase=()=>slot+47000;
 for(const broken of [files.slice(1),files.toReversed(),files.map((f,i)=>i?f:null),files.map((f,i)=>i?f:{...f,slot:slot-60000})])
   await assert.rejects(publish(env,broken,slot,()=>assert.fail('network'),phase),/incomplete/);
 const attempted=[];
@@ -67,7 +67,7 @@ async function stub(url,opts){
 }
 assert.equal(await publish(env,files,slot,stub,phase),slot);
 assert.equal(attempted.length,4);
-await assert.rejects(publish(env,files,slot,stub,()=>slot+50000),/late/);
+await assert.rejects(publish(env,files,slot,stub,()=>slot+70000),/late/);
 for(const code of [401,403,429,500]){
   let count=0;
   await assert.rejects(publish(env,files,slot,async()=>{
