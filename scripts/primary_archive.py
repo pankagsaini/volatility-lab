@@ -29,6 +29,10 @@ def original(doc, path, group, native, day):
     for symbol, data in own.items():
         dest = native[symbol]
         spec = doc.get("catalogue", {}).get("indices", {}).get(symbol, {})
+        if doc.get("catalogue", {}).get("day") == day:
+            for exp in spec.get("option_expiries", []):
+                if isinstance(exp, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", exp) and exp >= day:
+                    dest.spec.setdefault(exp, None)
         for exp, contract in (spec.get("contracts") or {}).items():
             if contract.get("lot_size"):
                 dest.spec[exp] = contract["lot_size"]
@@ -198,8 +202,14 @@ def build(sym, day, periods, until, native, db, archive, root):
 
     slots, cutoff = a.calendar(periods, until)
     slots = sorted(slots)
-    dates = db.catalogue(sym, day)
-    a.check(dates)
+    # Decode the signed export against exactly its own inventory. Reconcile
+    # against independent dated Google evidence, including an omitted front.
+    exported = db.catalogue(sym, day)
+    a.check(exported)
+    session_slots = set(slots)
+    witnessed = {exp for t, exp in native if t in session_slots and exp >= day}
+    witnessed.update(exp for exp in getattr(native, "spec", {}) if day <= exp < exported[-1])
+    dates = sorted(set(exported) | witnessed)
     folder = root / sym
     folder.mkdir(exist_ok=True)
     receipt, manifest = download(day, sym, db, folder)
@@ -220,7 +230,7 @@ def build(sym, day, periods, until, native, db, archive, root):
         times = slots[offset:offset+file["stats"]["expected"]]
         a.check(times and file["name"].startswith(day+"-"+sym+"-"+a.as_time(times[0]).strftime("%H%M")+"-"))
         offset += len(times)
-        chunk = unpack((folder/file["name"]).read_bytes(), sym, day, dates, cutoff, times)
+        chunk = unpack((folder/file["name"]).read_bytes(), sym, day, exported, cutoff, times)
         for t in times:
             active = [d for d in dates if d > day or t < cutoff]
             a.check(active)
@@ -318,7 +328,7 @@ def build(sym, day, periods, until, native, db, archive, root):
                 if i < 2:
                     compact = row.get(("iv", exp))
                     try:
-                        a.check(compact)
+                        a.check(compact and (not raw or cloud))
                         ident, valid = a.validate(compact, sym, False)
                         if valid and (not point or (point[2] is None and ident == identity and compact["requested_ms"] >= point[0])):
                             point = [compact["received_ms"], ident[0], (compact["call_iv"]+compact["put_iv"])/2]
@@ -368,6 +378,8 @@ def build(sym, day, periods, until, native, db, archive, root):
               "cloudChains", "googleFallbackChains"):
         counts.setdefault(k, 0)
     stats = dict(counts, expectedMinutes=len(slots), **{k: a.ranges(v) for k, v in absent.items()})
+    stats["catalogueOmissions"] = sorted(witnessed.difference(exported))
+    stats["exportBytes"] = sum(f.get("size", 0) for f in [receipt, *manifest["files"]])
     evidence["quality"] = stats.copy()
     stats["verifiedArchive"] = archive.store(day+"-"+sym+"-verified", evidence)
     desk["archive"] = stats["verifiedArchive"]

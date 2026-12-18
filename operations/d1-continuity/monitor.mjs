@@ -1,10 +1,12 @@
 import {check,minute,dateIST,get,put,schedule} from './archive.mjs';
 import {streamTest} from './health.mjs';
+import {omittedDates} from '../iv-backup/capture.mjs';
 export async function inspect(env,symbol,day,hours,now){
   const {slots,cutoff}=schedule(hours,day,symbol);
   const last=now-2*minute;
   const times=[last-minute,last].filter(t=>slots.includes(t));
   const dates=await get(env[symbol],'listed/'+day);
+  const omitted=await omittedDates(env[symbol],dates,{day,cutoff},times[0]);
   const result=await env[symbol].prepare('SELECT minute,expiry,call_iv,put_iv FROM iv WHERE minute BETWEEN ? AND ?')
     .bind(times[0],last).all();
   const index=env['EOD_'+symbol];
@@ -19,8 +21,8 @@ export async function inspect(env,symbol,day,hours,now){
       && books.results.some(r=>r.minute===t&&r.n>=listed.length+1);
   });
   const count=complete.length,missing=times.filter(t=>!complete.includes(t));
-  const ok=times.length>0&&!missing.length&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
-  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count,missing});
+  const ok=times.length>0&&!missing.length&&!omitted.length&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
+  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count,missing,omitted});
   return {ok,missing};
 }
 export function match(symbol,day,frame,up,now) {

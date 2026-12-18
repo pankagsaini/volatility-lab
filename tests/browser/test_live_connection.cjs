@@ -607,6 +607,19 @@ async function main() {
           }
         }
         const expiryRec = moved.records.find(r => r.label.startsWith('NIFTY|'));
+        if (minute === 1) {
+          const copy=clone(moved), rows=copy.records.find(r=>r.label===expiryRec.label).data;
+          rows.forEach(r=>{r.underlying_spot_price=25024;});
+          const read=()=>web.normalizeLiveSnapshot(copy).catalog.NIFTY.find(r=>r.expiry===expiryRec.label.split('|')[1]);
+          assert.equal(read().atm,25000,'A separate cash tick cannot move recorded ATM');
+          rows.reverse();
+          assert.equal(read().atm,25000);
+          rows[0].underlying_spot_price=25026;
+          assert.equal(read().atm,null);
+          rows.reverse();
+          assert.equal(read().atm,null);
+        }
+        expiryRec.data.forEach(r=>{r.underlying_spot_price=spot;});
         expiryRec.label = 'NIFTY|' + moved.day;
         expiryRec.data.forEach(row=>{row.expiry=moved.day;});
         if (minute === 1) expiryRec.straddle_anchor_strike = 25000;
@@ -816,6 +829,7 @@ async function main() {
         for (const o of [r.call_options,r.put_options]) o.market_data.quote_timestamp=stamp;
       }
       const spot={instrument_token:key,last_price:28920.05,timestamp:stamp};
+      rows.forEach(r=>{r.underlying_spot_price=spot.last_price;});
       const payload={retrieved_at:stamp,records:[{label:'quotes',retrieved_at:stamp,data:{spot}},
         {label:sym+'|'+expiry,retrieved_at:stamp,data:rows}]};
       const normalize = obj=>web.normalizeLiveSnapshot(obj,{[sym]:key}).catalog[sym][0];

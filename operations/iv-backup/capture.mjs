@@ -65,6 +65,18 @@ export function activeDates(dates, session, at) {
   return dates.filter(d=>d>session.day || (d===session.day && at<session.cutoff)).slice(0,2);
 }
 
+// A recent independently dated inventory is a veto on silent promotion,
+// never authority to synthesize an expiry or request an obsolete contract.
+export async function omittedDates(db,dates,session,at) {
+  const from=dayOf(Date.parse(session.day+'T00:00:00+05:30')-7*86400000);
+  const raw=await db.prepare('SELECT data FROM daily WHERE id>=? AND id<? ORDER BY id DESC LIMIT 1')
+    .bind('listed/'+from,'listed/'+session.day).first('data');
+  if(!raw)return [];
+  const previous=JSON.parse(raw.data??raw);
+  return previous.filter(d=>(d>session.day || (d===session.day && at<session.cutoff)) &&
+    d<dates.at(-1) && !dates.includes(d));
+}
+
 function iv(o) {
   const value=o?.option_greeks?.iv;
   return positive(value) ? value : null;
@@ -85,6 +97,7 @@ export function observation(data,symbol,expiry,requested,received,session) {
       positive(k) && (!i || k>rows[i-1].strike_price),'identity or grid');
     if (i) step=Math.min(step,k-rows[i-1].strike_price);
   }
+  requireValid(rows.every(row=>row.underlying_spot_price===spot),'mixed chain spots');
   let p=rows.findIndex(r=>r.strike_price>=spot);
   requireValid(p>=0,'unbracketed spot');
   if (rows[p].strike_price!==spot) {
@@ -186,7 +199,15 @@ export async function captureChain(env,symbol,expiry,slot,session,near=true,fron
       const start=Date.now();
       requireValid(minuteOf(start)===slot && start<until,'slot expired');
       const rows=await get(env,'option/chain',{instrument_key:indices[symbol],expiry_date:expiry});
-      return {rows,record:observation(rows,symbol,expiry,start,Date.now(),session)};
+      const received=Date.now();
+      try {
+        return {rows,record:observation(rows,symbol,expiry,start,received,session)};
+      } catch (err) {
+        // Retain malformed originals for diagnosis without assigning them an ATM.
+        if(staging && err.message==='mixed chain spots')
+          await stageChain(staging,[slot,expiry,symbol,start,received],rows);
+        throw err;
+      }
     };
     const {rows,record}=staging ? await withTransportRetry(db,slot,until,'chain',readChain) : await readChain();
     // The raw chain keeps its original timestamp. Only a missing front IV
@@ -257,8 +278,17 @@ export async function captureIndex(env,symbol,slot,session,chain) {
   const db=env[symbol];
   try {
     const staging=env['EOD_'+symbol];
-    const dates=await dated(db,staging?'listed/'+session.day:session.day,async()=>listedDates(
-      await get(env,'option/contract',{instrument_key:indices[symbol]}),symbol,session.day));
+    const dates=await dated(db,staging?'listed/'+session.day:session.day,async()=>{
+      const listed=listedDates(await get(env,'option/contract',{instrument_key:indices[symbol]}),symbol,session.day);
+      if(staging){
+        try{
+          if((await omittedDates(db,listed,session,slot)).length)
+            await incident(db,slot,'catalogue',new Error('missing expiry'));
+        }catch(err){await incident(db,slot,'catalogue',err);}
+      }
+      // Preserve the actual inventory for export even on disagreement.
+      return listed;
+    });
     const chosen=activeDates(dates,session,Date.now());
     requireValid(chosen.length,'missing expiry');
     // Outages in futures discovery or full quotes never suppress the option chain.

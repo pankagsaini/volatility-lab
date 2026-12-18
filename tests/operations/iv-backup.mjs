@@ -23,6 +23,17 @@ for (const sym of symbols) {
   }};
 }
 const dates=[day,'2026-12-22','2026-12-29'];
+{
+  const {omittedDates}=await import('../../operations/iv-backup/capture.mjs');
+  const cutoff=time('13:00:00'),listed={day,cutoff};
+  const db=dbs.NIFTY;
+  db.prepare('INSERT INTO daily VALUES(?,?)').run('listed/2026-12-14',JSON.stringify(dates));
+  assert.deepEqual(await omittedDates(env.NIFTY,dates.slice(1),listed,cutoff-1),[day]);
+  assert.deepEqual(await omittedDates(env.NIFTY,dates.slice(1),listed,cutoff),[]);
+  assert.deepEqual(await omittedDates(env.NIFTY,[...dates,'2027-01-26'],listed,cutoff-1),[]);
+  assert.deepEqual(await omittedDates(env.NIFTY,[day,'2026-12-21',dates[2]],listed,cutoff-1),[dates[1]]);
+  db.prepare('DELETE FROM daily WHERE id=?').run('listed/2026-12-14');
+}
 const periods=['BFO','NFO'].map(exchange=>({exchange,start_time:time('09:15:00'),end_time:time('15:45:00')}));
 const quotes=(key,expiry)=>Array.from({length:51},(_,i)=>{
   const prefix=key.startsWith('BSE')?'BSE_FO|':'NSE_FO|';
