@@ -298,6 +298,15 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-tab="smile"]').click();
     assert.equal(await page.locator('#smileViewSelect, #smileSurface').count(),0);
     assert(await page.locator('#smileMainCanvas').isVisible());
+    assert.equal(await page.locator('#smileMarks strong').count(),5);
+    await page.locator('#smileWidth').selectOption('3');
+    assert(await page.evaluate(()=>{
+      const chart=Chart.getChart('smileMainCanvas');
+      const strikes=chart.data.datasets[0].data;
+      return strikes.length<=7 && strikes.length===document.querySelectorAll('#smileMainTableBody tr').length &&
+        strikes.every((p,i)=>Number.isFinite(p.x) && (!i || p.x>strikes[i-1].x));
+    }));
+    await page.locator('#smileWidth').selectOption('20');
     assert(await page.evaluate(()=>{
       const c=Chart.getChart('smileMainCanvas');
       return c.options.plugins.tooltip.callbacks.label({dataset:c.data.datasets[0],parsed:{y:12.34}})==='IV: 12.34%';

@@ -208,8 +208,8 @@ const ExpiryChain = (() => {
     });
   }
 
-  // The Smile graph and table use the same validated broker legs. OI in
-  // the normalized desk is in thousands; the shared table takes raw counts.
+  // A trade outside the book invalidates the price, not the broker's IV.
+  // Reject ambiguous instruments entirely. Never relax price/Greek checks.
   function smileSnapshot(item) {
     const atm = item?.atm;
     if (!positive(atm) || !item.chain?.some(n => n.k === atm)) return null;
@@ -218,9 +218,12 @@ const ExpiryChain = (() => {
       for (const [side,p,label] of [['call','c','Call'],['put','p','Put']]) {
         const issue = n[p+'SmileIssue'], price = n[p+'Ltp'], oi = n[p+'Oi'];
         const iv = n['u'+label+'Iv'];
-        const ok = !issue && positive(iv);
-        row[side] = [ok ? iv : null, !issue && positive(price) ? price : null,
-          Number.isFinite(oi) && oi >= 0 && !['Missing leg','Duplicate leg'].includes(issue) ? Math.round(oi*1000) : null,
+        const identified = !['Missing leg','Duplicate leg'].includes(issue);
+        const observed = identified && positive(iv);
+        const ok = !issue && observed;
+        row[side+'Flag'] = observed && (issue || n[p+'Wide']) ? issue || 'Wide spread' : '';
+        row[side] = [observed ? iv : null, !issue && positive(price) ? price : null,
+          Number.isFinite(oi) && oi >= 0 && identified ? Math.round(oi*1000) : null,
           ok ? field(n['broker'+label+'Theta']) : null, ok ? field(n['u'+label+'Delta']) : null,
           ok ? field(n['broker'+label+'Gamma']) : null];
         row[side+'Note'] = issue || (positive(price) ? [
@@ -274,6 +277,10 @@ const ExpiryChain = (() => {
           td.textContent = '—';
           if (Number.isFinite(v)) {
             td.textContent = i === 2 ? openInterest(v) : formats[i].format(v);
+            if (i === 0 && row[side+'Flag']) {
+              td.textContent = '○ ' + td.textContent;
+              td.title = 'Indicative broker IV · ' + row[side+'Flag'];
+            }
             if (i === 2) td.title = formats[2].format(v);
           }
           if (i === 1 && row[side+'Note']) {

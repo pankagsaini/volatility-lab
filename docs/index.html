@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-4f6AaM1Hp5kVVmWlGGdMTjX3xEcgtCty5RSXnojHe/8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-WlUl/Gl4avKTpkcPcBCafZoMoT4Tl4Noz8VgQx4E6nA='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -432,7 +432,7 @@
               </span>
             </div>
             <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Term structure chart">
-              <div class="relative" style="height: 410px; min-width: 780px;">
+            <div class="relative" style="height: 410px; min-width: 0;">
                 <canvas id="termMainCanvas"></canvas>
               </div>
             </div>
@@ -494,9 +494,10 @@
           <div class="bg-[#080d16] border border-[#24344d] rounded-xl p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span class="text-xs font-bold uppercase tracking-wider text-slate-200">
-                Volatility smile · 10Δ put to 10Δ call
+                Volatility smile · <span style="color:#38bdf8">Puts</span> · <span style="color:#a78bfa">Calls</span>
               </span>
             </div>
+            <div id="smileMarks" style="display:grid;grid-template-columns:repeat(5,1fr);text-align:center;font-size:12px;color:#cbd5e1;margin:10px 0"></div>
             <div id="smile2dPanel" class="relative" style="height: 390px;">
               <canvas id="smileMainCanvas"></canvas>
             </div>
@@ -596,8 +597,9 @@
           if (!area || area.width < 1) return;
           const unit = chart.options.plugins.directLabelsPlugin.unit || '';
         // Keep the last prices clear of the curves, including a neighbouring series.
+        const term = chart.canvas?.id === 'termMainCanvas';
         const compact = chart.width <= 600 || window.matchMedia?.('(max-height: 500px)')?.matches;
-        const paths = compact ? chart.data.datasets.flatMap((_,i) => {
+        const paths = compact || term ? chart.data.datasets.flatMap((_,i) => {
           if (!chart.isDatasetVisible(i)) return [];
           const nodes = chart.getDatasetMeta(i).data;
           return nodes.flatMap((p,j) => p.skip ? [] : [[!j || nodes[j-1].skip ? p : nodes[j-1],p]]);
@@ -612,7 +614,7 @@
           });
         }
           chart.data.datasets.forEach((ds, dsIdx) => {
-            if (!chart.isDatasetVisible(dsIdx)) return;
+            if (!chart.isDatasetVisible(dsIdx) || ds.hidePointValues) return;
             const points = chart.getDatasetMeta(dsIdx).data.map((pt,i) => {
               const raw = ds.data[i];
               return {pt, value: typeof raw === 'object' ? raw?.y : raw};
@@ -795,6 +797,8 @@
         const selected = typeof activeResTab !== 'undefined' && activeResTab === 'zerodte'
           ? (marketCatalog[activeSymbol] || []).find(item => item.expiry === deskSessionDay)
           : currentRow();
+        const noContract = typeof activeResTab !== 'undefined' && activeResTab === 'zerodte' &&
+          !selected && !!deskSessionDay && (marketCatalog[activeSymbol] || []).some(r => r.expiry > deskSessionDay);
         const stamp = selected?.ivCapturedAt;
         var age = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - Date.parse(stamp)) / 1000;
         const spotStamp = liveTimestamp(selected?.spotQuoteAt);
@@ -802,17 +806,18 @@
         const legsMissing = selected?.atmEvidence === false;
         var fresh = !legsMissing && !!selected?.ivCapturedAt && st.isOpen && (pilot ? pilot.verified : liveSnapshotAccepted) &&
           age >= 0 && age <= 120 && spotAge >= 0 && spotAge <= 120;
-        if (!stamp) setLiveCaptureIntegrity('Awaiting option capture for this expiry', 'text-slate-300', true);
+        if (noContract) setLiveCaptureIntegrity(lastCloudRefresh?.kind === 'unavailable' ? 'Connection unavailable' : '', 'text-slate-300', true);
+        else if (!stamp) setLiveCaptureIntegrity('Awaiting option capture for this expiry', 'text-slate-300', true);
         else if (legsMissing && (pilot || snapshotSource === 'cloud')) setLiveCaptureIntegrity('ATM option evidence incomplete · quotes not live', 'text-violet-300', true);
         else if (pilot) setLiveCaptureIntegrity(fresh ? 'Latest broker capture' : 'Last recorded pilot capture', 'text-slate-300', true);
         else if (lastCloudRefresh.kind === 'unavailable') setLiveCaptureIntegrity('Connection unavailable · showing the dated snapshot', 'text-violet-300');
         else if (snapshotSource === 'cloud') showCaptureState(lastCloudIntegrity, st.isOpen, fresh);
         else setLiveCaptureIntegrity('Last recorded broker capture', 'text-slate-300');
-        txt.textContent = st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
+        txt.textContent = noContract ? 'No listed 0DTE contract' : st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
         const asOf = document.getElementById('snapshotAsOf');
         if (asOf) {
           const loading = !pilot && snapshotSource === 'archive' && ['idle', 'loading'].includes(lastCloudRefresh?.kind);
-          asOf.textContent = !stamp ? 'Awaiting option capture for this expiry' : (pilot ? 'Pilot capture · ' : snapshotSource === 'archive' ? 'Dated archive · ' : 'Snapshot · ')
+          asOf.textContent = noContract ? activeSymbol+' · '+deskSessionDay : !stamp ? '' : (pilot ? 'Pilot capture · ' : snapshotSource === 'archive' ? 'Dated archive · ' : 'Snapshot · ')
             + new Date(stamp).toLocaleString('en-GB', {day:'2-digit', month:'short', year:'numeric',
               hour:'2-digit', minute:'2-digit', timeZone:'Asia/Kolkata'}) + ' IST' + (loading ? ' · loading latest snapshot…' : '');
         }
@@ -1888,7 +1893,8 @@
         const reasons = new Map();
         for (const {reason} of comparisons) if (reason) reasons.set(reason, (reasons.get(reason) || 0) + 1);
         document.getElementById('termForecastSource').textContent = [
-          'DTE-matched EGARCH', ready + ' of ' + list.length + ' expiries' + (ready === 1 ? ' (single point)' : ''),
+          list.filter(row => deskIv(row) !== null).length + '/' + list.length + ' ATM IVs',
+          'DTE-matched EGARCH', ready + '/' + list.length + ' forecasts' + (ready === 1 ? ' (single point)' : ''),
           estimated ? '▲ ' + estimated + ' with estimated sessions' : '',
           ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')'),
           training.length === 1 ? 'Trained through ' + training[0] + ' close' : ''
@@ -1979,14 +1985,15 @@
         const opts = chartOpts('%', false);
         opts.scales.x.type = 'linear';
         opts.scales.x.ticks.minRotation = 0;
-        opts.scales.x.ticks.maxRotation = ctx => ctx.chart.width < 780 ? 45 : 0;
+        opts.scales.x.ticks.maxRotation = 0;
+        opts.scales.x.ticks.autoSkip = false;
         opts.scales.x.title = {display: true, text: 'Days to expiry', color: '#cbd5e1'};
         opts.scales.x.afterBuildTicks = axis => {
           const days = axisDays.filter(Number.isFinite);
           // Thin only the axis text. Keep every contract at its true day spacing.
-          if (axis.chart?.width <= 600 && days.length > 2) {
+          if (axis.chart?.width && days.length > 2) {
             const last = days.at(-1);
-            const spacing = (last - days[0]) * 70 / Math.max(1, axis.chart.width - 70);
+            const spacing = (last - days[0]) * 63 / Math.max(1, axis.chart.width - 125);
             let previous = days[0];
             axis.ticks = [{value: previous}];
             for (const day of days.slice(1,-1)) {
@@ -1999,7 +2006,7 @@
         };
         opts.scales.x.ticks.callback = function(d) {
           const expiry = list[axisDays.indexOf(d)]?.expiry;
-          return expiry && this.chart?.width <= 600 ? shortDeskDate(expiry) : expiry || '';
+          return expiry && this.chart?.width ? shortDeskDate(expiry) : expiry || '';
         };
         opts.scales.x.title.text = 'Listed expiry · spaced by days remaining';
         opts.plugins.tooltip.callbacks = {...opts.plugins.tooltip.callbacks, title: items => items[0]?.raw.expiry || ''};
@@ -2015,29 +2022,58 @@
         window.smileChainDesk.show(snap);
         document.getElementById('smileChainTime').textContent = snap
           ? 'ATM ' + snap.atm.toLocaleString('en-IN') : 'Awaiting a verified ATM strike';
-        if (!r) return;
-        const chain = r.chain || [];
+        const strip = document.getElementById('smileMarks');
+        const source = document.getElementById('smileSource');
+        if (!r) {
+          smileChart?.destroy();
+          smileChart = null;
+          strip.innerHTML = source.textContent = document.getElementById('chainSource').textContent = '';
+          return;
+        }
         var ctx = document.getElementById('smileMainCanvas');
         const marks = OptionsCharts.smile(r);
         const labels = ['10Δ put','25Δ put','ATM','25Δ call','10Δ call'];
-        const smileData = {labels, datasets:[{label:'IV (%)', data:marks.map(m => m ? m.iv : null),
-          borderColor:'#38bdf8', pointRadius:5, showLabels:true, pointValueLabels:'iv', spanGaps:false, tension:0}]};
+        strip.innerHTML = labels.map((label,i) => '<div>'+label+'<br><strong class="mono text-white">'+
+          formatIv(marks[i]?.iv)+'</strong></div>').join('');
+        const points = OptionsCharts.strikeSmile(snap, marks[2], Number(document.getElementById('smileWidth').value));
+        const colors = {ATM:'#fbbf24', put:'#38bdf8', call:'#a78bfa'};
+        const flagged = seg => points[seg.p0DataIndex].flag || points[seg.p1DataIndex].flag;
+        const smileData = {datasets:[{label:'IV (%)', data:points, hidePointValues:true,
+          borderWidth:2, spanGaps:false, tension:0, pointBorderWidth:2,
+          pointRadius:points.map(p => p.side === 'ATM' ? 5 : 3),
+          pointBackgroundColor:points.map(p => p.flag ? '#080d16' : colors[p.side]),
+          pointBorderColor:points.map(p => colors[p.side]),
+          segment:{
+            borderColor:s => flagged(s) ? '#94a3b8' : colors[points[s.p0DataIndex].side === 'put' ? 'put' : 'call'],
+            borderDash:s => flagged(s) ? [4,3] : []
+          }}]};
         const opts = chartOpts('%', false);
-        document.getElementById('chainSource').textContent = 'Θ/day · Γ/pt';
+        opts.plugins.legend.display = false;
+        opts.plugins.tooltip.callbacks.title = items => {
+          const p = items[0]?.raw;
+          return p ? p.x.toLocaleString('en-IN')+' · '+p.side : '';
+        };
+        opts.plugins.tooltip.callbacks.afterLabel = item => item.raw.flag ? 'Indicative · '+item.raw.flag : '';
+        opts.scales.x.type = 'linear';
+        opts.scales.x.afterBuildTicks = axis => {
+          const count = points.length;
+          const slots = Math.min(count, Math.max(2, Math.floor((axis.chart.width - 60)/68)));
+          if (count) axis.ticks = Array.from({length:slots}, (_,i) =>
+            ({value:points[Math.round(i*(count-1)/Math.max(1,slots-1))].x}));
+        };
+        Object.assign(opts.scales.x.ticks, {autoSkip:false, maxRotation:0,
+          callback:v => points.length ? v.toLocaleString('en-IN') : ''});
+        document.getElementById('chainSource').textContent = '○ Indicative IV · Θ/day · Γ/pt';
         const quality = eod.closingQuality(activeSymbol,r.expiry,r.kind);
         if (quality) document.getElementById('chainSource').textContent += ' '+quality;
-        document.getElementById('smileSource').textContent = r.catalogueOnly ? r.expiry + ' · awaiting first option capture' : r.expiry + ' · ' + (r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable') +
-          ' · Captured broker IV';
-        if (chain.some(n => n.cSmileIssue || n.pSmileIssue || n.cWide || n.pWide))
-          document.getElementById('smileSource').textContent += ' · Flagged or wide quotes excluded';
-        if (!r.catalogueOnly && !marks[2]) document.getElementById('smileSource').textContent += ' · '+missingAtmIv(r)+'.';
-        if (!r.catalogueOnly && !marks.some(Boolean)) {
-          const prefix = 'u';
-          const hasIv = chain.some(n=>n[prefix+'CallIv'] > 0 || n[prefix+'PutIv'] > 0);
-          const reason = hasIv ? 'IV is available at other strikes.' :
-            'The broker reported no positive IV for this expiry.';
-          document.getElementById('smileSource').textContent += ' · No ATM or target-delta points. '+reason;
-        }
+        const observed = points.filter(p => Number.isFinite(p.y));
+        const flaggedCount = observed.filter(p => p.flag).length;
+        const time = r.ivCapturedAt ? new Date(r.ivCapturedAt).toLocaleString('en-GB',
+          {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : 'Capture time unavailable';
+        source.textContent = r.catalogueOnly ? r.expiry + ' · awaiting first option capture' :
+          [r.expiry, time, points.length && observed.length+'/'+points.length+' strikes',
+            flaggedCount && flaggedCount+' indicative (○) · excluded from delta wings',
+            !marks[2] && missingAtmIv(r)].filter(Boolean).join(' · ');
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
       }
 
@@ -2896,6 +2932,9 @@
         window._vlDeskInitialized = true;
         window.remainingVolDesk = RemainingVolatility.createDesk(document,ExpiryChain.keys);
         window.smileChainDesk = ExpiryChain.createTable(document,'smile');
+        document.getElementById('smileWidth').addEventListener('change', () => {
+          if (activeResTab === 'smile') renderTab3Smile();
+        });
         window.expiryIvDesk = ExpiryChain.createDesk(document,window.Chart,() => Date.now());
         window.VL_PUBLIC_STATE = JSON.parse(document.getElementById('deskPublicState').textContent);
         window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();

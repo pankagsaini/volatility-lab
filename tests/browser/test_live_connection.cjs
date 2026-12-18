@@ -64,6 +64,15 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
   clock.updateMarketClock();
   assert.match(elements.integrity,/ATM option evidence incomplete/);
   assert.match(elements.marketClockText.textContent,/quotes not live/);
+  Object.assign(clock,{activeResTab:'zerodte',deskSessionDay:'2026-11-13',
+    marketCatalog:{NIFTY:[{expiry:'2026-11-17'}]}});
+  clock.updateMarketClock();
+  assert.match(elements.marketClockText.textContent,/No listed 0DTE/);
+  assert.equal(elements.integrity,'');
+  clock.marketCatalog.NIFTY.push({expiry:clock.deskSessionDay});
+  clock.updateMarketClock();
+  assert.match(elements.integrity,/Awaiting option capture/);
+  assert.match(elements.marketClockText.textContent,/quotes not live/);
 }
 vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/eod-desk.js'),'utf8'),web);
 web.eod = vm.runInContext('createEodDesk({clock:expiryClock})',web);
