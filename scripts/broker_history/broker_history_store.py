@@ -18,7 +18,6 @@ import tempfile
 import zipfile
 from urllib.parse import unquote
 
-import orjson
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -135,8 +134,38 @@ def stamp_us(text):
     return round(parsed.timestamp() * 1000000)
 
 
+def _reject_nonfinite(_):
+    raise ValueError("non-finite JSON number")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("non-finite JSON number")
+    return number
+
+
+def _unique_fields(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON key in archive")
+        obj[key] = value
+    return obj
+
+
+def load_archive_json(raw):
+    """Preserve UTF-8 input and fail the entire member on ambiguous JSON."""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8")
+    return json.loads(raw, parse_constant=_reject_nonfinite, parse_float=_finite_float,
+                      object_pairs_hook=_unique_fields)
+
+
 def revision(items):
-    return hashlib.sha256(orjson.dumps([VERSION, *items])).hexdigest()
+    # Version 1 hashes compact, insertion-ordered UTF-8 metadata.
+    encoded = json.dumps([VERSION, *items], ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def quote_revision(items):
@@ -242,7 +271,7 @@ def broker_expiries(z, rows, out):
     entries = defaultdict(set)
     listed = defaultdict(set)
     for kind, name, _, _ in rows:
-        obj = orjson.loads(gzip.decompress(z.read(name)))
+        obj = load_archive_json(gzip.decompress(z.read(name)))
         if obj.get("provider") != "Upstox":
             raise ValueError("unexpected contract catalogue provider")
         sym = obj["meta"]["symbol"]
@@ -267,7 +296,7 @@ def build_candles(archive, queue, out, symbol_only=None, session_range=None):
         for kind, file, raw, count in db.execute(
             "select kind,file,meta,rows from jobs where state='done' and kind in ('minute','expiries','contracts') order by file"
         ):
-            meta = orjson.loads(raw)
+            meta = load_archive_json(raw)
             if (
                 kind == "minute"
                 and session_range
@@ -294,7 +323,7 @@ def build_candles(archive, queue, out, symbol_only=None, session_range=None):
 
             def produce(write, stats):
                 for _, name, meta, n in rows:
-                    obj = orjson.loads(gzip.decompress(z.read(name)))
+                    obj = load_archive_json(gzip.decompress(z.read(name)))
                     if (
                         obj["provider"] != "Upstox"
                         or obj["meta"] != meta
@@ -361,7 +390,7 @@ def _build_dhan_window(path, out, *, pilot):
 
     def produce(write, stats):
         with zipfile.ZipFile(path) as z:
-            manifest = orjson.loads(z.read("manifest.json"))
+            manifest = load_archive_json(z.read("manifest.json"))
             if manifest["plan_hash"] != dhan.digest(
                 json.dumps([dhan.VERSION, scope], sort_keys=True).encode()
             ) or sorted(z.namelist()) != sorted(["manifest.json"] + [s + ".json" for s, _, _ in scope]):
@@ -370,7 +399,7 @@ def _build_dhan_window(path, out, *, pilot):
                 data = z.read(selector + ".json")
                 if dhan.digest(data) != manifest["sha256"][selector]:
                     raise ValueError("Dhan series digest mismatch: " + selector)
-                obj = orjson.loads(data)
+                obj = load_archive_json(data)
                 if obj["provider"] != "Dhan" or obj["endpoint"] != endpoint or obj["request"] != req:
                     raise ValueError("Dhan series identity mismatch: " + selector)
                 d, _ = dhan.normalize_candles(obj["response"], endpoint, req)
@@ -405,10 +434,10 @@ def _build_dhan_window(path, out, *, pilot):
         with zipfile.ZipFile(path) as z:
             selector, endpoint, req = scope[0]
             raw = z.read("spot.json")
-            manifest = orjson.loads(z.read("manifest.json"))
+            manifest = load_archive_json(z.read("manifest.json"))
             if selector != "spot" or dhan.digest(raw) != manifest["sha256"]["spot"]:
                 raise ValueError("Dhan spot digest mismatch")
-            obj = orjson.loads(raw)
+            obj = load_archive_json(raw)
             if obj["provider"] != "Dhan" or obj["endpoint"] != endpoint or obj["request"] != req:
                 raise ValueError("Dhan spot series identity mismatch")
             d, _ = dhan.normalize_candles(obj["response"], endpoint, req)
@@ -420,7 +449,7 @@ def _build_dhan_window(path, out, *, pilot):
 
     def coverage(write, stats):
         with zipfile.ZipFile(path) as z:
-            manifest = orjson.loads(z.read("manifest.json"))
+            manifest = load_archive_json(z.read("manifest.json"))
         metrics = manifest["coverage"]
         if set(metrics) != {key for key, _, _ in scope}:
             raise ValueError("incomplete Dhan coverage manifest")
@@ -598,7 +627,7 @@ def build_quotes(paths, day, out):
                 continue
             seen.add(digest)
             try:
-                obj = orjson.loads(gzip.decompress(p.read_bytes()))
+                obj = load_archive_json(gzip.decompress(p.read_bytes()))
                 if obj.get("day") != day:
                     raise ValueError("capture day mismatch")
                 if kind == "session_calendar":
@@ -627,7 +656,7 @@ def build_quotes(paths, day, out):
 def build_extra(path, out):
     def produce(write, stats):
         def ingest(raw, name):
-            obj = orjson.loads(gzip.decompress(raw))
+            obj = load_archive_json(gzip.decompress(raw))
             if obj.get("provider") == "Upstox" and obj.get("type") == "1minute_historical_session":
                 left = day_start(obj["day"])
                 for sym, key in SYMBOLS.items():

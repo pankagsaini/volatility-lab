@@ -1,0 +1,2 @@
+# GitHub-hosted Ubuntu x86_64 runner. Refresh the wheel hash when updating uv.
+uv==0.13.8 --hash=sha256:e18a57b8b352eb7c8feb317b9f6f533c8f0ad9673fd6cf34bbe3cf1a9f6a8984

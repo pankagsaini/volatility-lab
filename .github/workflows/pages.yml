@@ -42,7 +42,7 @@ jobs:
           node tests/browser/test_pricing_policy.cjs
       - name: Install locked publishing and forecasting dependencies
         run: |
-          python -m pip install uv==0.13.8
+          python -m pip install --only-binary=:all: --require-hashes -r .github/tools/bootstrap.txt
           uv export --locked --no-dev --group publishing --no-emit-project --output-file "$RUNNER_TEMP/pricing-reader.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/pricing-reader.txt"
       - name: Prepare isolated backup client
@@ -50,7 +50,9 @@ jobs:
         if: github.ref == 'refs/heads/master'
         continue-on-error: true
         timeout-minutes: 3
-        run: python -m pip install --target "$RUNNER_TEMP/drive-client" google-api-python-client==2.202.0 google-auth==2.63.1
+        run: |
+          uv export --locked --project .github/tools --only-group drive --no-emit-project --output-file "$RUNNER_TEMP/drive.txt"
+          python -m pip install --only-binary=:all: --require-hashes --target "$RUNNER_TEMP/drive-client" -r "$RUNNER_TEMP/drive.txt"
       - name: Restore verified private checkpoints
         id: backup_restore
         if: github.ref == 'refs/heads/master' && steps.backup_client.outcome == 'success'
