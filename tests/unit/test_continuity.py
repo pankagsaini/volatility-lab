@@ -261,6 +261,27 @@ def test_optional_token_requires_real_candle_evidence(monkeypatch):
         ops.probe_candles(day, day)
 
 
+def test_overnight_history_delay_does_not_impersonate_a_failed_monitor(monkeypatch):
+    day = NOW.date()
+    morning = (NOW + timedelta(days=1)).replace(hour=7, minute=15)
+    source = Mock(return_value={"status": "success", "data": {"candles": []}})
+    monkeypatch.setattr(ops, "fetch", source)
+    for h, m in [(0, 11), (3, 41), (6, 26), (7, 14)]:
+        assert ops.candle_alerts(day, morning.replace(hour=h, minute=m)) == []
+    source.assert_not_called()
+    assert "returned no candles" in ops.candle_alerts(day, morning)[0]
+    source.return_value["data"]["candles"] = [[NOW.isoformat(), 1, 1, 1, 1, 0, 0]]
+    assert ops.candle_alerts(day, morning) == []
+    assert ops.candle_alerts(day, NOW) == []
+    assert "/intraday/" in source.call_args.args[0]
+    source.return_value = {"status": "error", "data": {"candles": []}}
+    with pytest.raises(ValueError):
+        ops.candle_alerts(day, morning)
+    source.side_effect = OSError
+    with pytest.raises(OSError):
+        ops.candle_alerts(day, morning)
+
+
 def test_calendar_deadline_and_recovery():
     data = {"schema": 1, "years": {}, "verified_through": 2026, "checked_at": NOW.isoformat()}
     assert not ops.calendar_alerts(NOW, data)

@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import gzip
 import json
 import time
@@ -9,6 +9,19 @@ import pytest
 import requests
 
 from scripts import recover_archive_gaps as job
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    # Keep dated tests independent of the runner's time zone and job start.
+    class Clock(datetime):
+        instant = datetime.combine(date.today(), datetime.min.time(), job.IST).replace(hour=20)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+    monkeypatch.setattr(job, "datetime", Clock)
+    return Clock
 
 
 def test_actual_bar_start_is_selected_and_bad_or_duplicate_prices_are_rejected():
@@ -289,3 +302,91 @@ def test_expired_only_does_not_call_broker_or_stay_pending(monkeypatch, tmp_path
     assert job.skip_expired(state, "2026-12-12") == 1
     assert job.skip_expired(state, "2026-12-12") == 0
     assert not job.pending(state["instruments"]["old"], False)
+
+
+def test_unpublished_history_cannot_settle_or_trigger_option_sweep(tmp_path, monkeypatch, clock):
+    from unittest.mock import Mock
+    day = "2026-12-17"
+    request_times = ["09:15", "09:16"]
+    signature = [request_times, "saved"]
+    row = {"digest": "saved", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": request_times}}}
+    (tmp_path / "primary-imports.json").write_text(json.dumps({day: row}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    path = tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz"
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    index = job.SPOT_TOKENS["NIFTY"]
+    option = "NSE_FO|123"
+    good = [day + "T09:15:00+05:30", 10, 10, 10, 10, 0, 0]
+    missing = [day + "T09:16:00+05:30", 12, 12, 12, 12, 1, 0]
+    job.save(path, {"day": day, "plan": signature, "instruments": {
+        index: {"contract": {"kind": "index"}, "empty": ["09:16"], "wanted": request_times,
+                "bars": {"09:15": good}},
+        option: {"contract": {"kind": "CE", "expiry": "2026-12-29"}, "empty": request_times,
+                 "wanted": request_times, "bars": {}},
+    }})
+    store = Mock()
+    store.finished.side_effect = lambda path, plan: plan == signature
+    store.write.side_effect = job.save
+    monkeypatch.setattr(job, "throttle", lambda: None)
+    broker = Mock()
+    monkeypatch.setattr(job.requests, "get", broker)
+    reply = broker.return_value.json
+    reply.return_value = {"status": "success", "data": {"candles": []}}
+
+    def read():
+        return json.loads(gzip.decompress(path.read_bytes()))
+
+    def attempt(hm, explicit=True):
+        clock.instant = datetime.fromisoformat("2026-12-18T" + hm + ":00+05:30")
+        output.write_text("")
+        job.run(tmp_path, explicit_day=day if explicit else None, store=store)
+        return output.read_text()
+
+    assert "checked=" not in attempt("02:47", False)
+    assert "checked=" not in attempt("07:14")
+    assert "checked=" not in attempt("10:00")
+    broker.assert_not_called()
+    store.write.assert_not_called()
+    assert "checked=" not in attempt("07:15")
+    assert broker.call_count == 1 and "NSE_INDEX" in broker.call_args.args[0]
+    store.finish.assert_not_called()
+    assert read()["counts"]["confirmedEmpty"] == 0
+    assert read()["instruments"][option]["unverifiedEmpty"] == request_times
+
+    def packet(rows):
+        return {"status": "success", "data": {"candles": rows}}
+    reply.side_effect = [packet([good, missing]), packet([]), packet([]), packet([good, missing]), packet([missing])]
+    assert "checked=" not in attempt("07:20")
+    assert broker.call_count == 3
+    assert read()["instruments"][index]["bars"] == {"09:15": good, "09:16": missing}
+    assert read()["instruments"][option]["empty"] == []
+    assert "checked=" not in attempt("07:49")
+    assert broker.call_count == 3
+    store.finish.assert_not_called()
+    assert "checked=" not in attempt("07:50")
+    store.finish.assert_not_called()
+    assert broker.call_count == 4
+    assert "history-v2" in attempt("08:21")
+    assert broker.call_count == 6
+    assert read()["instruments"][option]["bars"] == {"09:16": missing}
+    assert read()["instruments"][option]["empty"] == ["09:15"]
+    assert "retryEmptyAfter" not in read()["instruments"][option]
+    store.finish.assert_called_once_with(path, [*signature, "history-v2"])
+
+
+def test_empty_option_requires_an_independent_later_confirmation(tmp_path, monkeypatch, clock):
+    from unittest.mock import Mock
+    clock.instant = datetime.fromisoformat("2026-12-18T07:20:00+05:30")
+    item = {"contract": {"kind": "PE", "expiry": "2026-12-22"}, "wanted": ["10:45"], "bars": {}, "empty": []}
+    state = {"historyReady": True, "day": "2026-12-17", "instruments": {"NSE_FO|345": item}}
+    broker = Mock(return_value=None)
+    monkeypatch.setattr(job, "download", broker)
+    with ThreadPoolExecutor(1) as pool:
+        for minute in (0, 15, 30):
+            clock.instant = datetime.fromisoformat("2026-12-18T07:20:00+05:30") + timedelta(minutes=minute)
+            assert not job.recover(state, tmp_path / "data", "2026-12-18", pool, [2], set(),
+                                   time.monotonic() + 10, phase="options")
+            assert item["empty"] == ([] if minute < 30 else ["10:45"])
+    assert broker.call_count == 2
+    assert not job.pending(item, False)

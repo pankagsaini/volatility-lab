@@ -15,6 +15,16 @@ FIRST_SESSION = date(2026, 12, 4)  # Last session in the five-index manual archi
 SCAN_DAYS = 7
 
 
+def history_start(day):
+    """Earliest historical attempt, not evidence that the broker has published."""
+    return datetime.combine(day + timedelta(days=1), time(7, 15), IST)
+
+
+def history_deferred(day, now):
+    """Keep the same-day intraday route and reserve the live session for IV."""
+    return day != now.date() and (now < history_start(day) or time(8, 30) <= now.time() < time(16, 30))
+
+
 def import_backlog(receipts, today):
     """Unverified dates outside the rolling scan, independent of native minute gaps."""
     pending = []
@@ -55,7 +65,8 @@ def recent(runs, cutoff):
 def pass_name(day, sources, historical):
     """Identify a completed pass by session, collector inventories and API phase."""
     digest = sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:20]
-    phase = "history" if historical else "intraday"
+    # Earlier history receipts could be issued for an unpublished day.
+    phase = "history-v2" if historical else "intraday"
     return f"upstox-checked-{day}-{digest}-{phase}"
 
 
@@ -87,21 +98,20 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
             if coverage[symbol]["missingNativeRanges"]:
                 gaps[symbol] = row["digest"]
 
-    if not gaps or recent(list_runs(ARCHIVE), now - timedelta(minutes=20)):
+    if not gaps or history_deferred(day, now) or recent(list_runs(ARCHIVE), now - timedelta(minutes=20)):
         return None
     recovery = list_runs(RECOVERY)
     # A green run may have hit the instrument cap. Only a matching receipt
     # proves that every symbol in this pass was checked.
-    if recent(recovery, now - timedelta(minutes=5)):
+    cooldown = timedelta(minutes=5 if day == now.date() else 30)
+    if recent(recovery, now - cooldown):
         return None
     if recent([r for r in recovery if r["conclusion"] != "success"], now - 2 * HOUR):
         return None
     if recovery:
         if checked(pass_name(key, gaps, True), recovery):
             return None
-        # Give the usual 02:47 IST run time to recheck empty intraday results.
-        history_due = datetime.combine(day + timedelta(days=1), time(3, 30), IST)
-        if now < history_due and checked(pass_name(key, gaps, False), recovery):
+        if day == now.date() and checked(pass_name(key, gaps, False), recovery):
             return None
     return RECOVERY, key
 
