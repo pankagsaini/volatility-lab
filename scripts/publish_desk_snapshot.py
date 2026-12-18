@@ -16,7 +16,7 @@ DOCS = a.ROOT/"docs"
 
 def fetch(s):
     a.check(s in a.KEYS)
-    origin = re.search(r"const origin = '(https://vl-desk-reader\.[a-z0-9-]+\.workers\.dev)'",
+    origin = re.search(r"const origin = '(https://vl-desk-static\.[a-z0-9-]+\.workers\.dev)'",
                        (DOCS/"scripts/d1-feed.js").read_text(encoding="utf-8"))[1]
     r = requests.get(origin+"/v1/"+s, timeout=(6, 18), allow_redirects=False)
     a.check(r.status_code == 200 and len(r.content) <= 8_000_000)

@@ -1,0 +1,20 @@
+name = "vl-desk-publisher"
+main = "publisher-worker.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat","enable_ctx_exports"]
+workers_dev = false
+preview_urls = false
+keep_vars = true
+
+# ACCOUNT is the owning account ID. Keep STATIC_EDITOR in Worker secrets, with
+# Individual Workers Editor access only to vl-desk-static. Never commit it.
+[[services]]
+binding = "READER"
+service = "vl-desk-reader"
+
+[triggers]
+crons = ["* 3-16 * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1

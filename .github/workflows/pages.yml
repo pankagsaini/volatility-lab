@@ -141,7 +141,7 @@ jobs:
           if [[ "$VL_CAPTURE_SOURCE" == cloudflare ]]; then
             python -m scripts.publish_desk_snapshot
           else
-            sed -i "s|const origin = 'https://vl-desk-reader[^']*';|const origin = '';|" docs/scripts/d1-feed.js
+            sed -i "s|const origin = 'https://vl-desk-static[^']*';|const origin = '';|" docs/scripts/d1-feed.js
           fi
       - name: Save the secondary-index publication
         uses: actions/cache/save@v4

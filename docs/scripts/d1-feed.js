@@ -1,6 +1,6 @@
 // Each live refresh uses one complete group. Never join partial chains from different clocks.
 const D1Feed = (() => {
-  const origin = 'https://vl-desk-reader.pankajsaini2148.workers.dev';
+  const origin = 'https://vl-desk-static.pankajsaini2148.workers.dev';
   const groups = {primary:['NIFTY','BANKNIFTY'], secondary:['SENSEX','FINNIFTY','MIDCPNIFTY']};
   const keys={NIFTY:'NSE_INDEX|Nifty 50',BANKNIFTY:'NSE_INDEX|Nifty Bank',SENSEX:'BSE_INDEX|SENSEX',
     FINNIFTY:'NSE_INDEX|Nifty Fin Service',MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
