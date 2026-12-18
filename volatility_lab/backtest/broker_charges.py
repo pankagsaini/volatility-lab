@@ -3,6 +3,8 @@ from volatility_lab.runtime.settings import data_dir as runtime_data_dir
 from volatility_lab import PACKAGE_ROOT
 from datetime import date, datetime, timezone
 from pathlib import Path
+from math import isfinite
+from numbers import Real
 import json
 from volatility_lab.storage.unified_history import LIVE_SPEC
 
@@ -55,26 +57,48 @@ def charge(day, segment, arg3, arg4, arg5='buy', brokerage=20.0, *, exchange="NS
       - charge(day, segment, price, quantity, action, brokerage=20.0) -> dict
       - charge(day, segment, side_int, price, quantity, brokerage=20.0) -> dict
     """
-    if isinstance(arg5, (int, float)) and not isinstance(arg5, bool) and arg3 in (-1, 1):
-        side_int = int(arg3)
-        price = float(arg4)
-        quantity = float(arg5)
-        action = 'buy' if side_int > 0 else 'sell'
+    try:
+        if isinstance(day, datetime):
+            trade_date = day.date()
+        else:
+            trade_date = date.fromisoformat(str(day))
+    except ValueError as error:
+        raise ValueError("A dated transaction is required") from error
+    if trade_date < date(2021, 1, 1):
+        raise ValueError("Outside reviewed transaction history")
+    product = str(segment).strip().lower()
+    if product not in {"opt", "option", "options", "fut", "future", "futures"}:
+        raise ValueError("Unknown derivatives product")
+    is_opt = product.startswith("opt")
+    r = rates(trade_date, exchange=exchange)
+    if isinstance(arg5, Real) and not isinstance(arg5, bool):
+        if isinstance(arg3, bool) or not isinstance(arg3, Real) or arg3 not in (-1, 1):
+            raise ValueError("Expected numeric position side -1 or 1")
+        action = "buy" if arg3 == 1 else "sell"
+        price, quantity = arg4, arg5
     else:
-        price = float(arg3)
-        quantity = float(arg4)
-        action = 'sell' if str(arg5).lower() in ('sell', '-1', 'short') else 'buy'
-
-    if arg5 == 'exercise':
-        if not str(segment).lower().startswith('opt'):
+        side = str(arg5).strip().lower()
+        action = {"buy": "buy", "long": "buy", "1": "buy", "sell": "sell",
+                  "short": "sell", "-1": "sell", "exercise": "exercise"}.get(side)
+        if action is None:
+            raise ValueError("Unknown transaction side")
+        price, quantity = arg3, arg4
+    if any(isinstance(v, bool) or not isinstance(v, Real) or not isfinite(v)
+           for v in (price, quantity, brokerage)):
+        raise ValueError("Expected finite transaction inputs")
+    price, quantity = float(price), float(quantity)
+    if quantity <= 0 or not quantity.is_integer() or brokerage < 0 or not isfinite(price * quantity):
+        raise ValueError("Invalid quantity, brokerage or turnover")
+    if action == 'exercise':
+        if not is_opt:
             raise ValueError("Exercise STT applies to options only")
         # Official intrinsic settlement has no exchange-side buy/sell execution.
         return dict(Brokerage=0.0, STT=exercise_stt(day, price, quantity), Exchange=0.0,
                     IPFT=0.0, SEBI=0.0, GST=0.0, **{'Stamp duty': 0.0})
 
-    r = rates(day, exchange=exchange)
-    turnover = abs(price * quantity)
-    is_opt = str(segment).lower().startswith('opt')
+    if price <= 0:
+        raise ValueError("Execution price must be positive")
+    turnover = price * quantity
     order_brokerage = float(brokerage)
     if not is_opt:
         order_brokerage = min(order_brokerage, turnover * 0.0005)
@@ -101,7 +125,10 @@ def charge(day, segment, arg3, arg4, arg5='buy', brokerage=20.0, *, exchange="NS
 def exercise_stt(expiry_day, intrinsic, long_quantity):
     """Purchaser STT on intrinsic cash settlement for the reviewed 2021+ option archive."""
     day = date.fromisoformat(str(expiry_day)[:10])
-    if day < date(2021, 1, 1) or intrinsic < 0 or long_quantity < 0:
+    if (day < date(2021, 1, 1)
+            or any(isinstance(v, bool) or not isinstance(v, Real) or not isfinite(v) or v < 0
+                   for v in (intrinsic, long_quantity)) or not float(long_quantity).is_integer()
+            or not isfinite(intrinsic * long_quantity)):
         raise ValueError("Invalid exercise date, intrinsic value or long quantity")
     return round(intrinsic * long_quantity * (0.0015 if day >= date(2026, 4, 1) else 0.00125), 2)
 

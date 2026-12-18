@@ -20,7 +20,7 @@ from scripts import audit_derived_prices as audit
 
 
 def ohlc(scale=1.0):
-    dates = pd.bdate_range(end='2026-11-13', periods=230)
+    dates = pd.DatetimeIndex(ef.sessions('2025-11-01', '2026-11-13')[-230:])
     returns = np.random.default_rng(42).normal(0, .01 * scale, len(dates))
     close = 100 * np.exp(np.cumsum(returns))
     close *= 100 / close[-1]  # Two different paths with identical final close.

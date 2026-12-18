@@ -115,17 +115,25 @@ class ReplayReader(DriveReader):
 
 
 def existing_archive_token():
-    # This existing Dhan reader is already used to read captures in combined broker history.
+    from scripts.archive_access import grant, READ_SCOPE
+    settings = grant("reader")
     data = {
         "grant_type": "refresh_token",
-        "client_id": os.environ["DHAN_DRIVE_CLIENT_ID"].strip(),
-        "client_secret": os.environ["DHAN_DRIVE_CLIENT_SECRET"].strip(),
-        "refresh_token": os.environ["DHAN_DRIVE_REFRESH_TOKEN"].strip(),
+        **(settings or {
+            "client_id": os.environ["DHAN_DRIVE_CLIENT_ID"].strip(),
+            "client_secret": os.environ["DHAN_DRIVE_CLIENT_SECRET"].strip(),
+            "refresh_token": os.environ["DHAN_DRIVE_REFRESH_TOKEN"].strip(),
+        }),
     }
+    if settings:
+        data["scope"] = READ_SCOPE
     with requests.post(TOKEN_URI, data=data, timeout=(10, 30), allow_redirects=False) as response:
         if response.status_code != 200:
             raise DriveUnavailable(f"Existing Drive authorization failed (HTTP {response.status_code})")
-        return response.json()["access_token"]
+        body = response.json()
+        if settings and set(str(body.get("scope", "")).split()) != {READ_SCOPE}:
+            raise DriveUnavailable("Unexpected archive reader scope")
+        return body["access_token"]
 
 
 @contextmanager

@@ -87,7 +87,7 @@ def test_api_import_is_readonly_and_routes_validate(monkeypatch):
     after = sorted(str(p.relative_to(PACKAGE_ROOT)) for p in PACKAGE_ROOT.rglob("*") if p.is_file() and "__pycache__" not in str(p))
     assert before == after
     async def get(path):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://127.0.0.1:8000") as client:
             return await client.get(path)
     for path in ["/api/candles?symbol=../../private", "/api/vol-surface?range=nan",
                  "/api/option-chain?expiry=../../file", "/api/vol-surface?mode=wrong"]:
@@ -100,3 +100,29 @@ def test_api_import_is_readonly_and_routes_validate(monkeypatch):
     monkeypatch.setattr(web_data, "get_market_summary", fail)
     response = asyncio.run(get("/api/market-summary"))
     assert response.status_code == 503 and "private-token-for-test" not in response.text
+
+
+def test_local_workstation_origin_and_peer_guards():
+    import asyncio
+    import httpx
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from volatility_lab.ui.web_server import app, websocket_endpoint
+
+    origin = 'http://127.0.0.1:8000'
+
+    async def exercise():
+        for host in ('127.0.0.1', '192.0.2.2'):
+            transport = httpx.ASGITransport(app=app, client=(host, 50123))
+            async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
+                response = await client.get('/openapi.json', headers={'origin': origin})
+                assert response.status_code == (200 if host == '127.0.0.1' else 403)
+                assert (await client.get('/openapi.json', headers={'origin': 'https://outside.invalid'})).status_code == 403
+                if host == '127.0.0.1':
+                    assert (await client.get('/openapi.json', headers={'host': 'outside.invalid'})).status_code == 400
+            for headers in [{}, {'origin': 'https://outside.invalid'}]:
+                ws = SimpleNamespace(client=SimpleNamespace(host=host), headers=headers, close=AsyncMock())
+                await websocket_endpoint(ws)
+                ws.close.assert_awaited_once_with(code=1008)
+
+    asyncio.run(exercise())

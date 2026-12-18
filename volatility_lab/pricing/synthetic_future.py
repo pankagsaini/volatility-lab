@@ -185,6 +185,10 @@ def calculate(
         future_quote = None
     if future_contract and str(future_contract.get('expiry'))[:10] != str((future_quote or {}).get('expiry'))[:10]:
         future_quote = None
+    if not future_quote and future_contract and str(future_contract.get('expiry'))[:10] == str(expiry)[:10]:
+        future_quote = {'expiry': str(expiry)[:10]}
+    if future_quote and future_contract and future_contract.get('lot_size') is not None:
+        future_quote = dict(future_quote, lot_size=future_contract['lot_size'])
     selected = select_model(
         [{'expiry': expected_expiry, 'strike_price': atm_k,
           'call_options': {'market_data': ce_row.to_dict()}, 'put_options': {'market_data': pe_row.to_dict()}}],

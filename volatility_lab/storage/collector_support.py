@@ -172,7 +172,7 @@ def protect(raw, decrypt=False):
     if isinstance(raw, str):
         raw = raw.encode('utf-8')
     if os.name != 'nt' or not hasattr(ctypes, 'windll'):
-        return raw
+        raise RuntimeError("Windows DPAPI required for local token storage")
 
     crypt32 = ctypes.windll.crypt32
     kernel32 = ctypes.windll.kernel32

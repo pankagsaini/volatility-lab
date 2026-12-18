@@ -336,8 +336,9 @@ class DriveCandles:
     """Persist only gap data in its own folder using the existing Drive writer."""
 
     def __init__(self, directory):
-        from scripts.dhan_options_downloader import DriveMirror, drive_credentials
-        self.mirror = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], directory, drive_credentials(),
+        from scripts.dhan_options_downloader import DriveMirror
+        from scripts.archive_access import backup_credentials
+        self.mirror = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], directory, backup_credentials(),
                                   history_name="upstox-gap-candles")
         self.files = self.mirror._list_children(self.mirror.history_id)
         self.index = directory / "settled.json"

@@ -309,12 +309,16 @@ def get_option_chain_table(symbol: str, expiry: Optional[str] = None) -> Dict[st
     # listed future with the exact option expiry; never borrow a monthly forward for a weekly.
     future_contract = matching_futures[0] if len(matching_futures) == 1 else None
     future_quote = None
+    if len(matching_futures) > 1:
+        future_quote = {'expiry': str(expiry)[:10]}  # Ambiguous match cannot select another source.
     if future_contract:
+        future_quote = {'expiry': str(expiry)[:10]}
         future_symbol = future_contract.get('tradingsymbol') or future_contract.get('trading_symbol')
         quote = (content.get('quotes') or {}).get(f'NFO:{future_symbol}')
         if isinstance(quote, dict):
             future_quote = dict(quote)
             future_quote['expiry'] = str(future_contract.get('expiry'))[:10]
+            future_quote['lot_size'] = future_contract.get('lot_size')
 
     from synthetic_future import determine_forward
     spot_quote = content.get('spot_quote') if isinstance(content.get('spot_quote'), dict) else {}

@@ -378,7 +378,7 @@ const server = http.createServer((request,response) => {
       const leg = {option_greeks:{iv:17.25},market_data:{ltp:100}};
       const records = ['NIFTY','BANKNIFTY'].map((sym,i) => ({label:sym+'|2026-12-08',retrieved_at:stamp,
         data:[{expiry:'2026-12-08',underlying_key:i?'NSE_INDEX|Nifty Bank':'NSE_INDEX|Nifty 50',
-          strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:{...leg,instrument_key:'CE'},put_options:{...leg,instrument_key:'PE'}}]}));
+          strike_price:i?55000:25000,underlying_spot_price:i?55000:25000,call_options:{...leg,instrument_key:'NSE_FO|CE'},put_options:{...leg,instrument_key:'NSE_FO|PE'}}]}));
       await cold.route('https://script.google.com/**',route=>route.abort());
       await cold.route('**/latest-snapshot.json',route=>route.fulfill({json:{provider:'Upstox',schema:1,mode:'snapshot',
         status:'complete',day:'2026-12-02',retrieved_at:stamp,nfo_session_validated:true,records,closing_risk:{
@@ -465,7 +465,7 @@ const server = http.createServer((request,response) => {
       await pilotPage.clock.setFixedTime(new Date(stamp));
       const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
       const leg = {option_greeks:{iv:17.25},market_data:{ltp:100,oi:2500}};
-      const row = key => ({underlying_key:key,expiry,strike_price:25000,underlying_spot_price:25000,call_options:{...leg,instrument_key:'CE'},put_options:{...leg,instrument_key:'PE'}});
+      const row = key => ({underlying_key:key,expiry,strike_price:25000,underlying_spot_price:25000,call_options:{...leg,instrument_key:(key.startsWith('BSE_')?'BSE_FO|':'NSE_FO|')+'CE'},put_options:{...leg,instrument_key:(key.startsWith('BSE_')?'BSE_FO|':'NSE_FO|')+'PE'}});
       const pilot = {feed:'index-pilot',schema:1,provider:'Upstox',mode:'snapshot',status:'complete',day,retrieved_at:stamp,
         exchange_session:{day,start:Date.parse(stamp)-120000,end:Date.parse(stamp)+3600000},
         catalogue:{day,indices:Object.fromEntries(Object.keys(keys).map(sym=>[sym,{option_expiries:[expiry],
@@ -570,7 +570,7 @@ const server = http.createServer((request,response) => {
           const spot = i ? 55050 : 25350;
           return {label:sym+'|2026-11-23',retrieved_at:stamp,data:[{
             expiry:'2026-11-23',underlying_key:i?'NSE_INDEX|Nifty Bank':'NSE_INDEX|Nifty 50',
-            underlying_spot_price:spot,strike_price:spot,call_options:{...leg,instrument_key:'CE'},put_options:{...leg,instrument_key:'PE'}
+            underlying_spot_price:spot,strike_price:spot,call_options:{...leg,instrument_key:'NSE_FO|CE'},put_options:{...leg,instrument_key:'NSE_FO|PE'}
           }]};
         });
         const snapshot = {provider:'Upstox',schema:1,mode:'snapshot',status:'complete',

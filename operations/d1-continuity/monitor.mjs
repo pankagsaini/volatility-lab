@@ -10,20 +10,30 @@ export async function inspect(env,symbol,day,hours,now){
   const result=await env[symbol].prepare('SELECT minute,expiry,call_iv,put_iv FROM iv WHERE minute BETWEEN ? AND ?')
     .bind(times[0],last).all();
   const index=env['EOD_'+symbol];
-  const rows=await index.prepare("SELECT minute,COUNT(*) AS n FROM chains WHERE minute BETWEEN ? AND ? GROUP BY minute")
+  const rows=await index.prepare("SELECT minute,expiry FROM chains WHERE minute BETWEEN ? AND ?")
     .bind(times[0],last).all();
-  const books=await index.prepare("SELECT minute,COUNT(*) AS n FROM books WHERE minute BETWEEN ? AND ? GROUP BY minute")
+  const books=await index.prepare("SELECT minute,label,expected,received,fresh,usable FROM books WHERE minute BETWEEN ? AND ?")
     .bind(times[0],last).all();
-  const complete=times.filter(t=>{
+  const depth=[],empty=[],missing=[];
+  for(const t of times){
     const listed=dates.filter(d=>d>day||t<cutoff);
-    return listed.length && result.results.some(r=>r.minute===t && r.expiry===listed[0] && r.call_iv>0 && r.put_iv>0)
-      && rows.results.some(r=>r.minute===t&&r.n>=listed.length)
-      && books.results.some(r=>r.minute===t&&r.n>=listed.length+1);
-  });
-  const count=complete.length,missing=times.filter(t=>!complete.includes(t));
-  const ok=times.length>0&&!missing.length&&!omitted.length&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
-  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count,missing,omitted});
-  return {ok,missing};
+    const chains=new Set(rows.results.filter(r=>r.minute===t).map(r=>r.expiry));
+    const groups=new Map(books.results.filter(r=>r.minute===t).map(r=>[r.label,r]));
+    const paired=result.results.some(r=>r.minute===t && r.expiry===listed[0] && r.call_iv>0 && r.put_iv>0);
+    if(!listed.length||!paired||!groups.has('reference')||!listed.every(d=>chains.has(d)&&groups.has(d)))missing.push(t);
+    // A liquid reference or later expiry cannot mask an empty front book.
+    // Distant unpriced groups are reported separately and do not page the owner.
+    const front=groups.get(listed[0]);
+    if(front&&!(front.expected>=front.received&&front.received>=front.fresh&&front.fresh>=front.usable&&front.usable>0)){
+      empty.push(t);
+    }
+    depth.push({minute:t,expiry:listed[0],wanted:front?.expected,received:front?.received,
+      fresh:front?.fresh,usable:front?.usable,emptyLater:listed.slice(1).filter(d=>groups.get(d)?.usable===0).length});
+  }
+  const count=times.length-missing.length;
+  const ok=times.length>0&&!empty.length&&!missing.length&&!omitted.length&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
+  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count,missing,omitted,empty,depth});
+  return {ok,missing,empty,depth};
 }
 export function match(symbol,day,frame,up,now) {
   const fresh=t=>Number.isSafeInteger(t)&&now-t<=6000&&t<=now+1000;
@@ -37,7 +47,7 @@ export function match(symbol,day,frame,up,now) {
   const ts=[frame.spotAt,atm[1].statsAt,atm[2].statsAt];
   if(Math.max(...ts)-Math.min(...ts)>3000||ts.some(t=>Math.floor(t/minute)!==up.minute/minute))return 'clock';
   // Alert only. A broker discrepancy must never alter a source observation.
-  const delta=Math.abs((atm[1].iv+atm[2].iv-up.call_iv-up.put_iv)/2);
+  const delta=Math.max(Math.abs(atm[1].iv-up.call_iv),Math.abs(atm[2].iv-up.put_iv));
   return delta<=2 && Math.abs(frame.spot/up.spot-1)<=0.003 ? 'matched':'divergence';
 }
 export async function compare(env,symbol,day,mode='compare'){

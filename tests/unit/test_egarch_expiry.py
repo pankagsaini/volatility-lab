@@ -65,6 +65,7 @@ def test_insufficient_history_withholds_egarch_but_keeps_ewma():
                                      '2026-11-11T16:15:00+05:30')
     assert np.isnan(result['EGARCH expiry RV'])
     assert '500' in result['EGARCH status']
+    assert result['Comparison ready'] is False
     assert result['EWMA expiry RV'] > 0
 
 

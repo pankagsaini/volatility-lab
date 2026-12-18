@@ -15,13 +15,21 @@ class TestPricingSelection(unittest.TestCase):
         book = dict(bid_price=198, ask_price=202, bid_qty=100, ask_qty=100, timestamp=self.stamp)
         self.chain = [dict(expiry=self.expiry, strike_price=25000,
                            call_options={'market_data':deepcopy(book)}, put_options={'market_data':deepcopy(book)})]
-        self.future = dict(expiry=self.expiry, bid=25019, ask=25021, bid_qty=100, ask_qty=100, timestamp=self.stamp)
+        self.future = dict(lot_size=65, expiry=self.expiry, bid=25019, ask=25021, bid_qty=100, ask_qty=100, timestamp=self.stamp)
 
     def test_exact_expiry_precedence(self):
         selection = select_model(self.chain, **self.args, future_quote=self.future)
         self.assertEqual((selection['model'],selection['source'],selection['forward']), ('black76','listed_future',25020))
         self.future['expiry'] = '2026-11-24'
         self.assertEqual(select_model(self.chain, **self.args, future_quote=self.future)['source'],'synthetic_forward')
+
+    def test_matched_future_must_be_synchronous_tight_and_executable(self):
+        for change in (dict(lot_size=None), dict(bid_qty=64), dict(ask_qty=1),
+                       dict(ask=25100), dict(timestamp='2026-11-13T04:29:54Z')):
+            decision = select_model(self.chain, **self.args, future_quote={**self.future, **change})
+            self.assertIsNone(decision['model'])
+        self.chain[0]['put_options']['market_data']['timestamp'] = '2026-11-13T04:29:54Z'
+        self.assertIsNone(select_model(self.chain, **self.args, future_quote=self.future)['model'])
 
     def test_strict_three_percent_boundary_and_one_wide_leg(self):
         for spread in [2.999,3,3.001,20]:

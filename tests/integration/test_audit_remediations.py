@@ -75,7 +75,7 @@ def _synthetic_ohlc(n_days=260, daily_ret=0.01, end_date="2026-10-16"):
     end_d = pd.Timestamp(end_date).date()
     all_days = [
         d.date() for d in pd.date_range("2025-01-01", end_d)
-        if d.weekday() < 5 and d.date() not in market_calendar.HOLIDAYS
+        if market_calendar.is_trading_day(d.date(), include_special=True)
     ]
     dates = all_days[-n_days:]
     prices = [24000.0]
@@ -184,7 +184,7 @@ class TestTrack1MathAndForecasting(unittest.TestCase):
 
         # 2. Verify Friday-to-Monday weekend forecast is NOT crushed by -29.5% calendar ratio
         df = _synthetic_ohlc(260, daily_ret=0.01, end_date="2026-10-16")  # Friday Oct 16, 2026
-        snap_vol_pct = vol_lib.rv_snapshot(df)["ewma_next_session_vol"] * 100.0
+        snap_vol_pct = vol_lib.rv_snapshot(expiry_forecast._one_year_window(vol_lib.validate_ohlc(df)))["ewma_next_session_vol"] * 100.0
         # Evaluate at Friday 15:45 IST for Monday Oct 19, 2026 expiry (1 trading session, 3 calendar days)
         res_mon = expiry_forecast.expiry_forecast(df, "2026-10-19", "2026-10-16T15:45:00+05:30", iv=16.0)
         self.assertAlmostEqual(res_mon["EWMA expiry RV"], snap_vol_pct, places=4)
@@ -737,9 +737,14 @@ class TestTrack9MasterAuditAnd6StrategyBacktest(unittest.TestCase):
         with collector_support.serialized("unit_test_lock", timeout=5):
             pass
         raw_token = b"test_secret_token_bytes"
-        enc = collector_support.protect(raw_token)
-        dec = collector_support.unprotect(enc)
-        self.assertEqual(dec, raw_token)
+        if sys.platform == "win32":
+            enc = collector_support.protect(raw_token)
+            self.assertNotEqual(enc, raw_token)
+            self.assertEqual(collector_support.unprotect(enc), raw_token)
+        else:
+            for operation in (collector_support.protect, collector_support.unprotect):
+                with self.assertRaisesRegex(RuntimeError, "DPAPI"):
+                    operation(raw_token)
         with tempfile.TemporaryDirectory() as td:
             df_test = pd.DataFrame({"Date": ["2026-11-06"], "Close": [24200.0]})
             csv1 = Path(td) / "order1.csv"
@@ -1284,7 +1289,7 @@ class TestTrack10DataIntegrityAndPackaging(unittest.TestCase):
         expiry = '2026-11-17'
         res_fut = determine_forward(
             [], spot=25000.0, rate=0.06,
-            future_quote={'expiry': expiry, 'timestamp': quote_time, 'bid_qty': 100, 'ask_qty': 100, 'bid_price': 25034.0, 'ask_price': 25036.0},
+            future_quote={'expiry': expiry, 'lot_size': 65, 'timestamp': quote_time, 'bid_qty': 100, 'ask_qty': 100, 'bid_price': 25034.0, 'ask_price': 25036.0},
             expiry=expiry, as_of=quote_time, spot_timestamp=quote_time,
         )
         self.assertEqual(res_fut['source'], 'listed_future')

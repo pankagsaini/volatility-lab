@@ -23,4 +23,4 @@ The date index is generated from the baseline manifest. Run `python scripts/sess
 | Historical research evidence | [Alpha study](research/alpha/) contains experiment outputs and holdout results. [Freeze study](research/freeze/) contains policy decisions, closed rows, source hashes and stress results. Their assumptions are recorded in the [study reports](../handbook/reviews/README.md). |
 | Private source data | Raw broker responses, Drive captures and the private combined database remain in their respective stores. See [broker history](../handbook/broker-history.md) and the [collector runbook](../handbook/operations.md). |
 
-The historical [ledger](backtest/ledger.json) records earlier research simulations. On the public Backtest tab the user supplies the trade legs and rules. [Custom backtests](../handbook/custom-backtests.md)
+The historical [ledger](backtest/ledger.json) records earlier research simulations. The public website has retired Backtest and Paper Trading. [Custom backtests](../handbook/custom-backtests.md) describes the earlier research workflow.
