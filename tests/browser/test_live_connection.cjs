@@ -835,7 +835,10 @@ async function main() {
       const rows=rawChain('NIFTY',expiry,28900);
       for (const r of rows) {
         r.underlying_key=key;
-        for (const o of [r.call_options,r.put_options]) o.market_data.quote_timestamp=stamp;
+        for (const o of [r.call_options,r.put_options]) {
+          o.market_data.quote_timestamp=stamp;
+          if (sym==='SENSEX') o.instrument_key=o.instrument_key.replace('NSE_FO|','BSE_FO|');
+        }
       }
       const spot={instrument_token:key,last_price:28920.05,timestamp:stamp};
       rows.forEach(r=>{r.underlying_spot_price=spot.last_price;});
@@ -843,7 +846,7 @@ async function main() {
         {label:sym+'|'+expiry,retrieved_at:stamp,data:rows}]};
       const normalize = obj=>web.normalizeLiveSnapshot(obj,{[sym]:key}).catalog[sym][0];
       assert.equal(normalize(payload).brokerAtmIv,20);
-      for(const test of ['hole','above','below','zero','put','key']) {
+      for(const test of ['hole','above','below','zero','put','key','segment','reused']) {
         const copy=clone(payload), rec=copy.records[1], center=rec.data.find(r=>r.strike_price===28900);
         if (test==='hole') rec.data=rec.data.filter(r=>r!==center);
         if (test==='above') rec.data=rec.data.filter(r=>r.strike_price>spot.last_price);
@@ -851,6 +854,8 @@ async function main() {
         if (test==='zero') center.call_options.option_greeks.iv=center.put_options.option_greeks.iv=0;
         if (test==='put') center.put_options.option_greeks.iv=null;
         if (test==='key') delete center.put_options.instrument_key;
+        if (test==='segment') center.put_options.instrument_key=(sym==='SENSEX'?'NSE_FO|':'BSE_FO|')+'987';
+        if (test==='reused') center.put_options.instrument_key=rec.data[0].call_options.instrument_key;
         const row=normalize(copy);
         assert.equal(row.atmEvidence,false,sym+' '+test);
         assert.equal(row.brokerAtmIv,null);

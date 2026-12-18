@@ -9,26 +9,30 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.research.alpha_research_replay import Candidate
+from scripts.research.alpha_research_cycles import metrics, sufficient
 
 
 def main(folder):
     for root in (folder, folder / "holdout"):
         ledger = pd.read_csv(root / "trades.csv.gz")
         data = pd.read_csv(root / "metrics.csv")
-        known = []
+        known, eligible = [], []
         for row in data.itertuples(index=False):
-            closed = ledger[
+            sample = ledger[
                 (ledger.strategy == row.strategy)
                 & (ledger.factor == row.factor)
                 & (ledger.split == row.split)
-                & (ledger.status == "closed")
-                & ledger["net" + str(row.ticks)].notna()
             ]
+            # Recompute on the complete ledger. A CSV flag or diagnostic
+            # manifest cannot turn candle marks into executable observations.
+            eligible.append(not sample.empty and sufficient(metrics(sample, row.ticks)))
+            closed = sample[(sample.status == "closed") & sample["net" + str(row.ticks)].notna()]
             labels = closed[closed.regime.isin(["Low", "Typical", "Elevated"])]
             known.append(labels.day.nunique())
         data["regime_identified_days"] = known
+        data["execution_qualified"] = eligible
         data["strict_risk_gate"] = (
-            (data.regime_identified_days >= 30)
+            data.execution_qualified & (data.regime_identified_days >= 30)
             & (data.known_regimes >= 2)
             & (data.pf >= 1.25)
             & (data.net > 0)
@@ -57,18 +61,23 @@ def main(folder):
                     )
             pd.DataFrame(paired).to_csv(root / "matched-horizons.csv", index=False)
             gates = pd.read_csv(root / "gates.csv")
-            strict = data.query("factor==1 and ticks==2 and split=='validation'").set_index("strategy").strict_risk_gate
-            gates["strict_validation_pass"] = gates.strategy.map(strict)
+            validation = data.query("factor==1 and ticks==2 and split=='validation'").set_index("strategy")
+            strict = validation.strict_risk_gate & validation.execution_qualified
+            gates["strict_validation_pass"] = gates.strategy.map(strict).eq(True)
             if "holdout_diagnostic_run" not in gates:
                 gates["holdout_diagnostic_run"] = gates.finalist
-            gates["finalist"] = gates.strict_validation_pass & gates.cycle4_pass & gates.stable
-            gates.to_csv(root / "gates.csv", index=False)
             registered = root / "finalists.json"
             diagnostic = root / "diagnostic-manifest.json"
             if not diagnostic.exists():
                 diagnostic.write_bytes(registered.read_bytes())
+            # A review can remove an existing selection, never admit a diagnostic.
+            prior = json.loads(registered.read_text())
+            names = {Candidate(**c).name for c in prior}
+            gates["finalist"] = (gates.strict_validation_pass & gates.cycle4_pass.eq(True)
+                                 & gates.stable.eq(True) & gates.finalist.eq(True) & gates.strategy.isin(names))
             admitted = set(gates.loc[gates.finalist, "strategy"])
-            finalists = [c for c in json.loads(diagnostic.read_text()) if Candidate(**c).name in admitted]
+            finalists = [c for c in prior if Candidate(**c).name in admitted]
+            gates.to_csv(root / "gates.csv", index=False)
             registered.write_text(json.dumps(finalists, indent=2))
             # Checkpoint signs in chronological validation blocks, holding all rules fixed.
             sub = ledger[(ledger.factor == 1) & (ledger.status == "closed") & ledger.net2.notna()].copy()

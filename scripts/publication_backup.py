@@ -103,11 +103,12 @@ def sync(mode, root, mirror, scratch, now):
 
 
 def main(mode):
-    from scripts.dhan_options_downloader import DriveMirror, drive_credentials
+    from scripts.dhan_options_downloader import DriveMirror
+    from scripts.archive_access import backup_credentials
     now = datetime.now(timezone.utc)
     root = Path(os.environ["RUNNER_TEMP"])
     with TemporaryDirectory() as scratch:
-        mirror = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], Path(scratch), drive_credentials(),
+        mirror = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], Path(scratch), backup_credentials(),
                              history_name="publication-checkpoints-v1")
         sync(mode, root, mirror, Path(scratch), now)
     if mode == "save":

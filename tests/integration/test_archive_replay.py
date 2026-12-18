@@ -19,8 +19,8 @@ def report(stamp='2026-11-13T10:30:00+05:30'):
     for strike in (24950, 25000, 25050):
         rows.append({
             'expiry': '2026-11-17', 'underlying_key': 'NSE_INDEX|Nifty 50', 'strike_price': strike, 'underlying_spot_price': 25000,
-            'call_options': {'option_greeks': {'iv': 20, 'delta': .5}, 'market_data': {'ltp': 100}},
-            'put_options': {'option_greeks': {'iv': 22, 'delta': -.5}, 'market_data': {'ltp': 95}},
+            'call_options': {'instrument_key': f'NSE_FO|{strike}', 'option_greeks': {'iv': 20, 'delta': .5}, 'market_data': {'ltp': 100}},
+            'put_options': {'instrument_key': f'NSE_FO|{strike+1}', 'option_greeks': {'iv': 22, 'delta': -.5}, 'market_data': {'ltp': 95}},
         })
     return {
         'schema': 1, 'provider': 'Upstox', 'mode': 'snapshot', 'status': 'complete',
@@ -34,6 +34,14 @@ def report(stamp='2026-11-13T10:30:00+05:30'):
             {'label': 'NIFTY|2026-11-17', 'retrieved_at': stamp, 'data': rows},
         ],
     }
+
+
+@pytest.mark.parametrize("bad", [None, "BSE_FO|25001", "NSE_FO|", "NSE_FO|24950", "NSE_FO|25000"])
+def test_invalid_legacy_option_identity_is_never_accepted(bad):
+    payload = report()
+    payload['records'][1]['data'][1]['put_options']['instrument_key'] = bad
+    with pytest.raises(ValueError, match="instrument"):
+        validate_report(payload, historical=True)
 
 
 def test_retain_saved_snapshot_preserves_broker_data_and_rejects_ineligible_replacement(tmp_path, monkeypatch):

@@ -55,7 +55,9 @@ def book(quote, as_of, max_age=120):
     if book_issue(bid, ask, buy.get("quantity", quote.get("bid_qty")), sell.get("quantity", quote.get("ask_qty"))):
         return None
     mid = (bid+ask)/2
-    return {'mid': mid, 'spread': 100*(ask-bid)/mid, 'timestamp': timestamp(stamp)}
+    size = min(number(buy.get("quantity", quote.get("bid_qty"))),
+               number(sell.get("quantity", quote.get("ask_qty"))))
+    return {'mid': mid, 'depth': size, 'spread': 100*(ask-bid)/mid, 'timestamp': timestamp(stamp)}
 
 
 def recorded_inputs(payload, symbol, as_of):
@@ -103,6 +105,7 @@ def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate
     spot_ok = spot is not None and spot > 0 and fresh(spot_timestamp, as_of, max_quote_age_seconds)
     candidates = [n for n in chain_rows if str(n.get('expiry', ''))[:10] == str(expiry)[:10]
                   and (number(n.get('strike_price', n.get('strike'))) or 0) > 0]
+    call = put = None
     if candidates and spot_ok:
         node = min(candidates, key=lambda n: (abs(float(n.get('strike_price', n.get('strike')))-spot),
                                             float(n.get('strike_price', n.get('strike')))))
@@ -119,8 +122,18 @@ def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate
                 forward = parity_implied_forward(strike, call['mid'], put['mid'], years, result['rate'])
                 if math.isfinite(forward) and forward > 0:
                     result['synthetic_forward'] = forward
-    future = book(future_quote, as_of, max_quote_age_seconds)
-    if not weekly and future and str((future_quote or {}).get('expiry', ''))[:10] == str(expiry)[:10]:
+    if (not weekly and isinstance(future_quote, dict)
+            and str(future_quote.get('expiry', ''))[:10] == str(expiry)[:10]):
+        future = book(future_quote, as_of, min(5, max_quote_age_seconds))
+        lot = number(future_quote.get('lot_size'))
+        stamps = [timestamp(spot_timestamp), future and future['timestamp']]
+        if candidates:
+            stamps.extend([call and call['timestamp'], put and put['timestamp']])
+        if not (spot_ok and future and lot and lot.is_integer() and lot > 0
+                and future['depth'] >= lot and future['spread'] < 0.1 and all(stamps)
+                and (max(stamps)-min(stamps)).total_seconds() <= 5):
+            result['reason'] = 'Matched future failed time, spread or lot checks'
+            return result
         result.update(model='black76', source='listed_future', forward=future['mid'],
                       confidence='VALIDATED_BOOK', reason='Fresh future with matching expiry', expiry=str(expiry)[:10])
     elif result['synthetic_forward'] is not None:

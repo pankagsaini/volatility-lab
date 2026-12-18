@@ -19,6 +19,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 import uvicorn
 
 import web_data
@@ -60,6 +61,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"], www_redirect=False)
+
+
+@app.middleware("http")
+async def local_browser_only(request, call_next):
+    origin = request.headers.get("origin")
+    if (not request.client or request.client.host not in ("127.0.0.1", "::1")
+            or (origin is not None and origin not in LOCAL_BROWSER_ORIGINS)):
+        return JSONResponse({"error": "Local access required"}, status_code=403)
+    return await call_next(request)
 
 
 def unavailable():
@@ -175,7 +188,8 @@ def api_backtest_summary():
 async def websocket_endpoint(websocket: WebSocket):
     """Real-time market ticks, live IST clock, and market status streaming."""
     origin = websocket.headers.get("origin")
-    if origin is not None and origin not in LOCAL_BROWSER_ORIGINS:
+    if (not websocket.client or websocket.client.host not in ("127.0.0.1", "::1")
+            or origin not in LOCAL_BROWSER_ORIGINS):
         await websocket.close(code=1008)
         return
     await websocket.accept()
@@ -210,7 +224,7 @@ def main():
     initialize_references(data_dir())
 
     print(f"Starting Volatility Lab FastAPI Workstation on http://127.0.0.1:{port}...")
-    uvicorn.run(app, host='127.0.0.1', port=port, log_level='info')
+    uvicorn.run(app, host='127.0.0.1', port=port, log_level='info', proxy_headers=False)
 
 if __name__ == '__main__':
     main()

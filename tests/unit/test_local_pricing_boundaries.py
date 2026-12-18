@@ -53,7 +53,7 @@ def test_monitor_refresh_preserves_depth_and_broker_only_expiries(tmp_path, monk
     expiries = ['2026-12-15', '2026-12-29', '2027-01-25', '2027-02-23', '2031-06-24']
     monitor.nfo = pd.DataFrame([
         dict(name='NIFTY', expiry=date.fromisoformat(day), strike=25000, instrument_type=kind,
-             instrument_key=day+kind, tradingsymbol=day+kind)
+             instrument_key=day+kind, lot_size=65, tradingsymbol=day+kind)
         for day in expiries for kind in ('CE', 'PE', 'FUT')
     ])
     monkeypatch.setattr(monitor, 'masters', lambda *a: None)
@@ -135,7 +135,7 @@ def test_future_or_conflicting_books_cannot_price_atm_with_listed_future():
     from volatility_lab.core.quote_quality import assess_quote
     expiry, t = '2026-12-29', '2026-12-11T15:20:00+05:30'
     later = '2026-12-11T15:20:04+05:30'
-    future = dict(expiry=expiry, timestamp=t, bid=25020.75, ask=25021.25, bid_qty=75, ask_qty=75)
+    future = dict(expiry=expiry, lot_size=65, timestamp=t, bid=25020.75, ask=25021.25, bid_qty=75, ask_qty=75)
     for fields, expected in [({'timestamp':t}, True), ({'timestamp':later}, False),
                              ({'timestamp':t, 'quote_timestamp':'2026-12-09T13:00:00+05:30'}, False)]:
         rows = [dict(expiry=expiry, strike=25000, option_type=k, bid=m-.25, ask=m+.25, bid_qty=75,

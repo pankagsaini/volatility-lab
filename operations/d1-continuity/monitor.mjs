@@ -12,7 +12,7 @@ export async function inspect(env,symbol,day,hours,now){
   const index=env['EOD_'+symbol];
   const rows=await index.prepare("SELECT minute,COUNT(*) AS n FROM chains WHERE minute BETWEEN ? AND ? GROUP BY minute")
     .bind(times[0],last).all();
-  const books=await index.prepare("SELECT minute,COUNT(*) AS n FROM books WHERE minute BETWEEN ? AND ? GROUP BY minute")
+  const books=await index.prepare("SELECT minute,COUNT(*) AS n,SUM(expected) AS wanted,SUM(received) AS received,SUM(fresh) AS fresh,SUM(usable) AS usable FROM books WHERE minute BETWEEN ? AND ? GROUP BY minute")
     .bind(times[0],last).all();
   const complete=times.filter(t=>{
     const listed=dates.filter(d=>d>day||t<cutoff);
@@ -21,9 +21,12 @@ export async function inspect(env,symbol,day,hours,now){
       && books.results.some(r=>r.minute===t&&r.n>=listed.length+1);
   });
   const count=complete.length,missing=times.filter(t=>!complete.includes(t));
-  const ok=times.length>0&&!missing.length&&!omitted.length&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
-  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count,missing,omitted});
-  return {ok,missing};
+  // A stored response can be empty. Keep capture coverage distinct from quote quality.
+  const depth=books.results.map(({minute,wanted,received,fresh,usable})=>({minute,wanted,received,fresh,usable}));
+  const empty=depth.filter(r=>!(r.wanted>0&&r.received>0&&r.fresh>0&&r.usable>0)).map(r=>r.minute);
+  const ok=times.length>0&&!empty.length&&!missing.length&&!omitted.length&&rows.meta.size_after<350000000&&result.meta.size_after<350000000;
+  if(!ok)await put(env[symbol],'continuity/latest-warning',{day,last,count,missing,omitted,empty,depth});
+  return {ok,missing,empty,depth};
 }
 export function match(symbol,day,frame,up,now) {
   const fresh=t=>Number.isSafeInteger(t)&&now-t<=6000&&t<=now+1000;
@@ -37,7 +40,7 @@ export function match(symbol,day,frame,up,now) {
   const ts=[frame.spotAt,atm[1].statsAt,atm[2].statsAt];
   if(Math.max(...ts)-Math.min(...ts)>3000||ts.some(t=>Math.floor(t/minute)!==up.minute/minute))return 'clock';
   // Alert only. A broker discrepancy must never alter a source observation.
-  const delta=Math.abs((atm[1].iv+atm[2].iv-up.call_iv-up.put_iv)/2);
+  const delta=Math.max(Math.abs(atm[1].iv-up.call_iv),Math.abs(atm[2].iv-up.put_iv));
   return delta<=2 && Math.abs(frame.spot/up.spot-1)<=0.003 ? 'matched':'divergence';
 }
 export async function compare(env,symbol,day,mode='compare'){

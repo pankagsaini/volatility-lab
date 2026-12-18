@@ -1,6 +1,7 @@
 """Expiry variance matching; consistent trading-session horizon annualization (with fast horizon caching)."""
 from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
 from datetime import date, timedelta
+from hashlib import sha256
 from functools import cached_property, lru_cache
 import numpy as np
 import pandas as pd
@@ -13,8 +14,8 @@ except ImportError:
     IST = ZoneInfo('Asia/Kolkata')
 from market_calendar import MIN_SUPPORTED_YEAR, LAST_SOURCED_HOLIDAY_YEAR, expiry_close, is_trading_day, last_trading_day_on_or_before, session_window
 
-VERSION = 'expiry-v7-stable-garch265'
-TERM_VERSION = 'term-v5-egarch-projection'
+VERSION = 'expiry-v8-aligned-garch'
+TERM_VERSION = 'term-v6-aligned-egarch'
 ESTIMATED_CALENDAR = 'Estimated weekday horizon'
 CALENDAR_SOURCE = 'https://nsearchives.nseindia.com/content/circulars/FAOP71777.pdf'
 
@@ -59,7 +60,19 @@ def _completed_history(frame, cutoff_date):
     elapsed = sessions(last + timedelta(days=1), cutoff_date)
     if elapsed:
         raise ValueError('Latest completed session is missing; refresh underlying history.')
-    return data
+    from volatility_lab.forecasting.egarch import TRAINING_RETURNS
+    window = data.tail(TRAINING_RETURNS + 1)
+    if list(window.index.date) != sessions(window.index[0], last):
+        raise ValueError('Missing or unexpected completed session in training history.')
+    return window
+
+
+def _training_receipt(history):
+    # The first close anchors the first return. Include it in the digest.
+    digest = sha256()
+    for day, close in history.Close.items():
+        digest.update(f'{day.date()} {float(close).hex()}\n'.encode('ascii'))
+    return {'Training from': str(history.index[0].date()), 'Training SHA256': digest.hexdigest()}
 
 
 def _one_year_window(data):
@@ -76,7 +89,7 @@ def _prepare_one_year_slice(frame, cutoff_date):
 
 def _get_base_expiry_models(data: pd.DataFrame) -> tuple[float, np.ndarray | None, str]:
     """The GARCH MLE itself is cached on the complete return sequence."""
-    ewma_rv_pct = 100 * rv_snapshot(data)['ewma_next_session_vol']
+    ewma_rv_pct = 100 * rv_snapshot(_one_year_window(data))['ewma_next_session_vol']
 
     garch_vars = None
     garch_status = 'Ready'
@@ -105,7 +118,8 @@ def expiry_forecast(frame, expiry, as_of, iv=None):
     if years <= 0:
         raise ValueError('Expiry has elapsed at the quote valuation time.')
     cutoff = completed_cutoff(now)
-    data, last = _prepare_one_year_slice(frame, cutoff)
+    data = _completed_history(frame, cutoff)
+    last = data.index[-1].date()
 
     dates = sessions(last + timedelta(days=1), expiry)
     if not dates or len(dates) > HORIZON_CAP:
@@ -119,7 +133,8 @@ def expiry_forecast(frame, expiry, as_of, iv=None):
     result = {
         'Expiry': str(expiry),
         'As of': now.isoformat(),
-        'Training through': str(last),
+        'Training through': str(last), 'Training returns': len(data) - 1,
+        **_training_receipt(data),
         'DTE': years * 365.0,
         'Trading sessions': len(dates),
         'Session equivalents': total_weights,
@@ -246,18 +261,22 @@ class TermStructureForecast:
             raise ValueError("Expiry is not a verified trading session.")
         if same_day(expiry, self.quote):
             raise ValueError(SAME_DAY_STATUS)
-        _, year, anchor = self._training
+        history, year, anchor = self._training
         last = anchor.date()
         count = estimated_session_count(last, expiry) if estimated else len(sessions(last + timedelta(days=1), expiry))
         if not 0 < count <= HORIZON_CAP:
             raise ValueError('Unsupported expiry forecast horizon.')
         from volatility_lab.forecasting.egarch import SIMULATIONS, SEED
         variances, status, observations, ewma_daily = self._models
-        value = np.nan if variances is None else float(100 * np.sqrt(TRADING_SESSIONS_PER_YEAR * variances[:count].mean()))
+        valid = (variances is not None and len(variances) >= count and
+                 np.isfinite(variances[:count]).all() and (variances[:count] > 0).all())
+        value = float(100 * np.sqrt(TRADING_SESSIONS_PER_YEAR * variances[:count].mean())) if valid else np.nan
         ewma_total = float(ewma_daily * count)
-        matched = not estimated and last == self.quote.date() and self.quote >= anchor
+        matched = bool(valid and observations == len(history) - 1 and not estimated
+                       and last == self.quote.date() and self.quote >= anchor)
         return {
             'Expiry': str(expiry), 'Training through': str(last),
+            **_training_receipt(history),
             'EGARCH expiry RV': value, 'EGARCH status': status,
             'EWMA expiry RV': float(100 * np.sqrt(TRADING_SESSIONS_PER_YEAR * ewma_total / count)),
             'EWMA total variance': ewma_total,
@@ -270,7 +289,7 @@ class TermStructureForecast:
             'Forecast as of': anchor.isoformat(),
             'Quote as of': self.quote.isoformat(),
             'Comparison ready': matched,
-            'Forecast basis': 'Estimated session count' if estimated else ('Same close' if matched else 'Previous close · reference'),
+            'Forecast basis': 'Estimated session count' if estimated else ('Unavailable' if not valid else 'Same close' if matched else 'Previous close · reference'),
         }
 
 

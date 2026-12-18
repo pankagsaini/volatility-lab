@@ -100,6 +100,8 @@ def validate_report(obj, *, historical=False):
                 raise ValueError('Invalid option-chain record')
             expiry=parts[1]
             strikes = set()
+            instruments = set()
+            chain_spot = None
             for row in data:
                 if not isinstance(row,dict) or str(row.get('expiry') or '')[:10]!=expiry:
                     raise ValueError('Option-chain expiry does not match its record label')
@@ -117,9 +119,26 @@ def validate_report(obj, *, historical=False):
                         for key in ('option_greeks', 'market_data')
                     )):
                         raise ValueError('Malformed option leg')
+                    if leg is not None:
+                        token = leg.get('instrument_key')
+                        if (not isinstance(token, str) or not token.startswith('NSE_FO|')
+                                or not token[7:] or '|' in token[7:] or any(ch.isspace() for ch in token)
+                                or token in instruments):
+                            raise ValueError('Missing, reused or foreign option instrument')
+                        instruments.add(token)
                 spot=number(row.get('underlying_spot_price'))
                 if spot is None or spot<=0:
                     raise ValueError('Option-chain row has no valid underlying spot')
+                if chain_spot is not None and chain_spot != spot:
+                    raise ValueError('Inconsistent underlying spot')
+                chain_spot = spot
+            if chain_spot not in strikes:
+                grid = sorted(strikes)
+                if not grid[0] < chain_spot < grid[-1]:
+                    raise ValueError('Unbracketed underlying spot')
+                hi = next(i for i, k in enumerate(grid) if k > chain_spot)
+                if grid[hi] - grid[hi-1] != min(b-a for a, b in zip(grid, grid[1:])):
+                    raise ValueError('Incomplete ATM strike grid')
             option_labels+=1
         elif not isinstance(data,(list,dict)):
             raise ValueError('Invalid instrument record')

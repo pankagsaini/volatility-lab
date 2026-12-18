@@ -17,7 +17,7 @@ assert(!html.includes('bsmGreeks(') && !html.includes('bsmIvDec('));
 const clone = x=>JSON.parse(JSON.stringify(x));
 function item(spread=2) {
   const expiry='2026-11-17', stamp=new Date(now).toISOString();
-  return {expiry,atm:25000,spot:25000,dte:4,rate:.06,dividend:.0142,snapshotId:stamp,spotQuoteAt:stamp,
+  return {expiry,lotSize:65,atm:25000,spot:25000,dte:4,rate:.06,dividend:.0142,snapshotId:stamp,spotQuoteAt:stamp,
     brokerAtmIv:22,chain:[{k:25000,cBid:200-spread,cAsk:200+spread,pBid:200-spread,pAsk:200+spread,
       cBidQty:100,cAskQty:100,pBidQty:100,pAskQty:100,cQuoteAt:stamp,pQuoteAt:stamp,
       uCallIv:22,uPutIv:22}], futureBook:{expiry,fBid:25019,fAsk:25021,fBidQty:100,fAskQty:100,fQuoteAt:stamp}};
@@ -78,7 +78,13 @@ r.chain[0].cBidQty=0;assert.equal(web.selectOptionPricing(r).source,'cost_of_car
 r=item();r.rate=null;assert.equal(web.selectOptionPricing(r).model,null,'No assumed rate');
 r=item(3);delete r.futureBook;r.dividend=null;assert.equal(web.selectOptionPricing(r).model,null,'No assumed dividend');
 r=item();r.futureBook.fQuoteAt=new Date(now-121000).toISOString();r.chain[0].pBid=201;
-assert.equal(web.selectOptionPricing(r).model,'black76'); // Locked/narrow valid books still permitted.
+assert.equal(web.selectOptionPricing(r).model,null,'An expired matched future must not silently switch sources');
+for (const change of [{fQuoteAt:null},{fAsk:25200},{fBidQty:64},{fAskQty:1},{lotSize:0}]) {
+  const test=item(); Object.assign(test.futureBook,change);
+  assert.equal(web.selectOptionPricing(test).model,null);
+}
+delete r.futureBook;
+assert.equal(web.selectOptionPricing(r).model,'black76');
 r.chain[0].pBid=203;assert.equal(web.selectOptionPricing(r).source,'cost_of_carry_forward','Crossed book cannot set parity');
 r.spotQuoteAt=new Date(now-121000).toISOString();assert.equal(web.selectOptionPricing(r).model,null);
 r=item();r.dte=0;assert.equal(web.selectOptionPricing(r).model,null);

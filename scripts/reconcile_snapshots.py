@@ -89,11 +89,21 @@ def centre_row(sym, expiry, rows):
     spot = rows[0]['underlying_spot_price']
     check(positive(spot))
     grid = {}
+    seen = set()
+    prefix = 'BSE_FO|' if sym == 'SENSEX' else 'NSE_FO|'
     for row in rows:
         k = row['strike_price']
         check(row['underlying_key'] == KEYS[sym] and row['expiry'] == expiry and
               positive(k) and k not in grid and positive(row.get('underlying_spot_price'))
               and row['underlying_spot_price'] == spot)
+        for side in SIDES:
+            leg = row.get(side)
+            if not leg:
+                continue
+            token = leg.get('instrument_key')
+            check(isinstance(token, str) and token.startswith(prefix) and len(token) > len(prefix)
+                  and '|' not in token[len(prefix):] and not any(c.isspace() for c in token) and token not in seen)
+            seen.add(token)
         grid[k] = row
     return grid[atm_strike(grid, spot)]
 
@@ -344,9 +354,10 @@ def encode(data):
 class Archive:
     """Content-addressed, private recovery packs. Never update a Google snapshot."""
     def __init__(self, path):
-        from scripts.dhan_options_downloader import DriveMirror, drive_credentials
+        from scripts.dhan_options_downloader import DriveMirror
+        from scripts.archive_access import backup_credentials
         self.path = path
-        self.mirror = DriveMirror(os.environ['DHAN_STAGING_FOLDER_ID'], path, drive_credentials(),
+        self.mirror = DriveMirror(os.environ['DHAN_STAGING_FOLDER_ID'], path, backup_credentials(),
                                   history_name='upstox-eod-recovery')
         self.folder = self.mirror.history_id
         permissions = self.mirror.service.permissions().list(fileId=self.folder, fields='permissions(type)').execute()

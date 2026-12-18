@@ -46,6 +46,8 @@ for(const symbol of symbols){
   const leg={statsAt:ts,iv:15};
   const sample={source:'Nubra',symbol,day,mode:'live',spot:100,spotAt:ts,asof:ts,rows:[{expiry:day,chain:[[100,leg,leg]]}]};
   assert.equal(match(symbol,day,sample,up,ts),'matched');
+  const cancelled={...sample,rows:[{expiry:day,chain:[[100,{...leg,iv:23},{...leg,iv:7}]]}]};
+  assert.equal(match(symbol,day,cancelled,up,ts),'divergence');
   assert.equal(match(symbol,day,sample,{...up,atm:90},ts),'unpaired');
   assert.equal(match(symbol,day,sample,{...up,expiry:dates[1]},ts),'unpaired');
   assert.equal(match(symbol,day,sample,up,ts+7000),'clock');
@@ -128,8 +130,14 @@ for(const file of ['latest-snapshot.json','secondary-latest-snapshot.json']){
   assert.equal(await publication(file,day,hours,due,reply(snapshot)),true);
   assert.equal(await publication(file,day,hours,due,reply({...snapshot,retrieved_at:new Date(start).toISOString()})),false);
 }
-const valid=Object.fromEntries(symbols.map(s=>[s,{day,contracts:{'2026-12-24':[]},forecast:{training_through:day}}]));
+const valid=Object.fromEntries(symbols.map(s=>[s,{day,as_of:new Date(end).toISOString(),exchange:s==='SENSEX'?'BSE':'NSE',
+  spot:100,contracts:{'2026-12-24':{strikes:[[100,15,1,16,2]]}},forecast:{training_through:day}}]));
 assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:valid})),true);
+for(const strikes of [[],[[100,null,1,null,1]],[[100,15,1,16,2],[100,10,3,14,2]]]){
+  const copy=structuredClone(valid);
+  copy.NIFTY.contracts['2026-12-24'].strikes=strikes;
+  assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:copy})),false);
+}
 valid.NIFTY.day='2026-12-16';
 assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:valid})),false);
 assert.equal(await publication('index-research.json',day,hours,final,reply({indices:valid})),true);
@@ -190,6 +198,19 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   const missing=[start+minute];
   const db2={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),run:()=>true,
     all:()=>({results:[{minute:start,expiry:day,call_iv:11,put_iv:12,n:3}],meta:{size_after:10}})})})};
-  assert.deepEqual(await inspect({NIFTY:db2,EOD_NIFTY:db2},'NIFTY',day,hours,start+3*minute),{ok:false,missing});
+  const warning=await inspect({NIFTY:db2,EOD_NIFTY:db2},'NIFTY',day,hours,start+3*minute);
+  assert.equal(warning.ok,false);
+  assert.deepEqual(warning.missing,missing);
+  assert.deepEqual(warning.empty,[start]);
+  const quality={wanted:12,received:12,fresh:10,usable:6};
+  const probe={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),run:()=>true,
+    all:()=>({results:[start,start+minute].map(minute=>({minute,expiry:day,call_iv:11,put_iv:12,n:3,...quality})),meta:{size_after:10}})})})};
+  const audit=()=>inspect({NIFTY:probe,EOD_NIFTY:probe},'NIFTY',day,hours,start+3*minute);
+  assert.equal((await audit()).ok,true);
+  quality.usable=0;
+  const empty=await audit();
+  assert.equal(empty.ok,false);
+  assert.deepEqual(empty.missing,[]);
+  assert.deepEqual(empty.empty,[start,start+minute]);
   console.log('Startup failure, retry, stale replay, single missed trigger, close omissions and profile expiry passed.');
 }

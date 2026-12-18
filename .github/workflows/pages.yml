@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/master'
     env:
       VL_CAPTURE_SOURCE: ${{ vars.VL_CAPTURE_SOURCE || 'cloudflare' }}
     runs-on: ubuntu-latest
@@ -23,11 +24,13 @@ jobs:
       manifest_sha256: ${{ steps.state_digest.outputs.sha256 }}
       dashboard_script: ${{ steps.state_digest.outputs.dashboard_script }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - name: Verify browser calculations
@@ -54,14 +57,16 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         env:
-          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
-          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
-          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+          VL_DRIVE_MODE: ${{ vars.VL_DRIVE_MODE }}
+          VL_ARCHIVE_WRITER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_WRITER || '' }}
+          DHAN_DRIVE_CLIENT_ID: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
         run: PYTHONPATH="$RUNNER_TEMP/drive-client" python -m scripts.publication_backup restore
       - name: Use sealed Cloudflare marks with dated Google fallback
         if: github.ref == 'refs/heads/master' && env.VL_CAPTURE_SOURCE == 'cloudflare'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/verified-marks
           key: verified-marks-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -70,16 +75,18 @@ jobs:
         if: github.ref == 'refs/heads/master' && env.VL_CAPTURE_SOURCE == 'cloudflare'
         timeout-minutes: 5
         env:
-          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
-          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
-          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+          VL_DRIVE_MODE: ${{ vars.VL_DRIVE_MODE }}
+          VL_ARCHIVE_READER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_READER || '' }}
+          DHAN_DRIVE_CLIENT_ID: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
         run: |
           export VL_PRIMARY_CACHE="$RUNNER_TEMP/verified-marks"
           echo "VL_PRIMARY_CACHE=$VL_PRIMARY_CACHE" >> "$GITHUB_ENV"
           python -m scripts.primary_publication || echo "::warning::Primary history unavailable. Using previously verified marks and dated Google captures."
       - name: Restore verified annual exchange calendars
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/exchange-calendar
           key: exchange-calendar-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -111,7 +118,7 @@ jobs:
             python scripts/daily_candle_history.py --retain docs/daily-candle-history.json
           fi
       - name: Restore dated aggregate history from trusted master builds
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/surface-checkpoint
           key: surface-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -127,7 +134,7 @@ jobs:
           UNIFIED_IV_SEED_SHA256: ${{ vars.UNIFIED_IV_SEED_SHA256 }}
         run: python scripts/publish_chart_history.py --checkpoint "$RUNNER_TEMP/surface-checkpoint"
       - name: Restore the latest secondary-index publication
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/index-checkpoint
           key: index-research-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -144,20 +151,20 @@ jobs:
             sed -i "s|const origin = 'https://vl-desk-static[^']*';|const origin = '';|" docs/scripts/d1-feed.js
           fi
       - name: Save the secondary-index publication
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/index-checkpoint
           key: index-research-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify refreshed publication
         run: node tests/browser/test_frontend.cjs --published-history
       - name: Save verified annual exchange calendars
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/exchange-calendar
           key: exchange-calendar-v1-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Save validated aggregate history
         if: steps.history.outputs.updated == 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/surface-checkpoint
           key: surface-history-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -169,7 +176,7 @@ jobs:
         if: steps.pricing.outcome == 'failure'
         run: python scripts/refresh_pricing_inputs.py --retain --output docs/pricing-inputs.json
       - name: Retain dated exchange closes across publications
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/eod-checkpoint
           key: eod-chains-v1-${{ github.run_id }}-${{ github.run_attempt }}
@@ -192,7 +199,9 @@ jobs:
         run: |
           node ../scripts/dashboard-assets.cjs --seal
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
-          sha256sum favicon-192.png sitemap.xml expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json scripts/*.js scripts/*.css vendor/* > release.sha256
+          test -s index-pilot-history.json
+          for f in expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json; do test -s "$f"; done
+          sha256sum index.html *.json favicon-192.png sitemap.xml scripts/*.js scripts/*.css vendor/* > release.sha256
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Measure the uncompressed site before deployment
         id: site_size
@@ -212,7 +221,7 @@ jobs:
           PY
       - name: Flag oversized publications
         if: ${{ !cancelled() && steps.site_size.outputs.warn == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         continue-on-error: true
         with:
           name: site-size-alert
@@ -224,22 +233,24 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         env:
-          DHAN_DRIVE_CLIENT_ID: ${{ secrets.DHAN_DRIVE_CLIENT_ID }}
-          DHAN_DRIVE_CLIENT_SECRET: ${{ secrets.DHAN_DRIVE_CLIENT_SECRET }}
-          DHAN_DRIVE_REFRESH_TOKEN: ${{ secrets.DHAN_DRIVE_REFRESH_TOKEN }}
+          VL_DRIVE_MODE: ${{ vars.VL_DRIVE_MODE }}
+          VL_ARCHIVE_WRITER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_WRITER || '' }}
+          DHAN_DRIVE_CLIENT_ID: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
         run: PYTHONPATH="$RUNNER_TEMP/drive-client" python -m scripts.publication_backup save
       - name: Record successful private restore verification
         if: steps.backup_save.outcome == 'success'
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verified-publication-backup
           path: ${{ runner.temp }}/publication-verified.txt
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: docs
   deploy:
@@ -254,7 +265,7 @@ jobs:
     steps:
       - name: Deploy website
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
       - name: Verify the dashboard data served by the custom domain
         env:
           MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
@@ -263,10 +274,12 @@ jobs:
           cd "$RUNNER_TEMP"
           fetch_release() {
             mkdir -p "$(dirname -- "$1")"
+            local route="$1"
+            if [[ "$route" == index.html ]]; then route=""; fi
             local encoding=(--compressed)
             if [[ "$1" == *.gz ]]; then encoding=(-H 'Accept-Encoding: identity'); fi
             curl "${encoding[@]}" --silent --show-error --fail --max-time 90 \
-              "https://volatilitylab.in/$1?release=$GITHUB_RUN_ID&probe=$attempt" -o "$1"
+              "https://volatilitylab.in/$route?release=$GITHUB_RUN_ID&probe=$attempt" -o "$1"
           }
           for attempt in {1..18}; do
             if fetch_release release.sha256 && echo "$MANIFEST_SHA256  release.sha256" | sha256sum --check --status; then
@@ -279,6 +292,7 @@ jobs:
                  fetch_release robots.txt &&
                  python -c "from urllib.robotparser import RobotFileParser; from pathlib import Path; r = RobotFileParser(); r.parse(Path('robots.txt').read_text().splitlines()); assert 'https://volatilitylab.in/sitemap.xml' in (r.site_maps() or []) and r.can_fetch('Googlebot', '/') and r.can_fetch('Googlebot-Image', '/favicon-192.png')" &&
                  curl --compressed --silent --show-error --fail --max-time 30 "https://volatilitylab.in/?release=$GITHUB_RUN_ID&probe=$attempt" -o homepage.html &&
+                 cmp -s homepage.html index.html &&
                  test -n "$DASHBOARD_SCRIPT" && grep -Fq "$DASHBOARD_SCRIPT" homepage.html &&
                  grep -Fq '<title>Volatility Lab | Indian Index Options</title>' homepage.html &&
                  grep -Fq 'href="/favicon-192.png"' homepage.html; then exit 0; fi

@@ -5,6 +5,21 @@ const snapshots=['latest-snapshot.json','secondary-latest-snapshot.json'];
 const closing='eod-chains.json';
 const host='https://volatilitylab.in/';
 
+export function closingValid(row,symbol,day,now) {
+  const at=Date.parse(row?.as_of);
+  if(row?.day!==day || !(at<=now) || dateIST(at)!==day ||
+      row.exchange!==(symbol==='SENSEX'?'BSE':'NSE') || !Number.isFinite(row.spot) || row.spot<=0) return false;
+  const entries=Object.entries(row.contracts||{}).sort(([a],[b])=>a.localeCompare(b));
+  return entries.length>0 && entries.every(([expiry,contract],i)=>{
+    const strikes=contract?.strikes;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry)||expiry<day||!Array.isArray(strikes)||!strikes.length)return false;
+    if(!strikes.every((r,j)=>Array.isArray(r)&&r.length===5&&Number.isFinite(r[0])&&r[0]>0&&
+      (!j||r[0]>strikes[j-1][0])&&r.slice(1).every(v=>v===null||(Number.isFinite(v)&&v>=0))))return false;
+    // Distant illiquid strikes may be unpriced. Require actual paired evidence on the front.
+    return i>0 || strikes.some(r=>r[1]>0&&r[3]>0);
+  });
+}
+
 export async function publication(file,day,hours,now,request=(url,init)=>fetch(url,init)) {
   if(![...forecasts,...snapshots,closing].includes(file))return false;
   const response=await request(host+file,{redirect:'manual',signal:AbortSignal.timeout(12000)});
@@ -30,7 +45,7 @@ export async function publication(file,day,hours,now,request=(url,init)=>fetch(u
       field('day')===day && at>=end-30*minute && at<=now && dateIST(at)===day;
   }
   const data=await response.json();
-  if(file===closing)return symbols.every(s=>data.indices?.[s]?.day===day && Object.keys(data.indices[s].contracts||{}).length>0);
+  if(file===closing)return symbols.every(s=>closingValid(data.indices?.[s],s,day,now));
   if(file===forecasts[0])return symbols.slice(0,2).every(s=>data.forecasts?.[s]?.training_through===day);
   return symbols.slice(2).every(s=>data.indices?.[s]?.forecast?.training_through===day);
 }
