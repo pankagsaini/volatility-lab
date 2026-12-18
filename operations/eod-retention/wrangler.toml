@@ -1,0 +1,30 @@
+name = "vl-eod-retention"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+# Safe staging default. Enable only on the verified deployment.
+MODE = "disabled"
+
+[triggers]
+# UTC. Alternate NIFTY and SENSEX from 00:30 to 04:29 IST.
+crons = ["* 19-22 * * *"]
+
+[[d1_databases]]
+binding = "NIFTY"
+database_name = "vl-iv-nifty"
+
+[[d1_databases]]
+binding = "SENSEX"
+database_name = "vl-iv-sensex"
+
+[[d1_databases]]
+binding = "EOD_NIFTY"
+database_name = "vl-eod-nifty"
+
+[[d1_databases]]
+binding = "EOD_SENSEX"
+database_name = "vl-eod-sensex"
