@@ -220,3 +220,80 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   assert.deepEqual(empty.empty,checked);
   console.log('Startup failure, retry, stale replay, single missed trigger, close omissions and profile expiry passed.');
 }
+
+// Exercise the actual permission and receipt gates with no network.
+{
+  const scope='https://www.googleapis.com/auth/drive.file';
+  const folder={ownedByMe:true,shared:false,trashed:false,appProperties:{lab:'vl-d1-v1'}};
+  const grant=JSON.stringify({folder:auth.folder,client_id:'offline',client_secret:'fixture',refresh_token:'fixture'});
+  const approved=async (change={},renewal=200)=>authorize(grant,async(url,opts)=>{
+    assert.equal(opts.redirect,'manual');
+    if(url.startsWith('https://oauth2.'))return Response.json({scope,access_token:'fixture'},{status:renewal});
+    assert.equal(opts.headers.Authorization,'Bearer fixture');
+    return Response.json({...folder,...change});
+  });
+  for(const status of [302,401,403,429,503])await assert.rejects(approved({},status),/renewal/);
+  for(const bad of [{shared:true},{ownedByMe:false},{trashed:true},{appProperties:{}}])
+    await assert.rejects(approved(bad),/privacy/);
+  const session=await approved();
+  const bytes=Buffer.from('immutable'),hash=await digest(bytes);
+  const file={...details,size:bytes.length,sha256Checksum:hash};
+  for(const listing of [{files:[file,file]},{files:[file],incompleteSearch:true},{files:[file],nextPageToken:'next'},
+    ...[{ownedByMe:false},{trashed:true},{size:0}].map(bad=>({files:[{...file,...bad}]}))])
+    await assert.rejects(upload(session,'day.vl1',bytes,hash,()=>Response.json(listing)));
+  let stored=null,writes=0;
+  const interrupted=async(url,opts)=>{
+    assert.equal(opts.redirect,'manual');
+    if(!opts.method)return Response.json({files:stored?[stored]:[]});
+    stored=file;writes++;
+    throw Error('response lost after commit');
+  };
+  await assert.rejects(upload(session,'day.vl1',bytes,hash,interrupted),/response lost/);
+  assert.equal((await upload(session,'day.vl1',bytes,hash,interrupted)).hash,hash);
+  assert.equal(writes,1);
+  const target={HEARTBEAT:'https://hc-ping.com/'+crypto.randomUUID()};
+  for(const status of [302,401,500]){
+    await assert.rejects(heartbeat(target,{findings:['failed']},async(url,opts)=>{
+      assert.equal(opts.redirect,'manual');assert.equal(opts.body,'failed');
+      return new Response(null,{status});
+    }),/Monitor offline/);
+  }
+}
+
+// Accelerated time, in-memory SQL and storage. No production queues or clocks.
+{
+  const resume=Date.parse('2026-12-17T16:00:00+05:30');
+  let receipts=0;
+  for(const date of ['2026-12-14','2026-12-15','2026-12-16','2026-12-17']){
+    const begin=Date.parse(date+'T09:15:00+05:30'),finish=begin+390*minute;
+    const windows={NFO:[[begin,finish]],BFO:[[begin,finish]]};
+    for(const symbol of symbols){
+      dbRows.clear();
+      dbRows.set('listed/'+date,JSON.stringify([date,'2026-12-24']));
+      const args=[db,symbol,date,windows,auth], state='d1-export/v1/'+date;
+      const offline=async()=>{throw Error('provider outage')};
+      for(let t=finish+15*minute;t<resume;t+=60*minute){
+        await assert.rejects(writeIndex(...args,t,5,offline),/provider outage/);
+        assert(!dbRows.has(state));
+      }
+      let hash;
+      const verify=async(_,manifest)=>{
+        assert.equal(manifest.files.length,196);
+        assert.deepEqual(manifest.slots,schedule(windows,date,symbol).slots);
+        const h=await digest(Buffer.from(JSON.stringify(manifest)));
+        if(!hash){hash=h;throw Error('manifest response lost');}
+        assert.equal(h,hash);
+        receipts+=manifest.files.length;
+        return {hash};
+      };
+      for(let n=0;n<40;n++)await writeIndex(...args,resume+n*minute,5,write,verify);
+      assert.equal(JSON.parse(dbRows.get(state)).full,391);
+      await assert.rejects(writeIndex(...args,resume+40*minute,5,write,verify),/response lost/);
+      assert(!JSON.parse(dbRows.get(state)).done);
+      assert.equal(await writeIndex(...args,resume+41*minute,5,write,verify),'sealed');
+      assert.equal(await writeIndex(...args,resume+42*minute,5,write,verify),'verified');
+    }
+  }
+  assert.equal(receipts,3920);
+  console.log('Accelerated 72h interruption, 20 index-days, 7820 slots, 3920 part receipts and safe retries passed.');
+}

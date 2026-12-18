@@ -431,6 +431,11 @@ web.activeSymbol='NIFTY';
 const charts = vm.runInContext('OptionsCharts',web);
 const comparisonState = {forecast_update:{generated_at:'2026-11-11T15:42:00+05:30'},
   forecastObservedAt:Date.parse('2026-11-11T15:44:00+05:30'), forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',egarch:17,ewma:null}]}}};
+for(const as_of of ['2026-11-11T15:39:59+05:30','2026-11-11T15:40:00','2026-11-11T15:40:01+05:30']){
+  const copy=structuredClone(comparisonState);
+  copy.forecasts.NIFTY.expiries[0].as_of=as_of;
+  assert.equal(charts.forecast(copy,'NIFTY',{expiry:'2026-11-17'}),null);
+}
 const comparisonRow = {expiry:'2026-11-17',ivCapturedAt:'2026-11-11T15:45:00+05:30',brokerAtmIv:20};
 assert.equal(charts.comparison(comparisonState,'NIFTY',comparisonRow).egarchGap,null);
 assert.equal(charts.comparison(comparisonState,'NIFTY',{...comparisonRow,ivCapturedAt:'2026-11-12T15:45:00+05:30'}).egarchGap,null);

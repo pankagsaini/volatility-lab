@@ -11,6 +11,16 @@ const bars=Array.from({length:375},(_,i)=>[new Date(open+i*60000).toISOString(),
 const flat=Array(375).fill(1);
 for (const [symbol,model] of Object.entries(file.indices)) {
   assert(api.validModel(symbol,model),symbol);
+  for (const through of ['2026-02-29','2026-13-01','20261209',null])
+    assert(!api.validModel(symbol,{...model,through}));
+  assert(!api.validModel(symbol,{...model,variance:Array(375).fill(0)}));
+  if(model.params) {
+    for(const [i,value] of [[0,2.01],[1,.0001],[2,-.251],[3,.999]]) {
+      const params=[...model.params]; params[i]=value;
+      assert(!api.validModel(symbol,{...model,params}));
+    }
+    assert(!api.validModel(symbol,{...model,log_adjustment:flat}));
+  }
   assert.equal(model.method,['NIFTY','SENSEX'].includes(symbol)?'expiry_profile':'egarch');
 }
 const returns=api.completedReturns([...bars].reverse(),open,30);
@@ -65,6 +75,14 @@ async function integration(){
   time+=15000;desk.tick();pending(bars);await flush();assert.match(text(),/%$/);
   desk.show('NIFTY',day,open,end,{label:'SPECIAL SESSION'});assert.equal(text(),'—');
   desk.show('NIFTY',day,open,end+600000,{});assert.equal(text(),'—');
+  for(const age of [0,90,91]){
+    const date=new Date(Date.parse(file.indices.NIFTY.through)+age*86400000).toISOString().slice(0,10);
+    const start=Date.parse(date+'T09:15:00+05:30');
+    time=start+30*60000;
+    desk.show('NIFTY',date,start,start+375*60000,{});
+    if (!age) assert.equal(text(),'—');
+    else assert.equal(note().includes('Review calibration'),age>90);
+  }
   const past='2022-01-04', pastOpen=Date.parse(past+'T09:15:00+05:30');
   time=pastOpen+30*60000;desk.show('NIFTY',past,pastOpen,pastOpen+375*60000,{});
   assert.match(note(),/No calibration dated before/);

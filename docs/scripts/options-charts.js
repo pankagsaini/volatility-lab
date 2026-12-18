@@ -73,10 +73,15 @@ const OptionsCharts = (() => {
     if (!record) return {reason:'Forecast pending'};
     if (matches.length !== 1) return {reason:'Duplicate forecasts'};
     const anchor = Date.parse(record.as_of);
-    if (!Number.isFinite(anchor) || !record.training_through || record.training_through >= expiry ||
+    const trainingSession = record.training_through && TradingSessions.session(record.training_through);
+    const trainingClose = trainingSession && Date.parse(record.training_through+'T00:00:00+05:30') + trainingSession.endMins*60000;
+    if (!Number.isFinite(anchor) || anchor !== trainingClose || !/(Z|[+-]\d\d:\d\d)$/.test(record.as_of) ||
+        record.training_through >= expiry ||
         record.training_through !== new Date(anchor + 19800000).toISOString().slice(0,10) ||
         (series.training_through && series.training_through !== record.training_through))
       return {reason:'Training date unverified'};
+    if ((estimated && record.egarch != null) || (!estimated && record.estimated_egarch != null))
+      return {reason:'Forecast refresh pending'};
     if (!positive(estimated ? record.estimated_egarch : record.egarch) || !['Ready', 'PerformanceWarning'].includes(record.status === undefined ? 'Ready' : record.status))
       return {reason:'Model unavailable'};
     return {record, estimated};

@@ -309,6 +309,16 @@ class TestExecutionSafetyFixes(unittest.TestCase):
         self.assertEqual(trades.loc[0, "Fee model"], "upstox_statutory")
         self.assertEqual(trades.loc[0, "Execution model"], backtest_engine.EXECUTION_MODEL_VERSION)
         self.assertGreater(trades.loc[0, "Charges"], 0.0)
+        self.assertFalse(trades.loc[0, "Eligible for live promotion"])
+        del series["PE"][f"{day} 15:15"]
+        with patch.object(backtest_engine, "_expected_trading_days", return_value=[day]):
+            for entered in (True, False):
+                trades, skips = backtest_engine.simulate(contracts, series, "NSE_INDEX|Nifty 50", day, day)
+                self.assertTrue(trades.empty)
+                self.assertEqual(skips.loc[0, "Unresolved exposure"], entered)
+                self.assertIsNone(skips.loc[0, "Net"])
+                self.assertFalse(skips.loc[0, "Eligible for live promotion"])
+                series["PE"][f"{day} 09:20"] = [*traded[:4], 0]
 
     def test_package_collectors_import_shared_monitor_base(self):
         """Facade imports must not fail after the market-table collector rewrite."""

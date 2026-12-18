@@ -7,9 +7,39 @@ def finite_nonnegative(value, label: str) -> float:
         number = float(value)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{label} must be finite and non-negative") from exc
-    if not math.isfinite(number) or number < 0.0:
+    if isinstance(value, bool) or not math.isfinite(number) or number < 0.0:
         raise ValueError(f"{label} must be finite and non-negative")
     return number
+
+
+def _validated(legs):
+    result = []
+    for leg in legs:
+        strike = finite_nonnegative(leg["strike"], "Strike")
+        price = finite_nonnegative(leg["entry"], "Premium")
+        size = finite_nonnegative(leg["quantity"], "Quantity")
+        side = leg["side"]
+        if (leg["kind"] not in ("CE", "PE") or isinstance(side, bool) or side not in (-1, 1)
+                or not strike or not size or not size.is_integer() or not price):
+            raise ValueError("Invalid option, strike, premium, side or quantity")
+        result.append(dict(leg, strike=strike, entry=price, quantity=int(size)))
+    if not result:
+        raise ValueError("Empty option basket")
+    return result
+
+
+def expiration_loss_bound(legs):
+    """Maximum loss before costs on one underlying and expiry, including spot zero and the call tail."""
+    legs = _validated(legs)
+    if sum(x["side"] * x["quantity"] for x in legs if x["kind"] == "CE") < 0:
+        return math.inf
+    losses = [0.0]
+    for spot in {0.0, *(x["strike"] for x in legs)}:
+        def loss(x):
+            intrinsic = max(0.0, spot - x["strike"] if x["kind"] == "CE" else x["strike"] - spot)
+            return x["side"] * x["quantity"] * (x["entry"] - intrinsic)
+        losses.append(math.fsum(loss(x) for x in legs))
+    return max(losses)
 
 
 def estimate_exchange_margin(
@@ -20,7 +50,10 @@ def estimate_exchange_margin(
     rates = tuple(finite_nonnegative(rate, 'Margin proxy rate') for rate in (
         short_option_floor_rate, exposure_add_rate, spread_floor_rate
     ))
-    if not math.isfinite(float(spot_price)) or float(spot_price) <= 0:
+    legs = _validated(legs)
+    if symbol not in ("NIFTY", "BANKNIFTY", "SENSEX", "MIDCPNIFTY", "FINNIFTY"):
+        raise ValueError("Unknown margin proxy index")
+    if not finite_nonnegative(spot_price, "Spot"):
         raise ValueError('Spot and margin proxy rates must be finite and non-negative')
     short_option_floor_rate, exposure_add_rate, spread_floor_rate = rates
     spot_price = float(spot_price)

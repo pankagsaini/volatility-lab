@@ -98,6 +98,15 @@ const server = http.createServer((request,response) => {
         assert(chart.y + chart.height < 810, 'Full volatility chart must fit the phone fixture');
         await page.selectOption('#phoneMetric','spread');
         assert.match(await page.locator('#regimeGraphHeading').innerText(),/risk premium/);
+        await page.context().setOffline(true);
+        try {
+          for (const [w,h] of [[844,390],[390,844]]) {
+            await page.setViewportSize({width:w,height:h});
+            await page.waitForFunction(()=>Chart.getChart('regimeMainCanvas')?.width<=innerWidth);
+            assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),w);
+            assert.match(await page.locator('#regimeGraphHeading').innerText(),/risk premium/);
+          }
+        } finally { await page.context().setOffline(false); }
         await page.selectOption('#phoneMetric','levels');
       }
     }

@@ -9,13 +9,17 @@ const RemainingVolatility = (() => {
   function validModel(symbol, model) {
     if (!model || model.method !== modes[symbol] || !Object.hasOwn(modes,symbol) ||
         !/^\d{4}-\d{2}-\d{2}$/.test(model.through) || !Number.isInteger(model.sessions) ||
+        typeof model.through !== 'string' || !Number.isFinite(Date.parse(model.through)) ||
+        new Date(model.through).toISOString().slice(0,10) !== model.through ||
         !Array.isArray(model.variance) || model.variance.length !== length ||
         !model.variance.every(v => Number.isFinite(v) && v >= 0)) return false;
-    if (model.method === 'expiry_profile') return model.sessions >= 12 && model.sessions <= 52;
+    if (model.method === 'expiry_profile') return model.sessions >= 12 && model.sessions <= 52 && model.variance.some(positive);
     const p = model.params;
     return model.sessions === 252 && model.variance.every(positive) && Array.isArray(p) && p.length === 4 &&
-      p.every(Number.isFinite) && p[1] > 0 && p[3] > 0 && p[3] < 1 && positive(model.center) &&
-      Array.isArray(model.log_adjustment) && model.log_adjustment.length === length && model.log_adjustment.every(Number.isFinite);
+      p.every(Number.isFinite) && Math.abs(p[0]) <= 2 && p[1] >= .001 && p[1] <= .45 &&
+      Math.abs(p[2]) <= .25 && p[3] >= .05 && p[3] <= .995 && positive(model.center) &&
+      Array.isArray(model.log_adjustment) && model.log_adjustment.length === length && model.log_adjustment[0] === 0 &&
+      model.log_adjustment.every(Number.isFinite);
   }
 
   function completedReturns(candles, start, count) {

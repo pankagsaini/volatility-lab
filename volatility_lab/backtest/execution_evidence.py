@@ -67,6 +67,9 @@ def verify_execution_evidence(report, trade, endpoint, *, used_depth=None):
         consumed = {}
         quote_times = []
         for leg in trade["legs"]:
+            strike = _number(leg["strike"])
+            if not strike.is_integer() or strike <= 0:
+                raise ExecutionEvidenceError("Invalid index option strike")
             matches = [row for row in chain["data"] if row.get("expiry") == expiry
                        and _number(row["strike_price"]) == _number(leg["strike"])]
             if len(matches) != 1:
@@ -75,16 +78,17 @@ def verify_execution_evidence(report, trade, endpoint, *, used_depth=None):
             side, mult = _number(leg["side"]), _number(leg.get("mult", 1))
             if side not in (-1, 1) or mult <= 0 or not mult.is_integer():
                 raise ExecutionEvidenceError("Paper execution has invalid contract quantities")
-            if book_issue(bid, ask, bid_qty, ask_qty):
+            if not bid_qty.is_integer() or not ask_qty.is_integer() or book_issue(bid, ask, bid_qty, ask_qty):
                 raise ExecutionEvidenceError("Paper execution lacks an uncrossed two-sided archive book")
             price, size = (ask, ask_qty) if (side == 1) == (endpoint == "entry") else (bid, bid_qty)
             quantity = int(lots * units * mult)
             if stamp is None:
                 raise ExecutionEvidenceError("Missing quote event time")
             book_side = "Ask" if (side == 1) == (endpoint == "entry") else "Bid"
-            book_key = f"{symbol}|{expiry}|{int(leg['strike'])}|{leg['type']}|{book_side}|{stamp.isoformat()}"
+            book_key = f"{symbol}|{expiry}|{int(strike)}|{leg['type']}|{book_side}|{stamp.isoformat()}"
             consumed[book_key] = consumed.get(book_key, 0) + quantity
-            if size < consumed[book_key] + (used_depth or {}).get(book_key, 0):
+            prior = _number((used_depth or {}).get(book_key, 0))
+            if not prior.is_integer() or prior < 0 or size < consumed[book_key] + prior:
                 raise ExecutionEvidenceError("Insufficient displayed quantity for recorded paper execution")
             if round(price, 2) != _number(leg[endpoint + "Px"]):
                 raise ExecutionEvidenceError("Paper execution price differs from the archived side of book")
@@ -113,3 +117,16 @@ def verify_execution_evidence(report, trade, endpoint, *, used_depth=None):
                 used_depth[key] = used_depth.get(key, 0) + quantity
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
         raise ExecutionEvidenceError("Incomplete archive evidence for paper execution") from exc
+
+
+def verify_round_trip(entry_report, exit_report, trade, *, used_depth):
+    """Audit one closed paper position. Commit displayed depth only after both books reconcile."""
+    pending = dict(used_depth)
+    verify_execution_evidence(entry_report, trade, "entry", used_depth=pending)
+    verify_execution_evidence(exit_report, trade, "exit", used_depth=pending)
+    if _parse_aware_timestamp(trade["triggerTime"]) >= _parse_aware_timestamp(trade["exit_at"]):
+        raise ExecutionEvidenceError("Exit must follow the entry")
+    for leg in trade["legs"]:
+        if _parse_aware_timestamp(leg["entryQuoteAt"]) >= _parse_aware_timestamp(leg["exitQuoteAt"]):
+            raise ExecutionEvidenceError("Exit requires a later quote event")
+    used_depth.update(pending)

@@ -225,3 +225,19 @@ def test_snapshot_requires_all_listed_active_chains_and_preserves_last_release(t
     with pytest.raises(ValueError, match="chain time"):
         refresh.write_public_snapshot(snapshot, path, now)
     assert path.read_bytes() == old
+
+
+def test_close_and_holiday_revision_recheck_all_retained_rows(monkeypatch):
+    row = dict(expiry="2026-12-29", training_through="2026-12-24", as_of="2026-12-24T15:45:00+05:30",
+               egarch=14, sessions=2)
+    publisher.verify_forecast_availability([row], require_estimates=True)
+    for bad in (dict(row, sessions=3), dict(row, as_of="2026-12-24T15:44:59+05:30"),
+                dict(row, calendar_status=publisher.ESTIMATED_CALENDAR, estimated_egarch=13)):
+        with pytest.raises(ValueError):
+            publisher.verify_forecast_availability([bad], require_estimates=True)
+        publisher.withhold_provisional_forecasts([bad])
+        assert {"egarch", "sessions", "estimated_egarch"}.isdisjoint(bad)
+    prior = publisher.is_trading_day
+    monkeypatch.setattr(publisher, "is_trading_day", lambda d, **kw: d.day != 28 and prior(d, **kw))
+    publisher.withhold_provisional_forecasts([row])
+    assert "egarch" not in row and "revised" in row["status"]

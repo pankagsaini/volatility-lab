@@ -60,7 +60,7 @@ def test_older_training_session_cannot_win_on_generation_time(tmp_path, publicat
     for series in deployed["forecasts"].values():
         series["training_through"] = new_day
         for point in series["expiries"]:
-            point.update(training_through=new_day, as_of=new_day + "T15:40:00+05:30")
+            point.update(training_through=new_day, sessions=7, as_of=new_day + "T15:40:00+05:30")
     retain.retain(NOW)
     assert json.loads((tmp_path / "docs/live_state.json").read_bytes()) == local
 

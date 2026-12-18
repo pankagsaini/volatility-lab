@@ -44,7 +44,11 @@ BASES += [Candidate(s) for s in ("S5", "forecast-short", "forecast-long", "calen
 
 
 def choose_strikes(rows, side, years):
-    valid = [r for r in rows if r.side == side and r.spot > 0 and r.iv > 0 and r.strike > 0 and r.volume > 0]
+    """Legacy zero-rate spot delta for the original candle study only."""
+    if not np.isfinite(years) or years <= 0:
+        return np.nan, {}
+    valid = [r for r in rows if r.side == side
+             and all(np.isfinite(v) and v > 0 for v in (r.spot, r.iv, r.strike, r.volume))]
     if not valid:
         return np.nan, {}
     iv = np.array([r.iv for r in valid])
