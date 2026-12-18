@@ -94,8 +94,8 @@ export async function publish(env,files,scheduled,send=fetch,clock=Date.now,uplo
   return files[0].slot;
 }
 
-export async function refresh(env,scheduled,seed=false,commit=publish){
-  const files=await Promise.all(names.map(s=>project(env.READER,s,scheduled,seed)));
+export async function refresh(env,scheduled,seed=false,commit=publish,read=project){
+  const files=await Promise.all(names.map(s=>read(env.READER,s,scheduled,seed)));
   if(files.every(x=>!x))return null;
   return commit(env,files,scheduled);
 }
@@ -109,7 +109,8 @@ export default {
     if(Date.now()>=scheduled+55000)throw Error('late trigger');
     const seed=scheduled===Number(env.SEED_MINUTE);
     const upload=(url,token,entries)=>ctx.exports.AssetUpload.send(url,token,entries);
-    const slot=await refresh(env,scheduled,seed,(e,f,t)=>publish(e,f,t,fetch,Date.now,upload));
+    const read=(_,symbol,t,seedClose)=>ctx.exports.Projection.read(symbol,t,seedClose);
+    const slot=await refresh(env,scheduled,seed,(e,f,t)=>publish(e,f,t,fetch,Date.now,upload),read);
     if(slot)console.log('Static projection',slot);
   }
 };

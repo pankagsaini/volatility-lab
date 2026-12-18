@@ -33,6 +33,30 @@ assert.equal(await refresh(env,slot,false,async(e,f,t)=>{
 }),slot);
 assert.equal(reads,5);
 assert.equal(commits,1);
+// Exercise the scheduled path with real projection and mock private loopbacks.
+{
+  const originalNow=Date.now,previousFetch=globalThis.fetch;
+  let calls=0,skipped=false;
+  try{
+    Date.now=()=>slot+46000;
+    const ctx={exports:{
+      Projection:{read:async(s,t,seed)=>{
+        assert.equal(t,slot);
+        assert.equal(seed,false);
+        calls++;
+        return project(env.READER,s,t,seed);
+      }},
+      AssetUpload:{send:()=>assert.fail('no upload without an accepted manifest')}
+    }};
+    globalThis.fetch=async()=>Response.json({success:false},{status:429});
+    await assert.rejects(worker.scheduled({scheduledTime:slot,noRetry(){skipped=true;}},env,ctx),/manifest 429/);
+    assert.equal(calls,5);
+    assert.ok(skipped);
+    Date.now=()=>slot+56000;
+    await assert.rejects(worker.scheduled({scheduledTime:slot,noRetry(){}},env,ctx),/late trigger/);
+    assert.equal(calls,5);
+  }finally{Date.now=originalNow;globalThis.fetch=previousFetch;}
+}
 assert.equal(await refresh(env,slot+60000,false,()=>assert.fail('stale commit')),null);
 const phase=()=>slot+47000;
 for(const broken of [files.slice(1),files.toReversed(),files.map((f,i)=>i?f:null),files.map((f,i)=>i?f:{...f,slot:slot-60000})])

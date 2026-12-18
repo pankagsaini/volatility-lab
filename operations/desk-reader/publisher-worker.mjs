@@ -1,6 +1,12 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
-import {uploadBucket} from './publisher.mjs';
+import {project,uploadBucket} from './publisher.mjs';
 export {default} from './publisher.mjs';
+
+export class Projection extends WorkerEntrypoint {
+  async read(symbol,scheduled,seed) {
+    return project(this.env.READER,symbol,scheduled,seed);
+  }
+}
 
 export class AssetUpload extends WorkerEntrypoint {
   async send(url,token,entries) {
