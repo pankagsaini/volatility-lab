@@ -195,22 +195,28 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   const profiles={indices:Object.fromEntries(symbols.map(s=>[s,model]))};
   assert.deepEqual(modelReview(profiles,day),[]);
   assert.deepEqual(modelReview(profiles,'2027-04-01'),symbols);
-  const missing=[start+minute];
-  const db2={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),run:()=>true,
-    all:()=>({results:[{minute:start,expiry:day,call_iv:11,put_iv:12,n:3}],meta:{size_after:10}})})})};
-  const warning=await inspect({NIFTY:db2,EOD_NIFTY:db2},'NIFTY',day,hours,start+3*minute);
-  assert.equal(warning.ok,false);
-  assert.deepEqual(warning.missing,missing);
-  assert.deepEqual(warning.empty,[start]);
-  const quality={wanted:12,received:12,fresh:10,usable:6};
-  const probe={prepare:()=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),run:()=>true,
-    all:()=>({results:[start,start+minute].map(minute=>({minute,expiry:day,call_iv:11,put_iv:12,n:3,...quality})),meta:{size_after:10}})})})};
+  const quality={expected:12,received:12,fresh:10,usable:6};
+  let checked=[start],later=dates[1];
+  const probe={prepare:sql=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),run:()=>true,
+    all:()=>({results:checked.flatMap(minute=>sql.includes('FROM books')
+      ? [{minute,label:day,...quality},{minute,label:later,...quality,usable:0},
+        {minute,label:'reference',expected:3,received:3,fresh:3,usable:3}]
+      : dates.map(expiry=>({minute,expiry,call_iv:11,put_iv:12}))),meta:{size_after:10}})})})};
   const audit=()=>inspect({NIFTY:probe,EOD_NIFTY:probe},'NIFTY',day,hours,start+3*minute);
-  assert.equal((await audit()).ok,true);
+  const warning=await audit();
+  assert.equal(warning.ok,false);
+  assert.deepEqual(warning.missing,[start+minute]);
+  checked.push(start+minute);
+  const liquid=await audit();
+  assert.equal(liquid.ok,true);
+  assert.equal(liquid.depth[0].emptyLater,1);
+  later='2099-01-01';
+  assert.deepEqual((await audit()).missing,checked);
+  later=dates[1];
   quality.usable=0;
   const empty=await audit();
   assert.equal(empty.ok,false);
   assert.deepEqual(empty.missing,[]);
-  assert.deepEqual(empty.empty,[start,start+minute]);
+  assert.deepEqual(empty.empty,checked);
   console.log('Startup failure, retry, stale replay, single missed trigger, close omissions and profile expiry passed.');
 }
