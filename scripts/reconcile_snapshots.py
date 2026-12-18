@@ -84,8 +84,7 @@ def atm_strike(strikes, spot):
     return min(grid[hi-1:hi+1], key=lambda v: (abs(v - spot), v))
 
 
-def inspect_chain(sym, expiry, rows):
-    """Return actual nearest strike and side IDs. Zero IV is a quality gap, not a missing file."""
+def centre_row(sym, expiry, rows):
     check(isinstance(rows, list) and rows)
     spot = rows[0]['underlying_spot_price']
     check(positive(spot))
@@ -93,10 +92,17 @@ def inspect_chain(sym, expiry, rows):
     for row in rows:
         k = row['strike_price']
         check(row['underlying_key'] == KEYS[sym] and row['expiry'] == expiry and
-              positive(k) and k not in grid and positive(row.get('underlying_spot_price')))
+              positive(k) and k not in grid and positive(row.get('underlying_spot_price'))
+              and row['underlying_spot_price'] == spot)
         grid[k] = row
-    k = atm_strike(grid, spot)
-    pair = [grid[k][s] for s in SIDES]
+    return grid[atm_strike(grid, spot)]
+
+
+def inspect_chain(sym, expiry, rows):
+    """Return actual nearest strike and side IDs. Zero IV is a quality gap, not a missing file."""
+    row = centre_row(sym, expiry, rows)
+    k = row['strike_price']
+    pair = [row[s] for s in SIDES]
     keys = [s['instrument_key'] for s in pair]
     contract_check(sym, *keys)
     for side in pair:
@@ -105,6 +111,15 @@ def inspect_chain(sym, expiry, rows):
 
 
 BAD = (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError, zlib.error, EOFError, OverflowError)
+
+
+def recorded_atm(symbol, expiry, rows):
+    """Withhold the historical mark when its ATM cannot be reconstructed."""
+    try:
+        key, _ = inspect_chain(symbol, expiry, rows)
+        return next(row for row in rows if row['strike_price'] == key[0])
+    except BAD:
+        return None
 
 
 def scan_google(doc, day, group, native):
@@ -261,12 +276,13 @@ def reconcile(sym, day, periods, until, native, db):
     # When an original exists with zero ATM IV, accept another observation
     # only for exactly the same contract and keep both timestamps distinct.
     iv_gaps = {k for k in near & native.keys() if not native[k][1]}
-    unpriced_chains = {}
+    unpriced_chains, invalid_chains = {}, set()
     for full, table in [(True, 'chains'), (False, 'iv')]:
         candidates = missing if full else ((missing & near) | iv_gaps)
         wanted = (candidates & inventory[table]) - backfilled.keys()
         if not full:
             wanted |= unpriced_chains.keys() & inventory[table]
+            wanted -= invalid_chains
         pending = set(wanted)
         for row in db.fetch(sym, wanted, full):
             key = row['minute'], row['expiry']
@@ -284,6 +300,8 @@ def reconcile(sym, day, periods, until, native, db):
                     continue
             except BAD:
                 rejected += 1
+                if full:
+                    invalid_chains.add(key)
                 continue
             if full and not valid and key in near:
                 unpriced_chains[key] = identity, row['received_ms']
@@ -350,6 +368,43 @@ class Archive:
         self.mirror._download_file(item['id'], verify)
         check(hashlib.sha256(verify.read_bytes()).hexdigest() == digest)
         return name
+
+
+def capacity(report, root, service, db):
+    """Post-close only. Keep quota values private and never gate a write on a forecast."""
+    estimates = report["capacity"] = {}
+    warnings = []
+    day = report["day"]
+    try:
+        exports = [report["indices"][s]["exportBytes"] for s in KEYS]
+        originals = [sum(f.stat().st_size for f in (root / g).rglob("*.json.gz")) for g in GROUPS]
+        packs = sum(f.stat().st_size for f in root.glob(day+"-*.json.gz"))
+        check(min(*exports, *originals, packs) > 0)
+        daily = sum(exports) + sum(originals) + packs
+        estimates.update(driveSessionBytes=daily, driveYearBytes=daily*245)
+        quota = service.about().get(fields="storageQuota(limit,usage)").execute()["storageQuota"]
+        remaining = int(quota["limit"]) - int(quota["usage"])
+        check(0 <= remaining <= int(quota["limit"]))
+        estimates["driveSessionsLeft"] = remaining // daily
+        if remaining < daily * 245:
+            warnings.append("Drive free space below 245 sessions at today's measured archive volume.")
+    except Exception:
+        warnings.append("Drive annual headroom unverified. Check quota and session inventory.")
+    start = minute(datetime.fromisoformat(day).replace(tzinfo=IST))
+    for sym in KEYS:
+        try:
+            # Scan only this session's permanent receipts once. Payload alone
+            # excludes indexes and page overhead, so this is a lower bound.
+            rows = db.read(sym, "SELECT SUM(length(strikes)) AS bytes FROM iv WHERE minute>=? AND minute<?",
+                           [start, start + 86400000])
+            size = rows[0]["bytes"]
+            check(positive(size))
+            estimates[sym] = dict(ivPayloadBytes=size, databaseBytes=db.sizes[sym])
+            if db.sizes[sym] + size*245 >= 500_000_000:
+                warnings.append(f"{sym} D1 annual IV payload projection exceeds remaining capacity.")
+        except Exception:
+            warnings.append(f"{sym} annual IV storage projection unavailable.")
+    return warnings
 
 
 def write_summary(line):
@@ -428,6 +483,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                     'recoveredQuoteGroups', 'recoveredReferences', 'completeSnapshotMinutes'))+'|')
                 if primary and summary.get('googleFallbackChains'):
                     findings.append(f"{day} {sym} used {summary['googleFallbackChains']} Google fallback chains.")
+                if summary.get('catalogueOmissions'):
+                    findings.append(f"{day} {sym} omitted listed expiries " + ", ".join(summary['catalogueOmissions']))
                 if summary.get('quoteReadError') or summary.get('rejectedQuoteGroups'):
                     findings.append(f'{day} {sym} quote verification incomplete. Check the private recovery report.')
                 for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts',
@@ -440,6 +497,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                 findings.append(f'{day} {sym} verification or Drive readback failed ({type(err).__name__}).')
     # Missing sources must never be interpreted as healthy. The operator
     # still receives the verified packs for any working indices.
+    if primary and isinstance(archive, Archive):
+        findings.extend(capacity(report, root, archive.mirror.service, db))
     for name, size in sorted(db.sizes.items()):
         if size >= 350_000_000:
             findings.append(f'{name} storage at {size / 1e6:.1f} MB of 500 MB.')

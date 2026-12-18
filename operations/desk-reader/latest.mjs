@@ -2,7 +2,8 @@
 import {gunzipSync} from 'node:zlib';
 import {Buffer} from 'node:buffer';
 import {check, dateIST, get, minute, schedule, symbols} from '../d1-continuity/archive.mjs';
-import {indices} from '../iv-backup/capture.mjs';
+import {indices,omittedDates} from '../iv-backup/capture.mjs';
+import {fresh} from '../iv-backup/books.mjs';
 
 const iso=t=>new Date(t).toISOString();
 const vix='NSE_INDEX|India VIX';
@@ -14,7 +15,32 @@ function greeks({iv,delta,gamma,theta,vega,rho,pop}){return {iv,delta,gamma,thet
 const parse=row=>JSON.parse(gunzipSync(Buffer.from(row.body,'hex'),{maxOutputLength:8000000}).toString());
 const event=t=>/^\d{13}$/.test(t)?Number(t):Date.parse(t);
 
+// Resolve clocks by the request inventory, including contracts with no reply.
+// The final batch time is only an envelope clock, never a quote watermark.
+function receiptClocks(book,slot){
+  const times=new Map();
+  let offset=0,prior=slot;
+  for(const [start,arrived,count,checked=arrived] of book.batches){
+    check([start,arrived,count,checked].every(Number.isSafeInteger) &&
+      start>=prior && arrived>=start && checked>=arrived && checked<=book.at &&
+      checked<slot+minute && count>0 && count<=250 && offset+count<=book.contracts.length);
+    for(let j=0;j<count;j++){
+      const id=book.contracts[offset++][0];
+      check(!times.has(id));
+      times.set(id,{arrived,checked});
+    }
+    prior=checked;
+  }
+  check(offset===book.contracts.length && prior===book.at);
+  return times;
+}
+
+function verified(q,t,slot){
+  return t && event(q.timestamp)>=slot && event(q.timestamp)<=t.arrived+350 && fresh(q,t.checked);
+}
+
 export function cleanChain(rows,book,symbol,expiry,slot) {
+  const clocks=receiptClocks(book,slot);
   const exchange=symbol==='SENSEX'?'BSE_FO|':'NSE_FO|';
   const byKey=new Map();
   for(const [token,kind,date,k] of book.contracts){
@@ -22,7 +48,8 @@ export function cleanChain(rows,book,symbol,expiry,slot) {
     byKey.set(token,[kind,k]);
   }
   const output=rows.map(r=>{
-    check(r.underlying_key===indices[symbol] && r.expiry===expiry && r.underlying_spot_price>0);
+    check(r.underlying_key===indices[symbol] && r.expiry===expiry && Number.isFinite(r.underlying_spot_price)
+      && r.underlying_spot_price>0 && r.underlying_spot_price===rows[0].underlying_spot_price);
     const {underlying_key,strike_price,underlying_spot_price,pcr}=r;
     const result={underlying_key,expiry,strike_price,underlying_spot_price,pcr};
     for(const side of ['call_options','put_options']){
@@ -36,9 +63,11 @@ export function cleanChain(rows,book,symbol,expiry,slot) {
         check(contract[0]===(side==='call_options'?'CE':'PE') && contract[1]===r.strike_price);
         byKey.delete(id);
         const q=book.quotes[id];
-        if(q && q.instrument_token===id && event(q.timestamp)>=slot && event(q.timestamp)<=book.at){
+        const receipt=clocks.get(id);
+        if(q && q.instrument_token===id && verified(q,receipt,slot)){
           const b=q.depth?.buy?.[0],a=q.depth?.sell?.[0];
           Object.assign(md,{quote_timestamp:q.timestamp,quote_source:'Upstox /v2/market-quote/quotes',
+            quote_received_ms:receipt.arrived,quote_checked_ms:receipt.checked,
             bid_price:b?.price,ask_price:a?.price,bid_qty:b?.quantity,ask_qty:a?.quantity,
             last_trade_time:q.last_trade_time});
         }
@@ -57,7 +86,7 @@ async function bookAt(db,t,label,symbol){
   check(row?.symbol===symbol);
   const data=parse(row);
   data.at=data.batches.at(-1)[3]??row.received_ms;
-  check(row.received_ms>=t && row.received_ms<=data.at && data.at<t+minute);
+  check(row.received_ms>=t && row.received_ms===data.batches.at(-1)[1] && row.received_ms<=data.at && data.at<t+minute);
   return data;
 }
 
@@ -82,10 +111,11 @@ export async function chainAt(env,symbol,expiry,slot,cutoff) {
 }
 
 export function reference(book,symbol,futures,slot) {
+  const clocks=receiptClocks(book,slot);
   const data={};
   for(const id of [indices[symbol],vix,...futures.map(f=>f.instrument_key)]){
     const q=book.quotes[id];
-    if(!q || q.instrument_token!==id || !(event(q.timestamp)>=slot && event(q.timestamp)<=book.at))continue;
+    if(!q || q.instrument_token!==id || !verified(q,clocks.get(id),slot))continue;
     const quote=fields(q,['instrument_token','timestamp','last_price','last_trade_time','oi','volume']);
     if(q.depth)quote.depth=Object.fromEntries(['buy','sell'].map(k=>[k,(q.depth[k]||[]).slice(0,1)
       .map(x=>fields(x,['quantity','price']))]));
@@ -108,6 +138,7 @@ export async function latest(env,symbol,read,now=Date.now()){
   const eligible=d=>d>day || (d===day && slot<cutoff);
   const expiries=dates.filter(eligible);
   check(expiries.length && expiries.length<=9);
+  check(!(await omittedDates(meta,expiries,{day,cutoff},slot)).length);
   const futures=catalogue.filter(([,type,d])=>type==='FUT'&&eligible(d))
     .map(([instrument_key,,expiry])=>({instrument_key,expiry}));
   const quotes=reference(book,symbol,futures,slot);

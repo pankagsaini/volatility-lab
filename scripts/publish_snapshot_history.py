@@ -71,6 +71,7 @@ def anchor_point(row, rec, raw, path, *, lot=1):
 
 
 def build(archive, day):
+    from scripts.reconcile_snapshots import centre_row, recorded_atm
     paths = sorted(archive.glob(f"{day}_snapshot_*_complete.json.gz"))
     html = (ROOT / "docs/index.html").read_text("utf-8")
     history = json.loads(re.search(r"var REAL_HISTORICAL_1Y = (.*);", html)[1])
@@ -99,8 +100,12 @@ def build(archive, day):
             if expiry < day or (expiry == day and (end is None or mark_at >= end)):
                 continue
             rows = rec["data"]
-            spot = rows[0]["underlying_spot_price"]
-            atm = min(rows, key=lambda r: (abs(r["strike_price"]-spot), r["strike_price"]))
+            atm = centre_row(symbol, expiry, rows)
+            # Preserve a genuine single leg, but require verified identities
+            # before publishing an ATM average or a paired straddle.
+            if all(atm.get(s) for s in ("call_options", "put_options")) and recorded_atm(symbol, expiry, rows) is None:
+                raise ValueError("Invalid ATM contract pair")
+            spot = atm["underlying_spot_price"]
             if expiry == day:
                 strike, points = tracks.setdefault(rec["label"], (atm["strike_price"], []))
                 anchor = next((r for r in rows if r["strike_price"] == strike), None)
@@ -160,7 +165,9 @@ def build(archive, day):
         desk_day = None
     for sym, items in catalog.items():
         items.sort(key=lambda x: x["expiry"])
-        front = next((i for i in items if desk_day and i["expiry"] > desk_day), None)
+        listed = raw["catalogue"]["indices"][sym]["option_expiries"]
+        expected = min((d for d in listed if desk_day and d > desk_day), default=None)
+        front = next((i for i in items if i["expiry"] == expected), None)
         # The day may have an underlying close recorded by a separate historical source.
         if front:
             old = next((r for r in history[sym] if r["d"] == day), {})
@@ -184,7 +191,10 @@ def build(archive, day):
                 point["iv"] = None
                 continue
             rec = eligible[0]
-            atm = min(rec["data"], key=lambda n: (abs(n["strike_price"]-n["underlying_spot_price"]), n["strike_price"]))
+            atm = recorded_atm(sym, rec["label"].split("|")[1], rec["data"])
+            if atm is None:
+                point["iv"] = None
+                continue
             point.update(iv=average(pair(atm)), atm=atm["strike_price"], expiry=atm["expiry"],
                          snapshotId=rec.get("chain_retrieved_at", rec["retrieved_at"]))
     for var, value in (("REAL_HISTORICAL_1Y",history),("marketCatalog",catalog)):

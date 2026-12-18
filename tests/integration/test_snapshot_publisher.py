@@ -15,7 +15,7 @@ def test_publish_keeps_missing_broker_leg_and_unobserved_close_null(tmp_path, mo
     for symbol, underlying_key in (("NIFTY", "NSE_INDEX|Nifty 50"), ("BANKNIFTY", "NSE_INDEX|Nifty Bank")):
         raw["catalogue"]["indices"][symbol] = {"futures": [], "option_expiries": [expiry]}
         raw["records"].append({"label": symbol + "|" + expiry, "retrieved_at": capture,
-                               "data": [{"underlying_key": underlying_key, "strike_price": 25000, "expiry": expiry, "underlying_spot_price": 25001,
+                               "data": [{"underlying_key": underlying_key, "strike_price": 25000, "expiry": expiry, "underlying_spot_price": 25000,
                                          "call_options": {"option_greeks": {"iv": 16}}, "put_options": None}]})
     filename = tmp_path / (day + "_snapshot_131447_complete.json.gz")
     filename.write_bytes(gzip.compress(json.dumps(raw).encode()))
@@ -55,8 +55,8 @@ def test_fallback_rolls_after_expiry_and_keeps_unmodelled_contracts(tmp_path,mon
         raw['catalogue']['indices'][symbol] = {'option_expiries':expiries,'futures':[]}
         for expiry in expiries:
             leg = {'option_greeks':{'iv':16},'market_data':{'ltp':100}}
-            row = dict(underlying_key=key,underlying_spot_price=25001,strike_price=25000,expiry=expiry,
-                       call_options=leg,put_options=leg)
+            row = dict(underlying_key=key,underlying_spot_price=25000,strike_price=25000,expiry=expiry,
+                       call_options=dict(leg,instrument_key="NSE_FO|123"),put_options=dict(leg,instrument_key="NSE_FO|124"))
             raw['records'].append({'label':symbol+'|'+expiry,'data':[row],'retrieved_at':stamp})
     path = tmp_path / (day+'_snapshot_153003_complete.json.gz')
     path.write_bytes(gzip.compress(json.dumps(raw).encode()))

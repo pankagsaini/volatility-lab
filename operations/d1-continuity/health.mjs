@@ -2,15 +2,17 @@ import {dateIST,get,minute,put,symbols} from './archive.mjs';
 
 // Keep diagnostic counts only. Never persist a live Nubra message.
 export function streamTest(symbol,day){
-  let spot=0,pair=0,front,spots=0,pairs=0;
+  let spot=0,call=0,put=0,front,strike,spots=0,pairs=0;
   return (frame,now)=>{
     if(frame){
       const fresh=t=>Number.isSafeInteger(t)&&t<=now+1000&&now-t<=6000&&dateIST(t)===day;
       if(frame.symbol!==symbol||frame.source!=='Nubra'||frame.day!==day||frame.mode!=='live'||
         !fresh(frame.asof)||!fresh(frame.spotAt)||!(frame.spot>0&&frame.front>day))return;
-      if(front!==frame.front){front=frame.front;spots=pairs=spot=pair=0;}
-      if(frame.spotAt>spot){spots++;spot=frame.spotAt;}
-      const row=frame.rows?.find(r=>r.expiry===front);
+      const row=frame.rows?.find(r=>r.expiry===frame.front);
+      if(!Number.isFinite(row?.atm)||row.atm<=0)return;
+      if(front!==frame.front||strike!==row.atm){
+        front=frame.front;strike=row.atm;spots=pairs=spot=call=put=0;
+      }
       const atm=row?.chain?.find(([k])=>k===row.atm);
       const c=atm?.[1],p=atm?.[2];
       if(!(c?.iv>0&&p?.iv>0&&fresh(c.statsAt)&&fresh(p.statsAt)&&
@@ -18,8 +20,9 @@ export function streamTest(symbol,day){
       const times=[frame.spotAt,c.statsAt,p.statsAt];
       if(Math.max(...times)-Math.min(...times)>3000)return;
       // Both sides must advance. A repeated websocket frame is not a tick.
-      const t=Math.min(c.statsAt,p.statsAt);
-      if(t>pair){pair=t;pairs++;}
+      if(frame.spotAt>spot&&c.statsAt>call&&p.statsAt>put){
+        spot=frame.spotAt;call=c.statsAt;put=p.statsAt;spots++;pairs++;
+      }
       if(spots<2||pairs<2)return;
     }
     return {spots,pairs,ok:spots>=2&&pairs>=2};

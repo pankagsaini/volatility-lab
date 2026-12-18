@@ -66,7 +66,7 @@ def pass_name(day, sources, historical):
     """Identify a completed pass by session, collector inventories and API phase."""
     digest = sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:20]
     # Earlier history receipts could be issued for an unpublished day.
-    phase = "history-v2" if historical else "intraday"
+    phase = "history-v3" if historical else "intraday"
     return f"upstox-checked-{day}-{digest}-{phase}"
 
 
@@ -110,6 +110,9 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
         return None
     if recovery:
         if checked(pass_name(key, gaps, True), recovery):
+            return None
+        if checked(pass_name(key, gaps, day != now.date()) + "-incomplete", recovery):
+            # Automated retries exhausted. Continuity still reports the gap.
             return None
         if day == now.date() and checked(pass_name(key, gaps, False), recovery):
             return None

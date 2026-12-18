@@ -20,9 +20,10 @@ function row(s){
     book.quotes[id]={instrument_token:id,timestamp:time(150),depth:{buy:[{quantity:50,price:6}],sell:[{quantity:50,price:8}]}};
   }
   book.quotes[indices[s]]={instrument_token:indices[s],timestamp:time(200),last_price:100,private:'secret'};
+  book.batches=[[slot,slot+300,2,slot+300]];
   const data=cleanChain([r],book,s,expiry,slot);
   assert.equal(data[0].call_options.market_data.bid_price,6);
-  const quotes=reference(book,s,[],slot);
+  const quotes=reference({...book,contracts:[[indices[s],'INDEX',null,null]],batches:[[slot,slot+300,1,slot+300]]},s,[],slot);
   const records=[{label:s+'|'+expiry,chain_retrieved_at:time(120),retrieved_at:time(300),data}];
   const session={start:slot,end:slot+60000,windows:[{start:slot,end:slot+60000}]};
   spec[s]={contracts:{[expiry]:{weekly:false,lot_size:50}},option_lot_sizes:{[expiry]:50}};
@@ -37,6 +38,24 @@ for(const [group,names] of Object.entries(reader.groups)){
   const doc=reader.combine(group,rows,spec,slot+1000);
   assert.equal(doc.capture_source,'Cloudflare');
   assert.equal(doc.records.length,names.length+1);
+  const partial=structuredClone(spec);
+  partial[names[0]].option_expiries=[day,expiry];
+  assert.throws(()=>reader.combine(group,rows,partial,slot+1000));
+  const originalNow=Date.now;
+  let calls=0;
+  try{
+    Date.now=()=>slot+1000;
+    reader.remember(group,{provider:'Upstox',catalogue:{indices:spec}});
+    globalThis.fetch=async url=>{
+      calls++;
+      return {ok:true,json:async()=>rows.find(r=>url.endsWith('/'+r.symbol))};
+    };
+    const get=()=>reader.latest(group,null,()=>assert.fail('unexpected fallback'));
+    await Promise.all([get(),get()]);
+    Date.now=()=>slot+31000;
+    await get();
+    assert.equal(calls,names.length);
+  }finally{Date.now=originalNow;}
   assert(!JSON.stringify(doc).includes('secret'));
   assert.throws(()=>reader.combine(group,rows,spec,slot+130000));
   assert.throws(()=>reader.combine(group,rows.slice(1),spec,slot+1000));
@@ -47,3 +66,23 @@ for(const [group,names] of Object.entries(reader.groups)){
   assert.equal(fallback.google,true);
 }
 console.log('All five indices passed source, age, session, allowlist, redaction and Google fallback tests.');
+
+for(const size of [250,251,252]){
+  const data=[],contracts=[],quotes={};
+  for(let i=0;i<size;i++){
+    const id='NSE_FO|'+(500+i),k=100+Math.floor(i/2);
+    if(i%2===0)data.push({expiry,underlying_key:indices.NIFTY,underlying_spot_price:100,strike_price:k});
+    data.at(-1)[i%2?'put_options':'call_options']={instrument_key:id,option_greeks:{iv:13}};
+    contracts.push([id,i%2?'PE':'CE',expiry,k]);
+    quotes[id]={instrument_token:id,timestamp:time(i>=250?2000:850)};
+  }
+  const batches=[[slot+250,slot+500,250,slot+900]];
+  if(size>250)batches.push([slot+1000,slot+2200,size-250,slot+2200]);
+  const project=()=>cleanChain(data,{contracts,quotes,batches,at:batches.at(-1)[3]},'NIFTY',expiry,slot);
+  assert.equal(project()[0].call_options.market_data.quote_timestamp,time(850));
+  quotes[contracts[0][0]].timestamp=time(851);
+  assert.equal(project()[0].call_options.market_data.quote_timestamp,undefined);
+  assert.equal(project()[0].call_options.option_greeks.iv,13);
+  data.at(-1).underlying_spot_price=101;
+  assert.throws(project);
+}

@@ -53,9 +53,10 @@ def captured_iv(report, symbol, name):
     if (not window or captured.astimezone(IST).date().isoformat() != str(day) or
             not window[0] <= captured.replace(second=0, microsecond=0) <= window[1] or not 0 <= age <= 120):
         return None
-    chain = record["data"]
-    spot = float(chain[0]["underlying_spot_price"])
-    atm = min(chain, key=lambda row: (abs(float(row["strike_price"]) - spot), float(row["strike_price"])))
+    from scripts.reconcile_snapshots import recorded_atm
+    atm = recorded_atm(symbol, front, record["data"])
+    if atm is None:
+        return None
     iv = average(pair(atm))
     if iv is None:
         return None

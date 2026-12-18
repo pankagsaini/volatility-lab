@@ -426,7 +426,10 @@ def main(*, report_only=False):
                 continue
             key = watch.pass_name(day, sources, True)
             if not watch.has_receipt(key, running[watch.RECOVERY]):
-                alerts.append(f"{day} historical candle check is overdue. Native gaps remain separately recorded.")
+                if watch.has_receipt(key + "-incomplete", running[watch.RECOVERY]):
+                    alerts.append(f"{day} historical recovery incomplete. Verify missing bars and contract maps.")
+                else:
+                    alerts.append(f"{day} historical candle check is overdue. Native gaps remain separately recorded.")
         print("Session coverage:", len(rows), "verified,", len(missing), "missing.")
         report = Path(os.environ["RUNNER_TEMP"]) / "capture-health.json"
         if report.exists() and any(f.startswith(PUBLIC) for f in json.loads(report.read_bytes())):

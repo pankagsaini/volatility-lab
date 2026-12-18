@@ -162,6 +162,21 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
     test(quote(ts),ts);test(quote(ts),ts+1);test(quote(ts+1000),ts+10000);
     assert.deepEqual(test(),{ok:false,spots:1,pairs:1});
     assert.equal(test(quote(ts+2000),ts+2000).ok,true);
+    for(const leg of [1,2])for(const shift of [0,-100]){
+      const probe=streamTest(symbol,day);
+      probe(quote(ts),ts);
+      const moved=quote(ts+1000);
+      moved.rows[0].chain[0][leg].statsAt=ts+shift;
+      probe(moved,ts+1000);
+      assert.equal(probe().ok,false);
+      assert.equal(probe(quote(ts+2000),ts+2000).ok,true);
+    }
+    const roll=streamTest(symbol,day);
+    roll(quote(ts),ts);
+    const shifted=quote(ts+1000);
+    shifted.rows[0].atm=shifted.rows[0].chain[0][0]=200;
+    roll(shifted,ts+1000);
+    assert.equal(roll().ok,false);
     const close={source:'Nubra',kind:'capture',symbol,day,close:end,
       rows:{[dates[1]]:{at:end-100,atm:100,spot:100,chain:[[100,[11],[13]]]}}};
     assert.equal(closeQuality(close,symbol,day,dates,end).ok,true);

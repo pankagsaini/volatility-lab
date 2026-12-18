@@ -98,7 +98,8 @@ def test_automatic_run_batches_missing_minutes_and_resumes_without_new_api_calls
     assert len(drive_reads) == 1
     assert len(requests_seen) == 4 and requests_seen.count('NSE_FO|322') == 2
     state = json.loads(gzip.decompress(before))
-    assert state['instruments']['NSE_FO|321']['empty'] == clock
+    assert state['instruments']['NSE_FO|321']['empty'] == []
+    assert state['instruments']['NSE_FO|321']['retryEmptyAfter']
     assert set(state['instruments']['NSE_FO|322']['bars']) == set(clock)
     assert state['minutesWithoutContractMap'] == []
 
@@ -124,7 +125,10 @@ def test_intraday_missing_is_revisited_once_and_rate_limits_leave_work_pending(t
         assert run('2026-12-11',blocked) == {'429'} and blocked == {'all'}
         monkeypatch.setattr(job, 'download', lambda *a: {})
         assert not run('2026-12-11',set())
-        assert item['empty'] == ['10:39'] and not job.pending(item, False)
+        assert item['empty'] == [] and job.pending(item, False) == {'10:39'}
+        monkeypatch.setattr(job, 'download', lambda *a: {'10:39': [1]})
+        assert not run('2026-12-11', set())
+        assert not job.pending(item, False)
 
 
 def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_all(tmp_path, monkeypatch):
@@ -141,7 +145,7 @@ def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_al
 
     def download(key, *args):
         seen.append(key)
-        return {}
+        return {clock: [1]}
 
     for sym in symbols:
         path = tmp_path / "gap-candles" / f"{sym}-{day}.json.gz"
@@ -174,7 +178,7 @@ def test_latest_receipt_does_not_hide_older_capped_sessions(tmp_path, monkeypatc
     seen = []
     def fetch(key, item, day, today, wanted):
         seen.append(day)
-        return {}
+        return {t: [1] for t in wanted}
     monkeypatch.setattr(job, "download", fetch)
     job.run(tmp_path, request_limit=1)
     assert seen == [latest]
@@ -236,7 +240,7 @@ def test_latest_index_candles_are_saved_before_any_option_even_on_resume(tmp_pat
 
     def download(key, *args):
         seen.append(key)
-        return {}
+        return {"09:15": [1]}
 
     monkeypatch.setattr(job, "download", download)
     job.run(tmp_path, request_limit=2)
@@ -272,7 +276,7 @@ def test_old_checkpoint_skips_expired_without_losing_bars_or_spending_budget(tmp
     requests_seen = []
     def download(key, *args):
         requests_seen.append(key)
-        return {}
+        return {t: [1] for t in clocks}
     monkeypatch.setattr(job, "download", download)
     job.run(tmp_path, request_limit=1)
     assert requests_seen == ["next"]
@@ -286,7 +290,7 @@ def test_old_checkpoint_skips_expired_without_losing_bars_or_spending_budget(tmp
     assert old["bars"] == {"15:06": [1]} and old["empty"] == []
     assert old["skippedExpired"] == ["15:17"] and "awaitingHistory" not in old
     assert not job.pending(old, False)
-    assert result["counts"] == dict(requestedInstrumentMinutes=5, brokerCandles=1, confirmedEmpty=4, skippedExpired=1)
+    assert result["counts"] == dict(requestedInstrumentMinutes=5, brokerCandles=5, confirmedEmpty=0, skippedExpired=1)
 
 
 def test_expired_only_does_not_call_broker_or_stay_pending(monkeypatch, tmp_path):
@@ -367,12 +371,15 @@ def test_unpublished_history_cannot_settle_or_trigger_option_sweep(tmp_path, mon
     assert "checked=" not in attempt("07:50")
     store.finish.assert_not_called()
     assert broker.call_count == 4
-    assert "history-v2" in attempt("08:21")
+    result = attempt("08:21")
+    assert "checked=" not in result and "history-v3-incomplete" in result
     assert broker.call_count == 6
     assert read()["instruments"][option]["bars"] == {"09:16": missing}
-    assert read()["instruments"][option]["empty"] == ["09:15"]
+    assert read()["instruments"][option]["empty"] == []
+    assert read()["instruments"][option]["unverifiedMinutes"] == ["09:15"]
+    assert read()["counts"]["unverifiedInstrumentMinutes"] == 1
     assert "retryEmptyAfter" not in read()["instruments"][option]
-    store.finish.assert_called_once_with(path, [*signature, "history-v2"])
+    store.finish.assert_not_called()
 
 
 def test_empty_option_requires_an_independent_later_confirmation(tmp_path, monkeypatch, clock):
@@ -387,6 +394,52 @@ def test_empty_option_requires_an_independent_later_confirmation(tmp_path, monke
             clock.instant = datetime.fromisoformat("2026-12-18T07:20:00+05:30") + timedelta(minutes=minute)
             assert not job.recover(state, tmp_path / "data", "2026-12-18", pool, [2], set(),
                                    time.monotonic() + 10, phase="options")
-            assert item["empty"] == ([] if minute < 30 else ["10:45"])
+            assert item["empty"] == []
+            assert item.get("unverifiedMinutes", []) == ([] if minute < 30 else ["10:45"])
     assert broker.call_count == 2
     assert not job.pending(item, False)
+
+
+@pytest.mark.parametrize("fault", ["truncated", "unmapped", "option"])
+def test_incomplete_history_never_certifies_a_session(tmp_path, monkeypatch, clock, fault):
+    from unittest.mock import Mock
+    day, wanted = "2026-12-17", ["15:15"]
+    row = {"digest": "saved", "files": 1, "coverage": {"NIFTY": {"missingNativeRanges": wanted}}}
+    (tmp_path/"primary-imports.json").write_text(json.dumps({day: row}))
+    (tmp_path/"secondary-imports.json").write_text("{}")
+    output = tmp_path/"output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    path = tmp_path/"gap-candles"/f"NIFTY-{day}.json.gz"
+    instruments = {"index": {"contract": {"kind": "index"}, "empty": [], "bars": {}, "wanted": wanted}}
+    if fault != "unmapped":
+        instruments["option"] = {"contract": {"kind": "PE", "expiry": "2026-12-29"},
+                                 "empty": [], "bars": {}, "wanted": wanted}
+    job.save(path, {"day": day, "plan": [wanted, "saved"], "instruments": instruments,
+                    "minutesWithoutContractMap": wanted if fault == "unmapped" else []})
+    store = Mock()
+    store.finished.return_value = False
+    store.write.side_effect = job.save
+    def download(key, *args):
+        if key == "option":
+            return {"15:14": [2]}
+        return {"09:15": [1]} if fault == "truncated" else {"15:15": [3], "15:29": [4]}
+    broker = Mock(side_effect=download)
+    monkeypatch.setattr(job, "download", broker)
+    for hm in ("07:15", "07:30", "07:45"):
+        clock.instant = datetime.fromisoformat(f"2026-12-18T{hm}:00+05:30")
+        output.write_text("")
+        job.run(tmp_path, explicit_day=day, store=store)
+        assert "checked=" not in output.read_text()
+        if hm == "07:30" and fault == "truncated":
+            assert broker.call_count == 1
+    state = json.loads(gzip.decompress(path.read_bytes()))
+    assert "history-v3-incomplete" in output.read_text()
+    assert state["counts"]["confirmedEmpty"] == 0
+    if fault == "truncated":
+        assert state["truncatedIndex"] and broker.call_count == 2
+        assert all(call.args[0] == "index" for call in broker.call_args_list)
+    elif fault == "unmapped":
+        assert state["counts"]["unmappedMinutes"] == 1
+    else:
+        assert state["instruments"]["option"]["unverifiedMinutes"] == wanted
+    store.finish.assert_not_called()

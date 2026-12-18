@@ -73,15 +73,15 @@ jobs:
           args=()
           if [[ -n "$SESSION_DAY" ]]; then args=(--day "$SESSION_DAY"); fi
           python -u -m scripts.recover_archive_gaps --data .session-archive --prior-runs "$RUNNER_TEMP/prior-runs.json" "${args[@]}"
-      - name: Record the latest completed pass without uploading market data
-        if: ${{ !cancelled() && steps.candles.outputs.checked }}
+      - name: Record completed or explicitly incomplete evidence without uploading market data
+        if: ${{ success() && (steps.candles.outputs.checked || steps.candles.outputs.partial) }}
         env:
-          CHECKED: ${{ steps.candles.outputs.checked }}
+          CHECKED: ${{ steps.candles.outputs.checked || steps.candles.outputs.partial }}
         run: printf '%s\n' "$CHECKED" > "$RUNNER_TEMP/checked.txt"
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.candles.outputs.checked }}
+        if: ${{ success() && (steps.candles.outputs.checked || steps.candles.outputs.partial) }}
         with:
-          name: ${{ steps.candles.outputs.checked }}
+          name: ${{ steps.candles.outputs.checked || steps.candles.outputs.partial }}
           path: ${{ runner.temp }}/checked.txt
           if-no-files-found: error
           retention-days: 7

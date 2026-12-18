@@ -28,6 +28,13 @@ const D1Feed = (() => {
       exchanges[exchange]=w;
       const expires=row.expiries, spec=listing?.[s];
       check(expires.length && expires.length===row.records.length);
+      // A nonempty list of later contracts cannot displace a known live front.
+      // Regular expiries leave at 15:30 IST, special sessions at their own end.
+      const open=Date.parse(day+'T09:15:00+05:30');
+      const cutoff=w.start===open?Math.min(w.end,Date.parse(day+'T15:30:00+05:30')):w.end;
+      const known=new Set([...(spec?.option_expiries||[]),...Object.keys(spec?.contracts||{}),
+        ...Object.keys(spec?.option_lot_sizes||{})]);
+      for(const d of known)if((d>day || (d===day&&slot<cutoff)) && d<expires.at(-1))check(expires.includes(d));
       const meta=indices[s]={option_expiries:expires,futures:row.futures};
       if(group==='secondary') meta.contracts={};
       else meta.option_lot_sizes={};
@@ -52,7 +59,26 @@ const D1Feed = (() => {
           const lot=spec?.option_lot_sizes?.[expiry];
           if(Number.isInteger(lot)&&lot>0)meta.option_lot_sizes[expiry]=lot;
         }
-        records.push(rec);
+        // Older readers omit per-batch clocks. Keep raw IV usable, but never
+        // confer a verified quote time on a leg from an ambiguous wide book.
+        const wide=group==='primary'&&j===0&&[560,565,915].includes((slot/60000+330)%1440)
+          && rec.data.length>125;
+        if(wide){
+          const data=rec.data.map(r=>{
+            const projected={...r};
+            for(const side of ['call_options','put_options']){
+              const leg=r[side],md=leg?.market_data;
+              if(!md?.quote_timestamp)continue;
+              const arrived=md.quote_received_ms,checked=md.quote_checked_ms,tick=stamp(md.quote_timestamp);
+              if(inside(arrived)&&inside(checked)&&arrived<=checked&&checked<=received&&
+                  inside(tick)&&tick<=arrived+350&&tick<=checked)continue;
+              projected[side]={...leg,market_data:{...md,quote_timestamp:null,quote_source:null,
+                last_trade_time:null,bid_price:null,ask_price:null,bid_qty:null,ask_qty:null}};
+            }
+            return projected;
+          });
+          records.push({...rec,data});
+        }else records.push(rec);
         captured=Math.max(captured,received);
       }
       if(row.series?.length && expires[0]===day)series[s]=row.series;
@@ -74,15 +100,33 @@ const D1Feed = (() => {
     return report;
   }
 
+  // Coalesce concurrent lookups and reuse a completed slot only within the
+  // same minute. Re-run freshness, schema and rollback checks on every use.
+  const requests=new Map();
+  async function readGroup(group){
+    const now=Date.now(), minute=Math.floor(now/60000);
+    const saved=requests.get(group);
+    if(saved?.minute===minute && now>=saved.at && (saved.complete||now-saved.at<6000))return saved.result;
+    const signal=AbortSignal.timeout(6500);
+    const result=Promise.all(groups[group].map(async s=>{
+      const r=await fetch(origin+'/v1/'+s,{signal,credentials:'omit'});
+      check(r.ok);
+      return r.json();
+    }));
+    const entry={at:now,minute,result};
+    requests.set(group,entry);
+    try{
+      const rows=await result;
+      if(rows.every(r=>Math.floor(r.slot/60000)===minute))entry.complete=true;
+      return rows;
+    }finally{
+      if(!entry.complete&&requests.get(group)===entry)requests.delete(group);
+    }
+  }
   async function latest(group, previous, fallback, research) {
     try {
       check(origin);
-      const signal=AbortSignal.timeout(6500);
-      const rows=await Promise.all(groups[group].map(async s=>{
-        const r=await fetch(origin+'/v1/'+s,{signal,credentials:'omit'});
-        check(r.ok);
-        return r.json();
-      }));
+      const rows=await readGroup(group);
       const spec={...metadata[group]};
       if(group==='secondary')for(const s of groups[group]){
         spec[s]={contracts:{...spec[s]?.contracts,...research?.indices?.[s]?.contracts}};

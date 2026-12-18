@@ -32,6 +32,7 @@ const ExpiryChain = (() => {
     if (!positive(spot)) return null;
     const chain = rec.data.slice().sort((a,b) => a.strike_price - b.strike_price);
     if (chain.some((r,i) => r.expiry !== day || r.underlying_key !== keys[symbol] ||
+        r.underlying_spot_price !== spot ||
         !positive(r.strike_price) || (i && r.strike_price === chain[i-1].strike_price))) return null;
     const center = atmIndex(chain.map(r => r.strike_price), spot);
     if (center < 0) return null;
