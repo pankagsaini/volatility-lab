@@ -930,10 +930,30 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "d50f943f17bce978410083560210497fea324f29247562b161c0f8370cf643df",
+    "digest": "086ad52d7617fb325a009e33c782361bba03e6bff9e09e43c39181cd7bf40ca2",
     "files": 333,
     "missing": [],
-    "pendingDailyClose": []
+    "pendingDailyClose": [],
+    "recoveryProof": {
+      "BANKNIFTY": {
+        "grid": "a4b9241eeda8a2cca1b4c97bd6636d7519b71b390aa38716a309feeeded2fa2a",
+        "periods": [
+          [
+            "2026-12-17T09:15:00+05:30",
+            "2026-12-17T15:30:00+05:30"
+          ]
+        ]
+      },
+      "NIFTY": {
+        "grid": "56ade8a1f3df9547d7cd6cc0ccd9872972ad8bf4b15f57fa203c78590af0f8ee",
+        "periods": [
+          [
+            "2026-12-17T09:15:00+05:30",
+            "2026-12-17T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   },
   "2026-12-18": {
     "coverage": {

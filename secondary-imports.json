@@ -1064,10 +1064,39 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "e4ba1a79625987bb8fef8341c2f18478195fabc08619883254e57e2776a83d10",
+    "digest": "36f637817c7ba6cc4b9ee3574f45decd7323cbbb1efdef584c510d959195ed00",
     "files": 384,
     "missing": [],
-    "pendingDailyClose": []
+    "pendingDailyClose": [],
+    "recoveryProof": {
+      "FINNIFTY": {
+        "grid": "b7968d4755e7e061ebc67a1d7daca8e36f12d7bb7cfd197b9e68d02dc83aa693",
+        "periods": [
+          [
+            "2026-12-17T09:15:00+05:30",
+            "2026-12-17T15:30:00+05:30"
+          ]
+        ]
+      },
+      "MIDCPNIFTY": {
+        "grid": "f21b8d081ea319e59a378665363e5cf2e6e312409e7329fbf150a116b116b2d2",
+        "periods": [
+          [
+            "2026-12-17T09:15:00+05:30",
+            "2026-12-17T15:30:00+05:30"
+          ]
+        ]
+      },
+      "SENSEX": {
+        "grid": "16d188fd6b662c3fbb725b2fa9352f7e4761b1343273aecce1d6c2b19d659c48",
+        "periods": [
+          [
+            "2026-12-17T09:15:00+05:30",
+            "2026-12-17T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   },
   "2026-12-18": {
     "coverage": {
