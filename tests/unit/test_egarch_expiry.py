@@ -1,10 +1,12 @@
 """EGARCH horizon aggregation, availability and model identity regressions."""
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 from arch import arch_model
+from arch.utility.exceptions import PerformanceWarning
 
 from volatility_lab.forecasting import egarch
 from volatility_lab.forecasting.expiry_forecast import term_structure_forecast, sessions
@@ -15,17 +17,31 @@ def history():
     return pd.read_csv(path).query('Date <= "2026-11-11"').tail(751)
 
 
+def reference_fit(returns):
+    # arch uses the same likelihood via its Python backend on machines without
+    # the native extension or numba. Require the Lab to report that condition.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.filterwarnings("always", message="numba is not available.*", category=PerformanceWarning)
+        model = arch_model(returns, mean="Zero", vol="EGARCH", p=1, o=1, q=1,
+                           dist="normal", rescale=False).fit(disp="off", options={"maxiter": 2000})
+    assert all(w.category is PerformanceWarning and str(w.message).startswith("numba is not available")
+               for w in caught)
+    assert model.convergence_flag == 0
+    return model, "PerformanceWarning" if caught else "Ready"
+
+
 def test_actual_egarch_one_step_matches_analytic_and_seed_repeats(monkeypatch):
     monkeypatch.setattr(egarch, 'HORIZON_CAP', 20)
     egarch._fit.cache_clear()
     frame = history()
     variance, status, count = egarch.fit_egarch(frame)
     returns = 100 * np.log(frame.Close / frame.Close.shift()).dropna()
-    fitted = arch_model(returns, mean='Zero', vol='EGARCH', p=1, o=1, q=1,
-                        dist='normal', rescale=False).fit(disp='off', options={'maxiter': 2000})
-    expected = fitted.forecast(horizon=1, reindex=False).variance.iloc[-1, 0] / 10000
+    fitted, expected_status = reference_fit(returns)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="numba is not available.*", category=PerformanceWarning)
+        expected = fitted.forecast(horizon=1, reindex=False).variance.iloc[-1, 0] / 10000
     assert count == 750
-    assert status == 'Ready'
+    assert status == expected_status
     assert variance[0] == pytest.approx(expected)
     assert len(variance) == 20
     assert np.isfinite(variance).all() and (variance > 0).all()
@@ -102,13 +118,14 @@ def test_estimated_horizon_counts_verified_days_then_weekdays_only():
 def test_project_matches_seeded_arch_simulation(horizon):
     frame = history()
     returns = 100 * np.log(frame.Close / frame.Close.shift()).dropna().to_numpy()
-    fitted = arch_model(returns, mean="Zero", vol="EGARCH", p=1, o=1, q=1,
-                        dist="normal", rescale=False).fit(disp="off", options={"maxiter": 2000})
+    fitted, _ = reference_fit(returns)
     draws = np.random.default_rng(egarch.SEED).standard_normal((512, horizon))
     original = draws.copy()
-    expected = fitted.forecast(horizon=horizon, method="simulation", simulations=len(draws),
-                               rng=np.random.default_rng(egarch.SEED).standard_normal,
-                               reindex=False).variance.iloc[-1].to_numpy() / 10000
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="numba is not available.*", category=PerformanceWarning)
+        expected = fitted.forecast(horizon=horizon, method="simulation", simulations=len(draws),
+                                   rng=np.random.default_rng(egarch.SEED).standard_normal,
+                                   reindex=False).variance.iloc[-1].to_numpy() / 10000
     actual = egarch._project(fitted, draws)
     np.testing.assert_allclose(actual, expected, atol=1e-15, rtol=1e-12)
     np.testing.assert_array_equal(draws, original)

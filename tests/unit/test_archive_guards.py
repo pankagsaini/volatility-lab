@@ -131,7 +131,7 @@ def test_incomplete_inventory_then_repaired_checkpoint_without_reissuing_valid_c
         output.write_text("")
         j.run(tmp_path, DAY, store=store)
         return output.read_text()
-    assert "history-v4-incomplete" in run()
+    assert "history-v5-incomplete" in run()
     assert reply.call_count == 3
     store.finish.assert_not_called()
     receipt["digest"] = "repaired"
@@ -139,6 +139,20 @@ def test_incomplete_inventory_then_repaired_checkpoint_without_reissuing_valid_c
     assert reply.call_count == 6  # A fresh index watermark and two newly identified options.
     store.finish.assert_called_once()
     assert "checked=" in run() and reply.call_count == 6
+
+
+@pytest.mark.parametrize("symbol,peak,allocated", [
+    ("NIFTY", 59_613_180, 430_000_000),
+    ("SENSEX", 56_176_640, 445_000_000),
+    ("NIFTY", 50_000_000, 440_000_000),
+    ("NIFTY", 50_000_000, 439_999_999),
+])
+def test_delayed_cleanup_reserves_one_more_session(symbol, peak, allocated):
+    prior = {"peakBufferBytes": peak, "bufferBytes": allocated}
+    row, warnings = storage.project(symbol, 2_300_000, allocated, (901_120, 30_000_000), prior)
+    expected = allocated + (peak * 6 + 4) // 5
+    assert row["rollingBytes"] == expected
+    assert bool(warnings) == (expected >= 500_000_000)
 
 
 def test_buffer_and_permanent_limits_are_independent():

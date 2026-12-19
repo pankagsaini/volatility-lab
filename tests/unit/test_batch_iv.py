@@ -33,6 +33,16 @@ def test_iv_mixed_boundaries_and_aliases(kwargs):
     check_reference(prices, 100., k, .25, 0., kind, **kwargs)
 
 
+@pytest.mark.parametrize("kind,f,k", [("CE", 25000., 40000.), ("PE", 40000., 25000.)])
+def test_low_premium_is_not_the_volatility_floor(kind, f, k):
+    premium = pricing.black76_greeks(f, k, .125, .05, .2, kind)["price"]
+    assert 0 < premium < 1e-8
+    assert pricing.solve_black76_iv(premium, f, k, .125, .05, kind) == pytest.approx(.2, abs=1e-8)
+    result = pricing.solve_black76_iv_vec(np.full(64, premium), f, k, .125, .05, kind)
+    np.testing.assert_allclose(result, .2, atol=1e-8)
+    assert np.isnan(pricing.solve_black76_iv(premium, f, k, .125, .05, kind, bounds=(.01, .1)))
+
+
 def test_iv_endpoint_and_many_invalid_prices():
     k = np.full(64, 100.)
     vols = np.tile([.0001, 5., 6., .00001], 16)

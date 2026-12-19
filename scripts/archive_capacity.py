@@ -108,7 +108,11 @@ def project(sym, current, staging, sample, prior):
     buf_peak = max(buf, staging-prior.get("bufferBytes", staging), prior.get("peakBufferBytes", 0))
     # A policy margin, not a claim about future compression or listing widths.
     annual = current + math.ceil(iv_peak * SESSIONS * 1.2)
-    rolling = max(staging, math.ceil(buf_peak * BUFFER_DAYS * 1.2))
+    # If cleanup falls behind, reserve the next stressed session even when
+    # the existing allocation is above the usual rolling estimate. Do not
+    # count on deletions or free-page reuse before the next capture.
+    incoming = math.ceil(buf_peak * 1.2)
+    rolling = max(staging + incoming, math.ceil(buf_peak * BUFFER_DAYS * 1.2))
     result = dict(databaseBytes=current, bufferBytes=staging, ivSampleBytes=iv, bufferSampleBytes=buf,
                   peakIVBytes=iv_peak, peakBufferBytes=buf_peak, ivYearBytes=annual, rollingBytes=rolling)
     warnings = []

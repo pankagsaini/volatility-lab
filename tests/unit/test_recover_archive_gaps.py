@@ -358,6 +358,7 @@ def test_unpublished_history_cannot_settle_or_trigger_option_sweep(tmp_path, mon
     monkeypatch.setattr(job, "throttle", lambda: None)
     broker = Mock()
     monkeypatch.setattr(job.requests, "get", broker)
+    broker.return_value.status_code = 200
     reply = broker.return_value.json
     reply.return_value = {"status": "success", "data": {"candles": []}}
 
@@ -470,3 +471,146 @@ def test_incomplete_history_never_certifies_a_session(tmp_path, monkeypatch, clo
     else:
         assert state["instruments"]["option"]["unverifiedMinutes"] == wanted
     store.finish.assert_not_called()
+
+
+def complete_fixture(tmp_path, day, symbols, monkeypatch):
+    from unittest.mock import Mock
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.delenv("UPSTOX_ANALYTICS_TOKEN", raising=False)
+    wanted = ["09:15"]
+    receipt = {"files": 1, "digest": "verified", "coverage": {}, "recoveryProof": {}}
+    for sym in symbols:
+        proof, instruments = recovery_fixture(day, sym, wanted)
+        receipt["recoveryProof"][sym] = proof
+        receipt["coverage"][sym] = {"missingNativeRanges": wanted}
+        path = tmp_path / "gap-candles" / f"{sym}-{day}.json.gz"
+        job.save(path, dict(day=day, symbol=sym, plan=signature(wanted, "verified", proof), instruments=instruments))
+    (tmp_path / "primary-imports.json").write_text(json.dumps({day: receipt}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    broker = Mock()
+    broker.return_value.status_code = 200
+    broker.return_value.json.return_value = {
+        "status": "success", "data": {"candles": [[day+"T09:15:00+05:30", 1, 1, 1, 1, 0, 0]]}}
+    monkeypatch.setattr(job.requests, "get", broker)
+    monkeypatch.setattr(job, "throttle", lambda: None)
+    store = Mock()
+    settled = {}
+    store.finished.side_effect = lambda p, key: settled.get(p) == key
+    store.finish.side_effect = lambda p, key: settled.update({p: key})
+    store.write.side_effect = job.save
+    return output, broker, store
+
+
+@pytest.mark.parametrize("start,after,day", [
+    ("2026-12-19T08:26", "2026-12-19T08:30", "2026-12-18"),
+    ("2026-12-18T23:58", "2026-12-19T00:01", "2026-12-18"),
+    ("2026-12-18T10:15", "2026-12-18T10:15", "2026-12-18"),
+])
+def test_throttle_cannot_cross_live_pause_or_switch_intraday_dates(tmp_path, monkeypatch, clock, start, after, day):
+    output, broker, store = complete_fixture(tmp_path, day, ["NIFTY"], monkeypatch)
+    clock.instant = datetime.fromisoformat(start + ":00+05:30")
+
+    def wait():
+        clock.instant = datetime.fromisoformat(after + ":00+05:30")
+
+    monkeypatch.setattr(job, "throttle", wait)
+    job.run(tmp_path, store=store)
+    broker.assert_not_called()
+    store.finish.assert_not_called()
+    assert "checked=" not in output.read_text() and "partial=" not in output.read_text()
+    clock.instant = datetime.fromisoformat("2026-12-19T16:31:00+05:30")
+    monkeypatch.setattr(job, "throttle", lambda: None)
+    job.run(tmp_path, store=store)
+    assert broker.call_count == 1 and "history-v5" in output.read_text()
+
+
+def test_complete_intraday_bars_still_require_independent_history(tmp_path, monkeypatch, clock):
+    day = "2026-12-18"
+    output, broker, store = complete_fixture(tmp_path, day, ["NIFTY"], monkeypatch)
+    clock.instant = datetime.fromisoformat(day + "T17:30:00+05:30")
+    job.run(tmp_path, store=store)
+    assert "intraday-v4" in output.read_text() and "history-" not in output.read_text()
+    store.finish.assert_not_called()
+    output.write_text("")
+    clock.instant = datetime.fromisoformat("2026-12-19T07:17:00+05:30")
+    job.run(tmp_path, store=store)
+    assert broker.call_count == 2 and "intraday" not in broker.call_args.args[0]
+    assert "history-v5" in output.read_text()
+    store.finish.assert_called_once()
+
+
+def test_timeout_preserves_other_symbols_and_restarts_within_cap(tmp_path, monkeypatch, clock):
+    day = "2026-12-18"
+    output, broker, store = complete_fixture(tmp_path, day, ["NIFTY", "BANKNIFTY"], monkeypatch)
+    clock.instant = datetime.fromisoformat("2026-12-19T07:24:00+05:30")
+    broker.side_effect = [requests.ReadTimeout(), broker.return_value, broker.return_value]
+    with pytest.raises(RuntimeError, match="NIFTY .*ReadTimeout"):
+        job.run(tmp_path, request_limit=2, store=store)
+    assert broker.call_count == 2
+    assert "checked=" not in output.read_text()
+    store.finish.assert_called_once()
+    assert store.finish.call_args.args[0].name.startswith("BANKNIFTY-")
+    job.run(tmp_path, request_limit=1, store=store)
+    assert broker.call_count == 3 and "history-v5" in output.read_text()
+    assert broker.call_args.args[0] == broker.call_args_list[0].args[0]
+
+
+@pytest.mark.parametrize("fault", ["timeout", "service"])
+def test_provider_outage_stops_after_one_failed_full_batch(tmp_path, monkeypatch, clock, fault):
+    from unittest.mock import Mock
+    clock.instant = datetime.fromisoformat("2026-12-19T07:25:00+05:30")
+    state = {"day": "2026-12-18", "instruments": {
+        str(i): {"contract": {"kind": "CE", "expiry": "2026-12-29"}, "bars": {}, "empty": [], "wanted": ["10:12"]}
+        for i in range(24)}}
+    response = requests.Response()
+    response.status_code = 503
+    broker = Mock(side_effect=requests.ReadTimeout() if fault == "timeout" else requests.HTTPError(response=response))
+    monkeypatch.setattr(job, "download", broker)
+    budget, blocked = [24], set()
+    with ThreadPoolExecutor(8) as pool:
+        assert job.recover(state, tmp_path/"data", "2026-12-19", pool, budget, blocked, time.monotonic()+60)
+    assert broker.call_count == 8 and budget == [16] and "all" in blocked
+    assert all(job.pending(v, False) == {"10:12"} for v in state["instruments"].values())
+
+
+@pytest.mark.parametrize("fault", ["redirect", "shape", "non_text_stamp"])
+def test_malformed_replies_cannot_certify_or_discard_valid_sibling(tmp_path, monkeypatch, clock, fault):
+    day = "2026-12-18"
+    output, broker, store = complete_fixture(tmp_path, day, ["NIFTY", "BANKNIFTY"], monkeypatch)
+    clock.instant = datetime.fromisoformat("2026-12-19T07:24:00+05:30")
+    from unittest.mock import Mock
+    bad = Mock(status_code=302 if fault == "redirect" else 200)
+    bad.json.return_value = broker.return_value.json.return_value
+    if fault == "shape":
+        bad.json.return_value = []
+    elif fault == "non_text_stamp":
+        bad.json.return_value = {"status": "success", "data": {"candles": [[1] * 7]}}
+    broker.side_effect = [bad, broker.return_value]
+    with pytest.raises(RuntimeError, match="pending"):
+        job.run(tmp_path, request_limit=2, store=store)
+    assert "checked=" not in output.read_text()
+    store.finish.assert_called_once()
+    assert store.finish.call_args.args[0].name.startswith("BANKNIFTY-")
+
+
+def test_invalidate_legacy_same_day_settlement_without_replaying_valid_bars(tmp_path, monkeypatch, clock):
+    day = "2026-12-18"
+    output, broker, store = complete_fixture(tmp_path, day, ["NIFTY"], monkeypatch)
+    path = tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz"
+    saved = json.loads(gzip.decompress(path.read_bytes()))
+    saved["instruments"]["NIFTY"]["bars"]["09:15"] = [day+"T09:15:00+05:30", 2, 2, 2, 2, 0, 0]
+    job.save(path, saved)
+    store.finish(path, [*saved["plan"], "history-v4"])
+    clock.instant = datetime.fromisoformat("2026-12-19T07:32:00+05:30")
+    job.run(tmp_path, request_limit=1, store=store)
+    assert broker.call_count == 1 and "/intraday/" not in broker.call_args.args[0]
+    assert "history-v5" in output.read_text()
+    assert store.finished(path, [*saved["plan"], "history-v5"])
+    verified = json.loads(gzip.decompress(path.read_bytes()))
+    assert verified["historyReady"] and verified["instruments"] == saved["instruments"]
+    job.run(tmp_path, request_limit=1, store=store)
+    assert broker.call_count == 1
+    assert "history-v3" in job.pass_name("2026-12-17", {}, True)
+    assert "intraday-v4" in job.pass_name(day, {}, False)

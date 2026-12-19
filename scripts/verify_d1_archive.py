@@ -83,7 +83,37 @@ def validate_iv(row, grid, prefix):
     return all(books.positive(x) for x in center[1:])
 
 
-def inspect_chunk(chunk, payload, depth):
+def match_capture(row, meta, rows, paired, front):
+    """Match actual broker sides. A fresh front retry intentionally has a different clock."""
+    spot = rows[0]["underlying_spot_price"]
+    ordered = sorted(rows, key=lambda r: r["strike_price"])
+    pos = min(range(len(rows)), key=lambda i: abs(ordered[i]["strike_price"] - spot))
+    require(ordered[pos]["strike_price"] == row["atm"])
+
+    def iv(leg):
+        value = (leg.get("option_greeks") or {}).get("iv")
+        return value if books.positive(value) else None
+
+    def point(record):
+        call, put = record.get("call_options") or {}, record.get("put_options") or {}
+        if not (call.get("instrument_key") and put.get("instrument_key")):
+            return [record["strike_price"], None, None]
+        return [record["strike_price"], iv(call), iv(put)]
+
+    if (row["requested_ms"], row["received_ms"]) == (meta["requested_ms"], meta["received_ms"]):
+        saved = json.loads(row["strikes"]) if isinstance(row["strikes"], str) else row["strikes"]
+        require(spot == row["spot"] and saved == [point(r) for r in ordered[max(0, pos-20):pos+21]])
+        return "same_capture"
+    # capture.mjs can retry only a missing front side. The second full chain is not retained.
+    # Match the retry floor, post-response delay and strict time budget in capture.mjs.
+    start = row["requested_ms"]
+    require(front and paired and None in point(ordered[pos])[1:]
+            and start >= max(row["minute"] + 12000, meta["received_ms"] + 1200)
+            and start + 9000 < row["minute"] + 60000)
+    return "retry"
+
+
+def inspect_chunk(chunk, payload, depth, evidence):
     symbol, day = chunk["symbol"], chunk["day"]
     dates, times, cutoff = chunk["dates"], chunk["times"], chunk["cutoff"]
     require(dates and dates == sorted(set(dates)) and dates[0] >= day and
@@ -94,7 +124,7 @@ def inspect_chunk(chunk, payload, depth):
         require(r["symbol"] == symbol and r["minute"] in active and
                 r["minute"] <= r["requested_ms"] <= r["received_ms"] < r["minute"] + 60000)
 
-    grids, groups, iv = {}, {}, {}
+    grids, groups, iv, captures = {}, {}, {}, {}
     offset = 0
     for e in chunk["entries"]:
         t = e["minute"]
@@ -104,7 +134,9 @@ def inspect_chunk(chunk, payload, depth):
         if e["kind"] == "chain":
             label = e["expiry"]
             require(label in active[t] and (t, label) not in grids)
-            grids[t, label] = validate_grid(symbol, label, read_member(raw))
+            rows = read_member(raw)
+            grids[t, label] = validate_grid(symbol, label, rows)
+            captures[t, label] = e, rows
         else:
             label = e["label"]
             require(e["kind"] == "book" and (t, label) not in groups and label in [*active[t], "reference"])
@@ -115,6 +147,10 @@ def inspect_chunk(chunk, payload, depth):
         key = r["minute"], r["expiry"]
         require(r["expiry"] in active[r["minute"]] and key not in iv)
         iv[key] = validate_iv(r, grids.get(key), prefix)
+        front = r["expiry"] == active[r["minute"]][0]
+        origin = match_capture(r, *captures[key], iv[key], front) if key in captures else "unlinked"
+        if front and iv[key]:
+            evidence[origin] += 1
 
     for (t, label), (meta, raw) in groups.items():
         contracts = read_member(raw)["contracts"]
@@ -164,6 +200,7 @@ def _verify(path, expected_sha256):
         cutoff = min(cutoff, int(datetime.fromisoformat(day+"T15:30:00+05:30").timestamp()*1000))
     times = []
     count = paired = full = 0
+    evidence = dict(same_capture=0, retry=0, unlinked=0)
     catalogue = None
     depth = dict(expected=0, received=0, fresh=0, usable=0, complete_groups=0, unlinked_groups=0)
     for receipt in manifest["files"]:
@@ -181,13 +218,13 @@ def _verify(path, expected_sha256):
         require(catalogue == chunk["dates"])
         times.extend(chunk["times"])
         require(times == slots[:len(times)])
-        stats = inspect_chunk(chunk, payload, depth)
+        stats = inspect_chunk(chunk, payload, depth, evidence)
         count += len(chunk["entries"])
         paired += stats["front"]
         full += stats["full"]
     require(times == slots)
     return dict(symbol=symbol, day=day, slots=len(times), members=count, paired=paired, full=full,
-                option_depth=depth, receipt_matched=expected_sha256 is not None)
+                option_depth=depth, front_evidence=evidence, receipt_matched=expected_sha256 is not None)
 
 
 def verify(path, expected_sha256=None):

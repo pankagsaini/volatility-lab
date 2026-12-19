@@ -545,11 +545,13 @@ def _solve_black76_iv_scalar(price, forward, strike, years, rate=0.0, kind='CE',
         f_high = residual(high_b)
         if not (np.isfinite(f_low) and np.isfinite(f_high)):
             return float(np.nan)
-        if abs(f_low) <= tol:
+        # tol is in volatility units. A tiny positive premium can still encode a
+        # well-defined OTM volatility far from either bound.
+        if f_low == 0.0:
             return low_b
-        if abs(f_high) <= tol:
+        if f_high == 0.0:
             return high_b
-        if f_low * f_high > 0.0:
+        if not f_low < 0.0 < f_high:
             return float(np.nan)
         return float(brentq(residual, low_b, high_b, xtol=tol, rtol=tol, maxiter=100))
     except (ValueError, RuntimeError, ZeroDivisionError, OverflowError):
@@ -591,8 +593,8 @@ def _batch_iv(p, f, k, t, r, kind):
     low, high = np.full(len(idx), 1e-4), np.full(len(idx), 5.)
     left, right = residual(low), residual(high)
     finite = np.isfinite(left) & np.isfinite(right)
-    at_low = finite & (np.abs(left) <= 1e-8)
-    at_high = finite & ~at_low & (np.abs(right) <= 1e-8)
+    at_low = finite & (left == 0.)
+    at_high = finite & ~at_low & (right == 0.)
     out[idx[at_low]], out[idx[at_high]] = low[at_low], high[at_high]
     inside = finite & ~at_low & ~at_high & (left < 0) & (right > 0)
     if inside.any():
