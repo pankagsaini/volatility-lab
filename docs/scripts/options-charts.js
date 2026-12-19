@@ -50,6 +50,7 @@ const OptionsCharts = (() => {
     if (/EGARCH/i.test(name)) return 'EGARCH';
     if (/^(Captured |ATM IV)/.test(name)) return 'IV';
     if (/^Expiring front/.test(name)) return 'IV (0DTE)';
+    if (/^VRP\((10|30)\)/.test(name)) return name.split(' · ')[0];
     if (/^VRP Spread/.test(name)) return 'IV − HV30';
     if (/^Spread:/.test(name)) return 'IV − HV10';
     if (/^Theoretical/.test(name)) return '√t benchmark';
@@ -62,9 +63,7 @@ const OptionsCharts = (() => {
     const matches = (series?.expiries || []).filter(item => item.expiry === expiry);
     const record = matches[0];
     const sourced = TradingSessions.annualSourced(expiry);
-    const estimated = !sourced && record?.calendar_status === 'Estimated weekday horizon' &&
-      TradingSessions.sourced(record.training_through) && Number.isInteger(record.estimated_sessions) &&
-      record.estimated_sessions > 0 && record.estimated_sessions <= 265 && record.egarch == null;
+    const estimated = !sourced && record?.calendar_status === 'Estimated weekday horizon';
     if ((!sourced && !estimated) || record?.calendar_status === 'Provisional future holidays')
       return {reason:String(expiry).slice(0,4) + ' calendar pending'};
     if (sourced && record?.calendar_status === 'Estimated weekday horizon') return {reason:'Forecast refresh pending'};
@@ -72,54 +71,85 @@ const OptionsCharts = (() => {
       return {reason:'Expiry session unverified'};
     if (!record) return {reason:'Forecast pending'};
     if (matches.length !== 1) return {reason:'Duplicate forecasts'};
-    const anchor = Date.parse(record.as_of);
+    const anchor = stamp(record.as_of);
     const trainingSession = record.training_through && TradingSessions.session(record.training_through);
     const trainingClose = trainingSession && Date.parse(record.training_through+'T00:00:00+05:30') + trainingSession.endMins*60000;
-    if (!Number.isFinite(anchor) || anchor !== trainingClose || !/(Z|[+-]\d\d:\d\d)$/.test(record.as_of) ||
-        record.training_through >= expiry ||
-        record.training_through !== new Date(anchor + 19800000).toISOString().slice(0,10) ||
-        (series.training_through && series.training_through !== record.training_through))
+    if (!Number.isFinite(anchor) || anchor !== trainingClose || record.training_through >= expiry ||
+        record.training_through !== day(anchor) || (series.training_through && series.training_through !== record.training_through))
       return {reason:'Training date unverified'};
-    if ((estimated && record.egarch != null) || (!estimated && record.estimated_egarch != null))
+    if (estimated ? record.egarch != null || record.sessions != null
+                  : record.estimated_egarch != null || record.estimated_sessions != null)
       return {reason:'Forecast refresh pending'};
-    if (!positive(estimated ? record.estimated_egarch : record.egarch) || !['Ready', 'PerformanceWarning'].includes(record.status === undefined ? 'Ready' : record.status))
+    if (!positive(estimated ? record.estimated_egarch : record.egarch) ||
+        !['Ready', 'PerformanceWarning'].includes(record.status === undefined ? 'Ready' : record.status))
       return {reason:'Model unavailable'};
+    const count = TradingSessions.forecastSessions(record.training_through, expiry);
+    if (!count || count !== (estimated ? record.estimated_sessions : record.sessions))
+      return {reason:'Forecast horizon mismatch'};
     return {record, estimated};
+  }
+  const day = ms => Number.isFinite(ms) ? new Date(ms + 19800000).toISOString().slice(0,10) : '';
+  const stamp = iso => /(Z|[+-]\d\d:\d\d)$/.test(iso) ? Date.parse(iso) : NaN;
+  function generatedAt(state, symbol) {
+    return stamp(state?.forecasts?.[symbol]?.generated_at ??
+      (['NIFTY','BANKNIFTY'].includes(symbol) ? state?.forecast_update?.generated_at : null));
   }
   function forecast(state, symbol, row) {
     const {record, estimated} = resolveForecast(state, symbol, row);
     return estimated ? null : record || null;
   }
-  function comparison(state, symbol, row, archive) {
-    const captured = Date.parse(row.ivCapturedAt || row.archivedAsOf);
-    const day = stamp => Number.isFinite(stamp) ? new Date(stamp + 19800000).toISOString().slice(0,10) : '';
-    const iv = positive(row.brokerAtmIv) ? row.brokerAtmIv : null;
-    const sessionDay = day(captured);
-    const release = archive?.forecastAt(symbol, row.expiry, sessionDay, captured);
-    if (release) return {iv, egarch:release.values[row.expiry], context:iv === null ? 'Forecast only' : 'Available at capture',
-      training:release.training, available:release.available_at, estimatedSessions:null, egarchGap:null};
+  // These projections belong to the latest completed close. Never copy them
+  // into a captured row or use them to fill a historical quote-time comparison.
+  function latestForecast(state, symbol, row, now = Date.now()) {
     const {record, reason, estimated} = resolveForecast(state, symbol, row);
-    const forecastAt = Date.parse(record?.as_of);
-    const generated = Date.parse(state?.forecasts?.[symbol]?.generated_at || state?.forecast_update?.generated_at);
-    const seen = state?.forecasts?.[symbol]?.observed_at ?? state?.forecastObservedAt;
-    // First observation is a conservative upper bound on when this release became available.
-    const hasGeneration = !!record && Number.isFinite(generated) && forecastAt <= generated
-      && record.training_through <= day(forecastAt);
-    // An expiry with no broker observation may show a labelled standalone forecast.
-    // Never draw a later, stale or undated release beside a captured IV.
+    if (reason) return {reason};
+    const today = day(now), hours = TradingSessions.session(today);
+    const completed = hours && now >= Date.parse(today+'T00:00:00+05:30') + hours.endMins*60000
+      ? today : TradingSessions.previous(today);
+    if (!completed) return {reason:'Session calendar unverified'};
+    if (row.expiry < today || (row.expiry === today && !(now < TradingSessions.expiryMillis(today))))
+      return {reason:'Expiry passed'};
+    if (record.training_through !== completed || state.forecasts[symbol].training_through !== completed)
+      return {reason:'Latest close pending'};
+    const generated = generatedAt(state, symbol);
+    if (!(stamp(record.as_of) <= generated && generated <= now)) return {reason:'Release time unverified'};
+    return {training:completed, egarch:estimated ? record.estimated_egarch : record.egarch,
+      estimatedSessions:estimated ? record.estimated_sessions : null};
+  }
+  function comparison(state, symbol, row, archive, verifiedAt = Date.now()) {
+    const captured = stamp(row.ivCapturedAt || row.archivedAsOf);
+    const iv = positive(row.brokerAtmIv) ? row.brokerAtmIv : null;
     const standalone = !row.ivCapturedAt && !row.archivedAsOf && iv === null;
+    const reference = standalone ? verifiedAt : captured;
+    const sessionDay = day(reference);
+    const context = iv === null ? 'Forecast only' : 'Available at capture';
+    const expired = sessionDay && (row.expiry < sessionDay ||
+      (row.expiry === sessionDay && !(reference < TradingSessions.expiryMillis(row.expiry))));
+    if (expired) return {iv,egarch:null,egarchGap:null,reason:'Expiry passed',context:'Expiry passed'};
+    const release = !standalone && archive?.forecastAt(symbol, row.expiry, sessionDay, captured);
+    if (release) return {iv, egarch:release.values?.[row.expiry] ?? release.estimates[row.expiry], context,
+      training:release.training, available:release.available_at, egarchGap:null,
+      estimatedSessions:release.estimates?.[row.expiry] ? release.sessions[row.expiry] : null};
+    const seen = state?.forecasts?.[symbol]?.observed_at ?? state?.forecastObservedAt;
+    if (standalone) {
+      const latest = latestForecast(state,symbol,row,verifiedAt);
+      if (latest.egarch && !(generatedAt(state,symbol) <= seen && seen <= verifiedAt))
+        return {iv,egarch:null,egarchGap:null,reason:'Timing unverified',context:'Timing unverified'};
+      return {iv,egarch:null,egarchGap:null,context:latest.reason || context,...latest};
+    }
+    const {record, reason, estimated} = resolveForecast(state, symbol, row);
+    const generated = generatedAt(state, symbol);
     const session = sessionDay && TradingSessions.session(sessionDay);
     const cutoff = session && Math.min(captured, Date.parse(sessionDay+'T00:00:00+05:30') + session.endMins*60000);
     let blocked = reason;
-    if (record && !standalone) {
-      if (hasGeneration && generated > captured) blocked = 'Generated after capture';
-      else if (!cutoff || !hasGeneration || !(generated <= seen && seen <= cutoff)) blocked = 'Timing unverified';
+    if (record) {
+      if (generated > captured) blocked = 'Generated after capture';
+      else if (!cutoff || !(stamp(record.as_of) <= generated && generated <= seen && seen <= cutoff)) blocked = 'Timing unverified';
       else if (record.training_through !== TradingSessions.previous(sessionDay)) blocked = 'Training session mismatch';
     }
-    const context = blocked || (iv === null ? 'Forecast only' : 'Available at capture');
     const egarch = blocked ? null : estimated ? record.estimated_egarch : record.egarch;
-    return {iv, egarch, reason:blocked, context, estimatedSessions:!blocked && estimated ? record.estimated_sessions : null,
+    return {iv, egarch, reason:blocked, context:blocked || context, estimatedSessions:!blocked && estimated ? record.estimated_sessions : null,
       training:!blocked ? record.training_through : null, egarchGap:null}; // Broker annualization is unverified.
   }
-  return {smile, strikeSmile, straddleSeries, tooltipName, forecast, comparison};
+  return {smile, strikeSmile, straddleSeries, latestForecast, tooltipName, forecast, comparison};
 })();

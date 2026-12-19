@@ -1,6 +1,6 @@
 """Publish traded exchange closing prices for dated, per-expiry EOD valuations."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 import json
@@ -15,8 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.exchange_bhavcopy import SYMBOLS, exchange_file
 from scripts.public_artifact import fetch_json
+from scripts.publish_live_state import verify_forecast_availability
 from scripts.refresh_pricing_inputs import checked_source_time, rate_check_time, source_dates
-from volatility_lab.core.market_calendar import IST, completed_session, session_window
+from volatility_lab.core.market_calendar import IST, completed_session, expiry_close, session_window
 from volatility_lab.pricing.factsheet_sources import factsheet_url
 from volatility_lab.pricing.pricing_policy import number
 from volatility_lab.storage.collector_support import atomic_json
@@ -65,21 +66,45 @@ def instrument(rows, symbol, day):
 
 
 def remember_forecasts(history, forecasts, generated, seen, source):
+    """Record first availability separately for official and estimated horizons."""
+    seen_day = seen.astimezone(IST).date().isoformat()
     for symbol, forecast in forecasts.items():
         training = forecast.get("training_through")
         stamp = forecast.get("generated_at") or generated
-        if not training or not stamp or datetime.fromisoformat(stamp) > seen:
+        try:
+            released = datetime.fromisoformat(stamp)
+            if released.tzinfo is None or released > seen or date.fromisoformat(training).isoformat() != training:
+                continue
+        except (TypeError, ValueError):
             continue
-        values = {p["expiry"]: p["egarch"] for p in forecast.get("expiries", [])
-                  if p.get("training_through") == training and p.get("egarch", 0) and p["egarch"] > 0
-                  and datetime.fromisoformat(p["as_of"]) <= datetime.fromisoformat(stamp)}
-        if values:
+        values, estimates, counts = {}, {}, {}
+        points = forecast.get("expiries", [])
+        occurrences = Counter(p.get("expiry") for p in points if isinstance(p, dict) and isinstance(p.get("expiry"), str))
+        for point in points:
+            try:
+                expiry = point["expiry"]
+                if (point["training_through"] != training or occurrences[expiry] != 1
+                        or date.fromisoformat(expiry).isoformat() != expiry or expiry < seen_day
+                        or (expiry == seen_day and seen >= expiry_close(expiry))
+                        or datetime.fromisoformat(point["as_of"]) > released):
+                    continue
+                verify_forecast_availability([point], require_estimates=True)
+                if point.get("estimated_egarch") is not None and "sessions" not in point:
+                    estimates[expiry] = point["estimated_egarch"]
+                    counts[expiry] = point["estimated_sessions"]
+                elif point.get("egarch") is not None:
+                    values[expiry] = point["egarch"]
+                    counts[expiry] = point["sessions"]
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+        if values or estimates:
             releases = history.setdefault(symbol, [])
             releases.append(dict(training=training, generated_at=stamp, available_at=seen.isoformat(),
-                                 source=source, values=values))
+                                 source=source, values=values, estimates=estimates, sessions=counts))
             distinct = {}
             for receipt in sorted(releases, key=lambda r: datetime.fromisoformat(r["available_at"])):
-                key = (receipt["training"], tuple(sorted(receipt["values"].items())))
+                key = (receipt["training"], *(tuple(sorted(receipt.get(field, {}).items()))
+                                               for field in ("values", "estimates", "sessions")))
                 distinct.setdefault(key, receipt)
             days = sorted({key[0] for key in distinct})[-12:]
             history[symbol] = [r for r in distinct.values() if r["training"] in days]

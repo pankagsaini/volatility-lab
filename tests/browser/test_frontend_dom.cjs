@@ -162,7 +162,7 @@ const server = http.createServer((request,response) => {
       return {labels:chart.data.datasets.map(ds=>ds.label),
         hv10Dashes:chart.getDatasetMeta(1).dataset.segments.map(s=>s.style.borderDash)};
     });
-    assert.deepEqual(vrp.labels,['VRP Spread: IV − HV30 (pp)','Spread: IV − HV10 (pp)']);
+    assert.deepEqual(vrp.labels,['VRP(30) · pp','VRP(10) · pp']);
     assert(vrp.hv10Dashes.some(dash=>String(dash)==='2,4'));
     assert.deepEqual(vrp.hv10Dashes.at(-1),[]);
     await page.locator('[data-metric="levels"]').click();
@@ -197,7 +197,7 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-tab="term"]').click();
     await page.locator('[data-sym="NIFTY"]').click();
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'term');
-    assert(!(await page.locator('#termMainTableBody').textContent()).includes('2026-11-17'));
+    assert.equal(await page.locator('#termMainTableBody').count(),0);
     assert.equal(await page.locator('#forwardBandHeading,#optionMovePanel,#expiryBasisPanel,#smileForwardQuality').count(),0);
     assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
     await page.locator('[data-tab="zerodte"]').click();
@@ -291,8 +291,12 @@ const server = http.createServer((request,response) => {
       'A later refresh must not leak onto the captured term chart');
     assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
       'The comparison and chart must respect the same capture cutoff');
-    assert.equal(await page.locator('#panel-term details').count(),1);
-    assert.equal(await page.locator('#panel-term details[open]').count(),0);
+    assert.equal(await page.locator('#panel-term table').count(),1);
+    assert.deepEqual(await page.locator('#expiryComparisonTable thead th').allTextContents(),
+      ['Expiry / DTE','ATM IV','EGARCH','Forward vol','VRP(30)','ATM strike','Forward mark']);
+    assert.deepEqual(await page.locator('#regimeRankTableBody td:first-child').allTextContents(),
+      ['ATM IV','HV10','HV30','VRP(30)']);
+    assert.doesNotMatch(await page.locator('#regimeRankTableBody').textContent(),/\d{4}-\d{2}-\d{2}|\d{2}:\d{2} IST/);
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
@@ -300,9 +304,11 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#panel-smile details').count(),1);
     await page.locator('[data-tab="term"]').click();
     const displayedRisk = await page.locator('#kpiHvGarch').textContent();
-    const firstTerm = await page.locator('#termMainTableBody tr').first().locator('td').allTextContents();
-    const expectedSpread = Number.parseFloat(firstTerm[7]) - Number.parseFloat(displayedRisk.split('/')[1]);
-    assert(Math.abs(Number.parseFloat(firstTerm[9]) - expectedSpread) < .011,'Term spread and header must use the same completed HV30');
+    assert.equal(await page.locator('#expiryComparisonBody tr[aria-current=true]').count(),1);
+    const firstTerm = await page.locator('#expiryComparisonBody tr').first().locator('td').allTextContents();
+    assert.equal(firstTerm.length,7);
+    const expectedSpread = Number.parseFloat(firstTerm[1]) - Number.parseFloat(displayedRisk.split('/')[1]);
+    assert(Math.abs(Number.parseFloat(firstTerm[4]) - expectedSpread) < .011,'Term spread and header must use the same completed HV30');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'term.png'),fullPage:true});
     await page.locator('[data-tab="smile"]').click();
     assert.equal(await page.locator('#smileViewSelect, #smileSurface').count(),0);
@@ -311,9 +317,9 @@ const server = http.createServer((request,response) => {
     await page.locator('#smileWidth').selectOption('3');
     assert(await page.evaluate(()=>{
       const chart=Chart.getChart('smileMainCanvas');
-      const strikes=chart.data.datasets[0].data;
-      return strikes.length<=7 && strikes.length===document.querySelectorAll('#smileMainTableBody tr').length &&
-        strikes.every((p,i)=>Number.isFinite(p.x) && (!i || p.x>strikes[i-1].x));
+      return chart.data.labels.join('|')==='10Δ put|25Δ put|ATM|25Δ call|10Δ call' &&
+        chart.data.datasets[0].data.length===5 && chart.data.datasets[0].spanGaps===false &&
+        document.querySelectorAll('#smileMainTableBody tr').length<=7;
     }));
     await page.locator('#smileWidth').selectOption('20');
     assert(await page.evaluate(()=>{
@@ -366,8 +372,11 @@ const server = http.createServer((request,response) => {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'0DTE desk must not overflow on mobile');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-0dte.png'),fullPage:true});
     await page.locator('[data-tab="term"]').click();
-    await page.locator('#panel-term summary').filter({hasText:'Contract details'}).click();
-    assert(await page.locator('#termMainTableBody').isVisible());
+    assert(await page.locator('#expiryComparisonBody').isVisible());
+    assert(await page.locator('#expiryComparisonTable').evaluate(table =>
+      table.parentElement.scrollWidth > table.parentElement.clientWidth &&
+      [...table.querySelectorAll('th,td')].every(cell=>cell.scrollWidth <= cell.clientWidth + 1)),
+    'Expiry columns stay readable inside the mobile scroll area');
     await page.locator('[data-tab="smile"]').click();
     assert(await page.locator('#smileCalls').isVisible());
     await page.locator('#smilePuts').check();
@@ -424,7 +433,9 @@ const server = http.createServer((request,response) => {
         const point = entry.forecast.expiries.find(p => p.expiry.startsWith('2027-'));
         if (point) {
           delete point.egarch;
-          Object.assign(point,{status:'Ready',calendar_status:'Estimated weekday horizon',estimated_sessions:24,estimated_egarch:15.25});
+          delete point.sessions;
+          const estimated_sessions = {'2027-01-07':24,'2027-01-25':36}[point.expiry];
+          Object.assign(point,{status:'Ready',calendar_status:'Estimated weekday horizon',estimated_sessions,estimated_egarch:15.25});
         }
       }
       await daily.route('**/index-research.json*',route => route.fulfill({json:ref}));
@@ -450,7 +461,7 @@ const server = http.createServer((request,response) => {
               const sourced=await daily.evaluate(expiry=>Number.isFinite(TradingSessions.expiryMillis(expiry)),point.expiry);
               assert.equal(point.y,sourced ? record?.egarch ?? null : record?.estimated_egarch ?? null);
               if (!sourced && record?.estimated_egarch) {
-                assert.match(await daily.locator('#expiryComparisonBody').textContent(),/15.25%24 estimated sessions/);
+                assert((await daily.locator('#expiryComparisonBody').textContent()).includes('15.25%'+record.estimated_sessions+' est. sessions'));
                 assert.match(await daily.locator('#termForecastSource').textContent(),/estimated sessions/);
               }
             }

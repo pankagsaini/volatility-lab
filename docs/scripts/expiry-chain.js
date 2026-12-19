@@ -208,8 +208,8 @@ const ExpiryChain = (() => {
     });
   }
 
-  // A trade outside the book invalidates the price, not the broker's IV.
-  // Reject ambiguous instruments entirely. Never relax price/Greek checks.
+  // These are separate observations. A last trade outside its book does not
+  // invalidate a broker's measured IV, OI or Greeks on the same leg.
   function smileSnapshot(item) {
     const atm = item?.atm;
     if (!positive(atm) || !item.chain?.some(n => n.k === atm)) return null;
@@ -220,15 +220,23 @@ const ExpiryChain = (() => {
         const iv = n['u'+label+'Iv'];
         const identified = !['Missing leg','Duplicate leg'].includes(issue);
         const observed = identified && positive(iv);
-        const ok = !issue && observed;
+        const greeks = [n['broker'+label+'Theta'], n['u'+label+'Delta'], n['broker'+label+'Gamma']];
+        // Some unpriced legs carry a full all-zero placeholder triple.
+        const blank = !observed && greeks.every(v => v === 0);
+        const stamp = n[p+'TradeAt'];
+        const trade = /^\d{10}$/.test(String(stamp)) ? Number(stamp)*1000 : quoteTime(stamp);
+        const asOf = quoteTime(n.snapshotId ?? item.snapshotId);
+        const dated = positive(price) && (!issue || issue === 'Outside book') &&
+          trade >= 1e12 && trade < 1e13 && trade <= asOf &&
+          asOf - trade <= (item.nubra ? 5000 : 120000) && dayAt(trade) === dayAt(asOf);
         row[side+'Flag'] = observed && (issue || n[p+'Wide']) ? issue || 'Wide spread' : '';
-        row[side] = [observed ? iv : null, !issue && positive(price) ? price : null,
+        row[side] = [observed ? iv : null, dated ? price : null,
           Number.isFinite(oi) && oi >= 0 && identified ? Math.round(oi*1000) : null,
-          ok ? field(n['broker'+label+'Theta']) : null, ok ? field(n['u'+label+'Delta']) : null,
-          ok ? field(n['broker'+label+'Gamma']) : null];
+          ...greeks.map(v => identified && !blank ? field(v) : null)];
         row[side+'Note'] = issue || (positive(price) ? [
-          n[p+'TradeAt'] ? '' : 'undated', n[p+'Wide'] ? 'wide' : ''
+          dated ? '' : 'undated', n[p+'Wide'] ? 'wide' : ''
         ].filter(Boolean).join(' · ') : '');
+        if (dated) row[side+'Trade'] = 'Last trade ' + ist(trade) + ' IST';
       }
       return row;
     }).sort((a,b) => a.k-b.k);
@@ -282,6 +290,7 @@ const ExpiryChain = (() => {
               td.title = 'Indicative broker IV · ' + row[side+'Flag'];
             }
             if (i === 2) td.title = formats[2].format(v);
+            if (i === 1 && row[side+'Trade']) td.title = row[side+'Trade'];
           }
           if (i === 1 && row[side+'Note']) {
             if (Number.isFinite(v)) td.textContent += ' · ';

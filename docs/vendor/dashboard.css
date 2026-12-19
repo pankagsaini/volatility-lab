@@ -551,6 +551,9 @@ video {
 .table {
   display: table;
 }
+.\!grid {
+  display: grid !important;
+}
 .grid {
   display: grid;
 }
@@ -757,10 +760,6 @@ video {
   padding-top: 0.5rem;
   padding-bottom: 0.5rem;
 }
-.py-2\.5 {
-  padding-top: 0.625rem;
-  padding-bottom: 0.625rem;
-}
 .py-3 {
   padding-top: 0.75rem;
   padding-bottom: 0.75rem;
@@ -798,9 +797,6 @@ video {
 }
 .font-extrabold {
   font-weight: 800;
-}
-.font-normal {
-  font-weight: 400;
 }
 .font-semibold {
   font-weight: 600;
