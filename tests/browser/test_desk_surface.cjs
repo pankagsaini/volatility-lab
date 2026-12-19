@@ -124,3 +124,67 @@ assert.equal(ratio(openInterest.map(n=>({...n,pOi:0}))),0);
 assert.equal(JSON.stringify(row),before);
 assert.equal(display({...row,chain:openInterest},at+500).oiCount,82);
 assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}:n)},at+500).oiCount,81);
+
+// Opening on a closed session must not require a previous browser visit.
+{
+  const days=['2026-12-18','2026-12-17','2026-12-16'];
+  const sessions={session:()=>({endMins:945}),previous:d=>days[days.indexOf(d)+1]};
+  const api=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+
+    ';DeskSurface',{Date:class extends Date { static now(){return closeMs+90000;} },TradingSessions:sessions});
+  const r={...row,ivCapturedAt:closeMs},view=asClose(0),prior=closeMs-86400000;
+  const old={broker:'Test',at:prior,values:[11,12,13,null,15]};
+  const key=d=>[r.symbol,r.expiry,d].join('|');
+  const history=new Map([[key(days[1]),old]]);
+  const compare=(patch={},name=r.symbol,feed='Test')=>api.previousClose({...r,...patch},name,view,history,feed);
+  assert.deepEqual([...compare().mean],old.values);
+  assert.equal(compare({expiry:'2026-12-29'}),null);
+  assert.equal(compare({},'Other'),null);
+  assert.equal(compare({},r.symbol,'Other'),null);
+  assert.equal(compare({ivCapturedAt:closeMs+100000}),null);
+  assert.equal(api.previousClose(r,r.symbol,{...view,stale:true},history,'Test'),null);
+  for(const at of [prior-60001,prior+60001,closeMs,closeMs+86400000]){
+    history.set(key(days[1]),{...old,at});
+    assert.equal(compare(),null);
+  }
+  history.set(key(days[2]),{...old,at:prior-86400000});
+  assert.match(compare().label,/16 Dec/);
+  history.set(key(days[1]),{...old,values:[11,12,0,14,15]});
+  assert.match(compare().label,/16 Dec/);
+  history.set(key(days[1]),old);
+  const graph=api.plot(r,r.symbol,view,opts,history,'Test');
+  assert.equal(graph.data.datasets[0].label,'Actual IV');
+  assert.match(graph.data.datasets[1].label,/Reference.*17 Dec/);
+  assert.equal(graph.data.datasets[1].data[3],null);
+  const drawn=[];
+  const chart={chartArea:{width:270,top:10,bottom:200},data:graph.data,
+    ctx:{save(){},restore(){},strokeText(){},fillText(...args){drawn.push(args);}},
+    isDatasetVisible:()=>true,getDatasetMeta:()=>({data:api.labels.map((_,i)=>({x:i*54+27,y:100}))})};
+  api.drawValues(chart);
+  assert.equal(drawn.length,view.marks.filter(Boolean).length+4);
+  assert.equal(drawn.filter(([v])=>v.endsWith('%')).length,drawn.length);
+  assert.deepEqual(drawn.filter(([,x])=>x===135).map(a=>a[2]),[84,116]);
+  chart.isDatasetVisible=i=>i===1;
+  drawn.length=0;
+  api.drawValues(chart);
+  assert.deepEqual(drawn.map(a=>a[0]),['11.00%','12.00%','13.00%','15.00%']);
+  console.log('Matched only earlier, dated closes and displayed separated IV labels with gaps.');
+}
+
+{
+  const {extract,retain}=require('../../scripts/retain_smiles.cjs');
+  const at='2026-12-17T10:15:35Z';
+  const expiry='2026-12-22';
+  const record={label:'NIFTY|'+expiry,chain_retrieved_at:at,data:[{
+    expiry,underlying_key:'NSE_INDEX|Nifty 50',strike_price:25000,underlying_spot_price:25000,
+    call_options:{instrument_key:'C',option_greeks:{iv:13}},put_options:{instrument_key:'P',option_greeks:{iv:15}}}]};
+  const sample={provider:'Upstox',status:'complete',mode:'snapshot',day:'2026-12-17',retrieved_at:at,records:[record]};
+  const rows=extract(sample);
+  assert.equal(rows.length,1);
+  assert.deepEqual([...rows[0].values],[null,null,14,null,null]);
+  assert.deepEqual(retain([...rows,...rows]),rows);
+  assert.equal(extract({...sample,provider:'Other'}).length,0);
+  assert.equal(extract({...sample,day:'2026-12-18'}).length,0);
+  assert.equal(extract({...sample,records:[{...record,label:'SENSEX|'+expiry}]}).length,0);
+  record.data[0].put_options.option_greeks.iv=0;
+  assert.equal(extract(sample).length,0);
+}
