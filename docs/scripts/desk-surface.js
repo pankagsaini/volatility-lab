@@ -198,27 +198,85 @@ const DeskSurface = (() => {
     return mean.some(positive)?{mean,counts,minutes:past.length}:null;
   }
 
-  function plot(r,symbol,view,opts) {
-    const baseline=reference(r,symbol,view);
-    const colors=['#38bdf8','#38bdf8','#fbbf24','#a78bfa','#a78bfa'];
-    const series={label:'IV', data:view.marks.map(m=>m?.iv??null),borderColor:'#63c8ed',
-      pointBackgroundColor:view.marks.map((m,i)=>m?.flag?'#0c1322':colors[i]),
-      pointBorderColor:colors,pointBorderWidth:2,pointRadius:[4,4,5,4,4],
-      borderWidth:2,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true};
-    const datasets=[series];
-    if(baseline)datasets.push({label:'Prior 10m mean',data:baseline.mean,borderColor:'#96a9bf',
-      pointBackgroundColor:'#96a9bf',pointRadius:2,borderDash:[5,4],borderWidth:1.5,
-      spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true});
-    opts.plugins.legend.display=!!baseline;
+  // One dated close for the selected contract. Never stitch missing wings
+  // from different sessions, contracts, brokers or the live sample.
+  function previousClose(r,symbol,view,history,broker) {
+    const at=ms(r.ivCapturedAt||r.snapshotId);
+    if (!history || !Number.isFinite(at) || at>Date.now() || day(at)!==r.sessionDate ||
+        view.stale || r.eod || r.catalogueOnly || !view.marks.some(m=>positive(m?.iv)) ||
+        typeof TradingSessions==='undefined') return null;
+    let date=r.sessionDate;
+    for (let age=1;age<=2;age++) {
+      date=TradingSessions.previous(date);
+      if (!date || date>=r.sessionDate) return null;
+      const row=history.get([symbol,r.expiry,date].join('|'));
+      if (!row || row.broker!==broker || !Array.isArray(row.values) || row.values.length!==5 ||
+          !row.values.every(v=>v===null || positive(v)) || !row.values.some(positive)) continue;
+      const stamp=ms(row.at);
+      if (!(stamp<at) || !closeWindow({sessionDate:date,ivCapturedAt:stamp})?.eligible) continue;
+      const dateLabel=new Date(stamp).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'Asia/Kolkata'});
+      return {mean:row.values.slice(),label:'Reference · '+dateLabel,caption:broker+' · '+date+' close · Spot ATM',dated:true};
+    }
+    return null;
+  }
+
+  // Put the upper value above the pair and the lower one below it. This
+  // also separates identical marks and crossings, including on narrow screens.
+  function drawValues(chart) {
+    const {ctx,chartArea:area,data}=chart;
+    const cell=area.width/labels.length;
+    ctx.save();
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.font='bold '+(cell<65?11:13)+'px Arial, sans-serif';
+    ctx.lineJoin='round';
+    ctx.lineWidth=4;
+    ctx.strokeStyle='#080d16';
+    labels.forEach((_,i)=>{
+      const points=[];
+      data.datasets.forEach((ds,j)=>{
+        if (!chart.isDatasetVisible(j) || !positive(ds.data[i])) return;
+        const p=chart.getDatasetMeta(j).data[i];
+        if (p && !p.skip && Number.isFinite(p.x) && Number.isFinite(p.y))
+          points.push({x:p.x,y:p.y,text:ds.data[i].toFixed(2)+'%',color:ds.borderColor});
+      });
+      points.sort((a,b)=>a.y-b.y).forEach((p,j)=>{
+        const y=Math.max(area.top+8,Math.min(area.bottom-8,p.y+(j?16:-16)));
+        ctx.fillStyle=p.color;
+        ctx.strokeText(p.text,p.x,y,cell-2);
+        ctx.fillText(p.text,p.x,y,cell-2);
+      });
+    });
+    ctx.restore();
+  }
+
+  function plot(r,symbol,view,opts,history,broker) {
+    const recent=reference(r,symbol,view);
+    const baseline=view.marks.some(m=>positive(m?.iv)) ?
+      previousClose(r,symbol,view,history,broker) || recent : null;
+    const blue='#65d9ff', gold='#ffbf59';
+    const datasets=[{label:'Actual IV',data:view.marks.map(m=>m?.iv??null),borderColor:blue,
+      pointBackgroundColor:view.marks.map(m=>m?.flag?'#0c1322':blue),
+      pointBorderColor:blue,pointBorderWidth:2,pointRadius:4,order:0,
+      borderWidth:2.5,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true}];
+    if (baseline) datasets.push({label:baseline.label||'Reference · 10m avg',data:baseline.mean,
+      borderColor:gold,pointBackgroundColor:gold,pointStyle:'rectRot',pointRadius:4,order:1,
+      borderDash:[6,4],borderWidth:2,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true});
+    opts.plugins.legend.display=true;
+    opts.plugins.legend.align='center';
+    opts.plugins.legend.labels={...opts.plugins.legend.labels,usePointStyle:true,pointStyleWidth:12};
     opts.interaction={mode:'index',intersect:false};
-    Object.assign(opts.scales.x.ticks,{autoSkip:false,maxRotation:0,minRotation:0});
+    opts.scales.x.offset=true;
+    Object.assign(opts.scales.x.ticks,{autoSkip:false,maxTicksLimit:5,maxRotation:0,minRotation:0,
+      callback:function(v){return this.chart.width<460 ? ['10Δ P','25Δ P','ATM','25Δ C','10Δ C'][v] : labels[v];}});
+    if (opts.scales.y) opts.scales.y.grace='25%';
     opts.plugins.tooltip.callbacks.afterLabel=it=>{
       const m=view.marks[it.dataIndex];
-      if (it.datasetIndex) return baseline.counts[it.dataIndex]+' prior minute(s)';
+      if (it.datasetIndex) return baseline.caption || baseline.counts[it.dataIndex]+' prior minute(s)';
       return [m?.interpolated?'Interpolated':null,m?.flag?'Indicative':null].filter(Boolean).join(' · ');
     };
     return {data:{labels,datasets},opts,baseline};
   }
   const forwardMark = r => forward(r,r.chain || []);
-  return {reading,labels,reference,plot,forwardMark,display,closeWindow};
+  return {reading,labels,reference,plot,previousClose,drawValues,forwardMark,display,closeWindow};
 })();

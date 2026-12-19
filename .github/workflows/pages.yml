@@ -187,6 +187,8 @@ jobs:
         run: python scripts/publish_eod_chains.py --checkpoint "$RUNNER_TEMP/eod-checkpoint/eod-chains.json"
       - name: Keep dated rate and dividend observations for closing IV
         run: node scripts/retain_pricing.cjs "$RUNNER_TEMP/eod-checkpoint/replay-pricing.json"
+      - name: Keep recent Upstox close smiles for the chart
+        run: node scripts/retain_smiles.cjs "$RUNNER_TEMP/eod-checkpoint/smile-history.json"
       - name: Verify the Research-only Pages artifact
         run: |
           test ! -e docs/documentation.html

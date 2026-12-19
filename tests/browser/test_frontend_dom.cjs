@@ -324,7 +324,7 @@ const server = http.createServer((request,response) => {
     await page.locator('#smileWidth').selectOption('20');
     assert(await page.evaluate(()=>{
       const c=Chart.getChart('smileMainCanvas');
-      return c.options.plugins.tooltip.callbacks.label({dataset:c.data.datasets[0],parsed:{y:12.34}})==='IV: 12.34%';
+      return c.options.plugins.tooltip.callbacks.label({dataset:c.data.datasets[0],parsed:{y:12.34}})==='Actual IV: 12.34%';
     }));
     assert(await page.evaluate(()=>{
       const c=Chart.getChart('termMainCanvas');

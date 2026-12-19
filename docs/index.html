@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-EJB5XJLK4XaLRhusWgoGZGiFGesmiWmYwnsPHjEwxzs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/76yOSLffh72wCblvI8SKxKwqF5/A8hE9mv0DBdOZe4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -48,7 +48,7 @@
   <script src="scripts/d1-feed.js?v=2"></script>
   <script src="scripts/index-pilot.js?v=d1-1"></script>
   <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=2"></script>
+  <script src="scripts/desk-surface.js?v=3"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=forecast-6"></script>
   <script src="scripts/eod-desk.js?v=forecast-6"></script>
@@ -480,7 +480,7 @@
           <div class="bg-[#080d16] border border-[#24344d] rounded-xl p-4">
             <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span class="text-xs font-bold uppercase tracking-wider text-slate-200">
-                Volatility smile · <span style="color:#38bdf8">Puts</span> · <span style="color:#a78bfa">Calls</span>
+                Volatility smile
               </span>
             </div>
             <div id="smileMarks" style="display:grid;grid-template-columns:repeat(5,1fr);text-align:center;font-size:12px;color:#cbd5e1;margin:10px 0"></div>
@@ -583,6 +583,7 @@
           if (!area || area.width < 1) return;
           const unit = chart.options.plugins.directLabelsPlugin.unit || '';
         // Keep the last prices clear of the curves, including a neighbouring series.
+        if (chart.canvas?.id === 'smileMainCanvas') return DeskSurface.drawValues(chart);
         const term = chart.canvas?.id === 'termMainCanvas';
         const compact = chart.width <= 600 || window.matchMedia?.('(max-height: 500px)')?.matches;
         const paths = compact || term ? chart.data.datasets.flatMap((_,i) => {
@@ -2054,6 +2055,23 @@
       // ===================================================================
       // TAB 3: SMILE & SKEW (100% Real Upstox Chain Data)
       // ===================================================================
+      const smileHistory=new Map();
+      let smileHistoryDay='';
+      async function loadSmileHistory(r,symbol) {
+        if (!r.sessionDate || r.sessionDate===smileHistoryDay || typeof window.fetch!=='function') return;
+        smileHistoryDay=r.sessionDate;
+        try {
+          const res=await window.fetch('smile-history.json',{cache:'no-cache',credentials:'omit',signal:AbortSignal.timeout(8000)});
+          if (!res.ok) return;
+          const rows=await res.json();
+          if (!Array.isArray(rows) || rows.length>300 || smileHistoryDay!==r.sessionDate) return;
+          smileHistory.clear();
+          for (const row of rows) if (row?.broker==='Upstox')
+            smileHistory.set([row.symbol,row.expiry,row.day].join('|'),row);
+          if (activeResTab==='smile') renderTab3Smile();
+        } catch { /* A missing comparison must never block current quotes. */ }
+      }
+
       function renderTab3Smile() {
         var r = currentRow();
         const snap = ExpiryChain.smileSnapshot(r);
@@ -2071,8 +2089,13 @@
           return;
         }
         var ctx = document.getElementById('smileMainCanvas');
-        const {data:smileData,opts,baseline} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false));
+        if (!view.stale && view.marks.some(Boolean)) loadSmileHistory(r,activeSymbol);
+        const {data:smileData,opts,baseline} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false),smileHistory,'Upstox');
         const marks = view.marks;
+        strip.style.display='none';
+        ctx.setAttribute('role','img');
+        ctx.setAttribute('aria-label',smileData.datasets.map(ds=>ds.label+' '+ds.data.map((v,i)=>
+          DeskSurface.labels[i]+' '+formatIv(v)).join(', ')).join('. '));
         strip.innerHTML = DeskSurface.labels.map((label,i) => '<div>'+label+'<br><strong class="mono" style="color:'+
           (i<2?'#38bdf8':i===2?'#fbbf24':'#a78bfa')+'">'+formatIv(marks[i]?.iv)+'</strong></div>').join('');
         const quality = eod.closingQuality(activeSymbol,r.expiry,r.kind);
@@ -2083,7 +2106,7 @@
         source.textContent = r.catalogueOnly ? r.expiry+' · Awaiting quotes' :
           [r.expiry, time, view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
            marks.some(p=>p?.flag) && '○ Indicative', !marks.some(Boolean) && 'No verified points',
-           baseline ? baseline.minutes+' prior min' : !r.closeLabel && !r.eod && marks.some(Boolean) &&
+           baseline ? (baseline.dated ? 'Ref. close · Spot ATM' : baseline.minutes+' prior min') : !r.closeLabel && !r.eod && marks.some(Boolean) &&
              getMarketSessionState(undefined,activeSymbol).isOpen && 'Awaiting prior minute'
           ].filter(Boolean).join(' · ');
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
