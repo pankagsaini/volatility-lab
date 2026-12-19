@@ -18,11 +18,27 @@ def fixture(root, defect=None):
     vix = 'NSE_INDEX|India VIX'
     fut = 'NSE_FO|102'
     rows = [dict(expiry=expiry, underlying_key=spot, underlying_spot_price=100, strike_price=100,
-                 call_options=dict(instrument_key=c), put_options=dict(instrument_key=p))]
+                 call_options=dict(instrument_key=c, option_greeks={'iv': 15}),
+                 put_options=dict(instrument_key=p, option_greeks={'iv': 16}))]
     iv = dict(**meta, expiry=expiry, spot=100, atm=100, call_key=c, put_key=p,
               call_iv=15, put_iv=16, strikes=[[100, 15, 16]])
     if defect in ('missing_iv', 'honest_gap'):
         iv['put_iv'] = iv['strikes'][0][2] = None
+    if defect in ('honest_gap', 'retry', 'bad_retry'):
+        rows[0]['put_options']['option_greeks']['iv'] = 0
+    if defect in ('retry', 'bad_retry', 'unneeded_retry'):
+        iv.update(requested_ms=minute + 12000, received_ms=minute + 12002, spot=100)
+    if isinstance(defect, tuple):
+        first_end, start = defect
+        rows[0]['put_options']['option_greeks']['iv'] = 0
+        iv.update(requested_ms=minute + start, received_ms=minute + start + 1)
+    if defect == 'bad_retry':
+        iv['put_iv'] = iv['strikes'][0][2] = None
+        stats.update(front=0, full=0, missing=[['0915', True, False, False]])
+    if defect == 'offsetting':
+        iv.update(call_iv=17, put_iv=14, strikes=[[100, 17, 14]])
+    if defect == 'unrelated_spot':
+        rows[0]['underlying_spot_price'] = 99
     if defect == 'honest_gap':
         stats.update(front=0, full=0, missing=[['0915', True, False, False]])
     if defect == 'wrong_key':
@@ -33,6 +49,8 @@ def fixture(root, defect=None):
     def add(record, **fields):
         part = gzip.compress(json.dumps(record).encode())
         entries.append(dict(**meta, offset=len(payload), size=len(part), **fields))
+        if isinstance(defect, tuple) and fields["kind"] == "chain":
+            entries[-1]["received_ms"] = minute + defect[0]
         payload.extend(part)
 
     def book(label, contracts):
@@ -84,7 +102,29 @@ def test_missing_side_is_an_honest_gap(tmp_path):
     assert result['paired'] == result['full'] == 0
 
 
-@pytest.mark.parametrize("defect", ["extra_minute", "mismatch", "missing_iv", "wrong_key", "empty",
+@pytest.mark.parametrize("first_end,start,valid", [
+    (2, 3, False), (2, 11999, False), (2, 12000, True),
+    (10801, 12000, False), (10800, 12000, True),
+    (30000, 50999, True), (30000, 51000, False), (30000, 59000, False),
+])
+def test_retry_respects_lower_delay_and_remaining_budget(tmp_path, first_end, start, valid):
+    manifest, _ = fixture(tmp_path, (first_end, start))
+    if valid:
+        assert verify(manifest)["front_evidence"]["retry"] == 1
+    else:
+        with pytest.raises(ValueError):
+            verify(manifest)
+
+
+def test_same_minute_retry_is_separate_evidence(tmp_path):
+    manifest, _ = fixture(tmp_path, "retry")
+    result = verify(manifest)
+    assert result["paired"] == 1
+    assert result["front_evidence"] == {"same_capture": 0, "retry": 1, "unlinked": 0}
+
+
+@pytest.mark.parametrize("defect", ["offsetting", "unrelated_spot", "bad_retry", "unneeded_retry",
+                                    "extra_minute", "mismatch", "missing_iv", "wrong_key", "empty",
                                     "no_reference", "duplicate", "duplicate_iv", "false_depth"])
 def test_valid_hashes_cannot_hide_bad_members(tmp_path, defect):
     manifest, _ = fixture(tmp_path, defect)

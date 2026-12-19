@@ -117,8 +117,9 @@ def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate
         call, put = side('call_options'), side('put_options')
         if call and put:
             spread = result['spread_percent'] = max(call['spread'], put['spread'])
-            paired = abs((call['timestamp']-put['timestamp']).total_seconds()) <= 5
-            if spread < 3 and paired:
+            times = [timestamp(spot_timestamp), call['timestamp'], put['timestamp']]
+            unique = sum(float(n.get('strike_price', n.get('strike'))) == strike for n in candidates) == 1
+            if spread < 3 and unique and (max(times)-min(times)).total_seconds() <= 5:
                 forward = parity_implied_forward(strike, call['mid'], put['mid'], years, result['rate'])
                 if math.isfinite(forward) and forward > 0:
                     result['synthetic_forward'] = forward

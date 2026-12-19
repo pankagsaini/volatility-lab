@@ -40,35 +40,45 @@ export async function writeIndex(db,symbol,day,hours,auth,now,limit,writePart,se
   if(state.done)return 'verified';
   const dates=await get(db,'listed/'+day);
   check(dates?.length,'Missing catalogue');
-  if(state.next===slots.length) {
-    const entries=await db.prepare('SELECT data FROM daily WHERE id>=? AND id<? ORDER BY id')
-      .bind(id+'/',id+'0').all();
-    const files=entries.results.map(r=>JSON.parse(r.data));
-    const totals=orderedReceipts(slots,files,day,symbol);
-    check(totals.front===state.front&&totals.full===state.full,'Incomplete archive');
-    const receipt=await seal(auth,{day,symbol,source:'Upstox via Cloudflare',slots,files});
-    await put(db,id,{...state,done:true,receipt});
-    return 'sealed';
-  }
   const chunks=readyParts(slots,state.next,now,limit);
-  if(!chunks.length)return 'waiting';
+  if(!chunks.length && state.next!==slots.length)return 'waiting';
   // Only one writer per index. Expire abandoned claims on a subsequent tick.
   const lease=await db.prepare("INSERT INTO daily(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE json_extract(daily.data,'$.at')<?")
     .bind('lease/'+id,JSON.stringify({at:now}),now).run();
   if(!lease.meta.changes)return 'busy';
+
+  // A request delayed past the next lease must never replace a newer receipt
+  // or mutate a manifest once sealed. Check the saved cursor after acquiring
+  // the lease, and fence every write in the same atomic D1 batch.
+  const current=await get(db,id);
+  if(current?.done || (current?.next??0)!==state.next)return 'busy';
+  const sql='INSERT INTO daily(id,data) SELECT ?,? WHERE EXISTS (SELECT 1 FROM daily WHERE id=? AND data=?) '+
+    'ON CONFLICT(id) DO UPDATE SET data=excluded.data';
+  const guarded=(key,value)=>db.prepare(sql).bind(key,JSON.stringify(value),'lease/'+id,JSON.stringify({at:now}));
+  if(state.next===slots.length) {
+    const entries=await db.prepare('SELECT data FROM daily WHERE id>=? AND id<? ORDER BY id')
+      .bind(id+'/',id+'0').all();
+    check(entries.success!==false,'D1 unavailable');
+    const files=entries.results.map(r=>JSON.parse(r.data));
+    const totals=orderedReceipts(slots,files,day,symbol);
+    check(totals.front===state.front&&totals.full===state.full,'Incomplete archive');
+    const receipt=await seal(auth,{day,symbol,source:'Upstox via Cloudflare',slots,files});
+    if(!(await guarded(id,{...state,done:true,receipt}).run()).meta.changes)return 'busy';
+    return 'sealed';
+  }
   const files=await Promise.all(chunks.map(times=>writePart(symbol,day,dates,times,cutoff,auth)));
   // A partial Drive outage leaves the cursor unchanged. Already uploaded files
   // are checked by name and SHA-256 on retry, even after a process exit.
   const next={...state,expected:slots.length,at:now,front:state.front||0,full:state.full||0};
-  const sql='INSERT INTO daily(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data';
   const writes=files.map((file,i)=>{
     check(file.stats.expected===chunks[i].length);
     next.next+=file.stats.expected;
     next.front+=file.stats.front;next.full+=file.stats.full;
-    return db.prepare(sql).bind(id+'/'+clock(chunks[i][0]),JSON.stringify(file));
+    return guarded(id+'/'+clock(chunks[i][0]),file);
   });
-  writes.push(db.prepare(sql+" WHERE json_extract(daily.data,'$.next') < ?").bind(id,JSON.stringify(next),next.next));
-  await db.batch(writes);
+  writes.push(guarded(id,next));
+  const persisted=await db.batch(writes);
+  if(persisted?.some(r=>!r.meta.changes))return 'busy';
   return next.next;
 }
 
@@ -86,9 +96,9 @@ export async function archive(env,runner,day,hours,now,catchUp=false) {
   if(ready.length){
     check(env.DRIVE,'Drive absent');
     const auth=await authorize(env.DRIVE);
-    // During catch-up 5 index tasks + 5 x 5 parts. During market hours
+    // During catch-up 5 index tasks + 5 x 4 parts. During market hours
     // reserve loopback calls for all five inspections and stream checks.
-    const work=await Promise.allSettled(ready.map(s=>runner.archive(s,day,hours,auth,now,catchUp?5:1)));
+    const work=await Promise.allSettled(ready.map(s=>runner.archive(s,day,hours,auth,now,catchUp?4:1)));
     failed.push(...ready.filter((_,i)=>work[i].status==='rejected'));
   }
   if(failed.length){

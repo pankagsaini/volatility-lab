@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 import requests
 
-from scripts.archive_watchdog import history_deferred, pass_name
+from scripts.archive_watchdog import dated_marker, history_deferred, pass_name
 from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, grid_digest, stamp, trading_periods
 from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
 from scripts.recover_session_candles import REQUEST_TIMES, WINDOW_LIMIT, WINDOW_SECONDS, throttle
@@ -26,6 +26,7 @@ from scripts.replay_capture_source import fetch_captures, session_sources
 
 BASE = "https://api.upstox.com"
 REQUEST_LIMIT = 1650
+BATCH_SIZE = 8
 FIELDS = ["start", "open", "high", "low", "close", "volume", "open_interest"]
 # The two overnight incidents can have legacy "settled" receipts. Revisit
 # only missing bars from those passes, never the recorded IV or valid bars.
@@ -188,7 +189,7 @@ def select_bars(rows, day, wanted):
         raise ValueError("Invalid candle response")
     selected = {}
     for row in rows:
-        if not isinstance(row, list) or len(row) != 7:
+        if not isinstance(row, list) or len(row) != 7 or not isinstance(row[0], str):
             raise ValueError("Invalid candle fields")
         start = stamp(row[0])
         if start.date().isoformat() != day or start.second or start.microsecond:
@@ -206,15 +207,34 @@ def select_bars(rows, day, wanted):
     return selected
 
 
+def recovery_open(day, today):
+    """A queued request must retain both its original IST date and its post-close window."""
+    current = datetime.now(IST)
+    if current.date().isoformat() != today:
+        return False
+    if day == today:
+        return (current.hour, current.minute) >= (16, 30)
+    return not history_deferred(date.fromisoformat(day), current)
+
+
+class WindowClosed(Exception):
+    """Pause pending work without representing an unsent request as a broker failure."""
+
+
 def download(key, item, day, today, wanted):
     throttle()
+    # Waiting for a rolling limit can take longer than the remaining safe window.
+    if not recovery_open(day, today):
+        raise WindowClosed
     token = os.getenv("UPSTOX_ANALYTICS_TOKEN")
     headers = {"Authorization": "Bearer " + token} if token else {}
     response = requests.get(endpoint(key, item["contract"].get("expiry"), day, today),
                             headers=headers, timeout=(12, 25), allow_redirects=False)
     response.raise_for_status()
+    if response.status_code != 200:
+        raise ValueError("Unexpected broker response status")
     body = response.json()
-    if body.get("status") != "success":
+    if not isinstance(body, dict) or body.get("status") != "success":
         raise ValueError("Unsuccessful broker response")
     rows = body["data"]["candles"]
     # A whole-day empty reply differs from a populated day with no trades
@@ -279,21 +299,28 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
         if wanted or (is_index and day != today and phase == "index" and not state.get("historyReady")):
             queue.append((key, item, wanted))
     queue.sort(key=lambda row: row[1]["contract"].get("expiry", ""))
-    for i in range(0, len(queue), 8):
+    for i in range(0, len(queue), BATCH_SIZE):
         if budget[0] <= 0 or time.monotonic() >= deadline or "all" in blocked:
             break
-        batch = queue[i:i + min(8, budget[0])]
+        batch = queue[i:i + min(BATCH_SIZE, budget[0])]
+        unavailable = 0
         jobs = [(pool.submit(download, k, v, day, today, w), v, w) for k, v, w in batch]
         budget[0] -= len(jobs)
         for job, item, wanted in jobs:
             try:
                 bars = job.result()
-            except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+            except WindowClosed:
+                budget[0] += 1  # No HTTP request was sent. Leave throttle reservations conservative.
+                blocked.update(("all", "window"))
+                continue
+            except (requests.RequestException, ValueError, KeyError, TypeError, OverflowError) as exc:
                 response = getattr(exc, "response", None)
                 code = response.status_code if response is not None else None
                 failures.add(str(code or type(exc).__name__))
                 if code in (401, 403, 429):
                     blocked.add("all")
+                elif isinstance(exc, (requests.Timeout, requests.ConnectionError)) or code in range(500, 600):
+                    unavailable += 1
                 continue
             index = item["contract"].get("kind") == "index"
             if day != today and index:
@@ -307,7 +334,7 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
                     if item.get("retryEmptyAfter"):
                         state["truncatedIndex"] = True
                     else:
-                        item["retryEmptyAfter"] = (now + EMPTY_CONFIRMATION).isoformat()
+                        item["retryEmptyAfter"] = (datetime.now(IST) + EMPTY_CONFIRMATION).isoformat()
                     item["bars"].update({t: v for t, v in (bars or {}).items() if t in wanted})
                     continue
                 state["historyReady"] = True
@@ -327,7 +354,11 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
                     item["unverifiedMinutes"] = sorted(set(item.get("unverifiedMinutes", ())) | missing)
                 item.pop("retryEmptyAfter", None)
                 item.pop("awaitingHistory", None)
-        if jobs and (i // 8) % 16 == 15:
+        if unavailable == BATCH_SIZE:
+            # Leave outstanding work for the next normal run instead of exhausting
+            # the shared allowance on a provider-wide outage.
+            blocked.add("all")
+        if jobs and (i // BATCH_SIZE) % 16 == 15:
             write(path, state)
     return failures
 
@@ -395,10 +426,9 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     latest = max((task[0] for task in tasks), default=None)
     sources = {sym: digest for day, _, sym, _, _, digest in tasks if day == latest}
     unfinished = {(day, sym) for day, _, sym, *_ in tasks}
-    awaiting_history = False
     incomplete = set()
     budget, blocked, problems = [request_limit], set(), []
-    with ExitStack() as stack, ThreadPoolExecutor(max_workers=8) as pool:
+    with ExitStack() as stack, ThreadPoolExecutor(max_workers=BATCH_SIZE) as pool:
         readers, inventories = {}, {}
         # Save every affected index on the latest date before spending the
         # window on its option chains. Reuse the prepared local checkpoint.
@@ -409,7 +439,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
         for (day, group, sym, wanted, count, digest), phase in passes:
             if phase == "options" and (day, sym) not in prepared:
                 continue
-            if budget[0] <= 0 or time.monotonic() >= deadline or "all" in blocked:
+            if time.monotonic() >= deadline or "all" in blocked:
                 break
             path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
             signature = [wanted, digest]
@@ -417,15 +447,19 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             window = index_window(day, proof)
             if proof:
                 signature.append(hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest())
-            settlement = [*signature, "history-v4"] if proof else (
+            # Invalidate ambiguous same-day settlements without changing the plan or replaying saved bars.
+            settlement = [*signature, dated_marker(day)] if proof else (
                 [*signature, "history-v3"] if day in RECHECK_DAYS else signature)
-            if store and store.finished(path, settlement):
+            if day != today and store and store.finished(path, settlement):
                 if not proof.get("grid") or not window:
                     incomplete.add((day, sym))
                 unfinished.discard((day, sym))
                 continue
-            if history_deferred(date.fromisoformat(day), now):
-                print(f"{sym} {day}: historical recovery deferred outside the recovery window.")
+            # Even at the cap, count already settled peers using the local receipt index.
+            if budget[0] <= 0:
+                continue
+            if not recovery_open(day, today):
+                print(f"{sym} {day}: recovery deferred outside the recovery window.")
                 continue
             if store and phase != "options":
                 store.restore(path)
@@ -507,21 +541,21 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 if any(pending(v, today == day) for v in values):
                     prepared.add((day, sym))
             if not any(pending(v, today == day) for v in values):
-                historical_pending = any(pending(v, False) for v in values)
                 if unmapped or unknown or excluded or any(set(v["wanted"]).intersection(v["empty"]) for v in values):
                     incomplete.add((day, sym))
                     print(f"::warning::{sym} {day}: {unknown} instrument minutes unverified, "
                           f"{unmapped} minutes without contract mapping, {excluded} expired skips. No completion receipt.")
-                elif store and not historical_pending:
+                elif store and day != today:
+                    # Intraday responses alone cannot prove next-day history availability.
                     store.finish(path, settlement)
                 unfinished.discard((day, sym))
-                if day == latest:
-                    awaiting_history |= historical_pending
             if budget[0] != before:
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
     remaining = {sym for day, sym in unfinished if day == latest}
     output = os.getenv("GITHUB_OUTPUT")
+    if "window" in blocked:
+        report += " Paused after the recovery window closed."
     if remaining:
         report += f" Pending for {latest}: {', '.join(sorted(remaining))}."
     elif latest and any(day == latest for day, _ in incomplete):
@@ -530,7 +564,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             with open(output, "a", encoding="utf8") as out:
                 print("partial=" + pass_name(latest, sources, latest != today) + "-incomplete", file=out)
     elif latest and output and not problems:
-        name = pass_name(latest, sources, not awaiting_history)
+        name = pass_name(latest, sources, latest != today)
         with open(output, "a", encoding="utf8") as out:
             print(f"checked={name}", file=out)
     # A dated request cannot certify the rest of the archive. Keep the daily

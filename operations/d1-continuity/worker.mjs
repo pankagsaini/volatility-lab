@@ -1,3 +1,4 @@
+import {archiveWarning,backlog} from './backlog.mjs';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import {clock,dateIST,get,minute,put,schedule,symbols} from './archive.mjs';
 import {checkPublication,publication} from './publication.mjs';
@@ -28,6 +29,10 @@ export default {
   async scheduled(event,env,ctx) {
     event.noRetry();
     const now=Math.floor(event.scheduledTime/minute)*minute,day=dateIST(now),hhmm=clock(now),runner=ctx.exports.Task;
+    // A delayed invocation must not claim a new lease, publish a stale OK,
+    // or begin a catch-up request after the safe window has closed.
+    const actual=Date.now();
+    if(!Number.isSafeInteger(now)||actual<now||actual>=now+minute)return;
     const findings=[];
     let active=[],window;
     try {
@@ -72,30 +77,35 @@ export default {
     }catch{findings.push('schedule or status unavailable');}
     let outcome='idle';
     try{
-      if(window&&day>=env.START_DAY) {
-        const catchUp=!active.length && ['BFO','NFO'].every(k=>now>window[k]?.at(-1)?.[1]+2*minute);
-        outcome=await archive(env,runner,day,window,now,catchUp);
-      }
-      // Catch up only outside the capture window and while D1 retains
-      // raw payloads. A missed overnight run gets another chance.
-      if(!active.length && outcome!=='exported' && (hhmm<'0830'||hhmm>='1600')){
-        for(let offset=4;offset>0;offset--){
-          const priorDay=dateIST(now-offset*86400000);
-          if(priorDay<env.START_DAY)continue;
-          const prior=await get(env.NIFTY,'hours/'+priorDay);
-          if(!prior)continue;
-          const result=await archive(env,runner,priorDay,prior,now,true);
-          if(result==='exported'){outcome=result;break;}
+      // Never spend the recovery budget during a current capture window.
+      const afterHours=!active.length && (hhmm<'0830'||hhmm>='1600') &&
+        !Object.values(window||{}).some(periods=>periods.some(([a,b])=>a<=now&&now<=b+2*minute));
+      if(afterHours && day>=env.START_DAY){
+        const {snapshot,job}=await backlog(env,day,now);
+        const warning=archiveWarning(snapshot);
+        if(warning)findings.push(warning);
+        // Reserve a check slot every 15 minutes for delayed publication and
+        // closing evidence even if a provider remains down for many days.
+        const reserve=(hhmm>='1930'||hhmm<'0830') && now/minute%15===0;
+        if(job&&!reserve)outcome=await archive(env,runner,job.day,job.hours,now,true);
+        else if(job&&!warning)findings.push('archive pending');
+      }else{
+        if(window&&day>=env.START_DAY){
+          const catchUp=!active.length && ['BFO','NFO'].every(k=>now>window[k]?.at(-1)?.[1]+2*minute);
+          outcome=await archive(env,runner,day,window,now,catchUp);
         }
+        const warning=archiveWarning(await get(env.NIFTY,'continuity/backlog'));
+        if(warning)findings.push(warning);
       }
     }catch(error){
       const safe=/^(?:Drive [0-9]{3}|Drive renewal failed [0-9]{3}|Drive archive failed|Folder privacy|Unexpected Drive permission|Invalid cursor|Missing segment|Drive absent|Bad folder|Invalid evidence)$/;
       const reason=safe.test(error?.message)?error.message:{type:error.name,frames:[...String(error.stack).matchAll(/(?:worker\.js|\.mjs):(\d+):(\d+)/g)].slice(0,5).map(m=>m[1]+':'+m[2]),
         hints:['JSON','property','binding','fetch','undefined','Illegal invocation','not a function','network','D1','abort','timeout','timed out','request','parse','redirect','SSL','quota','memory'].filter(k=>String(error.message).includes(k))};
-      await put(env.NIFTY,'continuity/last-reason',{at:now,reason});
+      outcome='failed';
+      try{await put(env.NIFTY,'continuity/last-reason',{at:now,reason});}catch{findings.push('status unavailable');}
       findings.push('archive pending');
     }
-    if(!active.length && outcome!=='exported' && (hhmm>='1930'||hhmm<'0830')){
+    if(!active.length && outcome!=='exported' && outcome!=='failed' && (hhmm>='1930'||hhmm<'0830')){
       try{
         const target=hhmm>='1930'?day:dateIST(now-86400000);
         const hours=target===day?window:await get(env.NIFTY,'hours/'+target);
@@ -107,7 +117,8 @@ export default {
       }catch{findings.push('publication unavailable');}
     }
     const status={at:now,active:active.length,archive:outcome,findings};
-    await put(env.NIFTY,'continuity/status',status);
+    if(!env.HEARTBEAT)findings.push('monitor unconfigured');
+    try{await put(env.NIFTY,'continuity/status',status);}catch{findings.push('status unavailable');}
     await heartbeat(env,status);
     if(findings.length)throw Error('Review daily status');
   },

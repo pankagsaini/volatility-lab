@@ -78,13 +78,18 @@ def recent(runs, cutoff):
                for r in runs)
 
 
+def dated_marker(day):
+    """Only the marked 18 December and later passes exclude same-day settlement."""
+    return "history-v5" if day >= "2026-12-18" else "history-v4"
+
+
 def pass_name(day, sources, historical):
     """Identify a completed pass by session, collector inventories and API phase."""
     digest = sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:20]
     # Earlier history receipts could be issued for an unpublished day.
     phase = "history-v3" if historical else "intraday"
     if day >= "2026-12-18":
-        phase = "history-v4" if historical else "intraday-v4"
+        phase = dated_marker(day) if historical else "intraday-v4"
     return f"upstox-checked-{day}-{digest}-{phase}"
 
 

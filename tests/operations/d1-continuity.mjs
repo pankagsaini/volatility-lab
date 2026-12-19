@@ -297,3 +297,5 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   assert.equal(receipts,3920);
   console.log('Accelerated 72h interruption, 20 index-days, 7820 slots, 3920 part receipts and safe retries passed.');
 }
+
+await import('./continuity-outage.mjs');

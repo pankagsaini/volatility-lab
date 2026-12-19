@@ -17,6 +17,17 @@ class TestPricingSelection(unittest.TestCase):
                            call_options={'market_data':deepcopy(book)}, put_options={'market_data':deepcopy(book)})]
         self.future = dict(lot_size=65, expiry=self.expiry, bid=25019, ask=25021, bid_qty=100, ask_qty=100, timestamp=self.stamp)
 
+    def test_weekly_requires_synchronized_spot_and_unique_atm(self):
+        args = dict(self.args, weekly=True)
+        for leg in ("call_options", "put_options"):
+            self.chain[0][leg]["market_data"]["timestamp"] = "2026-11-13T04:29:54Z"
+        self.assertIsNone(select_model(self.chain, **args)["model"])
+        args["spot_timestamp"] = "2026-11-13T04:29:59Z"
+        self.assertEqual(select_model(self.chain, **args)["source"], "synthetic_forward")
+        duplicate = deepcopy(self.chain[0])
+        duplicate["put_options"]["market_data"].update(bid_price=100, ask_price=102)
+        self.assertIsNone(select_model(self.chain + [duplicate], **args)["model"])
+
     def test_exact_expiry_precedence(self):
         selection = select_model(self.chain, **self.args, future_quote=self.future)
         self.assertEqual((selection['model'],selection['source'],selection['forward']), ('black76','listed_future',25020))
