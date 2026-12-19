@@ -1045,5 +1045,10 @@
         ]
       }
     }
+  },
+  "2026-12-19": {
+    "exchangeClosed": true,
+    "files": 0,
+    "missing": []
   }
 }
