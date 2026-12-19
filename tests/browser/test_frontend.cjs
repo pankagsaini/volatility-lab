@@ -76,6 +76,25 @@ assert.deepEqual(display('NIFTY',{...riskItem,riskAsOf:prior,hv10:0,hv30:-1}), {
 assert.deepEqual(display('NIFTY',{...riskItem,sessionDate:prior}), {});
 web.REAL_HISTORICAL_1Y.NIFTY = [close('2026-12-24',12,13)];
 assert.equal(display('NIFTY',{sessionDate:'2026-12-28',snapshotId:'2026-12-28T09:15:00+05:30'}).asOf,'2026-12-24');
+// Compare the two closing paths without backdating the new daily return.
+{
+  const Original=vm.runInContext('Date',web);
+  const end=Date.parse('2026-12-18T15:45:00+05:30');
+  let now=end-1;
+  web.Date=class extends Date {static now(){return now;}};
+  const old=web.REAL_HISTORICAL_1Y.NIFTY;
+  web.REAL_HISTORICAL_1Y.NIFTY=[close('2026-12-17',9.24,15.82),close('2026-12-18',9.29,14.49)];
+  const item={sessionDate:'2026-12-18',ivCapturedAt:new Date(end-162).toISOString()};
+  assert.equal(display('NIFTY',item).h30,15.82);
+  now=end+36000;
+  assert.equal(display('NIFTY',item).h30,14.49);
+  assert.equal(display('NIFTY',{...item,ivCapturedAt:new Date(end+35048).toISOString()}).h30,14.49);
+  assert.equal(web.displayedClosingRisk('NIFTY',item,true).h30,15.82);
+  web.REAL_HISTORICAL_1Y.NIFTY.pop();
+  assert.deepEqual(display('NIFTY',item),{});
+  web.REAL_HISTORICAL_1Y.NIFTY=old;
+  web.Date=Original;
+}
 // A newly listed expiry has no option capture yet. Its published daily HV remains independent.
 web.window._simulatedNowIST = day+'T09:15:00+05:30';
 web.REAL_HISTORICAL_1Y.NIFTY = [close(prior,14.5,16),close(day,99,98)];
@@ -130,7 +149,7 @@ for(const bad of [{iv:null,dte:14},{iv:0,dte:14},{iv:20,dte:7}])
   assert.equal(web.forwardInterval({iv:20,dte:7},bad).vol,null);
 
 const lastObservation = {sessionDate:'2026-11-12',ivCapturedAt:'2026-11-12T15:40:05+05:30'};
-const chain=Array.from({length:21},(_,i)=>({k:24500+50*i,cLtp:100,pLtp:100,uCallIv:20,uPutIv:20}));
+const chain=Array.from({length:21},(_,i)=>({k:24500+50*i,cKey:"C"+i,pKey:"P"+i,cLtp:100,pLtp:100,uCallIv:i===10?21:20,uPutIv:i===10?23:20}));
 web.marketCatalog={NIFTY:[{...lastObservation,atm:25000,spot:25000,syn:25000,dte:1,expiry:'2026-11-17',chain,iv:20,brokerAtmIv:22,
   hv10:null,hv20:15,hv30:15,intraday:[{...observation,t:'09:15',strad:200,snapshotId:'2026-11-12T03:45:00Z'},{...observation,t:'11:30',iv:null,strad:null,snapshotId:'2026-11-12T06:00:00Z'},{...observation,t:'13:30',iv:19,strad:160,snapshotId:'2026-11-12T08:00:00Z'}]}]};
 // A year boundary changes neither the three-month window nor the identity of a live row.
@@ -361,7 +380,7 @@ references.pop();
 web.marketCatalog.NIFTY.pop();
 web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/2026-12-29[\s\S]*?ATM call IV unavailable/);
-assert.match(comparisonBody.innerHTML,/22.00%.*15:40 IST, 12 Nov/);
+assert.match(comparisonBody.innerHTML,/22.00%.*15:40:05 IST, 12 Nov/);
 assert(!html.includes('id="termMainTableBody"'));
 assert.doesNotMatch(comparisonBody.innerHTML,/0\.000133/);
 const listedMark = {fut:24012.5, syn:24001.25, modelDecision:{source:'listed_future'},

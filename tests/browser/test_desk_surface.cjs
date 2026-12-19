@@ -83,3 +83,44 @@ assert.equal(graph.data.datasets.length,2);
 assert.equal(graph.data.datasets[1].data[0],14);
 assert(graph.data.datasets.every(d=>!d.spanGaps));
 console.log('Passed forward and spot ATM, synchronized books, paired IV, RR/BF, five deltas and prior-minute mean.');
+
+// A verified forward remains visible separately from the like-for-like close.
+const display = vm.runInNewContext(fs.readFileSync(
+  path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+'; DeskSurface.display',
+  {Date:clock,TradingSessions:{session:d=>d===row.sessionDate?{endMins:945}:null}});
+const closeMs=Date.parse(row.sessionDate+'T15:45:00+05:30');
+const asClose=(dt,now=closeMs+100000)=>{
+  const atClose=closeMs+dt;
+  const sample=structuredClone(row);
+  Object.assign(sample,{snapshotId:atClose,ivCapturedAt:atClose,spotQuoteAt:atClose-400});
+  for(const n of sample.chain)Object.assign(n,{cQuoteAt:atClose-300,pQuoteAt:atClose-300});
+  return display(sample,now);
+};
+assert.equal(asClose(-162,closeMs-1).strike,10050);
+for(const dt of [-60000,-162,0,35048,60000]){
+  const mark=asClose(dt);
+  assert(mark.window.eligible);
+  assert.equal(mark.strike,10000);assert.equal(mark.raw,16);
+  assert.equal(mark.otherStrike,10050);assert.equal(mark.otherIv,13);
+  assert.equal(mark.verifiedForward.source,'Parity');
+  assert.equal(mark.pcr,null);assert.equal(mark.rr,5);
+  assert.equal(mark.bf,.5);
+}
+for(const dt of [-327053,-60001,60001]){
+  const mark=asClose(dt);
+  assert(mark.stale);assert.equal(mark.raw,16);
+  assert(mark.marks.every(v=>v===null));
+  assert.equal(mark.rr,null);assert.equal(mark.bf,null);assert.equal(mark.pcr,null);
+}
+const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>42?1000000:3}));
+const ratio=chain=>display({...row,chain},at+500).pcr;
+assert.equal(ratio(openInterest),1.5);
+assert.equal(ratio(openInterest.slice(2,43)),1.5);
+for(const problem of [{pOi:null},{pOi:-1},{k:9001},{k:9050},{cOi:NaN}])
+  assert.equal(ratio(openInterest.map((n,i)=>i===2?{...n,...problem}:n)),null);
+assert.equal(ratio(openInterest.slice(1,42)),null);
+assert.equal(ratio(openInterest.map(n=>({...n,cOi:0}))),null);
+assert.equal(ratio(openInterest.map(n=>({...n,pOi:0}))),0);
+assert.equal(JSON.stringify(row),before);
+assert.equal(display({...row,chain:openInterest},at+500).oiCount,82);
+assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}:n)},at+500).oiCount,81);

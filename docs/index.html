@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rHLu6vuiG6SOx9l+xZ/uVbVfzAoGMsBMlBlVICcWha0='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-EJB5XJLK4XaLRhusWgoGZGiFGesmiWmYwnsPHjEwxzs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -48,7 +48,7 @@
   <script src="scripts/d1-feed.js?v=2"></script>
   <script src="scripts/index-pilot.js?v=d1-1"></script>
   <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=1"></script>
+  <script src="scripts/desk-surface.js?v=2"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=forecast-6"></script>
   <script src="scripts/eod-desk.js?v=forecast-6"></script>
@@ -454,14 +454,14 @@
 
 
           <section aria-labelledby="expiryComparisonHeading">
-            <h2 id="expiryComparisonHeading" class="research-heading mb-3">Expiry comparison at quote time</h2>
+            <h2 id="expiryComparisonHeading" class="research-heading mb-3">Expiry comparison</h2>
             <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]" tabindex="0"
                  role="region" aria-labelledby="expiryComparisonHeading">
               <table id="expiryComparisonTable" class="merged-term w-full text-right text-xs mono">
                 <thead class="bg-[#111c2d] text-slate-300"><tr>
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
                   <th class="py-3 px-3 text-sky-300" scope="col">ATM IV</th>
-                  <th class="py-3 px-3 text-violet-300" scope="col" title="DTE-matched forecast at capture">EGARCH</th>
+                  <th class="py-3 px-3 text-violet-300" scope="col" title="DTE-matched forecast for the displayed curve">EGARCH</th>
                   <th class="py-3 px-3 text-purple-300" scope="col" title="Volatility implied from the preceding expiry">Forward vol</th>
                   <th class="py-3 px-3 text-emerald-300" scope="col" title="ATM IV minus HV30">VRP(30)</th>
                   <th class="py-3 px-3" scope="col" title="Recorded spot ATM at capture">ATM strike</th>
@@ -1407,19 +1407,24 @@
       }
 
       // Display comparisons use completed closes. Signal checks use the risk available at capture.
-      function displayedClosingRisk(symbol, item, atCapture = false) {
+      function displayedClosingRisk(symbol, item, atCapture = false, include20 = atCapture) {
         const pending = item.catalogueOnly && !atCapture;
         const market = pending ? getMarketSessionState(undefined, symbol) : null;
         const at = pending ? {day:market.day, mins:market.mins} : istDayAndMinute(item.ivCapturedAt || item.snapshotId || item.archivedAsOf);
         if (!at || (!pending && at.day !== item.sessionDate)) return {};
         const session = TradingSessions.session(at.day);
         if (!session && !pending) return {};
-        const days = [TradingSessions.previous(at.day)];
-        if (session && at.mins >= session.endMins) days.unshift(at.day);
+        // The dashboard may use the finished session once its daily close
+        // exists. Historical calculations still see only their original vintage.
+        const closing = !atCapture && DeskSurface.closeWindow(item);
+        const atClose = closing && (closing.eligible || item.closeLabel || item.snapshotId);
+        const days = atClose ? [at.day] : [TradingSessions.previous(at.day)];
+        if (!atClose && session && at.mins >= session.endMins) days.unshift(at.day);
         const history = REAL_HISTORICAL_1Y[symbol] || [];
         const state = window.VL_PUBLIC_STATE;
-        const published = !atCapture || Date.parse(state?.forecasts?.[symbol]?.generated_at || state?.forecast_update?.generated_at) <= at.ms
-          ? state?.forecasts?.[symbol]?.closing_risk : null;
+        const generated = Date.parse(state?.forecasts?.[symbol]?.generated_at || state?.forecast_update?.generated_at);
+        const available = atCapture ? generated <= at.ms : !Number.isFinite(generated) || generated <= Date.now();
+        const published = available ? state?.forecasts?.[symbol]?.closing_risk : null;
         for (const day of days) {
           if (!day) continue;
           const row = history.find(row => row.d === day && row.hvCloseDate === day);
@@ -1429,7 +1434,7 @@
           const valid = value => Number.isFinite(value) && value >= 0;
           const h10 = [row?.h10, capture?.hv10, forecast?.hv10].find(valid);
           const h30 = [row?.h30, capture?.hv30, forecast?.hv30].find(valid);
-          if (atCapture) {
+          if (include20) {
             const h20 = [row?.h20, capture?.hv20, forecast?.hv20].find(valid);
             if ([h10, h20, h30].some(valid)) return {asOf:day, h10, h20, h30};
           } else if (h10 !== undefined || h30 !== undefined) return {asOf:day, h10, h30};
@@ -1459,7 +1464,7 @@
         }
         enrichItemWithBlack76(r, true);
         const completed = displayedClosingRisk(activeSymbol, r);
-        const surface = DeskSurface.reading(r);
+        const surface = DeskSurface.display(r);
         DeskSurface.reference(r,activeSymbol,surface);
         var capturedIv = surface.marks[2]?.iv ?? null;
         document.getElementById('atmIvHeading').textContent = 'ATM IV';
@@ -1470,12 +1475,16 @@
         var low = Math.round(r.spot - movePts);
         var high = Math.round(r.spot + movePts);
 
-        var atmIvVal = capturedIv;
+        var atmIvVal = surface.raw;
         document.getElementById('kpiSpot').textContent = r.spot?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—';
-        const forward = surface.forward;
+        const forward = surface.verifiedForward;
         const basis = document.getElementById('kpiForwardSub');
-        basis.textContent = forward ? surface.source+' '+formatLiveNumber(forward.value,1) : 'Forward unavailable';
-        basis.title = forward ? (surface.source==='Future' ? 'Expiry-matched future' :
+        basis.textContent = forward ? forward.source+' '+formatLiveNumber(forward.value,1) : 'Forward unavailable';
+        if (surface.otherStrike && surface.otherStrike !== surface.strike) {
+          basis.textContent += (surface.window ? ' · Fwd ATM ' : ' · Spot ATM ') +
+            surface.otherStrike.toLocaleString('en-IN')+' · '+formatIv(surface.otherIv);
+        }
+        basis.title = forward ? (forward.source==='Future' ? 'Expiry-matched future' :
           'Put–call parity · '+forward.pairs+' paired strikes') + ' · '+formatLiveNumber(forward.low,2)+' – '+formatLiveNumber(forward.high,2)
           : 'No unique forward ATM verified at capture';
         document.getElementById('kpiAtmIv').textContent = formatIv(atmIvVal);
@@ -1483,22 +1492,27 @@
         const quoteNote = capturedIv === null ? (!surface.strike || sameStrike ? missingAtmIv(r) : 'IV pair unavailable')
           : sameStrike ? r.modelDecision?.atmWarning || r.streamQuality?.quality || '' : surface.marks[2]?.flag ? 'Indicative' : '';
         const ivCaption = document.getElementById('kpiIvRankSub');
-        ivCaption.textContent = [surface.strike > 0 ? (forward ? 'Fwd ATM ' : 'Spot ATM ') + surface.strike.toLocaleString('en-IN') : '',
-          quoteNote].filter(Boolean).join(' · ');
-        ivCaption.style.color = quoteNote ? '#fbbf24' : '';
+        ivCaption.textContent = [surface.strike > 0 ? (surface.forward ? 'Fwd ATM ' : 'Spot ATM ') + surface.strike.toLocaleString('en-IN') : '',
+          surface.note, surface.stale ? 'Last IV only' : quoteNote].filter(Boolean).join(' · ');
+        ivCaption.style.color = surface.stale || quoteNote ? '#fbbf24' : '';
         document.getElementById('kpiHvGarch').textContent = formatLiveNumber(completed.h10, 2, '%') + ' / ' + formatLiveNumber(completed.h30, 2, '%');
         document.getElementById('kpiHvAsOf').textContent = completed.asOf ? 'Close · ' + completed.asOf : 'Awaiting completed close';
         document.getElementById('kpiVrpSpread').textContent = vrp30 === null ? '—' : (vrp30 >= 0 ? '+' : '') + formatLiveNumber(vrp30, 2) + ' pp';
         document.getElementById('kpiVrpSpread').className = 'text-lg mono font-extrabold mt-0.5 ' + (vrp30 >= 0 ? 'text-emerald-400' : 'text-rose-400');
-        document.getElementById('kpiGarchGapSub').textContent = vrp30 === null ? (capturedIv === null ? 'ATM IV unavailable' : 'HV30 unavailable') : 'VRP(10) ' + formatLiveNumber(vrp10,2,' pp');
+        document.getElementById('kpiGarchGapSub').textContent = surface.stale ? 'Outside close window' : vrp30 === null ? (capturedIv === null ? 'ATM IV unavailable' : 'HV30 unavailable') : 'VRP(10) ' + formatLiveNumber(vrp10,2,' pp');
         document.getElementById('kpiExpMove').textContent = Number.isFinite(movePts) ? '±' + Math.round(movePts) + ' pts (±' + movePct.toFixed(2) + '%)' : '—';
         document.getElementById('kpiSafeBandSub').textContent = Number.isFinite(movePts) ? '1σ Band: ' + low.toLocaleString('en-IN') + ' – ' + high.toLocaleString('en-IN') : 'Missing IV or expiry inputs';
         const {rr:skew,bf:butterfly} = surface;
         const signed=value=>Number.isFinite(value)?(value>=0?'+':'')+value.toFixed(2):'—';
-        document.getElementById('kpiSkew25').textContent=signed(skew)+' / '+signed(butterfly)+' pp';
+        const skewCell = document.getElementById('kpiSkew25');
+        skewCell.textContent=signed(skew)+' / '+signed(butterfly)+' pp';
+        skewCell.title = skew===null ? '' : '25Δ put '+formatIv(surface.marks[1].iv)+
+          ' · 25Δ call '+formatIv(surface.marks[3].iv)+' · Put minus call';
         document.getElementById('kpiSkewSub').textContent = [
-          skew===null ? 'No 25Δ bracket' : 'Put−Call', skew!==null && surface.interpolated && 'Interpolated',
-          skew!==null && surface.indicative && 'Indicative', Number.isFinite(r.pcr) && 'PCR '+formatLiveNumber(r.pcr,2)
+          surface.stale ? 'Outside close window' : skew===null ? 'No 25Δ bracket' : 'Put−Call',
+          skew!==null && surface.interpolated && 'Interpolated', skew!==null && surface.indicative && 'Indicative',
+          !surface.stale && surface.oiCount!==null && 'PCR (±20) '+formatLiveNumber(surface.pcr,2),
+          !surface.stale && surface.oiCount!==null && surface.oiCount<82 && 'OI '+surface.oiCount+'/82'
         ].filter(Boolean).join(' · ');
         var vixEl = document.getElementById('headerVixVal');
         if (vixEl) vixEl.textContent = formatIv(r.vix);
@@ -1770,8 +1784,15 @@
         }
 
 
-        renderVolatilityDistribution(fullSeries, reading);
-        renderRealizedVolatility(fullSeries, reading);
+        // Leave the captured series above untouched. The current cells
+        // compare the same closing marks as the header and term structure.
+        const closing = DeskSurface.closeWindow(r);
+        const daily = closing && displayedClosingRisk(activeSymbol,r,false,true);
+        const cells = closing ? {...reading, risk:daily, riskDay:daily.asOf,
+          recordedIv:closing.eligible ? reading.recordedIv : null,
+          spreadIv:closing.eligible && daily.asOf ? reading.recordedIv : null} : reading;
+        renderVolatilityDistribution(fullSeries, cells);
+        renderRealizedVolatility(fullSeries, cells);
       }
 
       function renderVolatilityDistribution(fullSeries, reading) {
@@ -1909,9 +1930,10 @@
         const tbody = document.getElementById('expiryComparisonBody');
         var rowsHtml = '';
         document.getElementById('termGraphHeading').textContent = 'ATM IV by expiry';
+        const views = list.map(row => DeskSurface.display(row));
+        const marks = views.map((v,i) => v.stale ? null : list[i].chain?.length ? v.raw : deskIv(list[i]));
         const comparisons = list.map(row => OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, row, eod));
-        // Select one forecast vintage for the entire curve. The table below
-        // remains a separate, point-in-time record of each broker observation.
+        // Use one forecast vintage for the chart and table. Keep quote-time models separate.
         const now = Date.now();
         const latest = list.map(row => OptionsCharts.latestForecast(window.VL_PUBLIC_STATE, activeSymbol, row, now));
         const current = latest.some(c => c.egarch);
@@ -1922,7 +1944,7 @@
         const reasons = new Map();
         for (const {reason} of curve) if (reason) reasons.set(reason, (reasons.get(reason) || 0) + 1);
         document.getElementById('termForecastSource').textContent = [
-          list.filter(row => deskIv(row) !== null).length + '/' + list.length + ' ATM IVs',
+          marks.filter(Number.isFinite).length + '/' + list.length + ' ATM IVs',
           current ? 'Latest close EGARCH' : 'EGARCH at quote', ready + '/' + list.length + ' forecasts' + (ready === 1 ? ' (single point)' : ''),
           estimated ? '▲ ' + estimated + ' with estimated sessions' : '',
           ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')'),
@@ -1933,16 +1955,18 @@
         for (var i = 0; i < list.length; i++) {
           var item = list[i];
           labels.push(item.expiry);
-          ivArr.push(deskIv(item));
+          const view = views[i];
+          ivArr.push(marks[i]);
           const prevItem = list[i - 1];
           const interval = forwardInterval(prevItem ? {dte: prevItem.dte, iv: ivArr[i - 1]} : null,
             {dte: item.dte, iv: ivArr[i]});
           const completed = displayedClosingRisk(activeSymbol, item);
           const vrp = observedSpread(ivArr[i], completed.h30);
-          const c = comparisons[i];
+          const c = curve[i];
           const at = istDayAndMinute(item.ivCapturedAt);
-          const stamp = at ? fmtIstClockMin(at.mins)+' IST, '+shortDeskDate(at.day) : 'Awaiting capture';
-          const ivNote = at && ivArr[i] === null ? missingAtmIv(item) : '';
+          const stamp = at ? (view.note || fmtIstClockMin(at.mins)+' IST')+', '+shortDeskDate(at.day) : 'Awaiting capture';
+          const ivNote = view.stale ? 'Last IV '+formatIv(view.raw) : at && ivArr[i] === null ?
+            (view.strike && view.strike!==item.atm ? 'IV pair unavailable' : missingAtmIv(item)) : '';
           const forecastNote = c.estimatedSessions ? c.estimatedSessions + ' est. sessions' : '';
           const expiry = escapeHtml(item.expiry);
           const dte = formatLiveNumber(axisDays[i], 0);
@@ -1959,7 +1983,8 @@
             '<td class="text-purple-300">' + forwardVol + '</td>' +
             '<td class="' + (vrp === null ? 'text-slate-400' : vrp >= 0 ? 'text-emerald-400' : 'text-rose-400') +
               '">' + spread + '</td>' +
-            '<td>' + escapeHtml(item.atm?.toLocaleString('en-IN') ?? '—') + '</td>' +
+            '<td>' + escapeHtml((view.strike ?? item.atm)?.toLocaleString('en-IN') ?? '—') +
+              termNote(view.strike ? (view.forward ? 'Fwd' : 'Spot') : '') + '</td>' +
             '<td>' + termForwardMark(item) + '</td></tr>';
         }
         tbody.innerHTML = rowsHtml;
@@ -2032,7 +2057,7 @@
       function renderTab3Smile() {
         var r = currentRow();
         const snap = ExpiryChain.smileSnapshot(r);
-        const view = r && DeskSurface.reading(r);
+        const view = r && DeskSurface.display(r);
         const shown = snap && view?.strike && snap.rows.some(n => n.k===view.strike) ? {...snap,atm:view.strike} : snap;
         window.smileChainDesk.show(shown);
         document.getElementById('smileChainTime').textContent = shown
@@ -2056,7 +2081,7 @@
         const time = when && Number.isFinite(Date.parse(when)) ? new Date(when).toLocaleString('en-GB',
           {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : '';
         source.textContent = r.catalogueOnly ? r.expiry+' · Awaiting quotes' :
-          [r.expiry, time, r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
+          [r.expiry, time, view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
            marks.some(p=>p?.flag) && '○ Indicative', !marks.some(Boolean) && 'No verified points',
            baseline ? baseline.minutes+' prior min' : !r.closeLabel && !r.eod && marks.some(Boolean) &&
              getMarketSessionState(undefined,activeSymbol).isOpen && 'Awaiting prior minute'

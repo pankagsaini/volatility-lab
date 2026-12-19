@@ -92,7 +92,7 @@ const DeskSurface = (() => {
       if (issue==='Duplicate leg' || issue==='Missing leg') return null;
       // A broker IV/delta observation has its own provenance. An old last trade
       // cannot validate a book; keep this observation explicitly indicative.
-      return {iv,delta,strike:n.k,flag:!!(issue || n[p+'Wide'] || recorded(row))};
+      return {iv,delta,strike:n.k,flag:!!(row.closeLabel || issue || n[p+'Wide'] || recorded(row))};
     });
     const choices=[];
     const step=Math.min(...grid.slice(1).map((n,i)=>n.k-grid[i].k));
@@ -107,11 +107,12 @@ const DeskSurface = (() => {
     return choices.length===1 ? choices[0] : null;
   }
 
-  function reading(row) {
+  function reading(row,spotOnly=false) {
     const grid=(row.chain||[]).slice().sort((a,b)=>a.k-b.k);
     const invalid={source:'Spot',marks:Array(5).fill(null),forward:null,rr:null,bf:null,strike:null};
     if (row.eod || row.catalogueOnly || !grid.length || grid.some((n,i)=>!positive(n.k) || i && n.k===grid[i-1].k)) return invalid;
-    const a=anchor(row,grid), atm=center(row,a);
+    const a=spotOnly ? {node:grid.find(n=>n.k===row.atm),level:row.spot,source:'Spot',forward:null} : anchor(row,grid);
+    const atm=center(row,a);
     const marks=[wing(row,grid,a.level,'p',-.10),wing(row,grid,a.level,'p',-.25),atm,
                  wing(row,grid,a.level,'c',.25),wing(row,grid,a.level,'c',.10)];
     const put=marks[1],call=marks[3], pair=put && call;
@@ -120,11 +121,64 @@ const DeskSurface = (() => {
       indicative:!!(put?.flag || call?.flag || (bf!==null && atm?.flag)),interpolated:!!(put?.interpolated || call?.interpolated)};
   }
 
+  // The reference clock is the exchange session, never the browser's local
+  // midnight. A closing comparison accepts the last stream minute and the
+  // first post-close snapshot minute. Keep the exact quote time either way.
+  function closeWindow(row, now=Date.now()) {
+    if (row.catalogueOnly || !row.sessionDate || typeof TradingSessions==='undefined') return null;
+    const session=TradingSessions.session(row.sessionDate);
+    const at=ms(row.ivCapturedAt||row.snapshotId);
+    if (!session || !Number.isFinite(at) || day(at)!==row.sessionDate || at>now) return null;
+    const close=Date.parse(row.sessionDate+'T00:00:00+05:30')+session.endMins*60000;
+    if (now<close || !Number.isFinite(close)) return null;
+    const offset=at-close;
+    return {close,offset,eligible:Math.abs(offset)<=60000};
+  }
+
+  // OI ratios must use the same universe even when a full chain is available.
+  // Missing, duplicate or irregular strikes and missing OI are not zeros.
+  function spotPcr(grid,atm) {
+    const i=grid.findIndex(n=>n.k===atm);
+    if (i<20 || i+20>=grid.length) return null;
+    const rows=grid.slice(i-20,i+21), step=rows[1].k-rows[0].k;
+    let calls=0,puts=0;
+    for (let j=0;j<rows.length;j++) {
+      const {k,cOi,pOi}=rows[j];
+      if (!positive(step) || Math.abs(k-atm-(j-20)*step)>1e-6 ||
+          ![cOi,pOi].every(x=>Number.isFinite(x)&&x>=0)) return null;
+      calls+=cOi;
+      puts+=pOi;
+    }
+    return calls>0 && Number.isFinite(puts/calls) ? puts/calls : null;
+  }
+
+  function display(row,now=Date.now()) {
+    const window=closeWindow(row,now);
+    const view=reading(row,!!window);
+    const grid=(row.chain||[]).slice().sort((a,b)=>a.k-b.k);
+    const alternative=window && view.strike ? anchor(row,grid) : null;
+    const forward=window ? alternative?.forward : view.forward;
+    const other=window ? alternative : {node:grid.find(n=>n.k===row.atm)};
+    const otherIv=other?.node && other.node.k!==view.strike ? center(row,other)?.iv : null;
+    const stale=!!window && !window.eligible;
+    const raw=view.marks[2]?.iv ?? null;
+    const stamp=ms(row.ivCapturedAt||row.snapshotId);
+    const time=Number.isFinite(stamp) ? new Date(stamp+19800000).toISOString().slice(11,19)+' IST' : '';
+    const note=window ? (stale?'Outside close window · ':'')+time : '';
+    const i=grid.findIndex(n=>n.k===row.atm);
+    const oiCount=i<0 ? null : grid.slice(Math.max(0,i-20),i+21).reduce((count,n)=>
+      count+[n.cOi,n.pOi].filter(x=>Number.isFinite(x)&&x>=0).length,0);
+    const meta={window,stale,note,raw,oiCount,verifiedForward:forward,otherStrike:other?.node?.k,otherIv};
+    if (stale) return {...view,...meta,marks:Array(5).fill(null),rr:null,bf:null,pcr:null};
+    return {...view,...meta,indicative:!!window || view.indicative,
+      pcr:view.strike ? spotPcr(grid,row.atm) : null};
+  }
+
   // In memory only. One last observed frame per completed minute, same
   // instrument, expiry, source and ATM basis. Redraws do not add samples.
   function reference(r,symbol,view) {
     const at=ms(r.ivCapturedAt||r.snapshotId);
-    if (!Number.isFinite(at) || at>Date.now() || r.eod || r.catalogueOnly || !r.expiry || !symbol) return null;
+    if (view.window || !Number.isFinite(at) || at>Date.now() || r.eod || r.catalogueOnly || !r.expiry || !symbol) return null;
     const minute=Math.floor(at/60000);
     const key=[symbol,r.expiry,r.streamQuality||r.closeLabel?'stream':'snapshot',view.source,day(at)].join('|');
     const history=samples.get(key)||new Map();
@@ -166,5 +220,5 @@ const DeskSurface = (() => {
     return {data:{labels,datasets},opts,baseline};
   }
   const forwardMark = r => forward(r,r.chain || []);
-  return {reading,labels,reference,plot,forwardMark};
+  return {reading,labels,reference,plot,forwardMark,display,closeWindow};
 })();
