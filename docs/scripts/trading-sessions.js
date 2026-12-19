@@ -155,6 +155,20 @@ const TradingSessions = (() => {
     return weekday > 0 && weekday < 6 && !holidays.has(day)
       ? {startMins:555, endMins:regularClose(day)} : null;
   }
+  // Match the research publisher. Exclude the training close and include the
+  // expiry. Beyond annual coverage, only weekday estimates are available.
+  function forecastSessions(through, expiry) {
+    const start = Date.parse(through), end = Date.parse(expiry);
+    if (!session(through) || !(end > start) || end - start > 3660 * 86400000 ||
+        new Date(end).toISOString().slice(0,10) !== expiry) return null;
+    let count = 0;
+    for (let t = start + 86400000; t <= end; t += 86400000) {
+      const date = new Date(t), day = date.toISOString().slice(0,10);
+      if (annualSourced(day) ? session(day) : ![0,6].includes(date.getUTCDay())) count++;
+      if (count > 265) return null;
+    }
+    return count || null;
+  }
   function previous(day) {
     if (!sourced(day)) return null;
     for (let i = 1; i <= 14; i++) {
@@ -191,5 +205,5 @@ const TradingSessions = (() => {
     Object.keys(dated).sort().forEach(add);
     return result;
   }
-  return {apply, applyDated, captureHours, session, previous, history, expiryMillis, expirySession, sourced, annualSourced, rollingCalendar};
+  return {apply, applyDated, captureHours, session, previous, history, expiryMillis, expirySession, sourced, annualSourced, forecastSessions, rollingCalendar};
 })();

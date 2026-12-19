@@ -1,0 +1,85 @@
+// Deterministic two-sided books, delta wings and gap handling. No live calls.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const at = Date.parse('2026-12-18T10:00:10+05:30');
+const clock = class extends Date { static now(){return at+3600000;} };
+const {reading,plot,reference,forwardMark} = vm.runInNewContext(fs.readFileSync(
+  path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+'; DeskSurface',{Date:clock});
+const row = {symbol:'TEST',spot:10000,atm:10000,expiry:'2026-12-22',kind:'Weekly',
+  sessionDate:'2026-12-18',rate:.06,tCal:4/365,lotSize:10,ivCapturedAt:at,
+  snapshotId:at,spotQuoteAt:at-500,atmEvidence:true,brokerAtmIv:16,chain:[]};
+for (let i=0;i<11;i++) {
+  const k=9750+i*50, diff=(10055-k)*Math.exp(-row.rate*row.tCal);
+  const call=270+diff/2,put=270-diff/2;
+  row.chain.push({k, cKey:'c'+i,pKey:'p'+i,cBid:call-.1,cAsk:call+.1,pBid:put-.1,pAsk:put+.1,
+    cBidQty:10,cAskQty:10,pBidQty:10,pAskQty:10,cQuoteAt:at-100,pQuoteAt:at-200,
+    cStatsAt:at-300,pStatsAt:at-350,uCallIv:i===6?12:15,uPutIv:i===6?14:17});
+}
+for(const [i,delta,iv] of [[0,-.10,23],[2,-.21,20],[3,-.29,18]])
+  Object.assign(row.chain[i],{uPutDelta:delta,uPutIv:iv});
+for(const [i,delta,iv] of [[7,.28,15],[8,.22,13],[10,.10,16]])
+  Object.assign(row.chain[i],{uCallDelta:delta,uCallIv:iv});
+const before=JSON.stringify(row);
+const v=reading(row);
+assert.equal(v.source,'Parity');
+assert.equal(v.forward.pairs,7);
+assert.equal(forwardMark(row).value,v.forward.value);
+assert(Math.abs(v.forward.value-10055)<1e-8);
+assert.equal(v.strike,10050);
+assert.deepEqual(Array.from(v.marks,m=>m.iv),[23,19,13,14,16]);
+assert.equal(v.rr,5);
+assert.equal(v.bf,3.5);
+assert(v.interpolated && !v.indicative);
+assert.equal(JSON.stringify(row),before,'Must not rewrite recorded spot ATM or either leg');
+const variant=fn=>{const copy=structuredClone(row);fn(copy);return reading(copy);};
+for(const fn of [r=>r.rate=null,r=>r.tCal=NaN,r=>r.spotQuoteAt=at+1,r=>r.spotQuoteAt=at-5001,
+  r=>r.chain.forEach(n=>n.cAskQty=9),r=>r.chain.forEach(n=>n.cBid=n.cAsk),
+  r=>r.chain.forEach(n=>n.pQuoteAt=at-8000),r=>{r.chain[5].pAsk+=2;r.chain[5].pBid+=2;},
+  r=>r.chain.forEach(n=>{n.pAsk+=30;n.pBid+=30;})]) {
+  const fallback=variant(fn);
+  assert.equal(fallback.source,'Spot');
+  assert.equal(fallback.strike,10000);
+  assert.equal(fallback.marks[2].iv,16);
+}
+const monthly={...row,kind:'Monthly',futureBook:{key:'f',expiry:row.expiry,fQuoteAt:at/1000,
+  fBid:10099,fAsk:10101,fBidQty:10,fAskQty:10}};
+assert.equal(reading(monthly).source,'Future');
+assert.equal(reading(monthly).strike,10100);
+for(const change of [{expiry:'2026-12-29'},{fBidQty:9},{fQuoteAt:at-5001},{fBid:10074,fAsk:10076}])
+  assert.equal(reading({...monthly,futureBook:{...monthly.futureBook,...change}}).source,'Spot');
+assert.equal(reading({...row,futureBook:monthly.futureBook}).source,'Parity');
+assert.equal(variant(r=>r.chain[6].uPutIv=null).bf,null);
+assert.equal(variant(r=>r.chain[6].uPutIv=null).rr,5);
+assert(variant(r=>r.chain[2].pSmileIssue='Old trade').indicative);
+for(const change of [r=>r.chain[2].pSmileIssue='Duplicate leg',r=>r.chain[2].uPutIv=0,
+  r=>r.chain[3].uPutDelta=-.35,r=>r.chain[4].uPutDelta=-.25,r=>r.chain[3].uPutDelta=-.24,
+  r=>r.chain[2].uPutDelta=NaN, r=>r.chain.splice(3,1),r=>r.catalogueOnly=true,r=>r.eod=true]) {
+  const w=variant(change);
+  assert.equal(w.rr,null);
+  assert.equal(w.bf,null);
+}
+const stream={...row,streamQuality:{usableFuture:true}};
+assert.equal(reading(stream).rr,5);
+assert.equal(reading({...stream,chain:stream.chain.map(n=>({...n,pStatsAt:at-3001}))}).marks[0],null);
+assert.equal(reading({...stream,chain:stream.chain.map(n=>({...n,cStatsAt:at-3001}))}).bf,null);
+const point=(minute,iv,symbol='TEST',overrides={})=>reference({...row,ivCapturedAt:at+minute*60000,...overrides},
+  symbol,{...v,marks:[{iv},null,{iv:12},null,null]});
+assert.equal(point(0,5),null);
+assert.equal(point(.25,7),null);
+assert.equal(point(1,9,'OTHER'),null);
+assert.equal(point(1,9,'TEST',{expiry:'2026-12-29'}),null);
+assert.equal(point(1,9,'TEST',{streamQuality:{}}),null);
+assert.equal(point(1,9).mean[0],7);
+assert.equal(point(2,10).mean[0],8);
+assert.equal(point(2,100).counts[0],2);
+assert.equal(point(2,12).mean[1],null);
+assert.equal(point(11,14).mean[0],9.5);
+assert.equal(point(22,14),null);
+const opts={plugins:{legend:{},tooltip:{callbacks:{}}},scales:{x:{ticks:{}}}};
+const graph=plot({...row,ivCapturedAt:at+23*60000},'TEST',v,opts);
+assert.deepEqual([...graph.data.labels],['10Δ put','25Δ put','ATM','25Δ call','10Δ call']);
+assert.equal(graph.data.datasets.length,2);
+assert.equal(graph.data.datasets[1].data[0],14);
+assert(graph.data.datasets.every(d=>!d.spanGaps));
+console.log('Passed forward and spot ATM, synchronized books, paired IV, RR/BF, five deltas and prior-minute mean.');

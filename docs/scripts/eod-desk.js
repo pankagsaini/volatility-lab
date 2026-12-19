@@ -161,21 +161,34 @@ function createEodDesk(math) {
   function forecastAt(sym, expiry, day, captured) {
     const session = day && TradingSessions.session(day);
     const prior = session && TradingSessions.previous(day);
-    if (!prior || !Number.isFinite(TradingSessions.expiryMillis(expiry))) return null;
+    if (!prior || expiry < day) return null;
     const close = Date.parse(day+'T00:00:00+05:30') + session.endMins*60000;
     const cutoff = Math.min(close, captured);
-    return (forecasts[sym] || []).filter(r => r.training === prior &&
-      Date.parse(r.generated_at) <= Date.parse(r.available_at) && Date.parse(r.available_at) <= cutoff &&
-      Number.isFinite(r.values?.[expiry]) && r.values[expiry] > 0)
+    const origin = Date.parse(prior+'T00:00:00+05:30') + TradingSessions.session(prior).endMins*60000;
+    const estimated = !TradingSessions.annualSourced(expiry);
+    const sessions = TradingSessions.forecastSessions(prior,expiry);
+    if (!sessions || (estimated ? expiry === day : !(cutoff < TradingSessions.expiryMillis(expiry)))) return null;
+    const stamp = value => /(Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+    return (forecasts[sym] || []).filter(r => {
+      const value = estimated ? r.estimates?.[expiry] : r.values?.[expiry];
+      // Old receipts contain only calendar-verified values keyed by exact expiry.
+      // A weekday estimate always requires both a separate value and a count.
+      return r.training === prior && origin <= stamp(r.generated_at) &&
+        stamp(r.generated_at) <= stamp(r.available_at) && stamp(r.available_at) <= cutoff &&
+        (estimated ? r.values?.[expiry] == null : r.estimates?.[expiry] == null) &&
+        ((!estimated && r.sessions === undefined) || r.sessions?.[expiry] === sessions) &&
+        Number.isFinite(value) && value > 0;
+    })
       .sort((a,b)=>Date.parse(b.available_at)-Date.parse(a.available_at))[0] || null;
   }
   function comparison(sym, item) {
     const row = closingRow(sym,item);
     const iv = row?.eod ? row.eodAtmIv : row?.brokerAtmIv;
     const release = forecastAt(sym, item.expiry, row?.sessionDate, Infinity);
-    const egarch = release?.values?.[item.expiry] ?? null;
+    const egarch = release?.values?.[item.expiry] ?? release?.estimates?.[item.expiry] ?? null;
     return {iv,egarch,day:row?.sessionDate, dte:row?.dte, books:row?.bookCoverage,
       source:row?.eod ? 'Exchange close · '+(row.pricingModel || 'price only') : row ? 'Broker close' : '',
+      estimatedSessions:release?.estimates?.[item.expiry] ? release.sessions[item.expiry] : null,
       training:release?.training, available:release?.available_at};
   }
   function displayRow(sym, item) {

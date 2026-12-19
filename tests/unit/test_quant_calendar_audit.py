@@ -116,7 +116,7 @@ def test_repeated_publication_preserves_earliest_observed_forecast_and_distinct_
     history = {}
     def observe(training, generated, seen, value):
         point = dict(expiry="2026-12-29", training_through=training, as_of=session_window(training)[1].isoformat(),
-                     egarch=value)
+                     egarch=value, sessions=len(sessions(date.fromisoformat(training)+timedelta(days=1), "2026-12-29")))
         remember_forecasts(history, {"NIFTY": {"training_through": training, "expiries": [point]}},
                            generated.isoformat(), seen, "release")
     prior = datetime(2026, 12, 3, 17, tzinfo=IST)
@@ -128,6 +128,38 @@ def test_repeated_publication_preserves_earliest_observed_forecast_and_distinct_
     observe("2026-12-04", at, at, 18)
     assert [(row["available_at"], row["values"]["2026-12-29"]) for row in history["NIFTY"]] == [
         (prior.isoformat(), 15), (today.isoformat(), 17), (at.isoformat(), 18)]
+
+
+def test_archive_keeps_unverified_weekday_horizons_distinct_and_rejects_mismatches():
+    training = "2026-12-18"
+    seen = datetime(2026, 12, 18, 17, tzinfo=IST)
+    base = dict(training_through=training, as_of=session_window(training)[1].isoformat())
+    official = dict(base, expiry="2026-12-22", egarch=11, sessions=2)
+    estimate = dict(base, expiry="2027-01-05", estimated_egarch=13, estimated_sessions=11,
+                    calendar_status="Estimated weekday horizon")
+
+    def record(points, observed=seen):
+        remember_forecasts(history, {"NIFTY": dict(training_through=training, expiries=points)},
+                           seen.isoformat(), observed, "release")
+
+    history = {}
+    record([official, estimate], seen - timedelta(seconds=1))
+    record([estimate, estimate, dict(official, sessions=3)])
+    record([dict(estimate, estimated_sessions=12), dict(official, as_of="2026-12-18T15:30:00+05:30")])
+    record([dict(estimate, egarch=10), dict(official, status="Failed")])
+    assert not history
+    record([official, estimate])
+    record([official, estimate], seen + timedelta(minutes=1))
+    record([official, dict(estimate, estimated_egarch=14)], seen + timedelta(minutes=2))
+    first, revised = history["NIFTY"]
+    assert first["available_at"] == seen.isoformat()
+    assert first["values"] == {"2026-12-22": 11}
+    assert first["sessions"] == {"2026-12-22": 2, "2027-01-05": 11}
+    assert first["estimates"] == {"2027-01-05": 13}
+    assert revised["estimates"] == {"2027-01-05": 14}
+    history = {}
+    record([estimate])
+    assert history["NIFTY"][0]["values"] == {}
 
 
 def test_auditor_rejects_incomplete_targets():

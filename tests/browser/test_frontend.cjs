@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 require('./test_expiry_chain.cjs');
+require('./test_term_forecasts.cjs');
+require('./test_smile_fields.cjs');
+require('./test_desk_surface.cjs');
 require('./test_forward_bands.cjs');
 require('./test_option_move.cjs');
 const html = fs.readFileSync(path.join(__dirname, '../../docs/index.html'), 'utf8');
@@ -18,11 +21,12 @@ const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'
   pricingInputs:null, regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/options-charts.js'), 'utf8');
 vm.runInContext(optionsAsset,web);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8'),web);
 const calendarSource = fs.readFileSync(path.join(__dirname,'../../docs/scripts/trading-sessions.js'),'utf8');
 // The dated fixtures reproduce the desk before the 2027 calendar was published.
 vm.runInContext(calendarSource.replace(/const annual = .*?; \/\/ verified annual schedules/, 'const annual = {};'),web);
 for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','observedMean','distribution','formatLiveNumber',
-  'forwardInterval','black76Price','black76Greeks','black76IvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
+  'forwardInterval','termNote','termForwardMark','black76Price','black76Greeks','black76IvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab3Smile',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
   'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','renderTab6ZeroDteDesk','fmtIstClockMin']) {
@@ -158,12 +162,13 @@ assert.equal(web.regimeChart.data.datasets[0].spanGaps,true);
 assert(web.regimeChart.data.datasets.slice(1).every(ds => ds.spanGaps === false));
 assert.match(element('regimeCoverage').textContent,/IV gaps/);
 assert(element('regimeRankTableBody').innerHTML.includes('22.00%'),'Latest recorded IV comes from history, not an older selected snapshot');
-assert(element('regimeRankTableBody').innerHTML.includes('2026-11-12'),'Latest values disclose their source date');
+assert.doesNotMatch(element('regimeRankTableBody').innerHTML,/\d{4}-\d{2}-\d{2}|\d{2}:\d{2} IST/);
+assert.match(element('regimeHistoryDates').textContent,/2026-11-12$/);
 const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
 assert(!html.includes('Calibrated ATM IV observations'));
 assert(!html.includes('id="surfaceChart"'));
 const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
-assert.match(auditRow('Selected ATM IV'), /22.00%[\s\S]*?>1<\//);
+assert.match(auditRow('ATM IV'), /22.00%[\s\S]*?>1<\//);
 {
   const capture = {date:'2026-11-11', expiry:'2026-11-17', atm_iv_pct:14.16,
     chain_at:'2026-11-11T15:39:43+05:30', available_at:'2026-11-11T15:39:45+05:30'};
@@ -191,7 +196,7 @@ addDay('2024-12-31',90,80,70);
 addDay('2025-01-01',10,8,9);
 web.renderTab1Regime();
 assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
-for (const [metric, mean] of [['Selected ATM IV','15.00%'],['HV10','10.00%'],['HV30','11.50%'],['VRP Spread','3.50 pp']]) {
+for (const [metric, mean] of [['ATM IV','15.00%'],['HV10','10.00%'],['HV30','11.50%'],['VRP(30)','3.50 pp']]) {
   const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
   assert.deepEqual(cells.slice(2,6),[mean,mean,'100%','2'],metric+' displays the percentile beside its eligible sample size');
 }
@@ -221,35 +226,40 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
     return Array.from(auditRow(name).matchAll(/<td[^>]*>(.*?)<\/td>/g),m=>m[1]);
   }
   web.renderTab1Regime();
-  const live=cells('Selected ATM IV');
-  assert.match(live[1],/17\.42%.*11:05 IST, 13 Nov/);
+  const live=cells('ATM IV');
+  assert.equal(live[1],'17.42%');
+  assert.match(element('regimeRiskCapture').textContent,/11:05 IST, 13 Nov/);
+  assert.doesNotMatch(element('regimeRankTableBody').innerHTML,/11:05 IST|13 Nov|2026-11-/);
   assert.deepEqual(live.slice(2,6),['21.00%','21.00%','0%','2']);
-  assert.match(cells('VRP Spread')[1],/2\.42 pp/);
+  assert.match(cells('VRP(30)')[1],/2\.42 pp/);
   assert.equal(riskCells()[2],'2.42 pp');
-  assert.match(cells('HV30')[1],/15\.00%.*2026-11-12/);
+  assert.equal(cells('HV30')[1],'15.00%');
+  assert.match(element('regimeRiskAsOf').textContent,/12 Nov/);
   assert.equal(web.regimeChart.data.datasets[0].data.at(-1),17.42);
   assert.equal(web.regimeChart.data.datasets[1].data.at(-1),null);
   web.activeExpiryIdx=1;web.renderTab1Regime();
-  assert.match(cells('Selected ATM IV')[1],/25\.00%/);
-  assert.deepEqual(cells('Selected ATM IV').slice(4,6),['—','0']);
-  assert.match(cells('VRP Spread')[1],/10\.00 pp/);
+  assert.match(cells('ATM IV')[1],/25\.00%/);
+  assert.deepEqual(cells('ATM IV').slice(2),['—','—','No front rank','—','—']);
+  assert.match(cells('VRP(30)')[1],/10\.00 pp/);
   assert.equal(riskCells()[2],'10.00 pp');
   second.brokerAtmIv=24;web.renderTab1Regime();
-  assert.match(cells('VRP Spread')[1],/9\.00 pp/);
+  assert.match(cells('VRP(30)')[1],/9\.00 pp/);
   web.window._simulatedNowIST=today+'T17:00:00+05:30';web.renderTab1Regime();
-  assert.match(cells('Selected ATM IV')[1],/24.00%.*11:05 IST/);
+  assert.equal(cells('ATM IV')[1],'24.00%');
+  assert.match(element('regimeRiskCapture').textContent,/24 Nov expiry .*11:05 IST/);
   assert.equal(web.regimeChart.data.datasets[0].data.at(-1),22,'Do not join a deferred expiry to front history');
   web.activeMetric='spread';web.renderTab1Regime();
   assert.notEqual(web.regimeChart.data.datasets[0].data.at(-1),9);
-  assert.deepEqual(cells('VRP Spread').slice(4,6),['—','0']);
+  assert.deepEqual(cells('VRP(30)').slice(2),['—','—','No front rank','—','—']);
   web.activeMetric='levels';web.window._simulatedNowIST=stamp;
   for(const invalid of [{eod:true,eodAtmIv:19},{brokerAtmIv:null},{ivCapturedAt:'2026-11-12T15:40:00+05:30',sessionDate:'2026-11-12'},
       {ivCapturedAt:today+'T11:06:00+05:30'}]){
     web.marketCatalog.NIFTY[1]={...second,...invalid};web.renderTab1Regime();
-    assert.match(cells('Selected ATM IV')[1],/—.*Awaiting broker IV/);
-    assert.match(cells('VRP Spread')[1],/—/);
+    assert.equal(cells('ATM IV')[1],'—');
+    assert.match(element('regimeRiskCapture').textContent,/Awaiting broker IV/);
+    assert.match(cells('VRP(30)')[1],/—/);
     assert.equal(riskCells()[2],'—');
-    assert.deepEqual(cells('Selected ATM IV').slice(2,6),['—','—','—','0']);
+    assert.deepEqual(cells('ATM IV').slice(2),['—','—','No front rank','—','—']);
   }
   web.activeExpiryIdx=0;web.marketCatalog=originalCatalogue;web.Date=originalClock;
   web.window._simulatedNowIST=originalDay;web.renderTab1Regime();
@@ -291,7 +301,7 @@ historyRows[2].iv=99;
 web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[20,null,22]);
 assert(element('regimeCoverage').textContent.includes('IV gaps'));
-assert(!auditRow('Selected ATM IV').includes('99.00%'));
+assert(!auditRow('ATM IV').includes('99.00%'));
 web.window.VL_PUBLIC_STATE.surface_history = {NIFTY:{close_history:{
   observed_at:'2026-11-12T15:40:07+05:30',calculated_at:'2026-12-01T12:00:00+05:30',expiry:'2026-11-17',
   norms:{'5y':{iv_minus_egarch_pp:{value:1.75,n:2,status:'insufficient_history'}}}
@@ -305,12 +315,12 @@ web.window.VL_PUBLIC_STATE.atm_iv_history = {FINNIFTY:['2026-11-09','2026-11-10'
   .map(day=>[day,20,'dhan_historical'])};
 web.marketCatalog.FINNIFTY=[{...lastObservation,expiry:'2026-11-24',brokerAtmIv:13}];
 web.activeSymbol='FINNIFTY';web.renderTab1Regime();
-const finCells = Array.from(auditRow('Selected ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
+const finCells = Array.from(auditRow('ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
 assert.deepEqual(finCells.slice(4,6),['50%','2'],'FINNIFTY percentile uses strictly prior closing IV observations');
 web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,7]);
 assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));
-assert(!auditRow('VRP Spread').includes('84.00'));
+assert(!auditRow('VRP(30)').includes('84.00'));
 web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[0],expiry:'2026-12-29',dte:43,iv:25,brokerAtmIv:null,
   atm:25000,chain:[{k:25000,uCallIv:0,uPutIv:21.17}]});
 web.renderTab2Term();
@@ -323,24 +333,26 @@ assert.equal(web.termChart.data.datasets[0].data[1].x,47);
 assert.equal(web.termChart.data.datasets[1].data[0].y,null,'Missing forecast cannot be replaced by broker IV');
 web.window.VL_PUBLIC_STATE = {forecastObservedAt:Date.parse('2026-11-11T16:20:00+05:30'),
   forecast_update:{generated_at:'2026-11-11T16:00:00+05:30'},
-  forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',egarch:17,ewma:16}]}}};
+  forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',sessions:4,egarch:17,ewma:16}]}}};
 web.renderTab2Term();
 assert.equal(web.termChart.data.datasets[1].data[0].y,17);
 const comparisonBody = element('expiryComparisonBody');
-assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,10);
+assert.equal((comparisonBody.innerHTML.match(/<td/g) || []).length,14);
+assert.equal((comparisonBody.innerHTML.match(/data-compare-expiry=/g) || []).length,2);
+assert.equal((comparisonBody.innerHTML.match(/aria-current="true"/g) || []).length,1);
 assert.match(comparisonBody.innerHTML,/17.00%/);
 assert.match(comparisonBody.innerHTML,/Forecast pending/);
   assert.match(element('termForecastSource').textContent,/1\/2 ATM IVs .*1\/2 forecasts .*single point/);
 web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[1],expiry:'2027-01-05',sessionDate:'2026-11-12',dte:null});
 web.renderTab2Term();
   assert.match(element('termForecastSource').textContent,/1\/3 forecasts .*2027 calendar pending/);
-assert.match(comparisonBody.innerHTML,/54 days.*2027 calendar pending/);
+assert.match(comparisonBody.innerHTML,/54d.*2027 calendar pending/);
 assert.equal(web.termChart.data.datasets[1].data[2].y,null);
 const references = web.window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries;
 references.push({expiry:'2027-01-05',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',
   status:'Ready',calendar_status:'Estimated weekday horizon',estimated_egarch:16.25,estimated_sessions:37});
 web.renderTab2Term();
-assert.match(comparisonBody.innerHTML,/16.25%.*37 estimated sessions/);
+assert.match(comparisonBody.innerHTML,/16\.25%.*37 est\. sessions/);
   assert.match(element('termForecastSource').textContent,/2\/3 forecasts .*1 with estimated sessions/);
 assert.equal(web.termChart.data.datasets[1].data[2].y,16.25);
 assert.equal(web.termChart.data.datasets[1].pointStyle[2],'triangle');
@@ -350,7 +362,15 @@ web.marketCatalog.NIFTY.pop();
 web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/2026-12-29[\s\S]*?ATM call IV unavailable/);
 assert.match(comparisonBody.innerHTML,/22.00%.*15:40 IST, 12 Nov/);
-assert(element('termMainTableBody').innerHTML.includes('0.000133'),'Total variance must contain numeric annual variance times DTE');
+assert(!html.includes('id="termMainTableBody"'));
+assert.doesNotMatch(comparisonBody.innerHTML,/0\.000133/);
+const listedMark = {fut:24012.5, syn:24001.25, modelDecision:{source:'listed_future'},
+  futureBook:{fQuoteAt:'2026-11-12T15:39:58+05:30'}};
+assert.match(web.termForwardMark(listedMark),/^24012\.5.*Listed · 15:39 IST/);
+assert.match(web.termForwardMark({...listedMark,modelDecision:{source:'synthetic_forward'}}),/^24001\.3.*Synthetic/);
+assert.equal(web.termForwardMark({fut:24999, syn:NaN, modelDecision:{source:'unavailable'}}),'—');
+assert.match(web.termForwardMark({fut:24999, closeLabel:'Last capture', kind:'Monthly'}),/^24999\.0.*Listed LTP/);
+assert.equal(web.termForwardMark({fut:24999, closeLabel:'Last capture', kind:'Weekly'}),'—');
 
 // Phase 1/2: minute-accurate 0DTE clock, expiry roll window and positional gate.
 const minutesClock = web.expiryClock('2026-11-17','2026-11-17T08:35:00Z'); // 14:05 IST
@@ -384,10 +404,9 @@ web.marketCatalog={NIFTY:[
 web.renderTab2Term();
 assert.deepEqual(Array.from(web.termChart.data.datasets[0].data,p=>p.y),[14]);
 assert.equal(web.termChart.data.datasets.length,2);
-for (const id of ['termMainTableBody','expiryComparisonBody']) {
-  assert(!element(id).innerHTML.includes('2026-11-17'));
-  assert(element(id).innerHTML.includes('2026-11-24'));
-}
+assert(!comparisonBody.innerHTML.includes('2026-11-17'));
+assert(comparisonBody.innerHTML.includes('2026-11-24'));
+assert.match(comparisonBody.innerHTML,/Weekly · 7d.*25000\.0.*Synthetic/);
 
 // A verified mark in the rolled contract drives the chart endpoint and the latest IV row.
 web.marketCatalog.NIFTY[0].sessionDate='2026-11-16';
@@ -400,8 +419,8 @@ web.activeExpiryIdx=1;web.activeMetric='levels';
 web.renderTab1Regime();
 assert.match(web.regimeChart.data.labels.at(-1),/16 Nov/);
 assert.equal(web.regimeChart.data.datasets[0].data.at(-1),14);
-assert.match(auditRow('Selected ATM IV'),/14.00%/);
-assert.match(auditRow('VRP Spread'),/—/);
+assert.match(auditRow('ATM IV'),/14.00%/);
+assert.match(auditRow('VRP(30)'),/—/);
 rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
 // The 8 December contract is active after Monday's close and before Tuesday's first quote.
 const decFront = {expiry:'2026-12-08',sessionDate:'2026-12-07',ivCapturedAt:'2026-12-07T15:45:20+05:30',brokerAtmIv:13.7};
@@ -430,7 +449,7 @@ web.activeSymbol='NIFTY';
 // The shipped history may contain IV only with provenance; pre-capture years stay empty.
 const charts = vm.runInContext('OptionsCharts',web);
 const comparisonState = {forecast_update:{generated_at:'2026-11-11T15:42:00+05:30'},
-  forecastObservedAt:Date.parse('2026-11-11T15:44:00+05:30'), forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',egarch:17,ewma:null}]}}};
+  forecastObservedAt:Date.parse('2026-11-11T15:44:00+05:30'), forecasts:{NIFTY:{expiries:[{expiry:'2026-11-17',as_of:'2026-11-11T15:40:00+05:30',training_through:'2026-11-11',sessions:4,egarch:17,ewma:null}]}}};
 for(const as_of of ['2026-11-11T15:39:59+05:30','2026-11-11T15:40:00','2026-11-11T15:40:01+05:30']){
   const copy=structuredClone(comparisonState);
   copy.forecasts.NIFTY.expiries[0].as_of=as_of;
@@ -480,7 +499,7 @@ assert.equal(charts.comparison(afterClose,'NIFTY',{...comparisonRow,ivCapturedAt
   archive.setChains({schema:1,indices:{},forecast_releases:{FINNIFTY:[release,
     {...release,available_at:day+'T15:46:00+05:30',values:{[expiry]:23}}]}});
   const state={forecasts:{FINNIFTY:{generated_at:'2026-12-12T08:00:00+05:30',
-    expiries:[{expiry,as_of:day+'T15:45:00+05:30',training_through:day,egarch:16.5929225}]}}};
+    expiries:[{expiry,as_of:day+'T15:45:00+05:30',training_through:day,sessions:11,egarch:16.5929225}]}}};
   const row={expiry,brokerAtmIv:18.22,ivCapturedAt:day+'T15:45:29+05:30'};
   assert.equal(charts.comparison(state,'FINNIFTY',row).egarch,null);
   const match=charts.comparison(state,'FINNIFTY',row,archive);
@@ -505,7 +524,7 @@ assert.equal(charts.comparison(afterClose,'NIFTY',{...comparisonRow,ivCapturedAt
   web.renderTab2Term();
   assert.match(element('activeExpirySelect').innerHTML,/25 DTE/);
   assert.match(element('activeExpirySelect').innerHTML,/25D"/);
-  assert.match(element('expiryComparisonBody').innerHTML,/25 days/);
+  assert.match(element('expiryComparisonBody').innerHTML,/Weekly · 25d/);
   assert.equal(web.termChart.data.datasets[0].data[0].x,25);
   web.smileChart=null;
   const leg={k:29650,cLtp:114.6,uCallIv:12.87,uCallDelta:.2383,brokerCallTheta:-7.1441,
@@ -517,20 +536,26 @@ assert.equal(charts.comparison(afterClose,'NIFTY',{...comparisonRow,ivCapturedAt
   web.marketCatalog.NIFTY[0].chain=[leg];
   web.renderTab3Smile();
   assert.equal(displayed.rows[0].callNote,'Outside book');
-  assert.deepEqual([...displayed.rows[0].call],[12.87,null,null,null,null,null]);
+  assert.deepEqual([...displayed.rows[0].call],[12.87,null,null,-7.1441,.2383,null]);
   assert.equal(displayed.rows[0].callFlag,'Outside book');
-  assert.equal(web.smileChart.data.datasets[0].data[0].y,null,'No single-leg ATM');
+  assert.equal(web.smileChart.data.datasets[0].data[2],null,'No single-leg ATM');
   leg.cSmileIssue=null;
   leg.cOi=105.25;
   leg.brokerCallGamma=.000162;
   web.renderTab3Smile();
-  assert.deepEqual([...displayed.rows[0].call],[12.87,114.6,105250,-7.1441,.2383,.000162]);
+  assert.deepEqual([...displayed.rows[0].call],[12.87,null,105250,-7.1441,.2383,.000162]);
   assert.equal(displayed.rows[0].callNote,'undated');
+  leg.cTradeAt='2026-12-18T15:29:58+05:30';
+  leg.snapshotId='2026-12-18T15:29:59+05:30';
+  web.renderTab3Smile();
+  assert.equal(displayed.rows[0].call[1],114.6);
+  assert.equal(displayed.rows[0].callTrade,'Last trade 15:29:58 IST');
+  Object.assign(web.marketCatalog.NIFTY[0],{spot:29650,atmEvidence:true});
   web.marketCatalog.NIFTY[0].chain=[
-    {k:29500,uPutIv:19,pSmileIssue:'Old trade',uPutDelta:-.10},
+    {k:29500,pKey:'p0',uPutIv:19,pSmileIssue:'Old trade',uPutDelta:-.10},
     {k:29550,uPutIv:18,pSmileIssue:'Duplicate leg'},
     {k:29600,uPutIv:14,pWide:true},
-    {...leg,uPutIv:13.13},
+    {...leg,uPutIv:13.13,cKey:'c',pKey:'p'},
     {k:29700,uCallIv:16,cSmileIssue:'Missing leg'},
     {k:29750,uCallIv:15,cSmileIssue:'No trade'},
     {k:29800,uCallIv:0,modelCallIv:14},
@@ -539,13 +564,13 @@ assert.equal(charts.comparison(afterClose,'NIFTY',{...comparisonRow,ivCapturedAt
   web.renderTab3Smile();
   const series=web.smileChart.data.datasets[0];
   assert.equal(series.spanGaps,false);
-  assert.deepEqual(Array.from(series.data,p=>p.y),[19,null,14,13,null,15,null,12.5]);
-  assert.equal(series.data[2].flag,'Wide spread');
-  assert.equal(series.data[5].flag,'No trade');
+  assert.deepEqual(Array.from(series.data),[19,null,13,null,null]);
+  assert.equal(series.pointBackgroundColor[0],'#0c1322');
+  assert.match(element('smileSource').textContent,/Indicative/);
   assert.equal(charts.smile({...web.marketCatalog.NIFTY[0],spot:29650})[0],null);
   element('smileWidth').value='3';
   web.renderTab3Smile();
-  assert.equal(web.smileChart.data.datasets[0].data.length,7);
+  assert.equal(web.smileChart.data.datasets[0].data.length,5,'Chain window is independent of delta points');
   web.marketCatalog.NIFTY[0].atm=null;
   web.renderTab3Smile();
   assert.equal(displayed,null,'Missing ATM clears the prior strike window');
@@ -691,14 +716,16 @@ if (process.argv.includes('--published-history') || process.argv.includes('--for
   for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
     const series = primary.forecasts[symbol] || secondary.indices[symbol]?.forecast;
     const dates = listings[symbol]?.option_expiries?.filter(d => d > (series?.training_through || '')) || [];
-    const state = {forecasts:{[symbol]:series}};
+    // Keep primary generation metadata. This check evaluates current releases,
+    // never a historical observation or an invented first-seen timestamp.
+    const state = {forecasts:{[symbol]:series},forecast_update:primary.forecast_update};
     const estimated = [], missing = [];
     let ready = 0;
     for (const expiry of dates) {
-      const c = charts.comparison(state,symbol,{expiry});
-      if (c.egarch === null) missing.push(expiry+' '+c.reason);
+      const c = charts.latestForecast(state,symbol,{expiry});
+      if (!Number.isFinite(c.egarch)) missing.push(expiry+' '+c.reason);
       else {
-        assert.equal(Boolean(c.estimatedSessions), !sessions.sourced(expiry));
+        assert.equal(Boolean(c.estimatedSessions), !sessions.annualSourced(expiry));
         if (c.estimatedSessions) estimated.push(expiry);
         ready++;
       }
