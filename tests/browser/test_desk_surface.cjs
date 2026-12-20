@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const at = Date.parse('2026-12-18T10:00:10+05:30');
 const clock = class extends Date { static now(){return at+3600000;} };
-const {reading,plot,reference,forwardMark} = vm.runInNewContext(fs.readFileSync(
+const {reading,plot,forwardMark} = vm.runInNewContext(fs.readFileSync(
   path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+'; DeskSurface',{Date:clock});
 const row = {symbol:'TEST',spot:10000,atm:10000,expiry:'2026-12-22',kind:'Weekly',
   sessionDate:'2026-12-18',rate:.06,tCal:4/365,lotSize:10,ivCapturedAt:at,
@@ -63,26 +63,12 @@ const stream={...row,streamQuality:{usableFuture:true}};
 assert.equal(reading(stream).rr,5);
 assert.equal(reading({...stream,chain:stream.chain.map(n=>({...n,pStatsAt:at-3001}))}).marks[0],null);
 assert.equal(reading({...stream,chain:stream.chain.map(n=>({...n,cStatsAt:at-3001}))}).bf,null);
-const point=(minute,iv,symbol='TEST',overrides={})=>reference({...row,ivCapturedAt:at+minute*60000,...overrides},
-  symbol,{...v,marks:[{iv},null,{iv:12},null,null]});
-assert.equal(point(0,5),null);
-assert.equal(point(.25,7),null);
-assert.equal(point(1,9,'OTHER'),null);
-assert.equal(point(1,9,'TEST',{expiry:'2026-12-29'}),null);
-assert.equal(point(1,9,'TEST',{streamQuality:{}}),null);
-assert.equal(point(1,9).mean[0],7);
-assert.equal(point(2,10).mean[0],8);
-assert.equal(point(2,100).counts[0],2);
-assert.equal(point(2,12).mean[1],null);
-assert.equal(point(11,14).mean[0],9.5);
-assert.equal(point(22,14),null);
 const opts={plugins:{legend:{},tooltip:{callbacks:{}}},scales:{x:{ticks:{}}}};
 const graph=plot({...row,ivCapturedAt:at+23*60000},'TEST',v,opts);
 assert.deepEqual([...graph.data.labels],['10Δ put','25Δ put','ATM','25Δ call','10Δ call']);
-assert.equal(graph.data.datasets.length,2);
-assert.equal(graph.data.datasets[1].data[0],14);
+assert.equal(graph.data.datasets.length,1,'An undated intraday mean cannot replace a close');
 assert(graph.data.datasets.every(d=>!d.spanGaps));
-console.log('Passed forward and spot ATM, synchronized books, paired IV, RR/BF, five deltas and prior-minute mean.');
+console.log('Passed forward and spot ATM, synchronized books, paired IV, RR/BF, five deltas and clean missing history.');
 
 // A verified forward remains visible separately from the like-for-like close.
 const display = vm.runInNewContext(fs.readFileSync(
@@ -153,7 +139,7 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   history.set(key(days[1]),old);
   const graph=api.plot(r,r.symbol,view,opts,history,'Test');
   assert.equal(graph.data.datasets[0].label,'Actual IV');
-  assert.match(graph.data.datasets[1].label,/Reference.*17 Dec/);
+  assert.match(graph.data.datasets[1].label,/Prior close.*17 Dec/);
   assert.equal(graph.data.datasets[1].data[3],null);
   const drawn=[];
   const chart={chartArea:{width:270,top:10,bottom:200},data:graph.data,
@@ -187,4 +173,73 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   assert.equal(extract({...sample,records:[{...record,label:'SENSEX|'+expiry}]}).length,0);
   record.data[0].put_options.option_greeks.iv=0;
   assert.equal(extract(sample).length,0);
+}
+
+// Every observation is an independent prior session, matched on listed
+// calendar DTE and contract family. The real chart path gets the same test.
+{
+  const api=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+
+    ';DeskSurface',{Date:class extends Date{static now(){return closeMs+60000;}},
+      TradingSessions:{session:()=>({endMins:945}),previous:d=>new Date(Date.parse(d)-86400000).toISOString().slice(0,10)}});
+  const iso=t=>new Date(t).toISOString().slice(0,10), D=86400000;
+  const r={...row,ivCapturedAt:closeMs},view=asClose(0), broker='Upstox';
+  const sample=(i,dte=4)=>{
+    const t=closeMs-i*D,ref=20+(i%3);
+    return {symbol:r.symbol,broker,kind:r.kind,day:iso(t),expiry:iso(t+dte*D),at:t,
+      values:[ref+i,ref+1,ref,ref-1,i<10?ref+2:null]};
+  };
+  const mapOf=rows=>new Map(rows.map(a=>[[a.symbol,a.expiry,a.day].join('|'),a]));
+  const observations=Array.from({length:26},(_,i)=>sample(i+1));
+  const medianOf=(items,patch={},quote=view)=>api.typical({...r,...patch},r.symbol,quote,mapOf(items),broker);
+  const nine=observations.slice(0,9);
+  assert.equal(medianOf(nine),null);
+  const ten=medianOf(observations.slice(0,10));
+  assert.deepEqual([...ten.counts],[10,10,0,10,9]);
+  assert.deepEqual([...ten.mean],[21.5,17,16,15,null]);
+  const full=medianOf(observations.slice().reverse());
+  assert.deepEqual([...full.counts],[20,20,0,20,9]);
+  assert.deepEqual([...full.mean],[26.5,17,16,15,null]);
+  const outliers=structuredClone(observations);
+  outliers[19].values[0]=1000;
+  assert.equal(medianOf(outliers).mean[0],26.5);
+  for(const extra of [sample(0),sample(-1),sample(10,2),sample(10,6),
+      {...sample(10),symbol:'OTHER'},{...sample(10),kind:'Monthly'},{...sample(10),broker:'Nubra'},
+      {...sample(10),values:[1,1,null,1,1]},{...sample(10),at:sample(10).at-60001},
+      {...sample(10),day:'invalid'},{...sample(10),expiry:'2026-11-31'}]){
+    assert.equal(medianOf([...nine,extra]),null);
+  }
+  for (const patch of [{eod:true},{catalogueOnly:true},{kind:'Listed'},{expiry:r.sessionDate},
+                      {expiry:'2026-12-19'},{expiry:'2026-12-20'}])assert.equal(medianOf(observations,patch),null);
+  assert.equal(medianOf(observations,{}, {...view,stale:true}),null);
+  assert.equal(medianOf(observations,{}, {...view,marks:[{},null,null,null,{}]}),null);
+  const many=observations.flatMap((x,i)=>[x,{...sample(i+1,5),values:[50,50,50,50,50]}]);
+  assert.equal(medianOf(many.slice(0,18)),null);
+  assert.deepEqual([...medianOf(many).mean],[...full.mean]);
+  for(const [target,min,max] of [[1,1,1],[2,2,2],[3,3,4],[7,6,8],[8,6,10],[21,19,23],
+    [22,19,25],[45,42,48],[46,41,51],[80,75,85]]){
+    const monthly={expiry:iso(closeMs+target*D),kind:'Monthly'};
+    for(const dte of [min-1,min,max,max+1]){
+      const items=observations.map((_,i)=>({...sample(i+1,dte),kind:'Monthly'}));
+      assert.equal(!!medianOf(items,monthly),dte>=min&&dte<=max);
+    }
+  }
+  const fallback={...sample(1,5),values:[50,45,41,42,45]};
+  const short=api.plot(r,r.symbol,view,opts,mapOf([fallback,...nine]),broker);
+  assert.match(short.data.datasets[1].label,/Prior close/);
+  const chart=api.plot(r,r.symbol,view,opts,mapOf([fallback,...observations]),broker);
+  assert.match(chart.data.datasets[1].label,/median/);
+  assert.deepEqual([...chart.data.datasets[1].data],[26.5,17,16,15,null]);
+  assert.equal(chart.data.datasets[0].data[2],chart.data.datasets[1].data[2]);
+  assert.equal(chart.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:1}),'20 matched closes');
+  assert.equal(chart.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:2}),'Current ATM anchor');
+  console.log('Matched observations, strict prior dates, median, maturity bands, isolation and fallback passed.');
+}
+
+{
+  const {retain}=require('../../scripts/retain_smiles.cjs');
+  const snap=JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/smile-history.json'),'utf8'));
+  assert(snap.every(x=>x.broker==='Upstox' && ['Weekly','Monthly'].includes(x.kind)));
+  assert.deepEqual(retain([...snap,...snap]),snap);
+  assert(snap.some(x=>x.symbol==='NIFTY' && x.expiry==='2026-12-22' && x.kind==='Weekly'));
+  assert(snap.some(x=>x.symbol==='NIFTY' && x.expiry==='2026-12-29' && x.kind==='Monthly'));
 }

@@ -35,7 +35,13 @@ function extract(snapshot) {
     const atm=chain[ExpiryChain.atmIndex(chain.map(n=>n.k),spot)]?.k;
     if (!atm) continue;
     const values=DeskSurface.reading({spot,atm,chain},true).marks.map(m=>m?.iv??null);
-    if (values.some(Boolean)) result.push({broker:'Upstox',symbol,expiry,day,at,values});
+    const meta=snapshot.catalogue?.day===day && snapshot.catalogue.indices?.[symbol];
+    const weekly=meta?.contracts?.[expiry]?.weekly;
+    const futures=meta?.futures;
+    const kind=typeof weekly==='boolean' ? (weekly?'Weekly':'Monthly') :
+      Array.isArray(futures) && futures.length && meta.option_expiries?.includes(expiry) ?
+      (futures.some(f=>String(f.expiry).slice(0,10)===expiry)?'Monthly':'Weekly') : null;
+    if (values.some(Boolean)) result.push({broker:'Upstox',symbol,expiry,day,kind,at,values});
   }
   return result;
 }
@@ -44,24 +50,54 @@ function retain(rows) {
   const byKey=new Map();
   for (const r of rows) {
     if (r?.broker!=='Upstox' || !Object.hasOwn(ExpiryChain.keys,r.symbol) ||
+        !/^\d{4}-\d\d-\d\d$/.test(r.expiry) || !(r.expiry>r.day) ||
         !Array.isArray(r.values) || r.values.length!==5 ||
         !r.values.every(v=>v===null || (Number.isFinite(v) && v>0)) ||
         !DeskSurface.closeWindow({sessionDate:r.day,ivCapturedAt:r.at})?.eligible) continue;
     const key=[r.day,r.symbol,r.expiry].join('|');
     const old=byKey.get(key);
-    if (!old || Date.parse(old.at)<Date.parse(r.at)) byKey.set(key,r);
+    if (!old || Date.parse(old.at)<Date.parse(r.at) || (old.at===r.at && !old.kind && r.kind)) {
+      const {broker,symbol,expiry,day,kind,at,values}=r;
+      byKey.set(key,{broker,symbol,expiry,day,kind,at,values});
+    }
   }
-  const days=[...new Set([...byKey.values()].map(r=>r.day))].sort().slice(-3);
-  return [...byKey.values()].filter(r=>days.includes(r.day))
+  const days=new Set([...new Set([...byKey.values()].map(r=>r.day))].sort().slice(-260));
+  return [...byKey.values()].filter(r=>days.has(r.day))
     .sort((a,b)=>a.day.localeCompare(b.day)||a.symbol.localeCompare(b.symbol)||a.expiry.localeCompare(b.expiry));
 }
 
-if (require.main===module) {
+// Restore the previously published aggregate if the Actions cache is
+// evicted. Restrict the read to the existing site and its release manifest.
+async function restore() {
+  const get=async file=>{
+    const r=await fetch('https://volatilitylab.in/'+file,{redirect:'error',signal:AbortSignal.timeout(8000)});
+    if (!r.ok) throw Error('previous release unavailable');
+    const bytes=Buffer.from(await r.arrayBuffer());
+    if (bytes.length>10000000) throw Error('unexpected size');
+    return bytes;
+  };
+  const manifest=(await get('release.sha256')).toString('utf8');
+  const expected=manifest.match(/^([a-f0-9]{64})  smile-history\.json\r?$/m)?.[1];
+  if (!expected) throw Error('missing aggregate');
+  const data=await get('smile-history.json');
+  if (require('node:crypto').createHash('sha256').update(data).digest('hex')!==expected)
+    throw Error('release changed');
+  const rows=JSON.parse(data);
+  if (!Array.isArray(rows) || rows.length>260*5*32) throw Error('invalid history');
+  return rows;
+}
+async function publish() {
   const checkpoint=process.argv[2], target=path.join(docs,'smile-history.json');
   const load=f=>JSON.parse(fs.readFileSync(f,'utf8'));
   const file=n=>path.join(docs,n+'.json');
   TradingSessions.apply(load(file('exchange-calendar')));
-  const rows=retain([...load(target),...(fs.existsSync(checkpoint)?load(checkpoint):[]),
+  let prior=[];
+  if (fs.existsSync(checkpoint)) prior=load(checkpoint);
+  else {
+    try { prior=await restore(); }
+    catch { console.warn('::warning::No verified Smile checkpoint. Keeping the checked-in closes.'); }
+  }
+  const rows=retain([...load(target),...prior,
     ...['latest-snapshot','secondary-latest-snapshot'].flatMap(name=>extract(load(file(name))))]);
   const body=JSON.stringify(rows)+'\n';
   fs.writeFileSync(target,body);
@@ -69,4 +105,5 @@ if (require.main===module) {
   fs.renameSync(checkpoint+'.tmp',checkpoint);
   console.log('Dated smile references:',rows.length);
 }
-module.exports={extract,retain};
+if (require.main===module) publish().catch(err=>{console.error(err.message);process.exitCode=1;});
+module.exports={extract,retain,restore};

@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-/76yOSLffh72wCblvI8SKxKwqF5/A8hE9mv0DBdOZe4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lP+NSsNMbrHIW+CaoDglThMlgeZgOQLLFN2TMsQF/sY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -48,7 +48,7 @@
   <script src="scripts/d1-feed.js?v=2"></script>
   <script src="scripts/index-pilot.js?v=d1-1"></script>
   <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=3"></script>
+  <script src="scripts/desk-surface.js?v=4"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=forecast-6"></script>
   <script src="scripts/eod-desk.js?v=forecast-6"></script>
@@ -1466,7 +1466,6 @@
         enrichItemWithBlack76(r, true);
         const completed = displayedClosingRisk(activeSymbol, r);
         const surface = DeskSurface.display(r);
-        DeskSurface.reference(r,activeSymbol,surface);
         var capturedIv = surface.marks[2]?.iv ?? null;
         document.getElementById('atmIvHeading').textContent = 'ATM IV';
         var vrp30 = observedSpread(capturedIv, completed.h30);
@@ -2064,7 +2063,7 @@
           const res=await window.fetch('smile-history.json',{cache:'no-cache',credentials:'omit',signal:AbortSignal.timeout(8000)});
           if (!res.ok) return;
           const rows=await res.json();
-          if (!Array.isArray(rows) || rows.length>300 || smileHistoryDay!==r.sessionDate) return;
+          if (!Array.isArray(rows) || rows.length>260*5*32 || smileHistoryDay!==r.sessionDate) return;
           smileHistory.clear();
           for (const row of rows) if (row?.broker==='Upstox')
             smileHistory.set([row.symbol,row.expiry,row.day].join('|'),row);
@@ -2106,8 +2105,8 @@
         source.textContent = r.catalogueOnly ? r.expiry+' · Awaiting quotes' :
           [r.expiry, time, view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
            marks.some(p=>p?.flag) && '○ Indicative', !marks.some(Boolean) && 'No verified points',
-           baseline ? (baseline.dated ? 'Ref. close · Spot ATM' : baseline.minutes+' prior min') : !r.closeLabel && !r.eod && marks.some(Boolean) &&
-             getMarketSessionState(undefined,activeSymbol).isOpen && 'Awaiting prior minute'
+           baseline?.adjusted ? baseline.caption : baseline ? 'Spot ATM · Median pending' :
+             marks.some(Boolean) && 'Median pending · 10 closes needed'
           ].filter(Boolean).join(' · ');
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
       }
