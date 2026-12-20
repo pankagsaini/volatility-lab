@@ -79,7 +79,7 @@ const DeskSurface = (() => {
     return {iv:(a+b)/2,strike:n.k,flag:!!(n.cSmileIssue || n.pSmileIssue || n.cWide || n.pWide)};
   }
 
-  function wing(row,grid,level,p,target) {
+  function wing(row,grid,level,p,target,missing) {
     const call=p==='c', side=call?'uCall':'uPut';
     const points=grid.map(n=>{
       const iv=n[side+'Iv'],delta=n[side+'Delta'];
@@ -103,7 +103,12 @@ const DeskSurface = (() => {
       const w=(a.delta-target)/(a.delta-b.delta);
       choices.push({iv:a.iv+(b.iv-a.iv)*w,delta:target,interpolated:true,flag:a.flag||b.flag});
     }
-    return choices.length===1 ? choices[0] : null;
+    if (choices.length===1) return choices[0];
+    const valid=points.filter(Boolean);
+    missing.add(choices.length ? 'Conflicting deltas' :
+      !valid.length ? 'Missing IV or delta' :
+      valid.every(v=>Math.abs(v.delta)>Math.abs(target)) ? 'Delta outside quotes' : 'Quote gap');
+    return null;
   }
 
   function reading(row,spotOnly=false) {
@@ -112,11 +117,12 @@ const DeskSurface = (() => {
     if (row.eod || row.catalogueOnly || !grid.length || grid.some((n,i)=>!positive(n.k) || i && n.k===grid[i-1].k)) return invalid;
     const a=spotOnly ? {node:grid.find(n=>n.k===row.atm),level:row.spot,source:'Spot',forward:null} : anchor(row,grid);
     const atm=center(row,a);
-    const marks=[wing(row,grid,a.level,'p',-.10),wing(row,grid,a.level,'p',-.25),atm,
-                 wing(row,grid,a.level,'c',.25),wing(row,grid,a.level,'c',.10)];
+    const missing=new Set();
+    const pick=(p,target)=>wing(row,grid,a.level,p,target,missing);
+    const marks=[pick('p',-.10),pick('p',-.25),atm,pick('c',.25),pick('c',.10)];
     const put=marks[1],call=marks[3], pair=put && call;
     const rr=pair ? put.iv-call.iv : null, bf=pair && atm ? (put.iv+call.iv)/2-atm.iv : null;
-    return {marks,strike:a.node?.k,source:a.source,forward:a.forward,rr,bf,
+    return {marks,missing:[...missing],strike:a.node?.k,source:a.source,forward:a.forward,rr,bf,
       indicative:!!(put?.flag || call?.flag || (bf!==null && atm?.flag)),interpolated:!!(put?.interpolated || call?.interpolated)};
   }
 
@@ -245,9 +251,13 @@ const DeskSurface = (() => {
     if (native?.adjusted) return native;
     const other=broker==='Nubra' && upstox ? comparison(r,symbol,view,upstox,'Upstox') : null;
     if (other?.adjusted) return other;
-    const pending=other && (!native || other.best>native.best) ? other : native;
+    // Before either history qualifies, break ties by total wing coverage.
+    const total=x=>x.counts.reduce((n,v)=>n+v,0);
+    const pending=other && (!native || other.best>native.best ||
+      (other.best===native.best && total(other)>total(native))) ? other : native;
     if (!pending) return null;
-    return {caption:pending.broker+' median pending · '+pending.best+'/10 matched closes on best wing'};
+    if (!history?.size && !upstox?.size) return {caption:'Waiting for reference history'};
+    return {...pending,caption:pending.broker+' median pending · '+pending.best+'/10 matched closes on best wing'};
   }
 
   // One history request per session across all symbols. Keep this map
@@ -343,7 +353,12 @@ const DeskSurface = (() => {
       }
       return [m?.interpolated?'Interpolated':null,m?.flag?'Indicative':null].filter(Boolean).join(' · ');
     };
-    return {data:{labels,datasets},opts,baseline,caption:result?.caption};
+    const count=view.marks.filter(Boolean).length;
+    const coverage=count && count<5 && !view.stale ?
+      [count+'/5 actual',...(view.missing||[]),!view.marks[2] && 'Median needs paired ATM'].filter(Boolean).join(' · ') : '';
+    const caption=[coverage,result?.caption].filter(Boolean).join(' · ');
+    const progress=result?.counts && [0,1,3,4].some(i=>result.counts[i]<10) ? result.counts : null;
+    return {data:{labels,datasets},opts,baseline,caption,progress};
   }
   const forwardMark = r => forward(r,r.chain || []);
   return {reading,labels,typical,plot,upstoxHistory,drawValues,forwardMark,display,closeWindow};
