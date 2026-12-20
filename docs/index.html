@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-go5XrW7SIhXyUWEpzqRWBEy1aTkv2riyKNmJfBSr6Ag='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-YwYaPRlVbxCLddHgIuj5X944GtFpB4Q1RKFAlR3kYks='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -48,7 +48,7 @@
   <script src="scripts/d1-feed.js?v=2"></script>
   <script src="scripts/index-pilot.js?v=d1-1"></script>
   <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=5"></script>
+  <script src="scripts/desk-surface.js?v=6"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=forecast-6"></script>
   <script src="scripts/eod-desk.js?v=forecast-6"></script>
@@ -2078,14 +2078,18 @@
             if (activeResTab==='smile') renderTab3Smile();
           });
         }
-        const {data:smileData,opts,caption} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false),upstoxSmiles.rows,'Upstox');
+        const {data:smileData,opts,caption,progress} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false),upstoxSmiles.rows,'Upstox');
         const marks = view.marks;
-        strip.style.display='none';
+        strip.style.display=progress?'grid':'none';
         ctx.setAttribute('role','img');
         ctx.setAttribute('aria-label',smileData.datasets.map(ds=>ds.label+' '+ds.data.map((v,i)=>
           DeskSurface.labels[i]+' '+formatIv(v)).join(', ')).join('. '));
-        strip.innerHTML = DeskSurface.labels.map((label,i) => '<div>'+label+'<br><strong class="mono" style="color:'+
-          (i<2?'#38bdf8':i===2?'#fbbf24':'#a78bfa')+'">'+formatIv(marks[i]?.iv)+'</strong></div>').join('');
+        strip.innerHTML = progress ? ['10Δ P','25Δ P','Median','25Δ C','10Δ C'].map((label,i)=>{
+          const n=progress[i], ready=n>=10;
+          const value=i===2?'Closes':ready?n+' ✓':n+'/10';
+          return '<div>'+label+'<br><strong class="mono" style="color:'+
+            (i===2?'#cbd5e1':ready?'#6ee7b7':'#ffbf59')+'">'+value+'</strong></div>';
+        }).join('') : '';
         const quality = eod.closingQuality(activeSymbol,r.expiry,r.kind);
         document.getElementById('chainSource').textContent = ['○ Indicative IV · Θ/day · Γ/pt',quality].filter(Boolean).join(' · ');
         const when = r.ivCapturedAt || r.snapshotId;
@@ -2094,7 +2098,7 @@
         source.textContent = r.catalogueOnly ? r.expiry+' · Awaiting quotes' :
           [r.expiry, time, view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
            marks.some(p=>p?.flag) && '○ Indicative', !marks.some(Boolean) && 'No verified points',
-           caption || (!view.stale && marks.some(Boolean) && !marks[2] && 'Median needs paired ATM')
+           caption
           ].filter(Boolean).join(' · ');
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
       }

@@ -211,11 +211,27 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const fallback={...sample(1,5),values:[50,45,41,42,45]};
   const short=api.plot(r,r.symbol,view,opts,mapOf([fallback,...nine]),broker);
   assert.equal(short.data.datasets.length,1);
+  assert.deepEqual([...short.progress],[9,9,0,9,9]);
+  const sparse=api.plot(r,r.symbol,view,opts,mapOf(nine.map((x,i)=>({...x,
+    values:[i<1?15:null,16,17,i<2?18:null,null]}))),broker);
+  assert.deepEqual([...sparse.progress],[1,9,0,2,0]);
+  assert.equal(sparse.data.datasets.length,1);
+  const waiting=api.plot(r,r.symbol,view,opts,new Map(),broker);
+  assert.equal(waiting.progress,null);
+  assert.match(waiting.caption,/Waiting/);
+  const complete=api.plot(r,r.symbol,view,opts,mapOf(observations.map(x=>({...x,values:[15,16,17,18,19]}))),broker);
+  assert.equal(complete.progress,null);
+  assert.equal(complete.data.datasets.length,2);
   assert.match(short.caption,/9\/10 matched/);
   const native=items=>mapOf(items.map(a=>({...a,broker:'Nubra'})));
   const desk=items=>api.plot(r,r.symbol,view,opts,native(items),'Nubra',mapOf(observations));
+  const thin=nine.map(row=>({...row,values:[null,15,16,17,null]}));
+  const tie=api.plot(r,r.symbol,view,opts,native(thin),'Nubra',mapOf(nine));
+  assert.deepEqual([...tie.progress],[9,9,0,9,9]);
+  assert.match(tie.caption,/Upstox median pending/);
   const early=desk(nine);
   assert.equal(early.data.datasets[1].label,'Upstox median');
+  assert.deepEqual([...early.progress],[20,20,0,20,9]);
   assert.deepEqual([...early.data.datasets[1].data],[26.5,17,16,15,null]);
   const own=desk(observations.slice(0,10));
   assert.equal(own.data.datasets[1].label,'Nubra median');
