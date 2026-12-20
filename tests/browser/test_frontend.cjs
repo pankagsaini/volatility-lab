@@ -35,7 +35,7 @@ for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','ob
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
 }
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/eod-desk.js'),'utf8'),web);
-vm.runInContext(html.slice(html.indexOf('      const smileHistory='),html.indexOf('      function renderTab3Smile(')),web);
+vm.runInContext(html.slice(html.indexOf('      const upstoxSmiles='),html.indexOf('      function renderTab3Smile(')),web);
 const schedule = vm.runInContext('TradingSessions', web);
 for (const d of ['2024-03-02','2024-05-18']) {
   for (const [time, status] of [['09:15','LIVE'],['10:00','MARKET CLOSED'],['11:29','MARKET CLOSED'],['11:30','LIVE'],['12:30','MARKET CLOSED']]) {
