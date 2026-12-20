@@ -2,7 +2,6 @@
 const DeskSurface = (() => {
   const positive = x => Number.isFinite(x) && x > 0;
   const labels = ['10Δ put','25Δ put','ATM','25Δ call','10Δ call'];
-  const samples = new Map();
   const ms = t => /^\d{10,13}$/.test(String(t)) ?
     Number(t)*(String(t).length === 10 ? 1000 : 1) : typeof t === 'number' ? t : Date.parse(t);
   const same = (times, ref, lag) => Number.isFinite(ref) &&
@@ -174,28 +173,63 @@ const DeskSurface = (() => {
       pcr:view.strike ? spotPcr(grid,row.atm) : null};
   }
 
-  // In memory only. One last observed frame per completed minute, same
-  // instrument, expiry, source and ATM basis. Redraws do not add samples.
-  function reference(r,symbol,view) {
-    const at=ms(r.ivCapturedAt||r.snapshotId);
-    if (view.window || !Number.isFinite(at) || at>Date.now() || r.eod || r.catalogueOnly || !r.expiry || !symbol) return null;
-    const minute=Math.floor(at/60000);
-    const key=[symbol,r.expiry,r.streamQuality||r.closeLabel?'stream':'snapshot',view.source,day(at)].join('|');
-    const history=samples.get(key)||new Map();
-    const values=view.marks.map(m=>m?.iv??null);
-    if (!history.has(minute) || history.get(minute).at<at) history.set(minute,{at,values});
-    for (const t of history.keys()) if (t<minute-10) history.delete(t);
-    samples.set(key,history);
-    if (samples.size>60) samples.delete(samples.keys().next().value);
-    const past=[...history].filter(([t,s])=>t<minute && t>=minute-10 && s.values.some(positive)).map(([,row])=>row.values);
-    if (!past.length) return null;
-    const counts=[];
-    const mean=labels.map((_,i)=>{
-      const valid=past.map(a=>a[i]).filter(positive);
-      counts.push(valid.length);
-      return valid.length ? valid.reduce((x,y)=>x+y,0)/valid.length : null;
-    });
-    return mean.some(positive)?{mean,counts,minutes:past.length}:null;
+  // Compare listed calendar days to expiry, not estimated settlement hours.
+  // Keep the final two DTEs separate and never use an expiry-day close.
+  function calendarDte(date,expiry) {
+    const valid=d=>typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) &&
+      Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10)===d;
+    return valid(date) && valid(expiry) ? (Date.parse(expiry)-Date.parse(date))/86400000 : NaN;
+  }
+
+  function smileRange(days) {
+    const width=days<=2 ? 0 : days<=7 ? 1 : days<=21 ? 2 : days<=45 ? 3 : 5;
+    return [days<=2 ? days : Math.max(3,days-width),days+width];
+  }
+
+  // Each historical shape uses its own paired spot ATM. Count a session
+  // once, selecting the nearest maturity before examining its wing values.
+  // Never copy a sparse wing from another contract on the same date.
+  function typical(r,symbol,view,history,broker) {
+    const at=ms(r.ivCapturedAt||r.snapshotId), atm=view.marks[2]?.iv;
+    if (!history?.size || !positive(atm) || view.stale || r.eod || r.catalogueOnly ||
+        !['Weekly','Monthly'].includes(r.kind) || !Number.isFinite(at) || at>Date.now() ||
+        day(at)!==r.sessionDate || typeof TradingSessions==='undefined') return null;
+    const target=calendarDte(r.sessionDate,r.expiry);
+    if (!(target>0)) return null;
+    const [lo,hi]=smileRange(target), dates=new Map();
+    for (const [key,row] of history) {
+      if (row?.broker!==broker || row.symbol!==symbol || row.kind!==r.kind ||
+          !(row.day<r.sessionDate) || key!==[symbol,row.expiry,row.day].join('|') ||
+          !Array.isArray(row.values) || row.values.length!==5 ||
+          !row.values.every(x=>x===null || positive(x)) || !positive(row.values[2])) continue;
+      const d=calendarDte(row.day,row.expiry);
+      if (!(d>=lo && d<=hi) || !(ms(row.at)<at) ||
+          !closeWindow({sessionDate:row.day,ivCapturedAt:row.at})?.eligible) continue;
+      const gap=Math.abs(d-target), prev=dates.get(row.day);
+      if (!prev || gap<prev.gap || (gap===prev.gap && row.expiry<prev.row.expiry))
+        dates.set(row.day,{row,gap});
+    }
+    const days=[...dates.keys()].sort().reverse();
+    const counts=[], wings=[0,1,3,4], mean=[null,null,atm,null,null];
+    counts[2]=0;
+    for (const i of wings) {
+      const spreads=[];
+      for (const date of days) {
+        const v=dates.get(date).row.values;
+        if (positive(v[i])) spreads.push(v[i]-v[2]);
+        if (spreads.length===20) break;
+      }
+      counts[i]=spreads.length;
+      if (spreads.length<10) continue;
+      const estimate=atm+median(spreads);
+      if (positive(estimate)) mean[i]=estimate;
+    }
+    const used=wings.filter(i=>positive(mean[i])).map(i=>counts[i]);
+    if (!used.length) return null;
+    const min=Math.min(...used),max=Math.max(...used);
+    const range=lo===hi?String(lo):lo+'–'+hi;
+    return {mean,counts,label:'ATM-adjusted median',adjusted:true,
+      caption:range+' calendar DTE · '+(min===max?min:min+'–'+max)+' closes per wing'};
   }
 
   // One dated close for the selected contract. Never stitch missing wings
@@ -215,7 +249,7 @@ const DeskSurface = (() => {
       const stamp=ms(row.at);
       if (!(stamp<at) || !closeWindow({sessionDate:date,ivCapturedAt:stamp})?.eligible) continue;
       const dateLabel=new Date(stamp).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'Asia/Kolkata'});
-      return {mean:row.values.slice(),label:'Reference · '+dateLabel,caption:broker+' · '+date+' close · Spot ATM',dated:true};
+      return {mean:row.values.slice(),label:'Prior close · '+dateLabel,caption:broker+' · '+date+' close · Spot ATM',dated:true};
     }
     return null;
   }
@@ -251,15 +285,13 @@ const DeskSurface = (() => {
   }
 
   function plot(r,symbol,view,opts,history,broker) {
-    const recent=reference(r,symbol,view);
-    const baseline=view.marks.some(m=>positive(m?.iv)) ?
-      previousClose(r,symbol,view,history,broker) || recent : null;
+    const baseline=typical(r,symbol,view,history,broker) || previousClose(r,symbol,view,history,broker);
     const blue='#65d9ff', gold='#ffbf59';
     const datasets=[{label:'Actual IV',data:view.marks.map(m=>m?.iv??null),borderColor:blue,
       pointBackgroundColor:view.marks.map(m=>m?.flag?'#0c1322':blue),
       pointBorderColor:blue,pointBorderWidth:2,pointRadius:4,order:0,
       borderWidth:2.5,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true}];
-    if (baseline) datasets.push({label:baseline.label||'Reference · 10m avg',data:baseline.mean,
+    if (baseline) datasets.push({label:baseline.label,data:baseline.mean,
       borderColor:gold,pointBackgroundColor:gold,pointStyle:'rectRot',pointRadius:4,order:1,
       borderDash:[6,4],borderWidth:2,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true});
     opts.plugins.legend.display=true;
@@ -272,11 +304,14 @@ const DeskSurface = (() => {
     if (opts.scales.y) opts.scales.y.grace='25%';
     opts.plugins.tooltip.callbacks.afterLabel=it=>{
       const m=view.marks[it.dataIndex];
-      if (it.datasetIndex) return baseline.caption || baseline.counts[it.dataIndex]+' prior minute(s)';
+      if (it.datasetIndex) {
+        if (!baseline.adjusted) return baseline.caption;
+        return it.dataIndex===2 ? 'Current ATM anchor' : baseline.counts[it.dataIndex]+' matched closes';
+      }
       return [m?.interpolated?'Interpolated':null,m?.flag?'Indicative':null].filter(Boolean).join(' · ');
     };
     return {data:{labels,datasets},opts,baseline};
   }
   const forwardMark = r => forward(r,r.chain || []);
-  return {reading,labels,reference,plot,previousClose,drawValues,forwardMark,display,closeWindow};
+  return {reading,labels,typical,plot,previousClose,drawValues,forwardMark,display,closeWindow};
 })();
