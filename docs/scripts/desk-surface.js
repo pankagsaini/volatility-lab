@@ -189,9 +189,9 @@ const DeskSurface = (() => {
   // Each historical shape uses its own paired spot ATM. Count a session
   // once, selecting the nearest maturity before examining its wing values.
   // Never copy a sparse wing from another contract on the same date.
-  function typical(r,symbol,view,history,broker) {
+  function comparison(r,symbol,view,history,broker) {
     const at=ms(r.ivCapturedAt||r.snapshotId), atm=view.marks[2]?.iv;
-    if (!history?.size || !positive(atm) || view.stale || r.eod || r.catalogueOnly ||
+    if (!history || !positive(atm) || view.stale || r.eod || r.catalogueOnly ||
         !['Weekly','Monthly'].includes(r.kind) || !Number.isFinite(at) || at>Date.now() ||
         day(at)!==r.sessionDate || typeof TradingSessions==='undefined') return null;
     const target=calendarDte(r.sessionDate,r.expiry);
@@ -225,33 +225,66 @@ const DeskSurface = (() => {
       if (positive(estimate)) mean[i]=estimate;
     }
     const used=wings.filter(i=>positive(mean[i])).map(i=>counts[i]);
-    if (!used.length) return null;
+    if (!used.length) return {broker,counts,best:Math.max(...counts)};
     const min=Math.min(...used),max=Math.max(...used);
     const range=lo===hi?String(lo):lo+'–'+hi;
-    return {mean,counts,label:'ATM-adjusted median',adjusted:true,
-      caption:range+' calendar DTE · '+(min===max?min:min+'–'+max)+' closes per wing'};
+    return {mean,counts,broker,label:broker+' median',adjusted:true,
+      caption:'ATM-adjusted · '+range+' calendar DTE · '+(min===max?min:min+'–'+max)+(used.length===4 ? ' closes per wing' :
+          ' closes · '+used.length+'/4 wings')};
   }
 
-  // One dated close for the selected contract. Never stitch missing wings
-  // from different sessions, contracts, brokers or the live sample.
-  function previousClose(r,symbol,view,history,broker) {
-    const at=ms(r.ivCapturedAt||r.snapshotId);
-    if (!history || !Number.isFinite(at) || at>Date.now() || day(at)!==r.sessionDate ||
-        view.stale || r.eod || r.catalogueOnly || !view.marks.some(m=>positive(m?.iv)) ||
-        typeof TradingSessions==='undefined') return null;
-    let date=r.sessionDate;
-    for (let age=1;age<=2;age++) {
-      date=TradingSessions.previous(date);
-      if (!date || date>=r.sessionDate) return null;
-      const row=history.get([symbol,r.expiry,date].join('|'));
-      if (!row || row.broker!==broker || !Array.isArray(row.values) || row.values.length!==5 ||
-          !row.values.every(v=>v===null || positive(v)) || !row.values.some(positive)) continue;
-      const stamp=ms(row.at);
-      if (!(stamp<at) || !closeWindow({sessionDate:date,ivCapturedAt:stamp})?.eligible) continue;
-      const dateLabel=new Date(stamp).toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'Asia/Kolkata'});
-      return {mean:row.values.slice(),label:'Prior close · '+dateLabel,caption:broker+' · '+date+' close · Spot ATM',dated:true};
+  function typical(r,symbol,view,history,broker) {
+    const result=comparison(r,symbol,view,history,broker);
+    return result?.adjusted ? result : null;
+  }
+
+  // Use one history for the entire curve. A qualifying native median
+  // takes precedence even when individual native wings still have gaps.
+  function reference(r,symbol,view,history,broker,upstox) {
+    const native=comparison(r,symbol,view,history,broker);
+    if (native?.adjusted) return native;
+    const other=broker==='Nubra' && upstox ? comparison(r,symbol,view,upstox,'Upstox') : null;
+    if (other?.adjusted) return other;
+    const pending=other && (!native || other.best>native.best) ? other : native;
+    if (!pending) return null;
+    return {caption:pending.broker+' median pending · '+pending.best+'/10 matched closes on best wing'};
+  }
+
+  // One static request per session across all symbols. Keep this map
+  // separate from native live quotes, browser caches and recorded closes.
+  function upstoxHistory() {
+    const rows=new Map();
+    let session='', attempts=0, retryAt=0;
+    async function load(day,url,redraw) {
+      if (!day || typeof window.fetch!=='function') return;
+      if (day!==session) { session=day; attempts=0; retryAt=0; }
+      if (attempts>=2 || Date.now()<retryAt) return;
+      attempts++;
+      retryAt=Infinity;
+      try {
+        const res=await window.fetch(url,{cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',
+          redirect:'error',signal:AbortSignal.timeout(8000)});
+        if (!res.ok) throw Error('Smile history unavailable');
+        const data=await res.json();
+        if (session!==day) return;
+        if (!Array.isArray(data) || !data.length || data.length>260*5*32) throw Error('Invalid history');
+        const incoming=new Map();
+        for (const row of data) {
+          if (row?.broker!=='Upstox') continue;
+          const key=[row.symbol,row.expiry,row.day].join('|');
+          if (incoming.has(key)) throw Error('Duplicate close');
+          incoming.set(key,row);
+        }
+        if (!incoming.size) throw Error('No Upstox history');
+        rows.clear();
+        for (const [key,row] of incoming) rows.set(key,row);
+      } catch {
+        if (session===day) retryAt=Date.now()+60000;
+        return;
+      }
+      redraw();
     }
-    return null;
+    return {rows,load};
   }
 
   // Put the upper value above the pair and the lower one below it. This
@@ -284,8 +317,9 @@ const DeskSurface = (() => {
     ctx.restore();
   }
 
-  function plot(r,symbol,view,opts,history,broker) {
-    const baseline=typical(r,symbol,view,history,broker) || previousClose(r,symbol,view,history,broker);
+  function plot(r,symbol,view,opts,history,broker,upstox) {
+    const result=reference(r,symbol,view,history,broker,upstox);
+    const baseline=result?.adjusted ? result : null;
     const blue='#65d9ff', gold='#ffbf59';
     const datasets=[{label:'Actual IV',data:view.marks.map(m=>m?.iv??null),borderColor:blue,
       pointBackgroundColor:view.marks.map(m=>m?.flag?'#0c1322':blue),
@@ -305,13 +339,12 @@ const DeskSurface = (() => {
     opts.plugins.tooltip.callbacks.afterLabel=it=>{
       const m=view.marks[it.dataIndex];
       if (it.datasetIndex) {
-        if (!baseline.adjusted) return baseline.caption;
         return it.dataIndex===2 ? 'Current ATM anchor' : baseline.counts[it.dataIndex]+' matched closes';
       }
       return [m?.interpolated?'Interpolated':null,m?.flag?'Indicative':null].filter(Boolean).join(' · ');
     };
-    return {data:{labels,datasets},opts,baseline};
+    return {data:{labels,datasets},opts,baseline,caption:result?.caption};
   }
   const forwardMark = r => forward(r,r.chain || []);
-  return {reading,labels,typical,plot,previousClose,drawValues,forwardMark,display,closeWindow};
+  return {reading,labels,typical,plot,upstoxHistory,drawValues,forwardMark,display,closeWindow};
 })();

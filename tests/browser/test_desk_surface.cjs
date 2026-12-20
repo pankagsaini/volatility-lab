@@ -121,26 +121,11 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const old={broker:'Test',at:prior,values:[11,12,13,null,15]};
   const key=d=>[r.symbol,r.expiry,d].join('|');
   const history=new Map([[key(days[1]),old]]);
-  const compare=(patch={},name=r.symbol,feed='Test')=>api.previousClose({...r,...patch},name,view,history,feed);
-  assert.deepEqual([...compare().mean],old.values);
-  assert.equal(compare({expiry:'2026-12-29'}),null);
-  assert.equal(compare({},'Other'),null);
-  assert.equal(compare({},r.symbol,'Other'),null);
-  assert.equal(compare({ivCapturedAt:closeMs+100000}),null);
-  assert.equal(api.previousClose(r,r.symbol,{...view,stale:true},history,'Test'),null);
-  for(const at of [prior-60001,prior+60001,closeMs,closeMs+86400000]){
-    history.set(key(days[1]),{...old,at});
-    assert.equal(compare(),null);
-  }
-  history.set(key(days[2]),{...old,at:prior-86400000});
-  assert.match(compare().label,/16 Dec/);
-  history.set(key(days[1]),{...old,values:[11,12,0,14,15]});
-  assert.match(compare().label,/16 Dec/);
-  history.set(key(days[1]),old);
   const graph=api.plot(r,r.symbol,view,opts,history,'Test');
   assert.equal(graph.data.datasets[0].label,'Actual IV');
-  assert.match(graph.data.datasets[1].label,/Prior close.*17 Dec/);
-  assert.equal(graph.data.datasets[1].data[3],null);
+  assert.equal(graph.data.datasets.length,1);
+  // Exercise chart label separation, including a deliberately absent wing.
+  graph.data.datasets.push({label:'Reference',data:old.values});
   const drawn=[];
   const chart={chartArea:{width:270,top:10,bottom:200},data:graph.data,
     ctx:{save(){},restore(){},strokeText(){},fillText(...args){drawn.push(args);}},
@@ -153,7 +138,7 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   drawn.length=0;
   api.drawValues(chart);
   assert.deepEqual(drawn.map(a=>a[0]),['11.00%','12.00%','13.00%','15.00%']);
-  console.log('Matched only earlier, dated closes and displayed separated IV labels with gaps.');
+  console.log('Displayed separated IV labels with gaps and no prior-close substitution.');
 }
 
 {
@@ -225,7 +210,19 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   }
   const fallback={...sample(1,5),values:[50,45,41,42,45]};
   const short=api.plot(r,r.symbol,view,opts,mapOf([fallback,...nine]),broker);
-  assert.match(short.data.datasets[1].label,/Prior close/);
+  assert.equal(short.data.datasets.length,1);
+  assert.match(short.caption,/9\/10 matched/);
+  const native=items=>mapOf(items.map(a=>({...a,broker:'Nubra'})));
+  const desk=items=>api.plot(r,r.symbol,view,opts,native(items),'Nubra',mapOf(observations));
+  const early=desk(nine);
+  assert.equal(early.data.datasets[1].label,'Upstox median');
+  assert.deepEqual([...early.data.datasets[1].data],[26.5,17,16,15,null]);
+  const own=desk(observations.slice(0,10));
+  assert.equal(own.data.datasets[1].label,'Nubra median');
+  assert.deepEqual([...own.data.datasets[1].data],[21.5,17,16,15,null]);
+  assert.deepEqual([...own.data.datasets[0].data],[...early.data.datasets[0].data]);
+  assert.equal(api.plot(r,r.symbol,view,opts,native(nine),'Nubra',mapOf(nine)).data.datasets.length,1);
+  assert.equal(api.plot(r,r.symbol,{...view,stale:true},opts,native(nine),'Nubra',mapOf(observations)).baseline,null);
   const chart=api.plot(r,r.symbol,view,opts,mapOf([fallback,...observations]),broker);
   assert.match(chart.data.datasets[1].label,/median/);
   assert.deepEqual([...chart.data.datasets[1].data],[26.5,17,16,15,null]);
@@ -240,6 +237,54 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const snap=JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/smile-history.json'),'utf8'));
   assert(snap.every(x=>x.broker==='Upstox' && ['Weekly','Monthly'].includes(x.kind)));
   assert.deepEqual(retain([...snap,...snap]),snap);
+  assert.equal(new Set(snap.map(r=>r.day)).size,36);
+  const real=vm.runInNewContext(['trading-sessions','desk-surface'].map(f=>
+    fs.readFileSync(path.join(__dirname,'../../docs/scripts/'+f+'.js'),'utf8')).join('\n')+'\n;DeskSurface');
+  const selected=snap.find(r=>r.day==='2026-12-18' && r.symbol==='NIFTY' && r.expiry==='2026-12-22');
+  const reference=real.typical({...selected,sessionDate:selected.day,ivCapturedAt:selected.at},selected.symbol,
+    {marks:selected.values.map(iv=>({iv}))},new Map(snap.map(x=>[[x.symbol,x.expiry,x.day].join('|'),x])),'Upstox');
+  assert.deepEqual([...reference.counts],[13,13,0,13,13]);
+  assert.equal(reference.mean[2],selected.values[2]);
   assert(snap.some(x=>x.symbol==='NIFTY' && x.expiry==='2026-12-22' && x.kind==='Weekly'));
   assert(snap.some(x=>x.symbol==='NIFTY' && x.expiry==='2026-12-29' && x.kind==='Monthly'));
 }
+
+// A delayed or failed public history request cannot overwrite another
+// session or add requests on every chart redraw.
+(async()=>{
+  const calls=[], replies=[];
+  let time=0, renders=0;
+  const source=fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8');
+  const api=vm.runInNewContext(source+';DeskSurface',{
+    Date:class extends Date{static now(){return time;}},AbortSignal,
+    window:{fetch:(url,options)=>new Promise(resolve=>{calls.push(options);replies.push(resolve);})}});
+  const h=api.upstoxHistory();
+  const load=d=>h.load(d,'smile-history.json',()=>renders++);
+  const a=load('2026-12-17');
+  await load('2026-12-17');
+  assert.equal(calls.length,1);
+  const b=load('2026-12-18');
+  replies[1]({ok:false,status:429});
+  await b;
+  await load('2026-12-18');
+  assert.equal(calls.length,2);
+  const close={symbol:'NIFTY',expiry:'2026-12-22',day:'2026-12-16',broker:'Upstox'};
+  const reply=data=>({ok:true,json:async()=>data});
+  time=60001;
+  const retry=load('2026-12-18');
+  replies[2](reply([close,{...close,broker:'Nubra'}]));
+  await retry;
+  replies[0](reply([{...close,day:'2026-12-15'}]));
+  await a;
+  time+=999999;
+  await load('2026-12-18');
+  assert.equal(calls.length,3);
+  assert(calls.every(o=>o.credentials==='omit' && o.redirect==='error'));
+  assert.deepEqual([...h.rows.values()],[close]);
+  assert.equal(renders,1);
+  const duplicate=load('2026-12-21');
+  replies[3](reply([close,close]));
+  await duplicate;
+  assert.deepEqual([...h.rows.values()],[close]);
+  assert.equal(renders,1);
+})().catch(e=>{console.error(e);process.exitCode=1;});

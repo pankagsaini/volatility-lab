@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-lP+NSsNMbrHIW+CaoDglThMlgeZgOQLLFN2TMsQF/sY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-go5XrW7SIhXyUWEpzqRWBEy1aTkv2riyKNmJfBSr6Ag='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -48,7 +48,7 @@
   <script src="scripts/d1-feed.js?v=2"></script>
   <script src="scripts/index-pilot.js?v=d1-1"></script>
   <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=4"></script>
+  <script src="scripts/desk-surface.js?v=5"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=forecast-6"></script>
   <script src="scripts/eod-desk.js?v=forecast-6"></script>
@@ -2054,22 +2054,7 @@
       // ===================================================================
       // TAB 3: SMILE & SKEW (100% Real Upstox Chain Data)
       // ===================================================================
-      const smileHistory=new Map();
-      let smileHistoryDay='';
-      async function loadSmileHistory(r,symbol) {
-        if (!r.sessionDate || r.sessionDate===smileHistoryDay || typeof window.fetch!=='function') return;
-        smileHistoryDay=r.sessionDate;
-        try {
-          const res=await window.fetch('smile-history.json',{cache:'no-cache',credentials:'omit',signal:AbortSignal.timeout(8000)});
-          if (!res.ok) return;
-          const rows=await res.json();
-          if (!Array.isArray(rows) || rows.length>260*5*32 || smileHistoryDay!==r.sessionDate) return;
-          smileHistory.clear();
-          for (const row of rows) if (row?.broker==='Upstox')
-            smileHistory.set([row.symbol,row.expiry,row.day].join('|'),row);
-          if (activeResTab==='smile') renderTab3Smile();
-        } catch { /* A missing comparison must never block current quotes. */ }
-      }
+      const upstoxSmiles=DeskSurface.upstoxHistory();
 
       function renderTab3Smile() {
         var r = currentRow();
@@ -2088,8 +2073,12 @@
           return;
         }
         var ctx = document.getElementById('smileMainCanvas');
-        if (!view.stale && view.marks.some(Boolean)) loadSmileHistory(r,activeSymbol);
-        const {data:smileData,opts,baseline} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false),smileHistory,'Upstox');
+        if (!view.stale && view.marks.some(Boolean)) {
+          upstoxSmiles.load(r.sessionDate,'smile-history.json',()=>{
+            if (activeResTab==='smile') renderTab3Smile();
+          });
+        }
+        const {data:smileData,opts,caption} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false),upstoxSmiles.rows,'Upstox');
         const marks = view.marks;
         strip.style.display='none';
         ctx.setAttribute('role','img');
@@ -2105,8 +2094,7 @@
         source.textContent = r.catalogueOnly ? r.expiry+' · Awaiting quotes' :
           [r.expiry, time, view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
            marks.some(p=>p?.flag) && '○ Indicative', !marks.some(Boolean) && 'No verified points',
-           baseline?.adjusted ? baseline.caption : baseline ? 'Spot ATM · Median pending' :
-             marks.some(Boolean) && 'Median pending · 10 closes needed'
+           caption || (!view.stale && marks.some(Boolean) && !marks[2] && 'Median needs paired ATM')
           ].filter(Boolean).join(' · ');
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
       }
