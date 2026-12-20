@@ -195,7 +195,7 @@ const DeskSurface = (() => {
   // Each historical shape uses its own paired spot ATM. Count a session
   // once, selecting the nearest maturity before examining its wing values.
   // Never copy a sparse wing from another contract on the same date.
-  function comparison(r,symbol,view,history,broker) {
+  function comparison(r,symbol,view,history,broker,absolute=false) {
     const at=ms(r.ivCapturedAt||r.snapshotId), atm=view.marks[2]?.iv;
     if (!history || !positive(atm) || view.stale || r.eod || r.catalogueOnly ||
         !['Weekly','Monthly'].includes(r.kind) || !Number.isFinite(at) || at>Date.now() ||
@@ -230,12 +230,26 @@ const DeskSurface = (() => {
       const estimate=atm+median(spreads);
       if (positive(estimate)) mean[i]=estimate;
     }
+    // Each metric is a median of paired observations from a single close.
+    // Subtracting independent wing medians can compare disjoint sessions.
+    const observations=days.map(d=>dates.get(d).row.values);
+    const grouped=observations.map(skewMetrics);
+    const metrics=skewNames.map((_,i)=>{
+      const sample=grouped.map(v=>v[i]).filter(Number.isFinite).slice(0,20);
+      return sample.length>=10 ? median(sample) : null;
+    });
+    if (absolute) {
+      for (const i of [0,1,2,3,4]) {
+        const sample=observations.map(v=>v[i]).filter(positive).slice(0,20);
+        mean[i]=sample.length>=10 ? median(sample) : null;
+      }
+    }
     const used=wings.filter(i=>positive(mean[i])).map(i=>counts[i]);
     if (!used.length) return {broker,counts,best:Math.max(...counts)};
     const min=Math.min(...used),max=Math.max(...used);
     const range=lo===hi?String(lo):lo+'–'+hi;
-    return {mean,counts,broker,label:broker+' median',adjusted:true,
-      caption:'ATM-adjusted · '+range+' calendar DTE · '+(min===max?min:min+'–'+max)+(used.length===4 ? ' closes per wing' :
+    return {mean,counts,broker,metrics,label:broker+' median',adjusted:!absolute,
+      caption:(absolute?'Absolute IV':'ATM-adjusted')+' · '+range+' calendar DTE · '+(min===max?min:min+'–'+max)+(used.length===4 ? ' closes per wing' :
           ' closes · '+used.length+'/4 wings')};
   }
 
@@ -246,11 +260,11 @@ const DeskSurface = (() => {
 
   // Use one history for the entire curve. A qualifying native median
   // takes precedence even when individual native wings still have gaps.
-  function reference(r,symbol,view,history,broker,upstox) {
-    const native=comparison(r,symbol,view,history,broker);
-    if (native?.adjusted) return native;
-    const other=broker==='Nubra' && upstox ? comparison(r,symbol,view,upstox,'Upstox') : null;
-    if (other?.adjusted) return other;
+  function reference(r,symbol,view,history,broker,upstox,absolute) {
+    const native=comparison(r,symbol,view,history,broker,absolute);
+    if (native?.mean) return native;
+    const other=broker==='Nubra' && upstox ? comparison(r,symbol,view,upstox,'Upstox',absolute) : null;
+    if (other?.mean) return other;
     // Before either history qualifies, break ties by total wing coverage.
     const total=x=>x.counts.reduce((n,v)=>n+v,0);
     const pending=other && (!native || other.best>native.best ||
@@ -327,9 +341,161 @@ const DeskSurface = (() => {
     ctx.restore();
   }
 
-  function plot(r,symbol,view,opts,history,broker,upstox) {
-    const result=reference(r,symbol,view,history,broker,upstox);
-    const baseline=result?.adjusted ? result : null;
+  // Intraday comparisons use observations that reached this browser. A ring
+  // of minute buckets keeps the opener plus a one-hour window with headroom.
+  // Every entry has its original clock. Never advance an old quote on a timer.
+  const minuteMs=60000, skewSlots=66, recentSmiles=new Map(), checked=new WeakMap();
+  const positiveCurve=v=>Array.isArray(v) && v.length===5 && positive(v[2]) &&
+    v.every(x=>x===null || positive(x));
+  const timeLabel=t=>new Date(t+19800000).toISOString().slice(11,19);
+  const dayLabel=t=>new Date(t+19800000).toISOString().slice(0,10);
+  const minuteOf=t=>Math.floor(t/minuteMs);
+  function marketMinutes(date) {
+    if (typeof TradingSessions==='undefined' || !TradingSessions.sourced(date)) return null;
+    const h=TradingSessions.session(date);
+    if (!h) return null;
+    const zero=minuteOf(Date.parse(date+'T00:00:00+05:30'));
+    const start=zero+h.startMins, end=zero+h.endMins;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || end<=start) return null;
+    return {start,end,contains:m=>m>=start && m<end &&
+      !(m>=zero+h.breakStart && m<zero+h.breakEnd)};
+  }
+  function bucket(broker,symbol,m,hours) {
+    return ['vl.skew.1',broker,symbol,m===hours.start?'open':m%skewSlots].join('.');
+  }
+  function validPoint(p,broker,symbol,expiry,slot) {
+    return p && p.broker===broker && p.symbol===symbol && p.expiry===expiry &&
+      Number.isSafeInteger(p.at) && minuteOf(p.at)===slot && p.day===dayLabel(p.at) &&
+      positiveCurve(p.values) && positive(p.strike) && ['Spot','Future','Parity'].includes(p.source);
+  }
+  function loadBucket(key,m) {
+    let stored;
+    try { stored=JSON.parse(localStorage.getItem(key)); } catch { /* Private browsing or quota. */ }
+    const cached=recentSmiles.get(key);
+    return {...(stored?.minute===m?stored.rows:{}),...(cached?.minute===m?cached.rows:{})};
+  }
+  function remember(catalog,broker,now=Date.now()) {
+    // Called on accepted snapshots, including while another research tab is visible.
+    // Do no work on subsequent ticks once a complete minute is available.
+    try {
+      const writes=new Map();
+      for (const [symbol,rows] of Object.entries(catalog)) for (const r of rows) {
+        if (r.symbol!==symbol || r.eod || r.catalogueOnly || r.closeLabel || !r.snapshotId ||
+            !r.chain?.length || !(calendarDte(r.sessionDate,r.expiry)>0) ||
+            (broker==='Nubra' ? !r.streamQuality || r.streamQuality.pairIssue : broker!=='Upstox' || r.streamQuality)) continue;
+        const at=ms(r.ivCapturedAt||r.snapshotId), m=minuteOf(at);
+        if (!Number.isSafeInteger(at) || at>now || now-at>(broker==='Nubra'?5000:120000) ||
+            dayLabel(at)!==r.sessionDate) continue;
+        const hours=marketMinutes(r.sessionDate);
+        if (!hours?.contains(m)) continue;
+        const key=bucket(broker,symbol,m,hours);
+        let block=recentSmiles.get(key);
+        if (!block || block.minute!==m) {
+          if (block?.minute>m) continue;
+          block={minute:m,rows:loadBucket(key,m)};
+          recentSmiles.set(key,block);
+        }
+        const last=block.rows[r.expiry];
+        const valid=validPoint(last,broker,symbol,r.expiry,m);
+        if (valid && (last.at>=at || last.values.every(positive))) continue;
+        // A missing wing can persist for the whole minute on a fast stream.
+        // Bound repeat scans, including when no paired ATM has arrived yet.
+        if (!checked.has(block)) checked.set(block,new Map());
+        const attempts=checked.get(block);
+        if (at-attempts.get(r.expiry)<3000) continue;
+        attempts.set(r.expiry,at);
+        const v=reading(r), values=v.marks.map(p=>p?.iv??null);
+        if (!positiveCurve(values) || !positive(v.strike) ||
+            (valid && last.values.filter(positive).length>=values.filter(positive).length)) continue;
+        // Replace a partial snapshot only with one more complete observation.
+        // Never splice wings from different ticks or choose a different minute.
+        block.rows[r.expiry]={broker,symbol,expiry:r.expiry,day:r.sessionDate,at,values,
+          strike:v.strike,source:v.source,interpolated:v.marks.some(x=>x?.interpolated),
+          indicative:v.marks.some(x=>x?.flag)};
+        writes.set(key,block);
+      }
+      for (const [key,block] of writes) {
+        try { localStorage.setItem(key,JSON.stringify(block)); } catch { /* Keep the in-memory ring. */ }
+      }
+    } catch { /* Reference history must never reject a valid market snapshot. */ }
+  }
+
+  const skewNames=['ATM IV','25Δ RR','25Δ BF','10Δ RR','10Δ BF'];
+  function skewMetrics(v) {
+    const out=[positive(v?.[2])?v[2]:null];
+    for (const [p,c] of [[1,3],[0,4]]) {
+      const pair=positive(v?.[p]) && positive(v?.[c]);
+      out.push(pair?v[p]-v[c]:null,pair && positive(v[2])?(v[p]+v[c])/2-v[2]:null);
+    }
+    return out;
+  }
+
+  function timeComparison(r,symbol,view,history,broker,period,absolute,now=Date.now()) {
+    const at=ms(r.ivCapturedAt||r.snapshotId), current=view.marks[2]?.iv;
+    const missing=caption=>({caption});
+    if (view.stale || !positive(current) || r.eod || r.catalogueOnly || !Number.isFinite(at) ||
+        at>now || dayLabel(at)!==r.sessionDate || !(calendarDte(r.sessionDate,r.expiry)>0) ||
+        r.symbol && r.symbol!==symbol) return missing('Waiting for paired ATM');
+    const hours=marketMinutes(r.sessionDate);
+    if (!hours) return missing('Session time unavailable');
+    let mark,label;
+    if (period==='close') {
+      const prior=TradingSessions.previous(r.sessionDate);
+      const row=prior && history?.get([symbol,r.expiry,prior].join('|'));
+      if (!prior) return missing('Previous session unavailable');
+      if (row?.broker!==broker || row.symbol!==symbol || row.expiry!==r.expiry || row.day!==prior ||
+          !positiveCurve(row.values) || !(ms(row.at)<at) ||
+          !closeWindow({sessionDate:prior,ivCapturedAt:row.at},now)?.eligible)
+        return missing('No '+broker+' close · '+prior+' · same expiry');
+      mark={values:row.values,at:ms(row.at),source:'Spot',indicative:true};
+      label='Previous close';
+    } else {
+      if (!['open','15','30','60'].includes(period)) return missing('Unknown interval');
+      const minute=minuteOf(at), opening=period==='open';
+      const target=opening ? hours.start : minute-Number(period);
+      label=opening?'Market open':period+'m ago';
+      if (target<hours.start || target>=minute) return missing(label+' · insufficient elapsed time');
+      if (!hours.contains(target)) return missing(label+' · outside session');
+      const key=bucket(broker,symbol,target,hours);
+      mark=loadBucket(key,target)[r.expiry];
+      if (!validPoint(mark,broker,symbol,r.expiry,target) || mark.day!==r.sessionDate || mark.at>=at)
+        return missing('No '+timeLabel(target*minuteMs).slice(0,5)+' IST observation in this browser');
+    }
+    const values=mark.values, mean=values.map(x=>{
+      if (!positive(x)) return null;
+      const result=absolute ? x : current+(x-values[2]);
+      return positive(result)?result:null;
+    });
+    const caption=[broker,dayLabel(mark.at),timeLabel(mark.at)+' IST',
+      mark.source+' ATM'+(mark.strike?' '+mark.strike.toLocaleString('en-IN'):''),
+      absolute?'Absolute IV':'ATM-adjusted',mark.interpolated && 'Interpolated',
+      mark.indicative && 'Indicative'].filter(Boolean).join(' · ');
+    return {label,mean,raw:values,metrics:skewMetrics(values),caption,adjusted:!absolute,at:mark.at};
+  }
+
+  function showChanges(view,result,isMedian) {
+    const host=document.getElementById('skewRows');
+    if (!host) return;
+    const actual=skewMetrics(view?.marks.map(m=>m?.iv??null));
+    const ref=result?.metrics || [];
+    const fmt=(n,unit,sign=false)=>!Number.isFinite(n)?'—':
+      (sign && n>=.005?'+':'')+(Math.abs(n)<.005?0:n).toFixed(2)+unit;
+    document.getElementById('skewColumn').textContent=isMedian?'Median':'Reference';
+    document.getElementById('skewNote').textContent=isMedian ?
+      'Raw IV · RR put − call · BF vs ATM · paired medians' :
+      'Raw IV · RR put − call · BF vs ATM';
+    host.innerHTML=skewNames.map((name,i)=>{
+      const a=actual[i], b=ref[i], unit=i?'':'%';
+      const d=Number.isFinite(a)&&Number.isFinite(b)?a-b:null;
+      return '<tr><th scope="row">'+name+'</th><td>'+fmt(a,unit,!!i)+'</td><td>'+
+        fmt(b,unit,!!i)+'</td><td class="'+(d>=.005?'sk-up':d<=-.005?'sk-down':'')+'">'+fmt(d,'',true)+'</td></tr>';
+    }).join('');
+  }
+
+  function plot(r,symbol,view,opts,history,broker,upstox,period='median',absolute=false) {
+    const result=period==='median' ? reference(r,symbol,view,history,broker,upstox,absolute) :
+      timeComparison(r,symbol,view,history,broker,period,absolute);
+    const baseline=result?.mean ? result : null;
     const blue='#65d9ff', gold='#ffbf59';
     const datasets=[{label:'Actual IV',data:view.marks.map(m=>m?.iv??null),borderColor:blue,
       pointBackgroundColor:view.marks.map(m=>m?.flag?'#0c1322':blue),
@@ -349,17 +515,23 @@ const DeskSurface = (() => {
     opts.plugins.tooltip.callbacks.afterLabel=it=>{
       const m=view.marks[it.dataIndex];
       if (it.datasetIndex) {
-        return it.dataIndex===2 ? 'Current ATM anchor' : baseline.counts[it.dataIndex]+' matched closes';
+        if (baseline.raw) {
+          const n=baseline.raw[it.dataIndex];
+          return timeLabel(baseline.at)+' IST'+(baseline.adjusted && positive(n)?' · raw '+n.toFixed(2)+'%':'');
+        }
+        return it.dataIndex===2 ? (absolute?'Median ATM':'Current ATM anchor') :
+          baseline.counts[it.dataIndex]+' matched closes';
       }
       return [m?.interpolated?'Interpolated':null,m?.flag?'Indicative':null].filter(Boolean).join(' · ');
     };
     const count=view.marks.filter(Boolean).length;
     const coverage=count && count<5 && !view.stale ?
-      [count+'/5 actual',...(view.missing||[]),!view.marks[2] && 'Median needs paired ATM'].filter(Boolean).join(' · ') : '';
+      [count+'/5 actual',...(view.missing||[]),!view.marks[2] && 'Reference needs paired ATM'].filter(Boolean).join(' · ') : '';
     const caption=[coverage,result?.caption].filter(Boolean).join(' · ');
     const progress=result?.counts && [0,1,3,4].some(i=>result.counts[i]<10) ? result.counts : null;
     return {data:{labels,datasets},opts,baseline,caption,progress};
   }
   const forwardMark = r => forward(r,r.chain || []);
-  return {reading,labels,typical,plot,upstoxHistory,drawValues,forwardMark,display,closeWindow};
+  return {reading,labels,typical,plot,upstoxHistory,drawValues,forwardMark,display,closeWindow,
+    remember,skewMetrics,timeComparison,showChanges};
 })();

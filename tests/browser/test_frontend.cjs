@@ -12,7 +12,7 @@ require('./test_option_move.cjs');
 const html = fs.readFileSync(path.join(__dirname, '../../docs/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {
-  if (!elements.has(id)) elements.set(id, {style:{},setAttribute(k,v){this[k]=v;},value:'', textContent:'', innerHTML:'', classList:{toggle(){}}});
+  if (!elements.has(id)) elements.set(id, {style:{},setAttribute(k,v){this[k]=v;},getAttribute(k){return this[k]??null;},value:'', textContent:'', innerHTML:'', classList:{toggle(){}}});
   return elements.get(id);
 };
 const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'2026-12-05T12:00:00+05:30'}, document:{getElementById:element},
