@@ -250,7 +250,7 @@ const DeskSurface = (() => {
     return {caption:pending.broker+' median pending · '+pending.best+'/10 matched closes on best wing'};
   }
 
-  // One static request per session across all symbols. Keep this map
+  // One history request per session across all symbols. Keep this map
   // separate from native live quotes, browser caches and recorded closes.
   function upstoxHistory() {
     const rows=new Map();
