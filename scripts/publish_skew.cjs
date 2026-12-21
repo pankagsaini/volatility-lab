@@ -201,12 +201,52 @@ function write(data,base,clock) {
   console.log('Published',clock.day,commit);
 }
 
+// All triggers spend the same weekday slots. Use the run creation time so a
+// queued run cannot take a later slot. A failed reader also consumes its slot.
+function due(clock,listing,id,event,attempt) {
+  if(!clock||attempt!==1)return false;
+  const start=Date.parse(clock.day+'T09:17:00+05:30');
+  const index=Math.floor((clock.now-start)/(6*minute));
+  if(index<0||index>=68||clock.now<clock.open||clock.now>clock.end+35*minute)return false;
+  const boundary=start+index*6*minute;
+  check(Array.isArray(listing.workflow_runs),'run history');
+  const list=listing.workflow_runs;
+  const self=list.find(r=>r.id===id);
+  check(self&&self.event===event&&Number.isSafeInteger(self.run_number),'missing run');
+  if(!(Date.parse(self.created_at)>=boundary&&Date.parse(self.created_at)<=clock.now))return false;
+  check(list.length<50||list.some(r=>Date.parse(r.created_at)<boundary),'busy slot');
+  return !list.some(r=>r.run_number<self.run_number&&r.conclusion!=='skipped'&&
+    Date.parse(r.created_at)>=boundary);
+}
+function overdue(clock,prior) {
+  if(!prior)return true;
+  DeskSurface.parseMinutes(prior,clock.day,clock.now);
+  // Require the newest available quote to be at least six minutes old.
+  return prior.blocks.every(b=>b[2].every(row=>row[1]<=clock.now-6*minute));
+}
+function guard(clock,env) {
+  if(!clock||clock.now<clock.open||clock.now>clock.end+35*minute)return;
+  const route='repos/'+repo+'/actions/workflows/skew-minute.yml/runs?branch=master&per_page=50';
+  const listing=JSON.parse(execFileSync('gh',['api',route],
+    {encoding:'utf8',maxBuffer:3000000,timeout:20000,stdio:['ignore','pipe','pipe']}));
+  if(!due(clock,listing,+env.GITHUB_RUN_ID,env.GITHUB_EVENT_NAME,+env.GITHUB_RUN_ATTEMPT)){
+    console.log('Outside the current slot or already attempted. No Drive read.');
+    return;
+  }
+  if(env.GITHUB_EVENT_NAME==='workflow_run'&&!overdue(clock,previous(clock.day).data)){
+    console.log('Latest reference is under six minutes old. No Drive read.');
+    return;
+  }
+  fs.appendFileSync(env.GITHUB_OUTPUT,'due=true\n');
+}
+
 async function run(mode) {
   const env=process.env;
   check(env.GITHUB_REF==='refs/heads/master'&&env.GITHUB_REPOSITORY===repo&&
     git(['remote','get-url','--push','origin']).replace(/\.git$/,'')==='https://github.com/'+repo,'repository');
   const clock=session(Date.now());
   if(!clock||clock.now<clock.open||clock.now>clock.end+35*minute)return;
+  if(mode==='guard')return guard(clock,env);
   if(mode==='publish'){
     const {base,data}=decode(env.DIGEST,[env.PART0,env.PART1,env.PART2,env.PART3],clock);
     return write(data,base,clock);
@@ -231,4 +271,4 @@ if(require.main===module)run(process.argv[2]).catch(error=>{
   console.error('Minute publication stopped at '+message);
   process.exitCode=1;
 });
-module.exports={session,unpack,collect,plan,prepare,decode,summarize,write};
+module.exports={due,overdue,session,unpack,collect,plan,prepare,decode,summarize,write};

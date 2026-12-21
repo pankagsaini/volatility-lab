@@ -3,6 +3,30 @@ const assert=require('node:assert/strict'),z=require('node:zlib'),crypto=require
 const {session,unpack,collect,plan,prepare,decode}=require('../../scripts/publish_skew.cjs');
 const day='2026-12-18',expiry='2026-12-22',symbol='NIFTY',now=Date.parse(day+'T15:00:00+05:30');
 const clock=session(now),start=clock.open, at=start+18000;
+const {due,overdue}=require('../../scripts/publish_skew.cjs');
+const period=360000,first=start+120000;
+function job(id,time,event='schedule',conclusion=null){
+  return {id,run_number:id,event,created_at:new Date(time).toISOString(),conclusion};
+}
+const eligible=(when,runs,attempt=1)=>due(session(when),{workflow_runs:runs},runs[0].id,runs[0].event,attempt);
+for(let i=0;i<68;i++){
+  const t=first+i*period, backup=job(1,t,'workflow_run','success'), normal=job(2,t+5000);
+  assert(eligible(t+6000,[backup]));
+  assert(!eligible(t+6000,[normal,backup]));
+  assert(!eligible(t+6000,[normal,{...backup,conclusion:'failure'}]));
+  assert(eligible(t+6000,[normal,{...backup,conclusion:'skipped'}]));
+  assert(!eligible(t+6000,[normal],2));
+  assert(!eligible(t+period,[normal]));
+  assert(!eligible(t+6000,[job(3,t+6000,'workflow_run'),normal]));
+  assert(eligible(t+6000,[normal,job(1,t-1)]));
+}
+for(const t of [first-1,first+68*period])assert(!eligible(t,[job(1,t)]));
+assert.throws(()=>due(clock,{workflow_runs:[]},1,'schedule',1),/missing run/);
+assert(overdue(clock,null));
+const sample=at=>({schema:1,broker:'Upstox',day,blocks:[[symbol,Math.floor(at/60000)*60000,[[expiry,at,10000,false,[10,11,12,13,14]]]]]});
+assert(!overdue(clock,sample(now-period+1)));
+assert(overdue(clock,sample(now-period)));
+console.log('68 shared slots, overlapping triggers, missed starts, failed attempts and six-minute freshness verified.');
 function fixture(change=()=>{}){
   const grid=[9800,9900,10000,10100,10200].map((k,i)=>({
     expiry,strike_price:k,underlying_key:'NSE_INDEX|Nifty 50',underlying_spot_price:10000,
