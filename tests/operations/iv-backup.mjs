@@ -167,7 +167,8 @@ try {
   await run();
   for(const s of symbols){
     const staged=rows(s,'SELECT * FROM chains ORDER BY expiry');
-    assert.deepEqual(staged.map(r=>r.expiry),dates);
+    assert.deepEqual(staged.map(r=>r.expiry),[...dates,'old']);
+    assert.equal(staged.at(-1).minute,1,'Capture must preserve unverified legacy rows');
     assert.deepEqual(JSON.parse(gunzipSync(staged[0].payload)),quotes(indices[s],day));
     const books=rows(s,'SELECT * FROM books ORDER BY label');
     assert.equal(books.length,4);

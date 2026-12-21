@@ -311,11 +311,7 @@ export async function captureIndex(env,symbol,slot,session,chain) {
         extrasOK=more.every(r=>r.status==='fulfilled' && r.value===true);
       }
       await reference;
-      // Bounded catch-up after a weekend. This table holds temporary copies only.
-      await staging.prepare('DELETE FROM chains WHERE (minute,expiry) IN (SELECT minute,expiry FROM chains WHERE minute < ? ORDER BY minute,expiry LIMIT 11)')
-        .bind(slot-5*86400000).run();
-      await staging.prepare('DELETE FROM books WHERE (minute,label) IN (SELECT minute,label FROM books WHERE minute < ? ORDER BY minute,label LIMIT 11)')
-        .bind(slot-5*86400000).run();
+      // Only the separate overnight Worker may expire verified staging keys.
     }
     const healthy=extrasOK && results.every((r,i)=>r.status==='fulfilled' &&
       (r.value===true || (i>0 && r.value==='unpriced')));

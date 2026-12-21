@@ -10,7 +10,7 @@ from .retention_client import Reader, count, request
 
 IST = timezone(timedelta(hours=5, minutes=30))
 FIRST = date(2026, 12, 17)
-SYMBOLS = ('NIFTY', 'SENSEX')
+SYMBOLS = ('NIFTY', 'SENSEX', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY')
 BEFORE = '49 16 * * *'
 AFTER = '43 0 * * *'
 FLOW = '.github/workflows/d1-retention.yml'
@@ -42,7 +42,8 @@ def earlier(runs, target):
     candidates = []
     for run in runs:
         if not (run['path'] == FLOW and run['head_branch'] == 'master' and
-                run['head_repository']['full_name'] == REPO and run['event'] == 'schedule' and
+                run['head_repository']['full_name'] == REPO and (run['event'] == 'schedule' or (run['event'] == 'workflow_dispatch'
+                    and run.get('display_title') == 'D1 observation before')) and
                 run['conclusion'] == 'success' and run['run_attempt'] == 1):
             continue
         start = datetime.fromisoformat(run['created_at']).astimezone(IST)
@@ -52,16 +53,70 @@ def earlier(runs, target):
     return candidates[0]
 
 
+def catchup(now, token, send=request):
+    """Use the existing health cadence and one dispatch at most per missed window."""
+    hm = now.strftime('%H%M')
+    if '2240' <= hm < '2355':
+        cron, window = BEFORE, 'before'
+    elif '0635' <= hm < '0800':
+        cron, window = AFTER, 'after'
+    else:
+        return
+    if plan(now, cron)[1] < FIRST:
+        return
+    endpoint = f'https://api.github.com/repos/{REPO}/actions/workflows/d1-retention.yml'
+    rows = send(endpoint+'/runs?branch=master&per_page=20', token)['workflow_runs']
+    for row in rows:
+        if row['path'] != FLOW or row['head_repository']['full_name'] != REPO:
+            continue
+        start = datetime.fromisoformat(row['created_at']).astimezone(IST)
+        try:
+            if plan(start, cron) != plan(now, cron):
+                continue
+        except ValueError:
+            continue
+        if row['event'] == 'workflow_dispatch' and row['display_title'] == 'D1 observation '+window:
+            return
+        if row['event'] == 'schedule' and (row['status'] != 'completed' or row['conclusion'] == 'success'):
+            return
+    import subprocess
+    subprocess.run(['gh', 'workflow', 'run', 'd1-retention.yml', '--ref', 'master', '-f', 'window='+window],
+                   check=True, timeout=25)
+    print('Requested one missed D1 observation', window)
+
+
+def artifact_run(phase, target):
+    url = f'https://api.github.com/repos/{REPO}/actions/artifacts?name=d1-{phase}-{target.isoformat()}'
+    doc = request(url, os.environ['GH_TOKEN'])
+    matches = [a for a in doc['artifacts'] if not a['expired']
+               and a['name'] == f'd1-{phase}-{target.isoformat()}'
+               and a['workflow_run']['head_branch'] == 'master']
+    if not matches:
+        return None
+    check(len(matches) == 1)
+    return count(matches[0]['workflow_run']['id'])
+
+
 def prepare(now, cron):
-    phase, target = plan(now, cron)
+    try:
+        phase, target = plan(now, cron)
+    except ValueError:
+        if cron not in (BEFORE, AFTER):
+            raise
+        print('::warning::Outside the intended observation window. No D1 query issued.')
+        return
+    if phase != 'inventory' and (target < FIRST or artifact_run(phase, target) is not None):
+        print('No eligible or outstanding observation. No D1 query issued.')
+        return
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('phase='+phase, file=out)
         print('target='+target.isoformat(), file=out)
         if phase == 'after' and target >= FIRST:
             url = f'https://api.github.com/repos/{REPO}/actions/workflows/d1-retention.yml/runs'
             try:
-                doc = request(url+'?event=schedule&branch=master&per_page=12', os.environ['GH_TOKEN'])
-                prior = earlier(doc['workflow_runs'], target)
+                matched = artifact_run('before', target)
+                doc = request(url+'?branch=master&per_page=20', os.environ['GH_TOKEN'])
+                prior = earlier([r for r in doc['workflow_runs'] if r['id'] == matched], target)
             except Exception:
                 print('::warning::Missing unique evening observation. Morning inventory will remain unverified.')
             else:
@@ -164,6 +219,8 @@ def observe(now, cron, reader, snapshot, usage, base=None):
 
 
 def run():
+    if sys.argv[1] == 'catchup':
+        return catchup(datetime.now(IST), os.environ['GH_TOKEN'])
     from .retention_proof import snapshot
     from .retention_usage import usage
 

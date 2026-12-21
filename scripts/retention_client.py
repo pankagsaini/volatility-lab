@@ -52,10 +52,10 @@ class Reader:
         if min(sizes) <= 0:
             raise ValueError("Empty database")
         self.storage = {'allocatedBytes': sum(sizes), 'largestBytes': max(sizes),
-                        'buffers': {s: self.dbs['EOD_'+s]['file_size'] for s in ('NIFTY', 'SENSEX')}}
+                        'buffers': {s: self.dbs['EOD_'+s]['file_size'] for s in ('NIFTY', 'SENSEX', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY')}}
 
     def read(self, binding, sql, params=()):
-        if (binding not in ('NIFTY', 'SENSEX', 'EOD_NIFTY', 'EOD_SENSEX') or
+        if (binding not in self.dbs or
                 not sql.strip().upper().startswith('SELECT ') or ';' in sql or
                 self.calls >= 80 or self.reads >= 50_000):
             raise ValueError("Read outside the observation budget")

@@ -78,7 +78,7 @@ def test_realistic_pair_and_denied_metrics():
     stats = lambda q, day: dict(day=day, status='unavailable')
     baseline = {s:sealed() for s in audit.SYMBOLS}
     result = audit.observe(AFTER, audit.AFTER, db, snap, stats, baseline)
-    assert result['removed'] == {'NIFTY':6,'SENSEX':6}
+    assert result['removed'] == {s:6 for s in audit.SYMBOLS}
     assert result['usage'] == {'day':'2026-12-22','status':'unavailable'} and result['alerts'] == []
     missing = audit.observe(AFTER, audit.AFTER, db, snap, stats)
     assert missing['alerts'] and missing['removed'] == {} and missing['usage'] == result['usage']
@@ -88,7 +88,7 @@ def test_realistic_pair_and_denied_metrics():
         return sealed(0)
     result = audit.observe(AFTER, audit.AFTER, db, damaged, stats, baseline)
     assert result['alerts'] and 'private' not in json.dumps(result)
-    assert result['outcomes'] == {'NIFTY':'removed', 'SENSEX':'unverified'}
+    assert result['outcomes'] == {s:'unverified' if s=='SENSEX' else 'removed' for s in audit.SYMBOLS}
     db.storage['largestBytes'] = 400_000_000
     assert audit.observe(BEFORE, audit.BEFORE, db, snap, stats)['alerts']
 
@@ -145,4 +145,8 @@ def test_public_observer_has_no_mutating_grants():
     assert 'write' not in yml and 'master' in yml and 'actions: read' in yml
     assert 'retention-days: 30' in yml and 'digest-mismatch: error' in yml
     assert yml.count('secrets.') == 2 and 'VL_D1_READ_TOKEN' in yml and 'VL_D1_ACCOUNT_ID' in yml
-    assert 'scripts/retention_*.py' in yml and 'inputs.' not in yml
+    assert 'scripts/retention_*.py' in yml
+    assert "options: ['inventory', 'before', 'after']" in yml
+    assert 'inputs.' not in yml.replace('inputs.window', '')
+    assert 'inputs.' not in yml.split('steps:', 1)[1]
+    assert yml.index('scripts.d1_budget reserve') < yml.index('scripts.retention_audit measure')
