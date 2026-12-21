@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import worker,{cron,maintain,target} from '../../operations/eod-retention/worker.mjs';
 import {clock,minute} from '../../operations/d1-continuity/archive.mjs';
 
 const day='2026-12-17',open=Date.parse(day+'T09:15:00+05:30'),night=Date.parse('2026-12-23T00:30:00+05:30');
@@ -27,118 +26,147 @@ function archive(symbol,change=()=>{}){
   const raw=JSON.stringify({day,symbol,source:'Upstox via Cloudflare',slots,files}),hash=sha(raw);
   const receipt={name:day+'-'+symbol+'-manifest-'+hash+'.json',hash,size:Buffer.byteLength(raw)};
   const records={[id]:{expected:391,next:391,done:true,receipt},['hours/'+day]:hours,['listed/'+day]:dates};
-  return {records,files,prepare(sql){
-    assert.match(sql,/^SELECT data FROM daily/);
-    return {bind:(k,end)=>({
-      first:async()=>records[k]?{data:JSON.stringify(records[k])}:null,
-      all:async()=>{
-        assert.equal(k,id+'/');assert.equal(end,id+'0');
-        return {success:true,results:files.map(f=>({data:JSON.stringify(f)}))};
-      }
-    })};
-  }};
+  return {records,files};
 }
 
-function staging(){
-  const db=new DatabaseSync(':memory:');
-  db.exec(schema);
-  const chain=db.prepare('INSERT INTO chains VALUES(?,?,?,?,?,?)');
-  const book=db.prepare('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?)');
-  function insert(sym,t,d){
-    const args=[t,d,sym,t,t+10];
-    if(d!=='reference')chain.run(...args,Buffer.from('x'));
-    book.run(...args,2,2,2,2,Buffer.from('x'));
-  }
-  const cache={db,insert,peak:0,removed:0,
-    count:()=>db.prepare('SELECT (SELECT count(*) FROM chains)+(SELECT count(*) FROM books) AS n').get().n,
-    prepare(sql){
-      assert.match(sql,/^DELETE FROM (chains|books) WHERE minute IN/);
-      return {bind:(...args)=>()=>{
-        const plan=db.prepare('EXPLAIN QUERY PLAN '+sql).all(...args);
-        assert(plan.some(p=>p.detail.includes('USING PRIMARY KEY')));
-        return db.prepare(sql).run(...args).changes;
-      }};
-    },
-    async batch(statements){
-      db.exec('BEGIN');
-      try{
-        const changes=statements.map(f=>f()).reduce((s,v)=>s+v,0);
-        assert(changes<=76);
-        cache.peak=Math.max(cache.peak,changes);cache.removed+=changes;
-        db.exec('COMMIT');
-        return statements.map(()=>({success:true}));
-      }catch(err){db.exec('ROLLBACK');throw err;}
-    }
-  };
-  return cache;
-}
-
-assert.equal((await worker.fetch()).status,404);
+const D=await import('../../operations/eod-retention/worker.mjs');
+const {target,maintain,cron}=D;
+const script=readFileSync(new URL('../../operations/iv-backup/capture.mjs',import.meta.url),'utf8');
+assert.doesNotMatch(script,/\bDELETE\s+FROM\b/i);
 assert.equal(await maintain({},event(0),night),'disabled');
-for(const offset of [-1,240,600,1020])assert.equal(target(event(offset),event(offset).scheduledTime),null);
+for(const i of [-1,240,600,1020])assert.equal(target(event(i),event(i).scheduledTime),null);
 assert.equal(target(event(0),night+minute),null);
 assert.equal(target(event(0),night-1),null);
 assert.equal(target({...event(0),cron:'* * * * *'},night),null);
-assert.equal(target(event(-1440),night-86400000),null); // Before the first verified archive day.
+assert.equal(target(event(-1440),night-86400000),null);
 assert.equal(target(event(0),night).day,day);
 assert.equal(target(event(1),night+minute).symbol,'SENSEX');
 assert.equal(target(event(239),night+239*minute).start,476);
+assert.equal(target(event(239),night+239*minute,1).start,474);
 
+function database(kind) {
+  const sql=new DatabaseSync(':memory:');
+  sql.exec(kind==='cache'?schema:'CREATE TABLE daily(id TEXT PRIMARY KEY,data TEXT NOT NULL) WITHOUT ROWID');
+  const result=(n=0,rows=[],read=0)=>({success:true,meta:{changes:n,rows_read:read,rows_written:n},results:rows});
+  const env={sql,peak:0,reads:0,writes:0,prepare(q){
+    if(kind==='cache'){
+      assert.match(q,/^DELETE FROM (?:chains|books) WHERE minute=\? AND (?:expiry|label)=\? AND symbol=\? AND minute<\?$/);
+      const plan=sql.prepare('EXPLAIN QUERY PLAN '+q).all(0,'','',0);
+      assert(plan.some(p=>/USING PRIMARY KEY \(minute=\? AND (label|expiry)=\?\)/.test(p.detail)));
+    }else assert.match(q,/^(?:SELECT data FROM daily|INSERT OR IGNORE INTO daily|UPDATE daily SET data=)/);
+    const stmt=sql.prepare(q);
+    return {bind:(...args)=>({
+      async all(){
+        const rows=stmt.all(...args);
+        env.reads+=rows.length;
+        return result(0,rows,rows.length);
+      },
+      async run(){
+        const n=stmt.run(...args).changes;
+        env.writes+=n;
+        env.reads++;
+        return result(n,[],env.cost??1);
+      }
+    })};
+  },async batch(items){
+    assert(items.length>0 && items.length<=19);
+    env.peak=Math.max(env.peak,items.length);
+    sql.exec('BEGIN');
+    try{
+      const out=[];
+      for(const item of items)out.push(await item.run());
+      sql.exec('COMMIT');
+      return out;
+    }catch(e){sql.exec('ROLLBACK');throw e;}
+  }};
+  return env;
+}
+const names=['NIFTY','SENSEX','BANKNIFTY','FINNIFTY','MIDCPNIFTY'];
 const env={MODE:'cleanup'};
-for(const s of ['NIFTY','SENSEX']){
-  const store=env['EOD_'+s]=staging();
-  env[s]=archive(s);
-  for(const t of slots)for(const d of [...dates,'reference'])store.insert(s,t,d);
-  // An unknown contract, a foreign symbol and a newer session must survive.
-  store.insert(s,open,'2028-01-01');
-  store.insert('FINNIFTY',open,'2028-01-02');
-  store.insert(s,open+86400000,dates[1]);
+const labels=s=>dates.slice(0,names.indexOf(s)<2?9:3);
+function setup(s,change=()=>{},tamper=()=>{}){
+  env[s]?.sql.close();
+  const data=archive(s,change);
+  data.records['listed/'+day]=labels(s);
+  tamper(data);
+  const db=(env[s]=database('control')).sql;
+  const add=db.prepare('INSERT INTO daily VALUES(?,?)');
+  for(const [k,v] of Object.entries(data.records))add.run(k,JSON.stringify(v));
+  data.files.forEach((f,i)=>add.run(id+'/'+clock(slots[i*2]),JSON.stringify(f)));
+}
+function insert(s,t,d,owner=s){
+  const db=env['EOD_'+s].sql,args=[t,d,owner,t,t+10];
+  if(d!=='reference')db.prepare('INSERT INTO chains VALUES(?,?,?,?,?,?)').run(...args,Buffer.from('x'));
+  db.prepare('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?)').run(...args,2,2,2,2,Buffer.from('x'));
+}
+const count=(s='NIFTY')=>env['EOD_'+s].sql.prepare('SELECT (SELECT count(*) FROM chains)+(SELECT count(*) FROM books) AS n').get().n;
+for(const s of names){
+  setup(s);
+  env['EOD_'+s]=database('cache');
+  for(const t of slots)for(const d of [...labels(s),'reference'])insert(s,t,d);
+  insert(s,open,'2028-01-01');insert(s,open,'2028-01-02','FOREIGN');insert(s,open+86400000,dates[1]);
 }
 for(let i=0;i<240;i++){
-  const status=await run(env,i);
-  assert.equal(status,i<196?'checked':'finished');
-  if(!i)assert.equal(env.EOD_SENSEX.removed,0);
+  const statuses=await Promise.all([0,1].map(lane=>maintain(env,event(i),event(i).scheduledTime+20,lane)));
+  assert.deepEqual(statuses,[i<196?'checked':'finished',i<198?'checked':'finished']);
+  if(!i)assert.equal(env.EOD_SENSEX.writes,0);
 }
-for(const s of ['NIFTY','SENSEX']){
-  const store=env['EOD_'+s];
-  assert.equal(store.peak,76);
-  assert.equal(store.removed,391*19-16*2);
-  assert.equal(store.count(),6+16*2); // Exclude the expired series at and after 15:30.
+let reads=0,writes=0;
+for(const s of names){
+  const cache=env['EOD_'+s];
+  assert.equal(cache.peak,labels(s).length*2+1);
+  assert.equal(cache.writes,391*cache.peak-16*2);
+  assert.equal(count(s),6+16*2);
+  reads+=cache.reads+env[s].reads;writes+=cache.writes+env[s].writes;
 }
-await run(env);
-assert.equal(env.EOD_NIFTY.count(),38);
-const before=env.EOD_NIFTY.count();
-env.NIFTY=archive('NIFTY');
-env.NIFTY.records[id].done=false;
+assert(reads<=192000 && writes<=30000);
+assert.equal(await run(env),'held');
+const before=count();
+setup('NIFTY',undefined,a=>{a.records[id].done=false});
 assert.equal(await run(env),'no sealed export');
 for(const change of [
-  db=>db.files.pop(), db=>db.files[0].hash=sha('tamper'),
+  db=>db.files.pop(),db=>db.files[0].hash=sha('tamper'),
   db=>db.records[id].receipt.size++,db=>db.records[id].next--,
-  db=>db.records[id].receipt.name='wrong',
-  db=>db.records['listed/'+day]=[...dates,'2028-01-01'],
+  db=>db.records[id].receipt.name='wrong',db=>db.records['listed/'+day]=[...dates,'2028-01-01'],
   db=>delete db.records['hours/'+day]
 ]){
-  env.NIFTY=archive('NIFTY');change(env.NIFTY);
+  setup('NIFTY',undefined,change);
   await assert.rejects(run(env));
-  assert.equal(env.EOD_NIFTY.count(),before);
+  assert.equal(await run(env,2),'held');
+  assert.equal(count(),before);
 }
-env.NIFTY=archive('NIFTY',files=>{
+setup('NIFTY',files=>{
   files[0].stats.chains=1;files[0].stats.missing=[['0915',false,true,false]];
   files[1].stats.books=1;files[1].stats.missing=[['0917',false,false,true]];
 });
 const cache=env.EOD_NIFTY;
-for(const t of slots.slice(0,4))cache.insert('NIFTY',t,dates[1]);
+for(const t of slots.slice(0,4))insert('NIFTY',t,dates[1]);
 await run(env);
-assert.equal(cache.count(),before+4);
-assert.equal(cache.db.prepare('SELECT min(minute) m FROM chains WHERE expiry=?').get(dates[1]).m,open);
-assert.equal(cache.db.prepare('SELECT min(minute) m FROM books WHERE label=?').get(dates[1]).m,open+2*minute);
-env.NIFTY=archive('NIFTY');
-cache.db.exec("CREATE TRIGGER interrupted BEFORE DELETE ON books BEGIN SELECT RAISE(ABORT,'busy'); END");
+assert.equal(count(),before+4);
+assert.equal(cache.sql.prepare('SELECT min(minute) m FROM chains WHERE expiry=?').get(dates[1]).m,open);
+assert.equal(cache.sql.prepare('SELECT min(minute) m FROM books WHERE label=?').get(dates[1]).m,open+2*minute);
+setup('NIFTY');
+insert('NIFTY',open,dates[2]); // force interruption inside the first atomic minute
+cache.sql.exec("CREATE TRIGGER interrupted BEFORE DELETE ON books BEGIN SELECT RAISE(ABORT,'busy'); END");
 await assert.rejects(run(env),/busy/);
-assert.equal(cache.count(),before+4);
-cache.db.exec('DROP TRIGGER interrupted');
-await run(env);
-assert.equal(cache.count(),before);
-assert.equal(cache.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
-for(const s of ['NIFTY','SENSEX'])env['EOD_'+s].db.close();
-console.log('Passed all 240 cron slots, 76-row bound, expiry and symbol isolation, manifest tampering, rollback and retry.');
+assert.equal(count(),before+6);
+cache.sql.exec('DROP TRIGGER interrupted');
+assert.equal(await run(env,2),'held');
+for(const bad of [10000,null]){
+  setup('NIFTY');
+  cache.cost=bad===null?NaN:bad;
+  await assert.rejects(run(env),/cost|budget/);
+  assert.equal(await run(env,2),'held');
+}
+delete cache.cost;
+setup('NIFTY');
+await assert.rejects(maintain(env,event(0),night,0,()=>night+minute));
+assert.equal(await run(env,2),'held');
+setup('NIFTY');
+assert.deepEqual((await Promise.all([run(env),run(env)])).sort(),['checked','held']);
+assert.equal(count(),before);
+for(const s of names){
+  assert.equal(env['EOD_'+s].sql.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  env['EOD_'+s].sql.close();env[s].sql.close();
+}
+console.log('Five indices, 240 ticks, exact deletes, guarded rollback, stale ticks and circuit checks passed.',{reads,writes});

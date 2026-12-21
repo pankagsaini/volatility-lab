@@ -40,7 +40,7 @@ def _documents(rows):
 
 
 def _schedule(hours, symbol, start):
-    windows = hours["NFO" if symbol == "NIFTY" else "BFO"]
+    windows = hours["BFO" if symbol == "SENSEX" else "NFO"]
     slots = []
     previous = start - 1
     for a, b in windows:
@@ -93,7 +93,7 @@ def _verified(files, state, prefix, day, symbol, slots):
 
 
 def _snapshot(read, symbol, day):
-    _check(symbol in ("NIFTY", "SENSEX") and date.fromisoformat(day).isoformat() == day and day >= "2026-12-17")
+    _check(symbol in ("NIFTY", "SENSEX", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY") and date.fromisoformat(day).isoformat() == day and day >= "2026-12-17")
     start = int(datetime.fromisoformat(day).replace(tzinfo=IST).timestamp()) * 1000
     bounds = (start, start + DAY)
     tmp = "EOD_" + symbol
@@ -112,7 +112,7 @@ def _snapshot(read, symbol, day):
 
     hours, dates = clocks[hours_key], metadata[listed]
     slots, cutoff = _schedule(hours, symbol, start)
-    _check(isinstance(dates, list) and 1 <= len(dates) <= 9 and dates == sorted(set(dates))
+    _check(isinstance(dates, list) and 1 <= len(dates) <= (9 if symbol in ("NIFTY", "SENSEX") else 3) and dates == sorted(set(dates))
            and all(date.fromisoformat(d).isoformat() == d and d >= day for d in dates))
     _check(dates[-1] > day)
     digest, allowed, front = _verified(files, metadata[prefix], prefix, day, symbol, slots)

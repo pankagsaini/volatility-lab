@@ -172,6 +172,11 @@ def snapshot_cutoff(now, windows):
     ends = [end for periods in windows.values() for _, end in periods]
     if not ends or day < date(2026, 12, 15):
         return None
+    # The 21 December D1 outage needs a fresh full pass after the UTC reset.
+    # Allow 55 minutes for 142 missing two-minute blocks per index to seal.
+    if day == date(2026, 12, 21):
+        ready = datetime(2026, 12, 22, 6, 25, tzinfo=IST)
+        return ready if now >= ready else None
     ready = max(max(ends) + 2 * MINUTE, datetime.combine(day, time(16, 17), IST))
     return ready if now >= ready + 5 * MINUTE else None
 
@@ -403,7 +408,9 @@ def main(*, report_only=False):
     def eod_recovery():
         day = now.date() - timedelta(days=int(now.hour < 8))
         since = snapshot_cutoff(now, sessions(day))
-        if since:
+        if since and day == date(2026, 12, 21):
+            start(SNAPSHOTS, since, 35 * MINUTE, "-f", "day=2026-12-21", "-f", "reset_check=true")
+        elif since:
             start(SNAPSHOTS, since, HOUR)
 
     def archive_backlog():

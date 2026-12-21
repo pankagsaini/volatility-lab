@@ -29,6 +29,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  d1-watch:
+    if: >-
+      github.ref == 'refs/heads/master' && !inputs.test_notification &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/d1_budget.py
+            /scripts/retention_client.py
+            /scripts/retention_usage.py
+            /scripts/capture_health_issue.py
+      - name: Alert on current UTC D1 usage without issuing SQL
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VL_D1_ACCOUNT_ID: ${{ secrets.VL_D1_ACCOUNT_ID }}
+          VL_D1_READ_TOKEN: ${{ secrets.VL_D1_READ_TOKEN }}
+        run: python3 -m scripts.d1_budget watch
+
   archive-catchup:
     # Do not feed archive completion back into its own dispatcher.
     if: >-
@@ -83,6 +110,8 @@ jobs:
             /volatility_lab/core/annual_calendar.py
             /scripts/capture_health_issue.py
             /scripts/continuity.py
+            /scripts/retention_audit.py
+            /scripts/retention_client.py
             /scripts/archive_watchdog.py
             /volatility_lab/cloud/apps_script/sync_config.json
             /docs/scripts/index-pilot.js
@@ -105,6 +134,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/capture_health_issue.py --report "$RUNNER_TEMP/capture-health.json" --test-notification
+
+      - name: Catch up a missed retention observation within its fixed window
+        if: ${{ !cancelled() && !inputs.test_notification && github.event_name != 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.retention_audit catchup
 
       - name: Verify checkpoints and repair overdue workflows
         id: continuity

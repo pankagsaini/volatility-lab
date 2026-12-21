@@ -98,7 +98,7 @@ class TestRetentionProof(unittest.TestCase):
         self.assertRaises(ValueError, self.proof)
 
     def test_unexpected_targets_rejected_before_read(self):
-        for symbol, day in (("BANKNIFTY", DAY), ("NIFTY", "2026-12-16"), ("SENSEX", "2027-02-29")):
+        for symbol, day in (("UNKNOWN", DAY), ("NIFTY", "2026-12-16"), ("SENSEX", "2027-02-29")):
             self.assertRaises(ValueError, snapshot, self.read, symbol, day)
         self.assertEqual(self.reads, 0)
 

@@ -1,54 +1,77 @@
-// Separate from capture and export. No HTTP or broker access.
-import {check,clock,dateIST,digest,get,minute,schedule} from '../d1-continuity/archive.mjs';
+// Private overnight maintenance only. No HTTP, broker or Drive credentials.
+import {check,clock,dateIST,digest,minute,schedule,symbols} from '../d1-continuity/archive.mjs';
 
 const dayMs=86400000;
 const firstExport='2026-12-17';
 export const cron='* 19-22 * * *';
 const sha=/^[0-9a-f]{64}$/;
+const lanes=[['NIFTY','SENSEX'],['BANKNIFTY','FINNIFTY','MIDCPNIFTY']];
 
-export function target(event,now) {
+export function target(event,now,lane=0) {
   const t=Math.floor(event.scheduledTime/minute)*minute;
   if(event.cron!==cron || !Number.isSafeInteger(event.scheduledTime) || !Number.isSafeInteger(now) ||
-     now<event.scheduledTime || now>=t+minute)return null;
+     now<event.scheduledTime || now>=t+minute || ![0,1].includes(lane))return null;
   const offset=(t%dayMs)/minute-19*60;
   if(offset<0||offset>=240)return null;
-  // Strictly older than five days even for the last minute of the target day.
   const day=dateIST(t-6*dayMs);
   if(day<firstExport)return null;
-  return {symbol:offset%2?'SENSEX':'NIFTY',day,start:Math.floor(offset/2)*4,cutoff:t-5*dayMs};
+  const group=lanes[lane],span=2*group.length;
+  return {symbol:group[offset%group.length],day,start:Math.floor(offset/group.length)*span,
+    span,cutoff:t-5*dayMs,t};
 }
 
-async function verifiedFiles(db,state,symbol,day,slots) {
+function charge(meter,result,reads,writes=0) {
+  const m=result?.meta;
+  check(result?.success && Number.isSafeInteger(m?.rows_read) && m.rows_read>=0 &&
+    Number.isSafeInteger(m.rows_written) && m.rows_written>=0,'Unknown maintenance cost');
+  meter.reads+=m.rows_read;
+  meter.writes+=m.rows_written;
+  check(m.rows_read<=reads && m.rows_written<=writes && meter.reads<=400 &&
+    meter.writes<=78,'Maintenance budget exceeded');
+  return result.results;
+}
+
+async function read(db,key,meter) {
+  const rows=charge(meter,await db.prepare('SELECT data FROM daily WHERE id=?').bind(key).all(),2);
+  check(rows.length<=1);
+  return rows.length?JSON.parse(rows[0].data):null;
+}
+
+async function verifiedFiles(db,state,symbol,day,slots,meter) {
   const id='d1-export/v1/'+day;
   const {receipt}=state;
   check(state.done===true && state.next===slots.length && state.expected===slots.length &&
     sha.test(receipt?.hash) && receipt.name===day+'-'+symbol+'-manifest-'+receipt.hash+'.json');
-  // Reproduce the exact bytes sealed by transfer.mjs, including per-block
-  // gaps. Never trust just a done flag or counts copied from another day.
   const result=await db.prepare('SELECT data FROM daily WHERE id>=? AND id<? ORDER BY id LIMIT 241')
     .bind(id+'/',id+'0').all();
-  check(result.success && result.results.length>0 && result.results.length<=240);
-  const files=result.results.map(r=>JSON.parse(r.data));
+  const rows=charge(meter,result,245);
+  check(rows.length>0 && rows.length<=240);
+  const files=rows.map(r=>JSON.parse(r.data));
   const body=new TextEncoder().encode(JSON.stringify({day,symbol,source:'Upstox via Cloudflare',slots,files}));
   check(body.length===receipt.size && await digest(body)===receipt.hash);
   return files;
 }
 
-function provenMinutes(files,symbol,day,slots,start,cutoff) {
-  const allow={chains:[],books:[]};
+function provenMinutes(files,symbol,day,slots,start,span,cutoff) {
+  const allow=new Map();
   let pos=0;
   for(const f of files){
     const stats=f.stats,n=stats?.expected;
     check(Number.isInteger(n) && n>=1 && n<=4 && pos+n<=slots.length &&
-      sha.test(f.hash) && f.size>0 && f.name===day+'-'+symbol+'-'+clock(slots[pos])+'-'+f.hash+'.vl1');
-    if(pos<start+4 && pos+n>start) {
-      for(let j=Math.max(pos,start);j<Math.min(pos+n,start+4);j++){
+      sha.test(f.hash) && Number.isSafeInteger(f.size) && f.size>0 &&
+      f.name===day+'-'+symbol+'-'+clock(slots[pos])+'-'+f.hash+'.vl1');
+    if(pos<start+span && pos+n>start) {
+      const missing=stats.missing;
+      check(Array.isArray(missing) && missing.length<=n &&
+        missing.every(m=>Array.isArray(m)&&m.length===4&&m.slice(1).every(x=>typeof x==='boolean')&&
+          m.slice(1).some(Boolean)&&slots.slice(pos,pos+n).some(t=>clock(t)===m[0]))&&
+        new Set(missing.map(m=>m[0])).size===missing.length);
+      for(const [key,k] of [['chains',2],['books',3]])check(stats[key]===n-missing.filter(m=>m[k]).length);
+      for(let j=Math.max(pos,start);j<Math.min(pos+n,start+span);j++){
         const at=slots[j];
         check(at<cutoff && dateIST(at)===day);
-        // An absent IV leg alone is not a missing chain or order book.
-        // Skip the entire affected group of a partial block, including late inserts.
-        if(stats.chains===n && stats.missing.every(m=>m[2]===false))allow.chains.push(at);
-        if(stats.books===n && stats.missing.every(m=>m[3]===false))allow.books.push(at);
+        // A partial block cannot authorize a later arrival for that group.
+        allow.set(at,{chains:stats.chains===n,books:stats.books===n});
       }
     }
     pos+=n;
@@ -57,46 +80,64 @@ function provenMinutes(files,symbol,day,slots,start,cutoff) {
   return allow;
 }
 
-function removal(db,job,table,column,times,labels,expiryCutoff){
-  const marks=a=>a.map(()=>'?').join(',');
-  // Both tables use a composite primary key. At most 4 x (9 + 10)
-  // rows can match, independent of retries, payload size or an old backlog.
-  return db.prepare('DELETE FROM '+table+' WHERE minute IN ('+marks(times)+') AND '+column+
-    ' IN ('+marks(labels)+') AND symbol=? AND minute<? AND ('+column+'<>? OR minute<?)')
-    .bind(...times,...labels,job.symbol,job.cutoff,job.day,expiryCutoff);
-}
-
-export async function maintain(env,event,now=Date.now()) {
-  if(env.MODE!=='cleanup')return 'disabled';
-  const job=target(event,now);
-  if(!job)return 'outside';
-  const {symbol,day,start,cutoff}=job;
+async function expire(env,job,meter,now) {
+  const {symbol,day,start,span,cutoff}=job;
   const db=env[symbol],cache=env['EOD_'+symbol];
-  check(db && cache && cache!==db && cache!==env.NIFTY && cache!==env.SENSEX);
-  const state=await get(db,'d1-export/v1/'+day);
+  check(db && cache && symbols.every(s=>cache!==env[s]));
+  const state=await read(db,'d1-export/v1/'+day,meter);
   if(!state?.done)return 'no sealed export';
-  const hours=await get(env.NIFTY,'hours/'+day);
+  const hours=await read(env.NIFTY,'hours/'+day,meter);
   const {slots,cutoff:expiryCutoff}=schedule(hours,day,symbol);
   check(slots.length<=480);
   if(start>=slots.length)return 'finished';
-  const dates=await get(db,'listed/'+day);
-  check(Array.isArray(dates) && dates.length>0 && dates.length<=9 &&
+  const dates=await read(db,'listed/'+day,meter);
+  check(Array.isArray(dates) && dates.length>0 && dates.length<=(span===4?9:3) &&
     dates.every((d,i)=>typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) && d>=day && (!i||dates[i-1]<d)));
-  const files=await verifiedFiles(db,state,symbol,day,slots);
-  const {chains,books}=provenMinutes(files,symbol,day,slots,start,cutoff);
-  const batch=[];
-  if(chains.length)batch.push(removal(cache,job,'chains','expiry',chains,dates,expiryCutoff));
-  if(books.length)batch.push(removal(cache,job,'books','label',books,[...dates,'reference'],expiryCutoff));
-  if(!batch.length)return 'unverified block';
-  const result=await cache.batch(batch);
-  check(result.length===batch.length && result.every(r=>r.success));
-  return 'checked';
+  const files=await verifiedFiles(db,state,symbol,day,slots,meter);
+  const allowed=provenMinutes(files,symbol,day,slots,start,span,cutoff);
+  let attempted=false;
+  // The sealed inventory already identifies every eligible primary key.
+  // One atomic minute at a time, at most nine chains and ten books.
+  for(const [at,groups] of allowed){
+    const active=dates.filter(d=>d>day||at<expiryCutoff);
+    check(active.length>0);
+    const batch=[];
+    if(groups.chains)for(const expiry of active)batch.push(cache.prepare(
+      'DELETE FROM chains WHERE minute=? AND expiry=? AND symbol=? AND minute<?').bind(at,expiry,symbol,cutoff));
+    if(groups.books)for(const label of [...active,'reference'])batch.push(cache.prepare(
+      'DELETE FROM books WHERE minute=? AND label=? AND symbol=? AND minute<?').bind(at,label,symbol,cutoff));
+    if(!batch.length)continue;
+    check(batch.length<=19 && now()<job.t+minute);
+    const result=await cache.batch(batch);
+    check(result.length===batch.length);
+    for(const row of result)charge(meter,row,2,1);
+    attempted=true;
+  }
+  return attempted?'checked':'unverified block';
 }
 
-export default {
-  async scheduled(event,env) {
-    event.noRetry();
-    return void await maintain(env,event);
-  },
-  fetch(){return new Response(null,{status:404});}
-};
+// A durable, fail-closed latch. One control record per lane and UTC window.
+// A crash or anomalous read leaves the latch closed for the rest of that window.
+// Never mutate IV, receipts or broker records in this control path.
+export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now) {
+  if(env.MODE!=='cleanup')return 'disabled';
+  const job=target(event,now,lane);
+  if(!job)return 'outside';
+  const control=env.NIFTY,key='retention/v2/'+job.day+'/'+lane;
+  const meter={reads:0,writes:0};
+  const previous=await read(control,key,meter);
+  if(previous?.locked || previous?.tick>=job.t)return 'held';
+  const locked=JSON.stringify({tick:job.t,locked:true});
+  const claim=previous===null?
+    control.prepare('INSERT OR IGNORE INTO daily(id,data) VALUES(?,?)').bind(key,locked):
+    control.prepare('UPDATE daily SET data=? WHERE id=? AND data=?').bind(locked,key,JSON.stringify(previous));
+  const result=await claim.run();
+  charge(meter,result,2,1);
+  if(result.meta.changes!==1)return 'held';
+  const status=await expire(env,job,meter,wall);
+  const record=JSON.stringify({tick:job.t,locked:false,status,reads:meter.reads,writes:meter.writes});
+  const released=await control.prepare('UPDATE daily SET data=? WHERE id=? AND data=?').bind(record,key,locked).run();
+  charge(meter,released,2,1);
+  check(released.meta.changes===1);
+  return status;
+}
