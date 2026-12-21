@@ -10,6 +10,12 @@ Only the day, broker, index, block minute, expiry, capture time, spot ATM strike
 
 One session file contains the opening block plus the last 90 minutes, allowing for delayed publication. One run permits at most five list pages, 240 media reads and three concurrent reads. A normal six-minute update needs about 15 new blocks for five indices. No cache or uploaded artifacts are required. GitHub scheduling, archive export and public file caching can delay availability. A missing target never uses the nearest minute or a different broker. The front end retries on subsequent timed Smile renders at most once per minute.
 
+### Delayed starts
+
+The same workflow also listens for successful master dispatches of the existing capture health workflow by the scheduler bot. It never reads another workflow's artifacts. A catch-up can read Drive only if the latest published quote is at least six minutes old or the day has no published file. A 15-minute health check can help with delayed starts but cannot guarantee six-minute delivery.
+
+Before requesting Drive access the reader checks the current run against the workflow's GitHub run history. The normal schedule, catch-up and manual dispatch share 68 six-minute slots from 09:17 IST. A failed attempt counts. A rerun or a queued start that crossed into another slot cannot claim a fresh slot. The writer still checks the data branch head. To withdraw the catch-up alone, revert the catch-up change and leave the independent health workflow intact.
+
 ## Verification and rollback
 
 Run `node tests/operations/skew-minute.cjs` and `node tests/browser/test_desk_surface.cjs`. Verify a dated file at the data branch head, including all index timestamps and one fresh browser with no local samples. Compare actual quotes before and after changing the reference. If publication is unhealthy, disable only the minute Smile workflow. Revert the website change through a reviewed commit. Preserve the existing archive, data branch, broker access and all capture schedules.

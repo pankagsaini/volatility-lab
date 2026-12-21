@@ -2,6 +2,10 @@ name: Publish Upstox minute Smile references
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Capture and published data health']
+    branches: [master]
+    types: [completed]
   schedule:
     # UTC. First run 09:17 IST. Allow three final export catch-up attempts.
     - cron: '47,53,59 3 * * 1-5'
@@ -16,11 +20,20 @@ permissions: {}
 
 jobs:
   summarize:
-    if: github.ref == 'refs/heads/master' && github.repository == 'pankagsaini/volatility-lab'
+    if: >-
+      github.ref == 'refs/heads/master' && github.repository == 'pankagsaini/volatility-lab' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'master' &&
+        github.event.workflow_run.path == '.github/workflows/capture-health.yml' &&
+        github.event.workflow_run.actor.login == 'volatility-lab-scheduler[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     outputs:
       digest: ${{ steps.read.outputs.digest }}
       part0: ${{ steps.read.outputs.part0 }}
@@ -35,7 +48,13 @@ jobs:
             docs/scripts
             scripts/publish_skew.cjs
           sparse-checkout-cone-mode: false
+      - name: Check the shared six-minute slot before any Drive read
+        id: budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish_skew.cjs guard
       - name: Validate the two-minute Drive exports and extract five Smile marks
+        if: steps.budget.outputs.due == 'true'
         id: read
         env:
           VL_D1_ARCHIVE_FOLDER: ${{ vars.VL_D1_ARCHIVE_FOLDER }}
