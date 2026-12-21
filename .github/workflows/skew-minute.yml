@@ -1,0 +1,68 @@
+name: Publish Upstox minute Smile references
+
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC. First run 09:17 IST. Allow three final export catch-up attempts.
+    - cron: '47,53,59 3 * * 1-5'
+    - cron: '5,11,17,23,29,35,41,47,53,59 4-9 * * 1-5'
+    - cron: '5,11,17,23,29 10 * * 1-5'
+
+concurrency:
+  group: skew-minute-publication
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  summarize:
+    if: github.ref == 'refs/heads/master' && github.repository == 'pankagsaini/volatility-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.read.outputs.digest }}
+      part0: ${{ steps.read.outputs.part0 }}
+      part1: ${{ steps.read.outputs.part1 }}
+      part2: ${{ steps.read.outputs.part2 }}
+      part3: ${{ steps.read.outputs.part3 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs/scripts
+            scripts/publish_skew.cjs
+          sparse-checkout-cone-mode: false
+      - name: Validate the two-minute Drive exports and extract five Smile marks
+        id: read
+        env:
+          VL_D1_ARCHIVE_FOLDER: ${{ vars.VL_D1_ARCHIVE_FOLDER }}
+          VL_DRIVE_MODE: ${{ vars.VL_DRIVE_MODE }}
+          VL_ARCHIVE_READER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_READER || '' }}
+          DHAN_DRIVE_CLIENT_ID: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
+        run: node scripts/publish_skew.cjs read
+
+  publish:
+    needs: summarize
+    if: github.ref == 'refs/heads/master' && needs.summarize.outputs.digest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Publish only revalidated marks to the separate data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.summarize.outputs.digest }}
+          PART0: ${{ needs.summarize.outputs.part0 }}
+          PART1: ${{ needs.summarize.outputs.part1 }}
+          PART2: ${{ needs.summarize.outputs.part2 }}
+          PART3: ${{ needs.summarize.outputs.part3 }}
+        run: node scripts/publish_skew.cjs publish
