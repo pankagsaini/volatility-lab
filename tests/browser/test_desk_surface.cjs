@@ -181,11 +181,11 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const ten=medianOf(observations.slice(0,10));
   assert.deepEqual([...ten.counts],[10,10,0,10,9]);
   assert.deepEqual([...ten.mean],[21.5,17,16,15,null]);
-  const raw=api.plot(r,r.symbol,view,{plugins:{legend:{},tooltip:{callbacks:{}}},scales:{x:{ticks:{}}}},
-    mapOf(observations),broker,null,'median',true).baseline;
-  assert.equal(raw.adjusted,false);
-  assert.equal(raw.mean[2],21);
-  assert.deepEqual([...raw.metrics],[21,2,0,null,null]);
+  const adjusted=api.plot(r,r.symbol,view,{plugins:{legend:{},tooltip:{callbacks:{}}},scales:{x:{ticks:{}}}},
+    mapOf(observations),broker,null,'median').baseline;
+  assert.equal(adjusted.adjusted,true);
+  assert.equal(adjusted.mean[2],view.marks[2].iv);
+  assert.deepEqual([...adjusted.metrics],[21,2,0,null,null]);
   const full=medianOf(observations.slice().reverse());
   assert.deepEqual([...full.counts],[20,20,0,20,9]);
   assert.deepEqual([...full.mean],[26.5,17,16,15,null]);
@@ -310,72 +310,62 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   assert.equal(renders,1);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
-// Intraday references must follow the broker clock and a single expiry.
-// Use the synchronized books above so the forward ATM is different from spot.
-{
-  const storage=new Map();
-  let writes=0;
-  const disk={getItem:k=>storage.get(k)??null,setItem(k,v){storage.set(k,v);writes++;}};
-  const sessions={sourced:day=>day.startsWith('2026-'),session:()=>({startMins:555,endMins:945}),
-    previous:()=> '2026-12-17'};
-  const create=localStorage=>vm.runInNewContext(fs.readFileSync(
-    path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+';DeskSurface',
-    {TradingSessions:sessions,localStorage,Date:clock});
-  const tick=(offset,extra={})=>{
-    const delay=offset*60000;
-    const shifted=x=>x+delay;
-    return {...row,ivCapturedAt:shifted(at),snapshotId:shifted(at),spotQuoteAt:shifted(row.spotQuoteAt),
-      chain:row.chain.map(n=>Object.fromEntries(Object.entries(n).map(([k,v])=>[k,k.endsWith('At')?shifted(v):v]))),
-      ...extra};
-  };
-  const r=tick(15), symbol=r.symbol, broker='Upstox';
+// Empty browser, no replayed ticks. Both desks should read the same exact
+// Upstox minute, including a missing wing. The actual curve stays untouched.
+(async()=>{
+  const html=fs.readFileSync(path.join(__dirname,'../../docs/index.html'),'utf8');
+  assert.match(html,/id="skewReference"/);
+  assert.doesNotMatch(html,/skewAbsolute|skewMode|Absolute IV|DeskSurface\.remember/);
+  const symbol='NIFTY',day='2026-12-18',expiry='2026-12-22';
+  const sessions={sourced:()=>true,session:()=>({startMins:555,endMins:945}),previous:()=> '2026-12-17'};
+  let hits=0,redraws=0;
+  const current=at+30*60000;
+  const r={symbol,sessionDate:day,expiry,ivCapturedAt:current,kind:'Weekly'};
+  const slot=n=>Math.floor((at+n*60000)/60000)*60000;
+  const block=n=>[symbol,slot(n),[[expiry,slot(n)+13000,25500,true,[23,19,13,14,null]]]];
+  const file={schema:1,day,broker:'Upstox',blocks:[-45,-30,0,15].map(block)};
+  const api=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+
+    ';DeskSurface',{TradingSessions:sessions,Date:clock,AbortSignal,window:{fetch:async(url,opts)=>{
+      assert(url.endsWith('/skew-minute-data/'+day+'.json'));
+      assert.equal(opts.credentials,'omit');hits++;
+      return {ok:true,text:async()=>JSON.stringify(file)};
+    }}});
   const view={marks:[27,24,19,16,21].map(iv=>({iv}))};
-  const save=(api,q,b=broker,now=q.ivCapturedAt)=>api.remember({[symbol]:[q]},b,now);
-  const ref=(api,period='15',b=broker,h=null,quote=r,absolute=false)=>
-    api.timeComparison(quote,symbol,view,h,b,period,absolute,quote.ivCapturedAt);
-  const api=create(disk);
-  for(const minute of [-45,-15,0])save(api,tick(minute));
-  save(api,tick(.5));
-  assert.equal(writes,3);
-  assert.match(ref(api).caption,/10:00:10 IST · Parity ATM/);
-  assert.deepEqual([...ref(api).mean],[29,25,19,20,22]);
-  assert.deepEqual([...ref(api).metrics],[13,5,3.5,7,6.5]);
-  assert.deepEqual([...ref(api,'15',broker,null,r,true).mean],[23,19,13,14,16]);
-  assert.deepEqual([...api.skewMetrics([null,24,19,16,21])],[19,8,1,null,null]);
-  assert.equal(ref(api,'open').at,tick(-45).ivCapturedAt);
-  assert.equal(ref(api,'60').at,tick(-45).ivCapturedAt);
-  assert.equal(ref(create(disk),'30').at,tick(-15).ivCapturedAt);
-  assert.equal(ref(api,'15','Nubra').mean,undefined);
-  assert.equal(ref(api,'15',broker,null,{...r,expiry:'2026-12-29'}).mean,undefined);
-  assert.match(ref(api,'15',broker,null,tick(16)).caption,/10:01 IST/);
-  assert.equal(ref(api,'open',broker,null,tick(-45)).mean,undefined);
-  assert.equal(ref(api,'15',broker,null,tick(15+1440,{sessionDate:'2026-12-19'})).mean,undefined);
-  const close={broker,symbol,day:'2026-12-17',expiry:r.expiry,
+  const ref=(period,quote=r,history=null)=>api.timeComparison(quote,symbol,view,history,period);
+  assert(!ref('30').mean);
+  await Promise.all([1,2,3].map(()=>api.loadMinutes(day,()=>redraws++)));
+  assert.equal(hits,1);assert.equal(redraws,1);
+  for(const [p,n] of [['open',-45],['60',-30],['30',0],['15',15]]) {
+    const result=ref(p);
+    assert.equal(result.at,slot(n)+13000);
+    assert.match(result.caption,/Upstox/);
+    assert.deepEqual([...result.mean],[29,25,19,20,null]);
+    assert.deepEqual([...result.metrics],[13,5,3.5,null,null]);
+  }
+  assert(!ref('15',{...r,expiry:'2026-12-29'}).mean);
+  assert(!ref('open',{...r,sessionDate:'2026-12-19',ivCapturedAt:current+86400000}).mean);
+  assert.match(ref('30',{...r,ivCapturedAt:current+60000}).caption,/10:01 IST/);
+  for(const bad of [
+    {...file,broker:'Nubra'}, {...file,day:'2026-12-17'},
+    {...file,blocks:[block(0),block(0)]}, {...file,blocks:[block(65)]},
+    {...file,blocks:[['DUMMY',slot(0),[]]]},
+    ...[[expiry,slot(0),100,true,[12,13,0,14,15]],[expiry,slot(0),100,false,[12,0,15,13,null]],
+      [expiry,slot(5),100,true,[12,13,14,15,16]]].map(point=>({...file,blocks:[[symbol,slot(0),[point]]]}))
+  ])assert.throws(()=>api.parseMinutes(bad,day));
+  const close={broker:'Upstox',symbol,day:'2026-12-17',expiry,
     at:Date.parse('2026-12-17T15:44:55+05:30'),values:[20,null,17,15,16]};
-  const closes=new Map([[[symbol,r.expiry,close.day].join('|'),close]]);
-  assert.deepEqual([...ref(api,'close',broker,closes).metrics],[17,null,null,4,1]);
-  assert.equal(ref(api,'close','Nubra',closes).mean,undefined);
+  const closes=new Map([[[symbol,expiry,close.day].join('|'),close]]);
+  assert.deepEqual([...ref('close',r,closes).metrics],[17,null,null,4,1]);
+  const native=new Map([[[symbol,expiry,close.day].join('|'),{...close,broker:'Nubra',values:[40,41,42,43,44]}]]);
+  const chart=period=>api.plot(r,symbol,view,{plugins:{legend:{},tooltip:{callbacks:{}}},scales:{x:{ticks:{}}}},
+    native,'Nubra',closes,period);
+  for(const period of ['30','close']){
+    assert.match(chart(period).data.datasets[1].label,/Upstox/);
+    assert.deepEqual([...chart(period).data.datasets[0].data],[27,24,19,16,21]);
+  }
+  assert.equal(chart('close').baseline.raw[2],17);
   close.at-=60000;
-  assert.equal(ref(api,'close',broker,closes).mean,undefined);
-  const blocked=create({getItem(){throw Error('denied')},setItem(){throw Error('quota')}});
-  const stream=tick(0,{streamQuality:{pairIssue:'stale'}});
-  save(blocked,stream,'Nubra');
-  stream.streamQuality.pairIssue='';
-  save(blocked,stream,'Nubra',at+5001);
-  assert.equal(ref(blocked,'15','Nubra').mean,undefined);
-  save(blocked,stream,'Nubra');
-  assert.equal(ref(blocked,'15','Nubra').at,at);
-  const damaged=tick(5);
-  delete damaged.chain[0].uPutIv;
-  save(api,damaged);
-  assert.equal(ref(api,'15',broker,null,tick(20)).mean[0],null);
-  save(api,tick(5.25));
-  assert.equal(ref(api,'15',broker,null,tick(20)).mean[0],29);
-  for(let i=1;i<180;i++)save(api,tick(i));
-  assert(storage.size<=67);
-  assert.equal(ref(api,'open',broker,null,tick(180)).at,tick(-45).ivCapturedAt);
-  assert.equal(ref(api,'60',broker,null,tick(180)).at,tick(120).ivCapturedAt);
-  assert.equal(ref(api).mean,undefined);
+  assert(!chart('close').baseline);
   assert.equal(JSON.stringify(row),before);
-  console.log('Time lapse skew passed for minute gaps, paired metrics, provider isolation, reload and retention.');
-}
+  console.log('Upstox archive passed for timed references, missing wings, identity and native quote isolation.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
