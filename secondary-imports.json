@@ -1193,5 +1193,95 @@
     "exchangeClosed": true,
     "files": 0,
     "missing": []
+  },
+  "2026-12-21": {
+    "coverage": {
+      "FINNIFTY": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 154,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 391,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391,
+        "nativePoints": 391,
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
+      },
+      "MIDCPNIFTY": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 365,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 391,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391,
+        "nativePoints": 391,
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
+      },
+      "SENSEX": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 326,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 391,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391,
+        "nativePoints": 391,
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "9e24a36f1a6fc81afd7137e4beba27014aa1cfcffbbbd7ab4545d6c7776e3342",
+    "files": 391,
+    "missing": [],
+    "pendingDailyClose": [
+      "FINNIFTY",
+      "MIDCPNIFTY",
+      "SENSEX"
+    ],
+    "recoveryProof": {
+      "FINNIFTY": {
+        "grid": "b7968d4755e7e061ebc67a1d7daca8e36f12d7bb7cfd197b9e68d02dc83aa693",
+        "periods": [
+          [
+            "2026-12-21T09:15:00+05:30",
+            "2026-12-21T15:30:00+05:30"
+          ]
+        ]
+      },
+      "MIDCPNIFTY": {
+        "grid": "f21b8d081ea319e59a378665363e5cf2e6e312409e7329fbf150a116b116b2d2",
+        "periods": [
+          [
+            "2026-12-21T09:15:00+05:30",
+            "2026-12-21T15:30:00+05:30"
+          ]
+        ]
+      },
+      "SENSEX": {
+        "grid": "12237521dc752b4d74e900931a811e03100bff86a688589d925676143844b43f",
+        "periods": [
+          [
+            "2026-12-21T09:15:00+05:30",
+            "2026-12-21T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
