@@ -25,6 +25,17 @@ def test_observation_day(hm, phase):
     assert audit.plan(t, audit.BEFORE if phase == 'before' else audit.AFTER) == (phase, TARGET)
 
 
+def test_require_closed_utc_day_and_accept_late_evening_baseline():
+    with pytest.raises(ValueError):
+        audit.plan(AFTER.replace(hour=5, minute=29), audit.AFTER)
+    assert audit.plan(AFTER.replace(hour=5, minute=30), audit.AFTER) == ('after', TARGET)
+    row = dict(head_repository=dict(full_name=audit.REPO), event='schedule', path=audit.FLOW, id=77,
+               created_at='2026-12-22T18:54:59Z', run_attempt=1, head_branch='master', conclusion='success')
+    assert audit.earlier([row], TARGET) == 77
+    with pytest.raises(ValueError):
+        audit.earlier([dict(row, created_at='2026-12-22T18:55:00Z')], TARGET)
+
+
 @pytest.mark.parametrize('hour,minute,cron', [(0, 25, audit.BEFORE), (4, 29, audit.AFTER), (8, 25, audit.AFTER),
                                             (10, 0, 'manual'), (23, 45, audit.AFTER), (12, 0, 'invalid')])
 def test_reject_delayed_or_market_run(hour, minute, cron):
@@ -48,7 +59,8 @@ def test_baseline_origin_and_integrity(tmp_path):
     p.write_text(json.dumps(doc))
     assert audit.predecessor(p, TARGET, 77) == doc['indices']
     for changes in (dict(schema=2), dict(run=79), dict(target='2026-12-18'), dict(phase='inventory'),
-                    dict(finished=AFTER.isoformat()), dict(indices={})):
+                    dict(finished=AFTER.isoformat()), dict(indices={}), dict(alerts=['incomplete']),
+                    dict(started='2026-12-22T16:51:00+00:00', finished='2026-12-22T22:20:00+05:30')):
         p.write_text(json.dumps(dict(doc, **changes)))
         with pytest.raises(ValueError):
             audit.predecessor(p, TARGET, 77)
@@ -80,6 +92,16 @@ def test_realistic_pair_and_denied_metrics():
     result = audit.observe(AFTER, audit.AFTER, db, snap, stats, baseline)
     assert result['removed'] == {s:6 for s in audit.SYMBOLS}
     assert result['usage'] == {'day':'2026-12-22','status':'unavailable'} and result['alerts'] == []
+    assert result['evidence'] == 'usage_unverified'
+    metrics = dict(day='2026-12-22', status='available', retentionRequests=240, retentionErrors=0,
+                   d1ReadWarning=False, d1WriteWarning=False, workerWarning=False, continuityErrors=0)
+    full = dict(result, usage=metrics)
+    assert audit.evidence(full) == 'removal_and_usage_verified'
+    for changes in (dict(day='2026-12-21'), dict(status='partial'), dict(retentionRequests=0),
+                    dict(retentionErrors=1), dict(d1WriteWarning=True), dict(continuityErrors=1)):
+        assert audit.evidence(dict(full, usage=dict(metrics, **changes))) != 'removal_and_usage_verified'
+    assert audit.evidence(dict(full, outcomes=dict.fromkeys(audit.SYMBOLS, 'already_empty'))) == 'no_removal_observed'
+    assert audit.evidence(dict(full, outcomes=dict.fromkeys(audit.SYMBOLS, 'no_evidence'))) == 'incomplete_comparison'
     missing = audit.observe(AFTER, audit.AFTER, db, snap, stats)
     assert missing['alerts'] and missing['removed'] == {} and missing['usage'] == result['usage']
     def damaged(read, symbol, day):

@@ -60,6 +60,23 @@ def test_unusable_books_do_not_price_or_fill(ask,bid_qty,age):
         assert not forward_test._executable_quote(node,"CE",1,1,exiting,reference_timestamp=ref,require_event_timestamp=True)
 
 
+@pytest.mark.parametrize("change", [
+    {"ratio": 0}, {"ratio": -1}, {"ratio": 1.5}, {"ratio": True}, {"ratio": float("inf")},
+    {"Ratio": 2}, {"side": "unexpected"}, {"side": 0}, {"side": True},
+    {"Side": "Buy"}, {"Type": "PE"}, {"offset": float("nan")}, {"Offset": 5},
+])
+def test_reject_corrupted_strategy_legs(change):
+    leg = dict(side=-1, kind="CE", offset=0, ratio=1)
+    with pytest.raises(ValueError):
+        strategy_backtest._normalize_leg({**leg, **change})
+    assert strategy_backtest._normalize_leg(leg)["Side"] == "Sell"
+
+
+def test_nonpositive_quantity_cannot_qualify_a_zero_volume_mark():
+    for qty in (0, -1, .5, False, float("nan")):
+        assert not strategy_backtest.valid_price([1, 1, 1, 1, 0], 3, fill=True, quantity=qty)
+
+
 def test_new_entries_pin_master_units_through_marks_and_fees():
     from test_decision_receipts import capture, trace
     report = capture(depth=80)

@@ -9,13 +9,28 @@ from volatility_lab.forecasting.expiry_forecast import _completed_history, _trai
 from volatility_lab.forecasting.forecast import HORIZON_CAP, fit_garch
 
 
+def _session_date(value):
+    """A date means a completed session. Intraday timestamps have no such guarantee."""
+    stamp = pd.Timestamp(value)
+    if pd.isna(stamp) or stamp.tz is not None or stamp != stamp.normalize():
+        raise ValueError("Require a session date without an intraday clock")
+    return stamp.date()
+
+
+def _daily(frame):
+    data = validate_ohlc(frame)
+    if data.index.tz is not None or not data.index.equals(data.index.normalize()):
+        raise ValueError("Intraday observations cannot supply a daily close")
+    return data
+
+
 def predict(training, horizons):
     """Fit every conditional model on precisely the same completed return vector."""
     horizons = tuple(horizons)
     if (not horizons or any(type(h) is not int or not 1 <= h <= HORIZON_CAP for h in horizons)
             or len(set(horizons)) != len(horizons)):
         raise ValueError("Invalid sessions")
-    frame = validate_ohlc(training)
+    frame = _daily(training)
     if len(frame) != TRAINING_RETURNS + 1:
         raise ValueError("Require the entire matched window")
     frame = _completed_history(frame, frame.index[-1].date())
@@ -41,9 +56,9 @@ def predict(training, horizons):
 
 def score_origin(frame, origin, targets, predictor=predict):
     """Use the exchange clock to count sessions. No interpolation of a missing close."""
-    data = validate_ohlc(frame)
-    start = pd.Timestamp(origin).date()
-    ends = [pd.Timestamp(d).date() for d in targets]
+    data = _daily(frame)
+    start = _session_date(origin)
+    ends = [_session_date(d) for d in targets]
     if not ends or len(ends) != len(set(ends)) or start not in data.index.date:
         raise ValueError("Invalid evaluation dates")
     dates = sessions(start, max(ends))
@@ -54,9 +69,20 @@ def score_origin(frame, origin, targets, predictor=predict):
     if list(future.index.date) != dates:
         raise ValueError("Missing evaluation session")
     training = data.loc[:str(start)].tail(TRAINING_RETURNS + 1).copy()
-    result = predictor(training, horizons)
-    if result["through"] != str(start) or result["Training SHA256"] != _training_receipt(training)["Training SHA256"]:
+    if len(training) != TRAINING_RETURNS + 1:
+        raise ValueError("Require the entire matched window")
+    training = _completed_history(training, start)
+    expected = _training_receipt(training)
+    result = predictor(training, horizons.copy())
+    if (result["through"] != str(start) or result["returns"] != TRAINING_RETURNS or
+            any(result.get(k) != v for k, v in expected.items())):
         raise ValueError("Training receipt mismatch")
+    if set(result["forecasts"]) != set(horizons):
+        raise ValueError("Unmatched forecast horizons")
+    for values in result["forecasts"].values():
+        if set(values) != {"EGARCH", "GARCH", "HV30"} or not all(
+                not isinstance(v, bool) and np.isfinite(v) and v > 0 for v in values.values()):
+            raise ValueError("Unmatched model scores")
     squares = np.diff(np.log(future.Close.to_numpy())) ** 2
     scores = {}
     for h, target in zip(horizons, ends):
