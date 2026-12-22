@@ -148,6 +148,27 @@ def choose(cloud, google):
     return "D1" if cloud else "Google" if google else None
 
 
+def next_quality(rec, identity, point, raw, minute):
+    """One mutually exclusive state per minute of the actual second expiry."""
+    if point and point[2] is not None:
+        return "paired"
+    if rec:
+        node = next(n for n in rec["data"] if n["strike_price"] == identity[0])
+        call, put = (a.positive(node[k]["option_greeks"].get("iv")) for k in a.SIDES)
+        return "callOnly" if call else "putOnly" if put else "neither"
+    if raw is None:
+        return "missingChain"
+    if not valid_clock(raw, minute):
+        return "invalidClock"
+    return "invalidChain"
+
+
+def valid_clock(row, minute):
+    start, end = row.get("requested_ms"), row.get("received_ms")
+    return (type(start) is int and type(end) is int and row.get("minute") == minute
+            and minute <= start <= end < minute + a.MIN)
+
+
 def observation(rec, key):
     row = next(r for r in rec["data"] if r["strike_price"] == key[0])
     sides = [row[s]["option_greeks"].get("iv") for s in a.SIDES]
@@ -244,6 +265,7 @@ def build(sym, day, periods, until, native, db, archive, root):
         desk["window"] = dict(start=slots[0], end=slots[-1])
     absent = defaultdict(set)
     counts = defaultdict(int)
+    second = defaultdict(lambda: defaultdict(int))
     group = "primary" if sym in a.GROUPS["primary"] else "secondary"
     basis_files = []
     offset = 0
@@ -357,6 +379,19 @@ def build(sym, day, periods, until, native, db, archive, root):
                             counts["ivOnlyRecords"] += 1
                     except a.BAD:
                         absent["missingBackupIVReceipts"].add(t)
+                if i == 1:
+                    # Already decoded in memory. No extra reads or attempt to pair different ticks.
+                    quality = second[exp]
+                    quality["expected"] += 1
+                    quality[next_quality(rec, identity, point, raw, t)] += 1
+                    if raw is not None and not valid_clock(raw, t):
+                        quality["rejectedChainClocks"] += 1
+                    if compact is not None and not valid_clock(compact, t):
+                        quality["rejectedReceiptClocks"] += 1
+                    if line.get("ivOnly"):
+                        quality["receiptPairs"] += 1
+                    elif src == "Google":
+                        quality["googleChains"] += 1
                 if i == 0:
                     if not point or point[2] is None:
                         absent["missingFrontIV"].add(t)
@@ -399,6 +434,14 @@ def build(sym, day, periods, until, native, db, archive, root):
               "cloudChains", "googleFallbackChains"):
         counts.setdefault(k, 0)
     stats = dict(counts, expectedMinutes=len(slots), **{k: a.ranges(v) for k, v in absent.items()})
+    stats["nextByExpiry"] = {exp: dict(q) for exp, q in second.items()}
+    stats["nextUnavailable"] = sum(q["expected"] - q.get("paired", 0) for q in second.values())
+    for exp, q in second.items():
+        a.write_summary(f'{sym} · next {exp} · pairs {q.get("paired", 0)}/{q["expected"]} · '
+                        f'call only {q.get("callOnly", 0)} · put only {q.get("putOnly", 0)} · '
+                        f'neither {q.get("neither", 0)} · absent chain {q.get("missingChain", 0)} · '
+                        f'invalid chain {q.get("invalidChain", 0)} · '
+                        f'rejected clocks {q.get("rejectedChainClocks", 0) + q.get("rejectedReceiptClocks", 0)}')
     stats.update(review)
     stats["exportBytes"] = sum(f.get("size", 0) for f in [receipt, *manifest["files"]])
     evidence["quality"] = stats.copy()

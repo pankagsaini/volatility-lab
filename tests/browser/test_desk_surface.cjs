@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const at = Date.parse('2026-12-18T10:00:10+05:30');
 const clock = class extends Date { static now(){return at+3600000;} };
-const {reading,plot,forwardMark} = vm.runInNewContext(fs.readFileSync(
+const {reading,plot,forwardMark,smileView} = vm.runInNewContext(fs.readFileSync(
   path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+'; DeskSurface',{Date:clock});
 const row = {symbol:'TEST',spot:10000,atm:10000,expiry:'2026-12-22',kind:'Weekly',
   sessionDate:'2026-12-18',rate:.06,tCal:4/365,lotSize:10,ivCapturedAt:at,
@@ -27,6 +27,15 @@ assert.equal(v.forward.pairs,7);
 assert.equal(forwardMark(row).value,v.forward.value);
 assert(Math.abs(v.forward.value-10055)<1e-8);
 assert.equal(v.strike,10050);
+assert.equal(smileView(row,'median').strike,10050);
+for(const p of ['open','15','30','60','close']){
+  const spot=smileView(row,p);
+  assert.equal(spot.source,'Spot');
+  assert.equal(spot.strike,10000);
+  assert.equal(spot.marks[2].iv,reading(row,true).marks[2].iv);
+  assert.equal(smileView({...row,atmEvidence:false},p).marks[2],null);
+}
+assert.equal(JSON.stringify(row),before);
 assert.deepEqual(Array.from(v.marks,m=>m.iv),[23,19,13,14,16]);
 assert.equal(v.rr,5);
 assert.equal(v.bf,3.5);
@@ -369,6 +378,8 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
     assert.deepEqual([...chart(period).data.datasets[0].data],[27,24,19,16,21]);
   }
   assert.equal(chart('close').baseline.raw[2],17);
+  assert.match(chart('close').caption,/Missing 25Δ P/);
+  assert.equal(chart('close').baseline.mean[1],null);
   close.at-=60000;
   assert(!chart('close').baseline);
   assert.equal(JSON.stringify(row),before);

@@ -417,6 +417,15 @@ const DeskSurface = (() => {
     return out;
   }
 
+  // The intraday archive and prior close use the nearest spot strike.
+  // Re-read the current broker's own chain on that basis for timed mode only.
+  // The header and the DTE median retain their established forward convention.
+  function smileView(row,period,now=Date.now()) {
+    const view=display(row,now);
+    if (period==='median' || view.stale || view.source==='Spot') return view;
+    return {...reading(row,true),stale:false};
+  }
+
   function timeComparison(r,symbol,view,history,period,now=Date.now()) {
     const broker='Upstox';
     const at=ms(r.ivCapturedAt||r.snapshotId), current=view.marks[2]?.iv;
@@ -429,10 +438,14 @@ const DeskSurface = (() => {
     // Compare only the same index, expiry and session. The latest available
     // timestamp is a freshness diagnostic, never a replacement for the target.
     const timed=period!=='close';
-    let latest=0;
+    let latest=0, tail=0;
     if(timed && archive.day===r.sessionDate){
       for(const row of archive.rows.values()){
-        if(row.symbol===symbol && row.expiry===r.expiry && row.at<=at)latest=Math.max(latest,row.at);
+        if(row.symbol===symbol && row.expiry===r.expiry){
+          // Later metadata can explain retention, never supply a comparison quote.
+          tail=Math.max(tail,row.at);
+          if(row.at<=at)latest=Math.max(latest,row.at);
+        }
       }
     }
     const lag=latest ? minuteOf(at)-minuteOf(latest) : 0;
@@ -458,7 +471,9 @@ const DeskSurface = (() => {
       mark=archive.day===r.sessionDate && archive.rows.get([symbol,r.expiry,target].join('|'));
       if (!mark || mark.at>=at) {
         const when=timeLabel(target*minuteMs).slice(0,5)+' IST';
-        const status=archive.next===Infinity?'Loading':archive.failed?'Unavailable':'No observation';
+        const outside=!opening && tail && target<minuteOf(tail)-90;
+        const status=archive.next===Infinity?'Loading':archive.failed?'Unavailable':
+          outside?'Outside retained window':latest && target>minuteOf(latest)?'Awaiting publication':'No observation';
         return missing(['Upstox',when,status,age].filter(Boolean).join(' · '));
       }
     }
@@ -467,10 +482,11 @@ const DeskSurface = (() => {
       const result=current+(x-values[2]);
       return positive(result)?result:null;
     });
+    const missingWings=['10Δ P','25Δ P','ATM','25Δ C','10Δ C'].filter((_,i)=>!positive(values[i]));
     const caption=[broker,dayLabel(mark.at),timeLabel(mark.at)+' IST',
       mark.source+' ATM'+(mark.strike?' '+mark.strike.toLocaleString('en-IN'):''),
       'ATM-adjusted',mark.interpolated && 'Interpolated',
-      mark.indicative && 'Indicative',age].filter(Boolean).join(' · ');
+      mark.indicative && 'Indicative',missingWings.length && 'Missing '+missingWings.join(', '),age].filter(Boolean).join(' · ');
     return {label:broker+' · '+label,mean,raw:values,metrics:skewMetrics(values),caption,adjusted:true,at:mark.at};
   }
 
@@ -536,5 +552,5 @@ const DeskSurface = (() => {
   }
   const forwardMark = r => forward(r,r.chain || []);
   return {reading,labels,typical,plot,upstoxHistory,drawValues,forwardMark,display,closeWindow,
-    parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges};
+    parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges,smileView};
 })();
