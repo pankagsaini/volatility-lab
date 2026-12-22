@@ -426,6 +426,17 @@ const DeskSurface = (() => {
         r.symbol && r.symbol!==symbol) return missing('Waiting for paired ATM');
     const hours=marketMinutes(r.sessionDate);
     if (!hours) return missing('Session time unavailable');
+    // Compare only the same index, expiry and session. The latest available
+    // timestamp is a freshness diagnostic, never a replacement for the target.
+    const timed=period!=='close';
+    let latest=0;
+    if(timed && archive.day===r.sessionDate){
+      for(const row of archive.rows.values()){
+        if(row.symbol===symbol && row.expiry===r.expiry && row.at<=at)latest=Math.max(latest,row.at);
+      }
+    }
+    const lag=latest ? minuteOf(at)-minuteOf(latest) : 0;
+    const age=lag>6 ? 'History to '+timeLabel(latest).slice(0,5)+' IST ('+lag+'m behind)' : '';
     let mark,label;
     if (period==='close') {
       const prior=TradingSessions.previous(r.sessionDate);
@@ -448,7 +459,7 @@ const DeskSurface = (() => {
       if (!mark || mark.at>=at) {
         const when=timeLabel(target*minuteMs).slice(0,5)+' IST';
         const status=archive.next===Infinity?'Loading':archive.failed?'Unavailable':'No observation';
-        return missing('Upstox · '+when+' · '+status);
+        return missing(['Upstox',when,status,age].filter(Boolean).join(' · '));
       }
     }
     const values=mark.values, mean=values.map(x=>{
@@ -459,7 +470,7 @@ const DeskSurface = (() => {
     const caption=[broker,dayLabel(mark.at),timeLabel(mark.at)+' IST',
       mark.source+' ATM'+(mark.strike?' '+mark.strike.toLocaleString('en-IN'):''),
       'ATM-adjusted',mark.interpolated && 'Interpolated',
-      mark.indicative && 'Indicative'].filter(Boolean).join(' · ');
+      mark.indicative && 'Indicative',age].filter(Boolean).join(' · ');
     return {label:broker+' · '+label,mean,raw:values,metrics:skewMetrics(values),caption,adjusted:true,at:mark.at};
   }
 
@@ -473,7 +484,9 @@ const DeskSurface = (() => {
     document.getElementById('skewColumn').textContent=isMedian?'Median':'Upstox';
     document.getElementById('skewNote').textContent=isMedian ?
       'Raw IV · RR put − call · BF vs ATM · paired medians' :
-      (actualBroker==='Nubra'?'Nubra − Upstox · ':'')+'Raw IV · RR put − call · BF vs ATM';
+      (actualBroker==='Nubra'?'Nubra − Upstox · ':'')+
+      (view?.source==='Future'||view?.source==='Parity'?'Forward vs spot ATM · ':'Spot ATM · ')+
+      'Raw IV · RR put − call · BF vs ATM';
     host.innerHTML=skewNames.map((name,i)=>{
       const a=actual[i], b=ref[i], unit=i?'':'%';
       const d=Number.isFinite(a)&&Number.isFinite(b)?a-b:null;

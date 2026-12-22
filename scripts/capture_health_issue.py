@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -18,7 +19,7 @@ def gh(method, endpoint, data=None, paginate=False):
     return json.loads(result.stdout)
 
 
-def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False):
+def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False, day=None):
     owner = repo.split("/")[0]
     marker = "<!-- volatility-lab-capture-health" + ("-test" if test else "") + " -->"
     title = "Capture health notification test" if test else "Capture or published market data needs attention"
@@ -32,6 +33,12 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplet
     pages = api("GET", collection + "?state=open&creator=github-actions%5Bbot%5D&per_page=100", paginate=True)
     existing = next((issue for page in pages for issue in page if "pull_request" not in issue
                      and marker in (issue.get("body") or "")), None)
+    if recovery and day and existing and not incomplete:
+        # A healthy later session cannot resolve an earlier missing observation.
+        # Keep a bounded per-date pointer until that same date is rechecked.
+        previous = {m for m in re.findall(r"(?m)^- (\d{4}-\d\d-\d\d) ", existing["body"]) if m != day}
+        findings = [*findings, *(d+" unresolved archive evidence. Review the dated recovery report."
+                                  for d in sorted(previous))]
     if incomplete:
         # A failed check cannot establish recovery. Keep outstanding alerts until
         # a complete report can replace them, even if this report is empty.
@@ -79,9 +86,13 @@ def main(argv=None, *, api=gh):
         except (OSError, ValueError):
             issues = ["The capture health workflow did not produce a readable report."]
             incomplete = True
+    day = os.environ.get("RECOVERY_DAY") if args.recovery else None
+    gaps = args.recovery and any(" incomplete evidence. Front IV " in issue for issue in issues)
     reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification,
-              continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery)
-    return int(incomplete)
+              continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery, day=day)
+    if gaps:
+        print("::error::Archive processing finished with incomplete market evidence.")
+    return int(incomplete or gaps)
 
 
 if __name__ == "__main__":

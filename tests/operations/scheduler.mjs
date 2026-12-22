@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {generateKeyPairSync, verify} from 'node:crypto';
-import worker,{tick,installationToken} from '../../operations/worker.mjs';
+import {readFileSync} from 'node:fs';
+import worker,{tick,installationToken,workAt,publishHistory} from '../../operations/worker.mjs';
 const now=Date.parse('2026-12-14T05:11:00Z');
 const run=(age,status='completed')=>({status,conclusion:'success',actor:{login:'volatility-lab-scheduler[bot]'},
   display_title:'Cloudflare backup',created_at:new Date(now-age*60000).toISOString()});
@@ -79,3 +80,37 @@ receipt=run(2);
 assert.equal(await exercise(),'current');
 assert.deepEqual([enables,dispatches,issued],[1,1,4]);
 console.log('503 -> re-enabled once -> dispatched once -> pending -> healthy. App scope and key checks passed.');
+
+{
+  const source=readFileSync(new URL('../../operations/wrangler.toml',import.meta.url),'utf8');
+  const crons=JSON.parse(source.match(/^crons = (.*)$/m)[1]);
+  assert.equal(crons.length,1);
+  const minutes=crons[0].split(' ')[0].split(',').map(Number);
+  assert.equal(new Set(minutes).size,12);
+  let health=0,skew=0;
+  for(let i=0;i<7*1440;i++){
+    const t=Date.parse('2026-12-21T00:00Z')+i*60000;
+    const jobs=workAt(t,t+100);
+    const mins=i%1440;
+    assert.equal(jobs.health,i%15===11);
+    assert.equal(jobs.skew,i<5*1440 && mins>=227 && mins<=617 && (mins-227)%6===0);
+    if(jobs.health||jobs.skew)assert(minutes.includes(i%60));
+    if(jobs.health)health++;
+    if(jobs.skew)skew++;
+    assert(!workAt(t,t+60000).skew);
+  }
+  assert.equal(health,672);
+  assert.equal(skew,330);
+  const fake=async(url,init)=>{
+    assert.equal(url,'https://api.github.com/repos/pankagsaini/volatility-lab/actions/workflows/skew-minute.yml/dispatches');
+    assert.equal(init.method,'POST');
+    assert.equal(init.redirect,'manual');
+    assert.deepEqual(JSON.parse(init.body),{ref:'master'});
+    return new Response(null,{status:204});
+  };
+  assert.equal(await publishHistory('dummy',fake),'requested');
+  for(const status of [307,401,403,429,503]){
+    await assert.rejects(publishHistory('dummy',async()=>new Response(null,{status})),/dispatch returned/);
+  }
+  console.log('Full week passed. 672 health checks and 330 bounded publication requests.');
+}

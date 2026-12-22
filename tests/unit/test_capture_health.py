@@ -360,3 +360,34 @@ class TestIssues(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_recovery_requires_same_day_evidence(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("CHECK_OUTCOME", "success")
+    monkeypatch.setenv("RECOVERY_DAY", "2026-12-21")
+    path = tmp_path / "alerts.json"
+    args = ["--report", str(path), "--recovery"]
+    issue = {}
+
+    def api(method, endpoint, body=None, paginate=False):
+        if method == "GET":
+            return [[issue]] if issue else [[]]
+        if method == "POST":
+            issue.update(number=2, state="open", assignees=[{"login": "owner"}])
+        if "state" in body:
+            issue["state"] = body["state"]
+        else:
+            issue["body"] = body["body"]
+        return issue
+
+    path.write_text('["2026-12-21 NIFTY incomplete evidence. Front IV 315/391, complete 305/391."]')
+    assert notify(args, api=api) == 1
+    assert issue["state"] == "open"
+    path.write_text("[]")
+    monkeypatch.setenv("RECOVERY_DAY", "2026-12-22")
+    assert notify(args, api=api) == 0
+    assert issue["state"] == "open" and "2026-12-21 unresolved" in issue["body"]
+    monkeypatch.setenv("RECOVERY_DAY", "2026-12-21")
+    assert notify(args, api=api) == 0
+    assert issue["state"] == "closed"

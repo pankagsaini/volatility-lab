@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import {clock,dateIST,get,minute,put,schedule,symbols} from './archive.mjs';
 import {checkPublication,publication} from './publication.mjs';
 import {archive,part,writeIndex} from './transfer.mjs';
-import {heartbeat,inspect,compare,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
+import {captureStatus,heartbeat,inspect,compare,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
 
 import {opening,closing,verifyClose} from './health.mjs';
 
@@ -116,11 +116,11 @@ export default {
         }
       }catch{findings.push('publication unavailable');}
     }
-    const status={at:now,active:active.length,archive:outcome,findings};
-    if(!env.HEARTBEAT)findings.push('monitor unconfigured');
-    try{await put(env.NIFTY,'continuity/status',status);}catch{findings.push('status unavailable');}
+    const status=captureStatus({at:now,active:active.length,archive:outcome,findings});
+    if(!env.HEARTBEAT)status.findings.push('monitor unconfigured');
+    try{await put(env.NIFTY,'continuity/status',status);}catch{status.findings.push('status unavailable');}
     await heartbeat(env,status);
-    if(findings.length)throw Error('Review daily status');
+    if(status.findings.length)throw Error('Review daily status');
   },
   fetch(){return new Response(null,{status:404});}
 };

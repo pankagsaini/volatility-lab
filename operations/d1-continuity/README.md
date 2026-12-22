@@ -57,3 +57,7 @@ Check `continuity/backlog` in the NIFTY database. An unsealed prior session stay
 A lease is acquired before a block or manifest write. SQLite compares the lease again inside the same transaction as each receipt and cursor update. A delayed worker can no longer overwrite a newer receipt. Two timed-out requests can still leave unused content-addressed objects on Drive, which must remain subject to receipt reconciliation.
 
 The offline regression runs as part of `node tests/operations/d1-continuity.mjs` with Node 22.15+ or Node 24. Run it without any broker or provider credentials. It uses temporary in-memory SQLite and a synthetic Drive service. Before any provider release, check actual CPU, D1 and task budgets separately and preserve a verified rollback.
+
+## Optional stream diagnostics
+
+The combined capture and Drive heartbeat treats known Nubra startup, publisher, comparison and close labels as advisory while unattended broker renewal is on hold. They remain visible under advisory in continuity/status. A healthy heartbeat only confirms the essential monitored paths. Capture, Google, archive, website reachability, publication, model and unknown errors still fail the check. This preserves the primary DOWN transition during an optional stream outage. No additional alert endpoint or credentials are used.

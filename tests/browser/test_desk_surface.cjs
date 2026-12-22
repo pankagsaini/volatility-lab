@@ -339,10 +339,15 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
     const result=ref(p);
     assert.equal(result.at,slot(n)+13000);
     assert.match(result.caption,/Upstox/);
+    assert.match(result.caption,/History to 10:15 IST \(15m behind\)/);
+    assert.match(result.caption,/Spot ATM/);
     assert.deepEqual([...result.mean],[29,25,19,20,null]);
     assert.deepEqual([...result.metrics],[13,5,3.5,null,null]);
   }
   assert(!ref('15',{...r,expiry:'2026-12-29'}).mean);
+  assert.doesNotMatch(ref('15',{...r,expiry:'2026-12-29'}).caption,/History to/);
+  assert.match(ref('15',{...r,ivCapturedAt:current+60000}).caption,/16m behind/);
+  assert(!ref('15',{...r,ivCapturedAt:current+60000}).mean);
   assert(!ref('open',{...r,sessionDate:'2026-12-19',ivCapturedAt:current+86400000}).mean);
   assert.match(ref('30',{...r,ivCapturedAt:current+60000}).caption,/10:01 IST/);
   for(const bad of [

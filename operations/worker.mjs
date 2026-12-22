@@ -75,10 +75,42 @@ export async function tick(now, token, request = fetch) {
   return "dispatched";
 }
 
+// The old schedule is a subset of the new one. On a delayed event we
+// still check health, but never spend a different minute's publication slot.
+export function workAt(t, now) {
+  const d = new Date(t), minute = d.getUTCMinutes();
+  const health = [11,26,41,56].includes(minute);
+  const ist = (d.getUTCHours()*60 + minute + 330) % 1440;
+  const skew = [1,2,3,4,5].includes(d.getUTCDay()) && ist>=557 && ist<=947 &&
+    (ist-557)%6===0 && now>=t && Math.floor(t/60000)===Math.floor(now/60000);
+  return {health,skew};
+}
+
+export async function publishHistory(token, request=fetch) {
+  if (!token) throw new Error('Missing GitHub Actions authorization');
+  // Do not re-enable a workflow paused by its owner. The existing guard in
+  // the workflow deduplicates this with native cron and health catch-up.
+  const response = await request('https://api.github.com/repos/'+repo+'/actions/workflows/skew-minute.yml/dispatches',{
+    method:'POST', redirect:'manual', signal:AbortSignal.timeout(15000),
+    headers:headers(token), body:JSON.stringify({ref:'master'})
+  });
+  if (!response.ok) throw new Error('History dispatch returned '+response.status);
+  await response.body?.cancel();
+  return 'requested';
+}
+
 export default {
   async scheduled(event, env) {
     const now = Date.now();
-    console.log(await tick(now, await installationToken(now, env)));
+    const {health,skew}=workAt(event.scheduledTime,now);
+    if(!health && !skew)return;
+    const token=await installationToken(now,env);
+    const outcomes=await Promise.allSettled([
+      health ? tick(now,token) : 'idle',
+      skew && workAt(event.scheduledTime,Date.now()).skew ? publishHistory(token) : 'idle'
+    ]);
+    console.log(JSON.stringify({health:outcomes[0].value||'failed',skew:outcomes[1].value||'failed'}));
+    if(outcomes.some(r=>r.status==='rejected'))throw new Error('Scheduler dispatch failed');
   },
   fetch() { return new Response(null,{status:404}); }
 };

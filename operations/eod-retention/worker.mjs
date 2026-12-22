@@ -15,6 +15,10 @@ export function target(event,now,lane=0) {
   if(offset<0||offset>=240)return null;
   const day=dateIST(t-6*dayMs);
   if(day<firstExport)return null;
+  return segment(day,t,lane,offset);
+}
+
+function segment(day,t,lane,offset) {
   const group=lanes[lane],span=2*group.length;
   return {symbol:group[offset%group.length],day,start:Math.floor(offset/group.length)*span,
     span,cutoff:t-5*dayMs,t};
@@ -127,6 +131,20 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now) {
   const meter={reads:0,writes:0};
   const previous=await read(control,key,meter);
   if(previous?.locked || previous?.tick>=job.t)return 'held';
+  // Advance once per *completed* visit, never once per elapsed minute.
+  // Spare ticks can absorb missed starts. Never change the target date,
+  // issue a second visit or retry a locked, invalid or unsealed segment.
+  const offset=(job.t%dayMs)/minute-19*60;
+  const cursor=previous===null?0:previous.next;
+  if(previous!==null){
+    // Do not guess progress for a pre-upgrade or malformed record.
+    const elapsed=(previous.tick%dayMs)/minute-19*60;
+    check(previous.locked===false && Number.isSafeInteger(previous.tick) &&
+      job.t-previous.tick===(offset-elapsed)*minute && Number.isInteger(elapsed) &&
+      elapsed>=0 && elapsed<offset && Number.isSafeInteger(cursor) &&
+      cursor>=1 && cursor<=elapsed+1,'Invalid maintenance cursor');
+  }
+  const visit=segment(job.day,job.t,lane,cursor);
   const locked=JSON.stringify({tick:job.t,locked:true});
   const claim=previous===null?
     control.prepare('INSERT OR IGNORE INTO daily(id,data) VALUES(?,?)').bind(key,locked):
@@ -134,8 +152,9 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now) {
   const result=await claim.run();
   charge(meter,result,2,1);
   if(result.meta.changes!==1)return 'held';
-  const status=await expire(env,job,meter,wall);
-  const record=JSON.stringify({tick:job.t,locked:false,status,reads:meter.reads,writes:meter.writes});
+  const status=await expire(env,visit,meter,wall);
+  const record=JSON.stringify({tick:job.t,locked:false,next:cursor+1,status,
+    reads:meter.reads,writes:meter.writes});
   const released=await control.prepare('UPDATE daily SET data=? WHERE id=? AND data=?').bind(record,key,locked).run();
   charge(meter,released,2,1);
   check(released.meta.changes===1);

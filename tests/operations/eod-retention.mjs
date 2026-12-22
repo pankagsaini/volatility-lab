@@ -121,7 +121,29 @@ for(const s of names){
 }
 assert(reads<=192000 && writes<=30000);
 assert.equal(await run(env),'held');
+// Omit 42 ticks, including the first, in both lanes. 198 completed
+// visits still cover all 391 minutes for each symbol. No extra dispatch.
+for(const s of names){
+  setup(s);
+  for(const n of [0,1,193,390])insert(s,slots[n],dates[1]);
+}
+for(let n=0;n<240;n++){
+  if(n<210 && n%5===0)continue;
+  for(const lane of [0,1]){
+    const status=await maintain(env,event(n),event(n).scheduledTime+20,lane);
+    assert(['finished','checked'].includes(status));
+    assert.equal(await maintain(env,event(n),event(n).scheduledTime+30,lane),'held');
+  }
+}
+for(const s of names)assert.equal(count(s),6+16*2);
 const before=count();
+for(const next of [undefined,-1,0,2.5,2,900]){
+  setup('NIFTY');
+  env.NIFTY.sql.prepare('INSERT INTO daily VALUES(?,?)').run('retention/v2/'+day+'/0',
+    JSON.stringify({tick:night,locked:false,next}));
+  await assert.rejects(run(env,1),/Invalid maintenance cursor/);
+  assert.equal(count(),before);
+}
 setup('NIFTY',undefined,a=>{a.records[id].done=false});
 assert.equal(await run(env),'no sealed export');
 for(const change of [

@@ -2,6 +2,12 @@
 
 The private `vl-eod-retention` Worker is the only writer that expires staging rows. Capture and export do not dispatch cleanup. Keep the existing 19:00–22:59 UTC trigger (00:30–04:29 IST). No broker, public endpoint, Drive credential or deployment token is needed at runtime.
 
+## Missed starts
+
+Each lane advances one segment per successful visit. Delayed, skipped or duplicate invocations cannot jump over unvisited work. In a 391-minute session the two lanes have 44 and 42 spare starts respectively. Each invocation still spends at most one original visit per lane. The cursor is held in the existing daily record, with no extra query. The record advances even on an unsealed or unverified segment, which remains protected.
+
+Activate between windows. A pre-upgrade or invalid cursor stops the lane for investigation. A crash leaves the lock closed. The worker never crosses into a different target date to retry. An outage beyond the spare capacity requires the independent read-only report and a separately reviewed recovery.
+
 ## Safety rules
 
 Each tick serves two independent groups. The first alternates NIFTY and SENSEX, four original minutes per visit. The second rotates BANKNIFTY, FINNIFTY and MIDCPNIFTY, six minutes per visit. Each symbol can cover up to 480 minutes in the same four hours. The target is the date six calendar days before the local run. A second check enforces strict age greater than five days. Dates before 17 December 2026 have no eligible sealed export.
