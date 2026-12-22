@@ -62,19 +62,27 @@ SCENARIO_PRESETS = {rule["name"]: preset_settings(code) for code, rule in PRESET
 
 def _normalize_leg(leg: dict) -> dict:
     """Ensure every leg dict carries both UI keys (Side/Type/Offset/Ratio) and engine keys (side/kind/offset/ratio)."""
-    if 'Side' in leg and 'side' not in leg:
-        side_num = 1 if str(leg['Side']).strip().lower() == 'buy' else -1
-        side_str = 'Buy' if side_num > 0 else 'Sell'
-    else:
-        side_raw = leg.get('side', -1)
-        if isinstance(side_raw, str):
-            side_num = 1 if side_raw.strip().lower() == 'buy' else -1
-        else:
-            side_num = 1 if int(side_raw) > 0 else -1
-        side_str = leg.get('Side', 'Buy' if side_num > 0 else 'Sell')
-    kind_str = str(leg.get('kind') or leg.get('Type') or 'CE').upper()
+    def side(value):
+        if not isinstance(value, bool) and value in (-1, 1):
+            return int(value)
+        action = str(value).strip().lower()
+        if action in ('sell', 'buy'):
+            return 1 if action == 'buy' else -1
+        raise ValueError('Invalid option direction')
+
+    side_num = side(leg.get('side', leg.get('Side', -1)))
+    if 'Side' in leg and side(leg['Side']) != side_num:
+        raise ValueError('Conflicting option directions')
+    side_str = 'Buy' if side_num > 0 else 'Sell'
+    kind_str = str(leg.get('kind', leg.get('Type', 'CE'))).strip().upper()
+    if kind_str not in ('CE', 'PE') or str(leg.get('Type', kind_str)).strip().upper() != kind_str:
+        raise ValueError('Invalid or conflicting option types')
     offset_val = float(leg.get('offset', leg.get('Offset', 0)))
-    ratio_val = int(leg.get('ratio', leg.get('Ratio', 1)))
+    if not math.isfinite(offset_val) or float(leg.get('Offset', offset_val)) != offset_val:
+        raise ValueError('Invalid or conflicting option offsets')
+    ratio_val = _positive_int(leg.get('ratio', leg.get('Ratio', 1)), 'Leg ratio')
+    if 'Ratio' in leg and _positive_int(leg['Ratio'], 'Leg ratio') != ratio_val:
+        raise ValueError('Conflicting leg ratios')
     return {
         'Side': side_str,
         'Type': kind_str,
@@ -102,9 +110,9 @@ def scenario_preset(name):
 def _positive_int(value, label: str = "Value") -> int:
     try:
         ivalue = int(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{label} must be a positive integer") from exc
-    if ivalue <= 0 or (isinstance(value, float) and not value.is_integer()):
+    if isinstance(value, bool) or ivalue <= 0 or (not isinstance(value, str) and ivalue != value):
         raise ValueError(f"{label} must be a positive integer")
     return ivalue
 
@@ -152,8 +160,9 @@ def validate(settings: dict) -> bool:
     exit_t = str(settings.get('exit', '15:15'))
     if entry >= exit_t:
         raise ValueError('Entry time must be earlier than Exit time.')
-    if int(settings.get('lots', 1)) < 1:
-        raise ValueError('Strategy lots must be at least 1.')
+    _positive_int(settings.get('lots', 1), 'Strategy lots')
+    for item in settings.get('legs') or ():
+        _normalize_leg(item)
     _finite_nonnegative(settings.get('slip_bps', 5.0), 'Slippage (bps)')
     _finite_nonnegative(settings.get('order_fee', 20.0), 'Order fee')
     _finite_nonnegative(settings.get('margin_per_lot', 0.0) or 0.0, 'Margin per lot')
@@ -179,8 +188,8 @@ def valid_price(bar, index=0, fill=False, quantity=None):
             return False
         if not fill:
             return True
-        return vol > 0 if quantity is None else vol >= float(quantity)
-    except (TypeError, ValueError):
+        return vol > 0 if quantity is None else vol >= _positive_int(quantity, 'Quantity')
+    except (TypeError, ValueError, OverflowError):
         return False
 
 

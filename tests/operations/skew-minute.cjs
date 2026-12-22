@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),z=require('node:zlib'),crypto=require
 const {session,unpack,collect,plan,prepare,decode}=require('../../scripts/publish_skew.cjs');
 const day='2026-12-18',expiry='2026-12-22',symbol='NIFTY',now=Date.parse(day+'T15:00:00+05:30');
 const clock=session(now),start=clock.open, at=start+18000;
-const {due,overdue}=require('../../scripts/publish_skew.cjs');
+const {due,overdue,reportAge}=require('../../scripts/publish_skew.cjs');
 const period=360000,first=start+120000;
 function job(id,time,event='schedule',conclusion=null){
   return {id,run_number:id,event,created_at:new Date(time).toISOString(),conclusion};
@@ -24,8 +24,21 @@ for(const t of [first-1,first+68*period])assert(!eligible(t,[job(1,t)]));
 assert.throws(()=>due(clock,{workflow_runs:[]},1,'schedule',1),/missing run/);
 assert(overdue(clock,null));
 const sample=at=>({schema:1,broker:'Upstox',day,blocks:[[symbol,Math.floor(at/60000)*60000,[[expiry,at,10000,false,[10,11,12,13,14]]]]]});
-assert(!overdue(clock,sample(now-period+1)));
-assert(overdue(clock,sample(now-period)));
+const all=at=>({...sample(at),blocks:['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']
+  .map(s=>[s,...sample(at).blocks[0].slice(1)])});
+assert(overdue(clock,sample(now-1000)));
+assert(!overdue(clock,all(now-period+1)));
+assert(overdue(clock,all(now-period)));
+const mixed=all(now-1000);
+mixed.blocks[0]=sample(now-period).blocks[0];
+mixed.blocks[1][2]=[];
+assert(overdue(clock,mixed));
+const ages=reportAge(clock,mixed);
+assert.deepEqual(ages.map(a=>a.seconds),[360,null,1,1,1]);
+assert.deepEqual(ages.map(a=>a.late),[true,true,false,false,false]);
+mixed.blocks.unshift(sample(now-1000).blocks[0]);
+assert.equal(reportAge(clock,mixed)[0].seconds,1);
+assert.throws(()=>overdue(clock,all(now+1)));
 console.log('68 shared slots, overlapping triggers, missed starts, failed attempts and six-minute freshness verified.');
 function fixture(change=()=>{}){
   const grid=[9800,9900,10000,10100,10200].map((k,i)=>({

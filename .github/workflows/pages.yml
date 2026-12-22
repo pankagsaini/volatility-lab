@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab'
     env:
       VL_CAPTURE_SOURCE: ${{ vars.VL_CAPTURE_SOURCE || 'cloudflare' }}
     runs-on: ubuntu-latest
@@ -258,6 +258,7 @@ jobs:
         with:
           path: docs
   deploy:
+    if: github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab'
     needs: build
     runs-on: ubuntu-latest
     permissions:

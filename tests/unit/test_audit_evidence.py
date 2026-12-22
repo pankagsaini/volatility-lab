@@ -152,7 +152,9 @@ def test_release_controls():
         for ref in re.findall(r'uses:\s+actions/[\w/-]+@(\S+)', text):
             assert re.fullmatch('[a-f0-9]{40}', ref), path
     pages = (workflows/'pages.yml').read_text()
-    assert "build:\n    if: github.ref == 'refs/heads/master'" in pages
+    for job in ('build', 'deploy'):
+        assert (f"{job}:\n    if: github.ref == 'refs/heads/master' && github.ref_protected && "
+                "github.repository == 'pankagsaini/volatility-lab'") in pages
     assert 'sha256sum index.html *.json' in pages and 'cmp -s homepage.html index.html' in pages
     assert 'test -s index-pilot-history.json' in pages
     ci = (workflows/'ci.yml').read_text()

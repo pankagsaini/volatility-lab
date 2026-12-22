@@ -31,7 +31,8 @@ def plan(now, cron):
         check(hm >= '2200' or hm < '0025')
         return 'before', today - (6 if hm < '0025' else 5)*DAY
     if cron == AFTER:
-        check('0500' <= hm < '0825')
+        # Until 05:30 IST the UTC date covering this cleanup has not ended.
+        check('0530' <= hm < '0825')
         return 'after', today - 6*DAY
     check(cron == 'manual' and (today.weekday() >= 5 or hm < '0825' or hm >= '1630'))
     # A one-off inventory is never used as a scheduled baseline.
@@ -47,7 +48,8 @@ def earlier(runs, target):
                 run['conclusion'] == 'success' and run['run_attempt'] == 1):
             continue
         start = datetime.fromisoformat(run['created_at']).astimezone(IST)
-        if start.date() == target + 5*DAY and start.hour >= 22:
+        if ((start.date() == target + 5*DAY and start.hour >= 22) or
+                (start.date() == target + 6*DAY and start.strftime('%H%M') < '0025')):
             candidates.append(count(run['id']))
     check(len(candidates) == 1)
     return candidates[0]
@@ -162,11 +164,37 @@ def predecessor(path, target, prior):
     doc = json.loads(path.read_bytes())
     check(doc['schema'] == 1 and doc['phase'] == 'before' and doc['target'] == target.isoformat())
     check(doc['run'] == prior and set(doc['indices']) == set(SYMBOLS))
+    times = []
     for field in ('started', 'finished'):
         t = datetime.fromisoformat(doc[field])
         check(t.tzinfo and plan(t.astimezone(IST), BEFORE) == ('before', target))
-    check(doc['started'] <= doc['finished'])
+        times.append(t)
+    check(times[0] <= times[1] and not doc.get('alerts'))
     return doc['indices']
+
+
+def evidence(report):
+    """Separate the row comparison from complete account and execution evidence."""
+    outcomes = report['outcomes']
+    metrics = report['usage']
+    if report['phase'] != 'after':
+        return 'observation_only'
+    if report['alerts'] or set(outcomes) != set(SYMBOLS):
+        return 'review_required'
+    if any(s not in ('already_empty', 'removed') for s in outcomes.values()):
+        return 'incomplete_comparison'
+    if 'removed' not in outcomes.values():
+        return 'no_removal_observed'
+    expected = (date.fromisoformat(report['target']) + 5*DAY).isoformat()
+    if metrics['day'] != expected or metrics['status'] != 'available':
+        return 'usage_unverified'
+    if any(metrics.get(k) is not False for k in ('d1ReadWarning', 'd1WriteWarning', 'workerWarning')):
+        return 'review_required'
+    if not metrics.get('retentionRequests') or metrics.get('retentionErrors') != 0:
+        return 'execution_unverified'
+    if metrics.get('continuityErrors') != 0:
+        return 'review_required'
+    return 'removal_and_usage_verified'
 
 
 def observe(now, cron, reader, snapshot, usage, base=None):
@@ -215,6 +243,7 @@ def observe(now, cron, reader, snapshot, usage, base=None):
     if any(metrics.get(k) for k in ('d1ReadWarning', 'd1WriteWarning', 'workerWarning', 'retentionErrors')):
         errors.append('Provider usage warning or overnight execution errors')
     report['alerts'] = errors
+    report['evidence'] = evidence(report)
     return report
 
 
@@ -241,6 +270,7 @@ def run():
     (folder/'report.json').write_text(json.dumps(result, indent=2)+'\n', encoding='utf8')
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
         print(f'## D1 retention · {phase} · {target} IST\n', file=out)
+        print('Evidence · '+result['evidence'].replace('_', ' '), file=out)
         for symbol, status in result['outcomes'].items():
             row = result['indices'].get(symbol, {})
             counts = [row[k]['eligible'] for k in ('chains','books')] if row.get('status') == 'sealed' else None
@@ -259,6 +289,8 @@ def run():
                 print(f"- {k} · {value if value is not None else 'unknown'}", file=out)
         for alert in result['alerts']:
             print(f'- {alert}', file=out)
+    if result['phase'] == 'after' and result['evidence'] != 'removal_and_usage_verified':
+        print('::warning::No joint confirmation of removal and usage. Review the evidence summary.')
     if result['usage']['status'] != 'available':
         print('::warning::Incomplete account analytics. Missing metrics are unknown, never zero.')
     if result['alerts']:

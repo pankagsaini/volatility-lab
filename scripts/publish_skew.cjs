@@ -218,11 +218,32 @@ function due(clock,listing,id,event,attempt) {
   return !list.some(r=>r.run_number<self.run_number&&r.conclusion!=='skipped'&&
     Date.parse(r.created_at)>=boundary);
 }
+function quoteTimes(clock,data) {
+  const latest=new Map();
+  if(data)for(const row of DeskSurface.parseMinutes(data,clock.day,clock.now).values()){
+    latest.set(row.symbol,Math.max(latest.get(row.symbol)||0,row.at));
+  }
+  return latest;
+}
 function overdue(clock,prior) {
-  if(!prior)return true;
-  DeskSurface.parseMinutes(prior,clock.day,clock.now);
-  // Require the newest available quote to be at least six minutes old.
-  return prior.blocks.every(b=>b[2].every(row=>row[1]<=clock.now-6*minute));
+  const latest=quoteTimes(clock,prior);
+  // A fresh symbol cannot conceal four stalled ones. The same shared slot
+  // and read limits still apply, including to incomplete opening exports.
+  return symbols.some(s=>!latest.has(s)||latest.get(s)<=clock.now-6*minute);
+}
+function reportAge(clock,data) {
+  const latest=quoteTimes(clock,data);
+  const ages=symbols.map(symbol=>{
+    const at=latest.get(symbol);
+    const seconds=at?Math.ceil((clock.now-at)/1000):null;
+    return {symbol,seconds,late:!at||at<=Math.min(clock.end,clock.now)-6*minute};
+  });
+  console.log('Latest Upstox quote age in seconds',JSON.stringify(ages));
+  if(clock.now>=clock.open+6*minute){
+    const late=ages.filter(a=>a.late).map(a=>a.symbol);
+    if(late.length)console.warn('::warning::Upstox quotes missing or six minutes behind for '+late.join(', '));
+  }
+  return ages;
 }
 function guard(clock,env) {
   if(!clock||clock.now<clock.open||clock.now>clock.end+35*minute)return;
@@ -234,7 +255,7 @@ function guard(clock,env) {
     return;
   }
   if(env.GITHUB_EVENT_NAME==='workflow_run'&&!overdue(clock,previous(clock.day).data)){
-    console.log('Latest reference is under six minutes old. No Drive read.');
+    console.log('All five references are under six minutes old. No Drive read.');
     return;
   }
   fs.appendFileSync(env.GITHUB_OUTPUT,'due=true\n');
@@ -255,7 +276,11 @@ async function run(mode) {
   const {base,data:prior}=previous(clock.day);
   const {files,get}=await drive(clock.day);
   const data=await collect(files,clock,prior,get);
-  const latest=new Map((data||prior)?.blocks.map(b=>[b[0],b[1]])||[]);
+  // Empty blocks can prove export progress but cannot prove quote freshness.
+  reportAge(clock,data||prior);
+  const latest=new Map();
+  for(const [symbol,start] of (data||prior)?.blocks||[])
+    latest.set(symbol,Math.max(latest.get(symbol)||0,start));
   if(clock.now>clock.open+15*minute){
     const lagging=symbols.filter(s=>(latest.get(s)||0)<Math.min(clock.now,clock.end)-15*minute);
     if(lagging.length)console.warn('::warning::Upstox export lag for '+lagging.join(', '));
@@ -271,4 +296,4 @@ if(require.main===module)run(process.argv[2]).catch(error=>{
   console.error('Minute publication stopped at '+message);
   process.exitCode=1;
 });
-module.exports={due,overdue,session,unpack,collect,plan,prepare,decode,summarize,write};
+module.exports={due,overdue,session,unpack,collect,plan,prepare,decode,summarize,write,reportAge};

@@ -48,3 +48,33 @@ def test_reject_truncated_training_and_incomplete_targets():
     for targets in ([df.Date[754]], [df.Date[755]]*2, [pd.Timestamp("2027-01-25")]):
         with pytest.raises(ValueError):
             m.score_origin(df, df.Date[754], targets)
+
+
+def test_intraday_cutoff_cannot_consume_the_same_evening_close():
+    df = sample()
+    origin, end = df.Date[754], df.Date[755]
+    for start, target in ((origin + pd.Timedelta(hours=10), end), (origin, end + pd.Timedelta(hours=12))):
+        with pytest.raises(ValueError, match="session date"):
+            m.score_origin(df, start, [target])
+    df.loc[754, "Date"] += pd.Timedelta(hours=9)
+    with pytest.raises(ValueError, match="Intraday"):
+        m.score_origin(df, origin, [end])
+
+
+@pytest.mark.parametrize("case", ["mutation", "missing", "nonfinite", "horizon", "short"])
+def test_reject_unmatched_scores(case):
+    df = sample()
+
+    def broken(frame, horizons):
+        values = dict(EGARCH=.01, GARCH=.01, HV30=.01)
+        if case == "mutation":
+            frame.iloc[-1, frame.columns.get_loc("Close")] *= 2
+        elif case == "missing":
+            del values["GARCH"]
+        elif case == "nonfinite":
+            values["HV30"] = float("nan")
+        return dict(through=str(frame.index[-1].date()), **m._training_receipt(frame),
+                    returns=749 if case == "short" else 750, forecasts={2 if case == "horizon" else 1: values})
+
+    with pytest.raises(ValueError):
+        m.score_origin(df, df.Date[754], [df.Date[755]], predictor=broken)
