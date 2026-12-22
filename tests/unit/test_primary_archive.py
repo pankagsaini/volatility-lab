@@ -134,3 +134,26 @@ def test_recorded_atm_rejects_order_dependent_or_unbracketed_spots():
     assert read() is None
     rows.pop()
     assert read() is None
+
+
+@pytest.mark.parametrize("call,put,result", [
+    (0, 10, "putOnly"), (12, 0, "callOnly"), (None, 0, "neither"), (12, 10, "paired"),
+])
+def test_next_expiry_does_not_pair_across_minutes(call, put, result):
+    node = {"strike_price": 100, "call_options": {"option_greeks": {"iv": call}},
+            "put_options": {"option_greeks": {"iv": put}}}
+    rec = {"data": [node], "retrieved_at": p.stamp(T)}
+    ident = (100, "ce", "pe")
+    assert p.next_quality(rec, ident, p.observation(rec, ident), None, T) == result
+
+
+def test_next_missing_is_not_an_unquoted_leg_or_a_clock_failure():
+    def classify(raw):
+        return p.next_quality(None, None, None, raw, T)
+    good = {"minute": T, "requested_ms": T, "received_ms": T + 59999}
+    assert classify(None) == "missingChain"
+    assert classify(good) == "invalidChain"
+    assert classify(dict(good, received_ms=T + 60000)) == "invalidClock"
+    assert classify(dict(good, requested_ms=T - 1)) == "invalidClock"
+    assert classify(dict(good, minute=T - 60000)) == "invalidClock"
+    assert p.next_quality(None, None, [T, 100, 17], None, T) == "paired"

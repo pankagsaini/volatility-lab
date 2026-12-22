@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-qYPRmewIyoni5o/45gfOlgiUwc6xmkzGey4YRX0IKr4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-sAE1lkzWfLWOh1A5YRm0XjoS69Em8JrtxAp2sBEuAJ8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -2098,7 +2098,8 @@
       function renderTab3Smile() {
         var r = currentRow();
         const snap = ExpiryChain.smileSnapshot(r);
-        const view = r && DeskSurface.display(r);
+        const period = document.getElementById('skewReference').value || 'median';
+        const view = r && DeskSurface.smileView(r,period);
         const shown = snap && view?.strike && snap.rows.some(n => n.k===view.strike) ? {...snap,atm:view.strike} : snap;
         window.smileChainDesk.show(shown);
         document.getElementById('smileChainTime').textContent = shown
@@ -2118,7 +2119,6 @@
             if (activeResTab==='smile') renderTab3Smile();
           });
         }
-        const period = document.getElementById('skewReference').value || 'median';
         if (['open','15','30','60'].includes(period) && !view.stale && view.marks[2]) {
           DeskSurface.loadMinutes(r.sessionDate,()=>{
             if (activeResTab==='smile') { renderTab3Smile(); }
