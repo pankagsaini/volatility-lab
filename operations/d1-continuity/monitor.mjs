@@ -96,6 +96,17 @@ export async function compare(env,symbol,day,mode='compare'){
     ws.accept();
   });
 }
+// Nubra is optional. Keep diagnostics in the existing status record.
+// Only the known, bounded broker messages are advisory. Unknowns fail closed.
+export function captureStatus(status) {
+  const advisory=[],findings=[];
+  for(const message of status.findings){
+    const optional=typeof message==='string' && (message==='Nubra publisher absent' ||
+      /^Nubra (?:startup |close )?(?:NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)(?:,(?:NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX))*$/.test(message));
+    (optional?advisory:findings).push(message);
+  }
+  return {...status,findings,...(advisory.length?{advisory}:{})};
+}
 export async function heartbeat(env,status,send=(url,init)=>fetch(url,init)){
   if(!env.HEARTBEAT)return;
   check(/^https:\/\/hc-ping\.com\/[0-9a-f-]{36}$/.test(env.HEARTBEAT),'Invalid monitor');

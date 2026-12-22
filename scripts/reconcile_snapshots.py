@@ -501,6 +501,14 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                         'schema': 2, 'day': day, 'symbol': sym, 'source': 'Upstox via Cloudflare',
                         'timezone': 'Asia/Kolkata', 'records': rows})
                 report['indices'][sym] = summary
+                if primary:
+                    expected = summary.get('expectedMinutes')
+                    front = summary.get('frontAvailable')
+                    full = summary.get('completeSnapshotMinutes')
+                    if not (type(expected) is int and expected > 0 and type(front) is int
+                            and type(full) is int and full == front == expected):
+                        findings.append(f'{day} {sym} incomplete evidence. Front IV {front}/{expected}, '
+                                        f'complete {full}/{expected}. Keep gaps excluded.')
                 write_summary('|'+sym+'|'+ '|'.join(str(summary.get(k, 'unknown')) for k in (
                     'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'recoveredFrontPairs', 'frontAvailable',
                     'recoveredQuoteGroups', 'recoveredReferences', 'completeSnapshotMinutes'))+'|')
@@ -559,6 +567,9 @@ def main():
         result = run(str(day), now, Path(tmp), through=args.through)
     if result is not None:
         args.report.write_bytes(encode(result))
+        if os.getenv('GITHUB_ENV'):
+            with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
+                print('RECOVERY_DAY='+day.isoformat(), file=stream)
 
 
 if __name__ == '__main__':

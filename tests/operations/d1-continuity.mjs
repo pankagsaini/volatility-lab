@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {symbols,minute,schedule,quality,frame,digest} from '../../operations/d1-continuity/archive.mjs';
 import {authorize,upload} from '../../operations/d1-continuity/drive.mjs';
-import {match,heartbeat} from '../../operations/d1-continuity/monitor.mjs';
+import {captureStatus,match,heartbeat} from '../../operations/d1-continuity/monitor.mjs';
 import {gzipSync,gunzipSync} from 'node:zlib';
 const day='2026-12-17', start=Date.parse(day+'T09:15:00+05:30'),end=start+390*minute;
 const hours={BFO:[[start,end]],NFO:[[start,end]]};
@@ -251,7 +251,25 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   await assert.rejects(upload(session,'day.vl1',bytes,hash,interrupted),/response lost/);
   assert.equal((await upload(session,'day.vl1',bytes,hash,interrupted)).hash,hash);
   assert.equal(writes,1);
-  const target={HEARTBEAT:'https://hc-ping.com/'+crypto.randomUUID()};
+  // The primary check must transition to DOWN during a Nubra outage.
+{
+  const events=[];
+  const optional=['Nubra publisher absent','Nubra startup NIFTY','Nubra close SENSEX','Nubra MIDCPNIFTY,FINNIFTY'];
+  for(const msgs of [[],optional,[...optional,'NIFTY capture'],['NIFTY capture'],optional,[]]){
+    const status=captureStatus({findings:msgs});
+    assert.equal((status.advisory||[]).length,msgs.includes(optional[0])?4:0);
+    await heartbeat({HEARTBEAT:'https://hc-ping.com/'+crypto.randomUUID()},status,async(url,init)=>{
+      events.push([url.endsWith('/fail'),init.body]);
+      return {ok:true};
+    });
+  }
+  assert.deepEqual(events.map(x=>x[0]),[false,false,true,true,false,false]);
+  assert.equal(events[2][1],'NIFTY capture');
+  for(const msg of ['archive pending','check live.volatilitylab.in','Nubra startup NIFTY | archive pending','Nubra unknown','status unavailable','0DTE profile NIFTY']){
+    assert.deepEqual(captureStatus({findings:[msg]}).findings,[msg]);
+  }
+}
+const target={HEARTBEAT:'https://hc-ping.com/'+crypto.randomUUID()};
   for(const status of [302,401,500]){
     await assert.rejects(heartbeat(target,{findings:['failed']},async(url,opts)=>{
       assert.equal(opts.redirect,'manual');assert.equal(opts.body,'failed');
