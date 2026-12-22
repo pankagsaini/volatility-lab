@@ -1279,5 +1279,140 @@
         ]
       }
     }
+  },
+  "2026-12-22": {
+    "coverage": {
+      "FINNIFTY": {
+        "atmBookPairs": 387,
+        "atmTradePairs": 144,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 387,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ],
+        "missingNativeRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 387,
+        "nativePoints": 388,
+        "unresolvedMinutes": 4,
+        "unresolvedRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ]
+      },
+      "MIDCPNIFTY": {
+        "atmBookPairs": 388,
+        "atmTradePairs": 387,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 387,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ],
+        "missingNativeRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 387,
+        "nativePoints": 388,
+        "unresolvedMinutes": 4,
+        "unresolvedRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ]
+      },
+      "SENSEX": {
+        "atmBookPairs": 388,
+        "atmTradePairs": 326,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 387,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ],
+        "missingNativeRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 387,
+        "nativePoints": 388,
+        "unresolvedMinutes": 4,
+        "unresolvedRanges": [
+          "12:52",
+          "13:15",
+          "13:30",
+          "13:57"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "6d1a07a4ba41074a5ce52e2bf306c9ffd4acaef45a4dd86ef37f868c99b06f7e",
+    "files": 388,
+    "missing": [],
+    "pendingDailyClose": [
+      "FINNIFTY",
+      "MIDCPNIFTY",
+      "SENSEX"
+    ],
+    "recoveryProof": {
+      "FINNIFTY": {
+        "grid": "b7968d4755e7e061ebc67a1d7daca8e36f12d7bb7cfd197b9e68d02dc83aa693",
+        "periods": [
+          [
+            "2026-12-22T09:15:00+05:30",
+            "2026-12-22T15:30:00+05:30"
+          ]
+        ]
+      },
+      "MIDCPNIFTY": {
+        "grid": "f21b8d081ea319e59a378665363e5cf2e6e312409e7329fbf150a116b116b2d2",
+        "periods": [
+          [
+            "2026-12-22T09:15:00+05:30",
+            "2026-12-22T15:30:00+05:30"
+          ]
+        ]
+      },
+      "SENSEX": {
+        "grid": "b3280446972b22f04f129ffcce58eb3485bf5e1af126f17af0886f2a4cee4708",
+        "periods": [
+          [
+            "2026-12-22T09:15:00+05:30",
+            "2026-12-22T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
