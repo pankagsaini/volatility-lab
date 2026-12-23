@@ -110,10 +110,21 @@ const server = http.createServer((request,response) => {
         await page.selectOption('#phoneMetric','levels');
       }
     }
-    await page.locator('.quote-toggle').click();
-    assert(await page.locator('#kpiExpMove').isVisible());
-    assert(await page.locator('#kpiForwardSub').isVisible());
-    await page.locator('.quote-toggle').click();
+    for (const [width,height] of [[390,844],[390,664],[844,390]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>window.scrollTo(0,0));
+      const toggle=page.locator('.quote-toggle');
+      assert(await toggle.evaluate(el=>{
+        const b=el.getBoundingClientRect(), x=b.left+b.width/2;
+        return b.height>=44 && Array.from({length:44},(_,i)=>
+          document.elementFromPoint(x,b.top+i+.5)===el).every(Boolean);
+      }),'The spot quote must not intercept the 44px touch target');
+      await toggle.click({position:{x:20,y:2}});
+      assert(await page.locator('#kpiExpMove').isVisible());
+      assert(await page.locator('#kpiForwardSub').isVisible());
+      await toggle.click({position:{x:20,y:42}});
+      assert(await page.locator('#kpiExpMove').isHidden());
+    }
     await page.setViewportSize({width:1440,height:1000});
     assert(await page.locator('#kpiExpMove').isVisible());
     assert(await page.locator('#phoneSymbol').isHidden());

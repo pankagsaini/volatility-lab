@@ -40,9 +40,14 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-sur
 for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
   'black76IvDec', 'black76Iv', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
   'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'snapshotRow', 'getMarketSessionState', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
+  'publishedLot','acceptPublishedLots','completePrimaryLots',
   'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','syncDeskExpiry']) {
   vm.runInContext(browserFunction(name), web);
 }
+web.publishedLots=null;
+web.AbortSignal=AbortSignal;
+vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnapshot()'),
+  html.indexOf('      function syncLiveCloudSnapshot(')),web);
 // A saved capture replaces the waiting badge on first paint, while the live clock stays off.
 {
   const stamp=new Date(now).toISOString(), elements={};
@@ -606,6 +611,69 @@ async function main() {
   assert.equal(previous.brokerAtmIv, 20);
   assert.equal(web.REAL_HISTORICAL_1Y.NIFTY.at(-1).iv, 20);
   assert.equal(web.REAL_HISTORICAL_1Y.NIFTY.at(-1).ivSource, 'Upstox option_greeks.iv');
+  // A static response can arrive on either side of the live quote, including
+  // after a newer quote is on screen. Never use its prices to complete the book.
+  {
+    const original=web.marketCatalog, stamp=web.lastSyncedRetrievedAt;
+    const history=clone(web.REAL_HISTORICAL_1Y), expiry=previous.expiry;
+    const publication=clone(report);
+    publication.day=previous.sessionDate;
+    publication.catalogue={day:publication.day,indices:{NIFTY:{
+      option_expiries:[expiry],option_lot_sizes:{[expiry]:65},futures:[]}}};
+    const load=async payload=>{
+      web.fetch=async()=>({ok:true,json:async()=>payload});
+      await web.loadPublishedSnapshot();
+    };
+    const live=clone(report);
+    live.catalogue=clone(publication.catalogue);
+    delete live.catalogue.indices.NIFTY.option_lot_sizes;
+    const read=()=>web.normalizeLiveSnapshot(live).catalog;
+    const row=()=>web.marketCatalog.NIFTY.find(r=>r.expiry===expiry);
+    try {
+      web.marketCatalog=read();
+      assert.equal(row().lotSize,null);
+      const originalPrice=row().brokerAtmIv, chainTime=row().ivCapturedAt;
+      for (const invalid of [{status:'partial'},{provider:'Other'},{day:'2000-01-01'}]) {
+        await load({...publication,...invalid});
+        assert.equal(row().lotSize,null);
+      }
+      const older={...publication,retrieved_at:new Date(Date.parse(stamp)-1000).toISOString()};
+      await load(older);
+      assert.equal(row().lotSize,65);
+      assert.equal(row().snapshotId,stamp);
+      assert.equal(row().ivCapturedAt,chainTime);
+      assert.equal(row().brokerAtmIv,originalPrice);
+      assert.equal(web.lastSyncedRetrievedAt,stamp);
+      assert.deepEqual(clone(web.REAL_HISTORICAL_1Y),history);
+      assert.equal(web.completePrimaryLots(),false,'Redelivery is idempotent');
+      web.publishedLots=null;
+      web.marketCatalog={};
+      await load(publication);
+      web.marketCatalog=read();
+      assert.equal(row().lotSize,65,'Catalogue before quotes');
+      const lot=(kind,key,day=publication.day)=>web.publishedLot('NIFTY',expiry,day,stamp,kind,key);
+      assert.equal(lot('Weekly',null,'2000-01-01'),null);
+      assert.equal(lot('Monthly','wrong'),null);
+      assert.equal(web.publishedLot('BANKNIFTY',expiry,publication.day,stamp,'Weekly'),null);
+      assert.equal(web.publishedLot('NIFTY','2027-01-01',publication.day,stamp,'Weekly'),null);
+      const spec=publication.catalogue.indices.NIFTY;
+      spec.futures=[{expiry,instrument_key:'matched'}];
+      assert.equal(lot('Weekly'),null);
+      assert.equal(lot('Monthly','wrong'),null);
+      assert.equal(lot('Monthly','matched'),65);
+      spec.futures.push({...spec.futures[0]});
+      assert.equal(lot('Monthly','matched'),null);
+      spec.futures=[];
+      for (const invalid of [0,-1,1.5,'65',null]) {
+        spec.option_lot_sizes[expiry]=invalid;
+        assert.equal(lot('Weekly'),null);
+      }
+    } finally {
+      web.marketCatalog=original;
+      web.publishedLots=null;
+      web.fetch=async()=>({ok:true,json:async()=>report});
+    }
+  }
   // Normalize and render a session that moves away from its initial ATM, loses a
   // leg's contemporaneous book, then recovers. The contract identity stays fixed.
   {
