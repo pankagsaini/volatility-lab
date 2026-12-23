@@ -1591,5 +1591,99 @@
         ]
       }
     }
+  },
+  "2026-12-23": {
+    "coverage": {
+      "BANKNIFTY": {
+        "atmBookPairs": 387,
+        "atmTradePairs": 387,
+        "atmTradePairsAt0922": 0,
+        "bookAtClose": true,
+        "bookMinutes": 386,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "09:20",
+          "09:22\u201309:23",
+          "09:57",
+          "13:22"
+        ],
+        "missingNativeRanges": [
+          "09:20",
+          "09:22\u201309:23",
+          "09:57",
+          "13:22"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 386,
+        "nativePoints": 387,
+        "unresolvedMinutes": 5,
+        "unresolvedRanges": [
+          "09:20",
+          "09:22\u201309:23",
+          "09:57",
+          "13:22"
+        ]
+      },
+      "NIFTY": {
+        "atmBookPairs": 387,
+        "atmTradePairs": 387,
+        "atmTradePairsAt0922": 0,
+        "bookAtClose": true,
+        "bookMinutes": 386,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "09:20",
+          "09:22\u201309:23",
+          "09:57",
+          "13:22"
+        ],
+        "missingNativeRanges": [
+          "09:20",
+          "09:22\u201309:23",
+          "09:57",
+          "13:22"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 386,
+        "nativePoints": 387,
+        "unresolvedMinutes": 5,
+        "unresolvedRanges": [
+          "09:20",
+          "09:22\u201309:23",
+          "09:57",
+          "13:22"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "d0b29ebf9199957cadde2d1dc7c05d9428e42a9f0413534759c954aab3a09ac2",
+    "files": 387,
+    "missing": [],
+    "pendingDailyClose": [
+      "BANKNIFTY",
+      "NIFTY"
+    ],
+    "recoveryProof": {
+      "BANKNIFTY": {
+        "grid": "0939961ddbe22c21bac885a861e54fdb9822a0d73375511d63e0e843df9ff0d8",
+        "periods": [
+          [
+            "2026-12-23T09:15:00+05:30",
+            "2026-12-23T15:30:00+05:30"
+          ]
+        ]
+      },
+      "NIFTY": {
+        "grid": "2764c892ee598d21e856d40474e9a03267c03693e738c54629ca403aea0482b5",
+        "periods": [
+          [
+            "2026-12-23T09:15:00+05:30",
+            "2026-12-23T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
