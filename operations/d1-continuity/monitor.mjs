@@ -1,11 +1,11 @@
 import {check,minute,dateIST,get,put,schedule} from './archive.mjs';
 import {streamTest} from './health.mjs';
 import {omittedDates} from '../iv-backup/capture.mjs';
-export async function inspect(env,symbol,day,hours,now){
+export async function inspect(env,symbol,day,hours,now,catalogue){
   const {slots,cutoff}=schedule(hours,day,symbol);
   const last=now-2*minute;
   const times=[last-minute,last].filter(t=>slots.includes(t));
-  const dates=await get(env[symbol],'listed/'+day);
+  const dates=catalogue===undefined?await get(env[symbol],'listed/'+day):catalogue;
   const omitted=await omittedDates(env[symbol],dates,{day,cutoff},times[0]);
   const result=await env[symbol].prepare('SELECT minute,expiry,call_iv,put_iv FROM iv WHERE minute BETWEEN ? AND ?')
     .bind(times[0],last).all();

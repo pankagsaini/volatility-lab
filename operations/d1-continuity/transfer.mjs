@@ -1,7 +1,7 @@
 import {block,check,clock,get,minute,put,schedule,symbols} from './archive.mjs';
 import {authorize,manifest,upload,TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
 
-const prefix='d1-export/v1/';
+export const prefix='d1-export/v1/';
 const chunkSize=2;
 
 export function readyParts(slots,index,now,limit) {
@@ -91,13 +91,17 @@ export async function writeIndex(db,symbol,day,hours,auth,now,limit,writePart,se
   return next.next;
 }
 
-export async function archive(env,runner,day,hours,now,catchUp=false) {
+export async function archive(env,runner,day,hours,now,catchUp=false,cursors) {
   const ready=[],failed=[],temporary=[];
+  const clocks={};
   for(const symbol of symbols) {
     try {
-      const state=await get(env[symbol],prefix+day);
+      // This hint only selects work. writeIndex independently reloads the
+      // cursor and still checks the lease before committing each receipt.
+      const state=cursors?.has(symbol)?cursors.get(symbol):await get(env[symbol],prefix+day);
       if(state?.done)continue;
-      const {slots}=schedule(hours,day,symbol);
+      const segment=symbol==='SENSEX'?'BFO':'NFO';
+      const {slots}=clocks[segment]??=schedule(hours,day,symbol);
       const index=state?.next??0;
       if(index===slots.length||readyParts(slots,index,now,1).length)ready.push(symbol);
     }catch{failed.push(symbol);}

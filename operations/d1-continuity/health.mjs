@@ -54,21 +54,21 @@ export function modelReview(models,day){
   });
 }
 
-export async function verifyClose(db,day,hours,now,runner){
-  const key='close-check/'+day;
+export async function verifyClose(db,day,hours,now,read){
+  // Keep historical broker comparisons intact. A missing retired broker
+  // close must never trigger repeated model downloads.
+  const key='model-check/'+day;
   const end=s=>hours[s==='SENSEX'?'BFO':'NFO']?.at(-1)?.[1];
   if(!symbols.every(s=>end(s)+10*minute<=now))return [];
-  const saved=await get(db,key);
+  const saved=read?read(key):await get(db,key);
   if(saved&&(!saved.bad.length||now-saved.at<30*minute))return saved.bad;
-  const result=await Promise.allSettled(symbols.map(s=>runner.closing(s,day,end(s))));
-  const quality=Object.fromEntries(symbols.map((s,i)=>[s,result[i].value||{ok:false}]));
-  const bad=symbols.filter(s=>!quality[s].ok).map(s=>'Nubra close '+s);
+  const bad=[];
   try{
     const r=await fetch('https://volatilitylab.in/expiry-volatility-models.json',{signal:AbortSignal.timeout(8000)});
     if(!r.ok)throw Error();
     bad.push(...modelReview(await r.json(),day).map(s=>'0DTE profile '+s));
   }catch{bad.push('model review unavailable');}
-  await put(db,key,{at:now,quality,bad});
+  await put(db,key,{at:now,bad});
   return bad;
 }
 

@@ -9,6 +9,17 @@ export const get = async (db,id) => {
   const row=await db.prepare('SELECT data FROM daily WHERE id=?').bind(id).first();
   return row ? JSON.parse(row.data) : null;
 };
+// One indexed request. Parse values only when their individual checks run.
+export async function dailyRows(db,keys){
+  const query='SELECT '+keys.map((_,i)=>'(SELECT data FROM daily WHERE id=?) AS v'+i).join(',');
+  const row=await db.prepare(query).bind(...keys).first();
+  check(row,'D1 unavailable');
+  return id=>{
+    const i=keys.indexOf(id);
+    check(i>=0 && Object.hasOwn(row,'v'+i),'Unrequested key');
+    return row['v'+i]===null?null:JSON.parse(row['v'+i]);
+  };
+}
 export const put = (db,id,value) => db.prepare('INSERT INTO daily(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
   .bind(id,JSON.stringify(value)).run();
 export function schedule(hours,day,symbol) {
