@@ -200,7 +200,6 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   #workspaceOptions [id^=panel-] > .p-4 { padding: 10px; }
   #workspaceOptions .relative:has(> canvas) { max-height: clamp(224px, 27svh, 270px); }
   #panel-term .relative:has(> #termMainCanvas) { min-width: 0 !important; }
-  #panel-regime > div:first-child > div:first-child { flex-wrap: nowrap; margin: -6px -6px 0 0; }
   #regimeGraphHeading { line-height: 1.3; font-size: 15px !important; }
   #phoneCoverage { display: block; margin-top: 6px; color: #b0c3da; }
   #phoneCoverage:empty { display: none; }
@@ -307,10 +306,147 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 /* Separate the selected expiry and current distribution values from context. */
 #expiryComparisonTable tr[aria-current=true] { background:#10263b }
 #expiryComparisonTable tr[aria-current=true] > :first-child { box-shadow:inset 3px 0 #7bbcff }
-#expiryComparisonTable td:nth-child(2), #regimeRankTableBody td:is(:nth-child(2),:nth-child(5)) {
+#expiryComparisonTable td:nth-child(2), #regimeRankTableBody td:is(:nth-child(2),:nth-child(3)) {
   color:#87dfff; font-size:14px; font-weight:650; background:rgba(66,165,255,.055)
 }
 #expiryComparisonTable .term-note { font-family:var(--font-sans); font-weight:500; color:#abbbcf }
-#regimeRankTableBody td:nth-child(5) { color:#d3c4ff; background:rgba(181,162,238,.06) }
+#regimeRankTableBody td:nth-child(3) { color:#d3c4ff; background:rgba(181,162,238,.06) }
 #regimeRankTableBody td:first-child { font-weight:600; font-family:var(--font-sans) }
 #regimeRankTableBody td:nth-child(7) { color:#b6c6d9 }
+
+/* Shared chart headings and quote annotations. */
+.plot-heading {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:4px 12px;
+  margin-bottom:8px;
+}
+.plot-heading > :last-child, #termForecastSource, #regimeCoverage, #regimeRiskCapture,
+#smileReferenceNote, #chainSource, #remainingVolNote {
+  font:500 12px/1.5 var(--font-sans);
+  color:#a7bad1;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.plot-heading > :last-child:empty, #regimeRiskCapture[hidden], #smileReferenceNote:empty { display:none }
+#workspaceOptions :is(#panel-regime,#panel-term) > div:first-child { padding-block:12px }
+#termForecastSource, #regimeCoverage { margin-top:7px }
+#regimeHistoryDates, #regimeRiskAsOf, #smileChainTime, #expiryChainTime { font-family:var(--font-sans); font-variant-numeric:tabular-nums }
+#panel-regime .grid > div > div:first-child { position:sticky; left:0; background:#111d2d; padding:11px 13px }
+#panel-regime .grid > div > div:first-child > :first-child { font-size:14px; font-weight:600 }
+.desk-panel table:not(#skewSummary table) { font-family:var(--font-sans); font-variant-numeric:tabular-nums }
+.desk-panel :is(#panel-regime,#panel-term) table :is(td,th) { padding-block:9px!important }
+#expiryComparisonTable tbody td { vertical-align:top }
+#expiryComparisonTable .term-note { margin-top:2px; line-height:1.45 }
+#expiryComparisonTable .expiry-link { font-weight:600; font-variant-numeric:tabular-nums; text-decoration:none }
+#expiryComparisonTable .expiry-link:is(:hover,:focus-visible) { text-decoration:underline }
+#expiryComparisonTable tbody tr:hover:not([aria-current]) { background:#111f31 }
+#termQuoteTime { color:#b9cce2 }
+
+/* Keep the current mark, reference status and expandable formula distinct. */
+.smile-meta {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:2px 14px;
+  align-items:baseline;
+  padding-top:8px;
+  color:#b4c6da;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+#smileSource { margin:0; color:#c6d9ed }
+#smileReferenceNote { grid-column:1 / -1 }
+#smileMethod { grid-column:2; grid-row:1 }
+#smileMethod > summary { color:#93cffa; justify-content:flex-end }
+#smileMethod[open] { grid-column:1 / -1; grid-row:3; border-top:1px solid var(--border); margin-top:6px; padding-top:6px }
+#smileMethod[open] > summary { justify-content:flex-start }
+#smileMarkDetail { margin-top:4px }
+#smileMarks > div { border-bottom:2px solid #293749; padding:2px 0 5px }
+#smileMarks > div:nth-child(3) { border-color:#486588 }
+#smileMarks .shared-progress { grid-column:1 / -1; font-variant-numeric:tabular-nums }
+#smileMarks .shared-progress strong { display:inline; color:#ffbf59 }
+#skewSummary tbody th { font-family:var(--font-sans) }
+#skewSummary tbody td { font-variant-numeric:tabular-nums }
+
+/* The same option-chain controls on Smile and Expiry day. */
+:is(#expiryChainPanel,#smileChainPanel) > summary {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-height:32px;
+  list-style:none;
+}
+:is(#expiryChainPanel,#smileChainPanel) > summary::-webkit-details-marker { display:none }
+:is(#expiryChainPanel,#smileChainPanel) > summary::after {
+  content:""; flex:none; width:7px; height:7px; margin:0 4px 3px 2px;
+  border:solid #91adc9; border-width:0 1.5px 1.5px 0; transform:rotate(45deg)
+}
+:is(#expiryChainPanel,#smileChainPanel)[open] > summary::after { transform:rotate(225deg); margin-block:4px 0 }
+:is(#expiryChainPanel,#smileChainPanel) > summary strong { font-size:15px; font-weight:600; white-space:nowrap }
+#smileChainTime,#expiryChainTime { margin-left:auto; text-align:right; color:#b3cbe3; font-size:12px }
+#expiryWidth,#smileWidth { border:1px solid #314661; padding:5px 8px; border-radius:7px; margin-left:4px }
+:is(#expiryChainControls,#smileChainControls) label { font-size:12px!important; color:#b1c4dc }
+:is(#expiryTable,#smileTable) thead { background:#111d2d }
+:is(#expiryTable,#smileTable) thead th[colspan] { font-weight:600; color:#cfe4ff }
+:is(#expiryTable,#smileTable) thead th[colspan]:last-child { color:#e1d5ff }
+:is(#expiryTable,#smileTable) :is(td,th) { padding-block:7px!important }
+:is(#expiryTable,#smileTable) td:is(:nth-child(2),:nth-child(8)) { background:rgba(110,190,255,.055); font-weight:600 }
+:is(#expiryTable,#smileTable) .atm-row th { background:#142e46; color:#8ee2ff; box-shadow:inset 3px 0 #79cfff }
+:is(#expiryTable,#smileTable) :is(tbody tr > :nth-child(8),thead tr:nth-child(2) > :nth-child(7)) { border-left:1px solid var(--border) }
+
+/* Session data and the remaining-volatility estimate use separate panels. */
+#zerodteContractBadge { font-size:16px; font-weight:600 }
+#zerodtePreview:not([hidden]) { display:flex; flex-wrap:wrap; gap:12px 40px; align-items:baseline }
+#zerodtePreview > div { margin:0 }
+#zerodtePreview span,#remainingVolTitle { font:500 12px/1.4 var(--font-sans); color:#b2bfd0 }
+#zerodtePreview p, #remainingVolValue { font:600 17px/1.5 var(--font-sans); font-variant-numeric:tabular-nums; color:#edf3fc }
+#priorMark:has(#zerodtePriorCapture:empty) { display:none }
+#panel-zerodte section[aria-labelledby="remainingVolTitle"] {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  grid-template-rows:auto auto;
+  gap:3px 24px;
+  align-items:center;
+  background:#101729;
+}
+#remainingVolValue { grid-row:2; color:#c7b5ff; font-size:21px; margin:0 }
+#remainingVolNote { grid-column:2; grid-row:1 / -1; margin:0; border-left:1px solid #314059; padding-left:20px }
+@media (max-width:640px), (max-width:900px) and (max-height:500px) {
+  .plot-heading { gap:3px 10px; margin-bottom:5px }
+  .plot-heading > :last-child,#termForecastSource,#smileReferenceNote,#chainSource,#remainingVolNote { font-size:11px }
+  #panel-regime .grid > div > div:first-child { padding:9px }
+  #panel-regime .grid table :is(th,td) { padding-inline:7px!important }
+  #regimeRankTableBody td:is(:nth-child(2),:nth-child(3)) { font-size:13px }
+  #expiryComparisonTable.merged-term tbody td { padding-block:6px!important; vertical-align:middle }
+  #expiryComparisonTable .expiry-link { display:block; text-align:left; white-space:nowrap }
+  #expiryComparisonTable .expiry-link+.term-note { margin-top:-6px; padding-bottom:4px; pointer-events:none }
+  #expiryComparisonTable .term-note { font-size:11px }
+  .smile-meta { gap:0 8px; padding-top:4px; font-size:11px }
+  #smileSource { font-size:11px }
+  #smileMethod > summary { min-width:92px }
+  #smileMethod[open] { padding-top:0 }
+  #skewSummary tbody th { font-weight:600 }
+  :is(#expiryChainControls,#smileChainControls) { gap:4px }
+  #expiryWidth,#smileWidth { min-height:44px; padding-inline:4px; margin-left:0 }
+  :is(#expiryTable,#smileTable) thead th { padding-block:2px!important }
+  #smileChainTime,#expiryChainTime { font-size:11px }
+  #zerodtePreview:not([hidden]) { gap:8px 22px }
+  #zerodtePreview p { font-size:14px }
+  #panel-zerodte section[aria-labelledby="remainingVolTitle"] { display:block }
+  #remainingVolNote { padding:0; border:0; margin-top:3px }
+}
+
+/* Keep complete columns in view on phones. The first column stays pinned. */
+@media (max-width: 540px) {
+  #distributionPanel table { width:175%; min-width:0; table-layout:fixed }
+  #expiryComparisonTable.merged-term { width:calc(700% / 3); min-width:0; table-layout:fixed }
+  #expiryComparisonTable.merged-term th:nth-child(n) { width:auto }
+  #expiryComparisonTable.merged-term td:nth-child(n+4) { white-space:normal; overflow-wrap:normal }
+  #distributionPanel > div:first-child > span:first-child::after,
+  #expiryComparisonHeading::after { content:' ↔'; color:#8ba5c1; font-weight:400 }
+  #panel-regime #distributionPanel tr > :is(th,td) { padding-inline:5px!important }
+  #panel-regime #distributionPanel td:not(:first-child) { white-space:normal }
+  #panel-regime #regimeRankTableBody td:first-child { min-width:0 }
+}

@@ -501,11 +501,13 @@ const DeskSurface = (() => {
       return positive(result)?result:null;
     });
     const missingWings=['10Δ P','25Δ P','ATM','25Δ C','10Δ C'].filter((_,i)=>!positive(values[i]));
-    const caption=[broker,dayLabel(mark.at),timeLabel(mark.at)+' IST',
-      mark.source+' ATM'+(mark.strike?' '+mark.strike.toLocaleString('en-IN'):''),
-      'ATM-adjusted',mark.interpolated && 'Interpolated',
-      mark.indicative && 'Indicative',missingWings.length && 'Missing '+missingWings.join(', '),age].filter(Boolean).join(' · ');
-    return {label:broker+' · '+label,mean,raw:values,metrics:skewMetrics(values),caption,adjusted:true,at:mark.at};
+    const markInfo=[dayLabel(mark.at),timeLabel(mark.at)+' IST',
+      mark.source+' ATM'+(mark.strike?' '+mark.strike.toLocaleString('en-IN'):'')];
+    const flags=[mark.interpolated && 'Interpolated',mark.indicative && 'Indicative',
+      missingWings.length && 'Missing '+missingWings.join(', '),age].filter(Boolean);
+    const caption=[broker,...markInfo,'ATM-adjusted',...flags].join(' · ');
+    const quoteNote=['Ref',...markInfo,...flags].join(' · ');
+    return {label:broker+' · '+label,mean,raw:values,metrics:skewMetrics(values),caption,quoteNote,adjusted:true,at:mark.at};
   }
 
   function showChanges(view,result,isMedian,actualBroker='Upstox') {
@@ -570,7 +572,8 @@ const DeskSurface = (() => {
       [count+'/5 actual',...(view.missing||[]),!view.marks[2] && 'Reference needs paired ATM'].filter(Boolean).join(' · ') : '';
     const caption=[coverage,result?.caption].filter(Boolean).join(' · ');
     const progress=result?.counts && [0,1,3,4].some(i=>result.counts[i]<10) ? result.counts : null;
-    return {data:{labels,datasets},opts,baseline,caption,progress};
+    const referenceNote=result?.quoteNote || result?.caption || '';
+    return {data:{labels,datasets},opts,baseline,caption,coverage,referenceNote,progress};
   }
   const forwardMark = r => forward(r,r.chain || []);
   return {reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,display,closeWindow,
