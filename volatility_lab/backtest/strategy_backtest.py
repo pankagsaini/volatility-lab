@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pandas as pd
 from backtest_common import record_skip
-from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR
+from volatility_lab.core.market_calendar import sourced_year_at
 from volatility_lab.backtest.margin import estimate_exchange_margin, finite_nonnegative as _finite_nonnegative
 from volatility_lab.backtest.contract_units import contract_units, positive_units
 from volatility_lab.backtest.scenario_presets import PRESETS, settings as preset_settings
@@ -255,8 +255,9 @@ def simulate(s, contracts, ticks, signals=None, callback=None):
         spot_px = float(spot_bar[3])
 
         entry_stamp = f'{day} {entry_time}'
+        horizon = sourced_year_at(day)
         eligible = [c for c in contracts if first_seen.get(c['instrument_key'], '9999') <= entry_stamp
-                    and pd.Timestamp(c['expiry']).year <= LAST_SOURCED_HOLIDAY_YEAR
+                    and pd.Timestamp(c['expiry']).year <= horizon
                     and min_dte <= (pd.Timestamp(c['expiry']) - pd.Timestamp(day)).days <= max_dte]
         if not eligible:
             record_skip(skips, day, 'No eligible expiry in catalogue')

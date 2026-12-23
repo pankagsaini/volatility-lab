@@ -69,7 +69,8 @@ def test_fallback_rolls_after_expiry_and_keeps_unmodelled_contracts(tmp_path,mon
     catalog = json.loads(re.search(r'var marketCatalog = (.*);',saved)[1])
     for symbol in catalog:
         [item] = catalog[symbol]
-        assert item['expiry'] == '2027-01-05' and item['dte'] is None and item['iv'] == 16
+        assert item['expiry'] == '2027-01-05' and item['iv'] == 16
+        assert item['dte'] == pytest.approx(7 - 3 / 86400)
         assert item['strad'] is None  # LTP alone cannot establish a two-sided mark.
     raw['records'][-1]['retrieved_at'] = '2026-12-29T15:30:26+05:30'
     path.write_bytes(gzip.compress(json.dumps(raw).encode()))

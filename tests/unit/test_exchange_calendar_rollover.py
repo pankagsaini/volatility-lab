@@ -4,7 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,6 +13,28 @@ from scripts import refresh_exchange_calendar as refresh
 from volatility_lab.core.annual_calendar import validate_calendar
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_verified_2027_sessions_are_identical_on_both_clocks():
+    from volatility_lab.core import market_calendar as clock
+
+    assert clock.sourced_year_at(date(2026, 12, 22)) == 2026
+    assert clock.sourced_year_at(date(2026, 12, 23)) == 2027
+    assert clock.last_trading_day_on_or_before(date(2027, 1, 26)) == date(2027, 1, 25)
+    assert clock.last_trading_day_on_or_before(date(2027, 4, 15)) == date(2027, 4, 13)
+    days = [date(2027, 1, 1) + timedelta(days=i) for i in range(365)]
+    expected = {d.isoformat(): clock.session_window(d) is not None for d in days}
+    assert expected["2027-06-15"] and not expected["2027-06-16"]
+    assert expected["2027-10-11"] and expected["2027-11-01"]
+    assert not expected["2027-10-29"]  # Special session times still unannounced.
+    assert sum(expected.values()) == 251
+    js = (ROOT / "docs/scripts/trading-sessions.js").read_text(encoding="utf-8")
+    subprocess.run(["node", "-"], input=js + """
+const expected = """ + json.dumps(expected) + """;
+for (const [day, open] of Object.entries(expected)) {
+  if (!TradingSessions.sourced(day) || !!TradingSessions.session(day) !== open) throw Error(day);
+}
+""", text=True, check=True)
 
 
 def example(year):
@@ -118,6 +140,7 @@ assert.equal(TradingSessions.sourced('2028-01-03'), false);
 
 
 def test_source_outage_retains_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.setattr(refresh, 'include_circulars', lambda years, today: {})
     docs = tmp_path/'docs'
     shutil.copytree(ROOT/'docs/scripts', docs/'scripts')
     (docs/'index.html').write_text('trading-sessions.js?v=test')
@@ -135,6 +158,7 @@ def test_source_outage_retains_checkpoint(tmp_path, monkeypatch):
 
 
 def test_dated_rollover_preserves_estimates_and_bounds_the_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(refresh, 'include_circulars', lambda years, today: {})
     class Clock(refresh.datetime):
         @classmethod
         def now(cls, tz=None):

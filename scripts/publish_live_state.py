@@ -75,10 +75,16 @@ def withhold_provisional_forecasts(points):
             point.pop(field, None)
 
 
-def verify_forecast_availability(points, *, require_estimates=False):
+def verify_forecast_availability(points, *, require_estimates=False, released_at=None):
     """Validate fitted values against their distinct official or estimated horizons."""
     if not points:
         raise ValueError('No eligible EGARCH forecasts produced.')
+    from volatility_lab.core.market_calendar import sourced_year_at
+    horizon = LAST_SOURCED_HOLIDAY_YEAR
+    if released_at is not None:
+        if released_at.tzinfo is None:
+            raise ValueError('Forecast release requires an explicit timezone')
+        horizon = sourced_year_at(released_at.astimezone(ZoneInfo('Asia/Kolkata')).date())
     seen = set()
     for row in points:
         expiry = date.fromisoformat(row['expiry'])
@@ -90,18 +96,18 @@ def verify_forecast_availability(points, *, require_estimates=False):
             close = session_window(date.fromisoformat(row.get('training_through') or ''))
             if not close or datetime.fromisoformat(row.get('as_of') or '') != close[1]:
                 raise ValueError(f'Invalid EGARCH training close for {expiry}.')
-        if expiry.year <= LAST_SOURCED_HOLIDAY_YEAR:
+        if expiry.year <= horizon:
             if (row.get('calendar_status') == ESTIMATED_CALENDAR
                     or any(key in row for key in ('estimated_sessions', 'estimated_egarch'))):
                 raise ValueError(f'Superseded estimate for {expiry}.')
             if value is not None and (require_estimates or 'sessions' in row) and not _verified_horizon(row, expiry):
                 raise ValueError(f'Invalid EGARCH horizon for {expiry}.')
-        if expiry.year > LAST_SOURCED_HOLIDAY_YEAR:
+        if expiry.year > horizon:
             if value is not None:
                 raise ValueError(f'Unverified EGARCH session for {expiry}.')
             if row.get('calendar_status') != ESTIMATED_CALENDAR and not require_estimates:
                 continue  # A retained pre-estimate release can still show its verified references.
-            count = estimated_session_count(row['training_through'], expiry)
+            count = estimated_session_count(row['training_through'], expiry, sourced_year=horizon)
             if not 0 < count <= HORIZON_CAP and row.get('estimated_egarch') is None:
                 continue
             if (row.get('calendar_status') != ESTIMATED_CALENDAR or type(row.get('estimated_sessions')) is not int

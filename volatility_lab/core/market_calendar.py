@@ -10,10 +10,12 @@ import os
 from pathlib import Path
 
 from volatility_lab.core.annual_calendar import BASE_YEAR, dated_windows, validate_calendar, validate_year
+from volatility_lab.core.derivatives_holidays import ISSUED, calendar_2027
 
 MIN_SUPPORTED_YEAR = 2023
 _annual_path = os.environ.get('VL_EXCHANGE_CALENDAR')
-_calendar = json.loads(Path(_annual_path).read_bytes()) if _annual_path else {'schema': 1, 'years': {}}
+_calendar = (json.loads(Path(_annual_path).read_bytes()) if _annual_path
+             else {'schema': 1, 'years': {'2027': calendar_2027()}})
 _annual = validate_calendar(_calendar)
 _dated = dated_windows(_calendar)
 LAST_SOURCED_HOLIDAY_YEAR = BASE_YEAR + len(_annual)
@@ -47,10 +49,6 @@ HOLIDAYS = {
     date(2026, 3, 31), date(2026, 4, 3), date(2026, 4, 14), date(2026, 5, 1),
     date(2026, 5, 28), date(2026, 6, 26), date(2026, 9, 14), date(2026, 10, 2),
     date(2026, 10, 20), date(2026, 11, 10), date(2026, 11, 24), date(2026, 12, 25),
-    # 2027 provisional weekday holidays, awaiting the annual NSE circular
-    date(2027, 1, 26), date(2027, 3, 10), date(2027, 3, 22), date(2027, 3, 26),
-    date(2027, 4, 14), date(2027, 4, 15), date(2027, 4, 19), date(2027, 5, 17),
-    date(2027, 6, 15), date(2027, 10, 11), date(2027, 10, 29), date(2027, 11, 1),
     # 2028 provisional weekday holidays, awaiting the annual NSE circular
     date(2028, 1, 26), date(2028, 2, 23), date(2028, 3, 13), date(2028, 3, 27),
     date(2028, 4, 4), date(2028, 4, 7), date(2028, 4, 14), date(2028, 5, 1),
@@ -163,6 +161,17 @@ def _coerce_date(value) -> date:
     if isinstance(value, date):
         return value
     return date.fromisoformat(str(value)[:10])
+
+
+def sourced_year_at(day):
+    """Keep the 2027 circulars out of decisions predating their publication.
+
+    Neither circular supplies an intraday release timestamp. Use the first
+    subsequent IST date as the earliest unambiguous availability.
+    """
+    if _coerce_date(day) <= ISSUED:
+        return min(BASE_YEAR, LAST_SOURCED_HOLIDAY_YEAR)
+    return LAST_SOURCED_HOLIDAY_YEAR
 
 
 def require_sourced(d):

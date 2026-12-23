@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from volatility_lab.core.annual_calendar import BASE_YEAR, dated_windows, validate_calendar, validate_year
+from volatility_lab.core.derivatives_holidays import ISSUED, NOTICES, calendar_2027
 
 NSE = 'https://www.nseindia.com/api/holiday-master?type=trading'
 BSE = 'https://www.bseindia.com/static/markets/marketinfo/listholi'
@@ -125,6 +126,19 @@ def merge(years, nse, bse, today):
         if any(d < today.isoformat() for d in set(record['closed']) - set(previous['closed'])):
             raise ValueError('Historical calendar change requires review')
     years[str(year)] = record
+
+
+def include_circulars(years, today):
+    """Preserve later amendments and keep feed freshness distinct from circulars."""
+    if today < ISSUED:
+        return {}
+    record = calendar_2027()
+    prior = years.get('2027')
+    if prior is None:
+        years['2027'] = record
+    elif prior['muhurat'] != record['muhurat'] or not set(record['closed']) <= set(prior['closed']):
+        raise ValueError('2027 checkpoint conflicts with verified trading circulars')
+    return {'2027': {'issued': ISSUED.isoformat(), 'notices': NOTICES}}
 
 
 def prior_release():
@@ -263,6 +277,7 @@ def main():
         # Each archive import independently verifies NFO/BFO hours for the actual day.
         args.checkpoint.write_text(json.dumps(previous), encoding='utf8')
         return
+    circulars = include_circulars(years, today)
     results = {}
     for name, load in [('NSE', lambda: nse_calendars(fetch(NSE))), ('BSE', lambda: bse_calendars(bse_page()))]:
         try:
@@ -272,6 +287,11 @@ def main():
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f'::warning::{name} calendar unavailable: {type(exc).__name__} {str(exc)[:100]}')
     review = set(previous.get('review_years', []))
+    for key in circulars:
+        year = int(key)
+        for schedule in results.values():
+            if year in schedule and schedule[year] != years[key]:
+                review.add(year)
     if len(results) == 2:
         for year in sorted(results['NSE'].keys() & results['BSE'].keys()):
             if year >= BASE_YEAR:
@@ -293,7 +313,7 @@ def main():
         prefix = '::warning::' if today >= date(today.year, 12, 24) else ''
         print(f'{prefix}Awaiting matching NSE and BSE trading holidays for {through + 1}')
     data = {'schema': 1, 'years': years, 'verified_through': through,
-            'dated_nfo': windows, 'review_years': sorted(review),
+            'dated_nfo': windows, 'review_years': sorted(review), 'circulars': circulars,
             'checked_at': checked.isoformat(), 'sources': [NSE, BSE],
             'source_success_at': successes, 'review_days': sorted(review_days),
             'source_years': {name: max(result) for name, result in results.items()}}

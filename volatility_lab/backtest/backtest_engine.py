@@ -9,7 +9,7 @@ from contextlib import closing
 import pandas as pd
 from backtest_common import record_skip
 from volatility_lab.storage.unified_history import LIVE_SPEC
-from volatility_lab.core.market_calendar import LAST_SOURCED_HOLIDAY_YEAR
+from volatility_lab.core.market_calendar import sourced_year_at
 
 ROOT = runtime_data_dir() / 'backtest_1minute'
 DATA_DIR = runtime_data_dir()
@@ -289,7 +289,8 @@ def simulate(contracts,series,spotkey,start,end,entry='09:20',exit='15:15',offse
   except (IndexError, KeyError, TypeError, ValueError, OverflowError):
    price=math.nan
   if not math.isfinite(price) or price<=0:record_skip(skips,day,'Missing preceding spot minute');continue
-  eligible=[r for r in contracts if first_seen.get(r['instrument_key'],'9999') <= day+' '+entry and pd.Timestamp(r['expiry']).year <= LAST_SOURCED_HOLIDAY_YEAR and min_dte<=(pd.Timestamp(r['expiry'])-pd.Timestamp(day)).days<=max_dte]
+  horizon=sourced_year_at(day)
+  eligible=[r for r in contracts if first_seen.get(r['instrument_key'],'9999') <= day+' '+entry and pd.Timestamp(r['expiry']).year <= horizon and min_dte<=(pd.Timestamp(r['expiry'])-pd.Timestamp(day)).days<=max_dte]
   if not eligible:record_skip(skips,day,'No eligible expiry in catalogue');continue
   exp=min(r['expiry'] for r in eligible)
   signal_evidence = {}
