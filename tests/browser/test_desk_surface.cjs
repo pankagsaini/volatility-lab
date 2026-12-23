@@ -108,6 +108,45 @@ for(const dt of [-327053,-60001,60001]){
   assert.equal(mark.rr,null);assert.equal(mark.bf,null);assert.equal(mark.pcr,null);
 }
 const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>42?1000000:3}));
+// Exercise the actual strip with the same verified book before/after close.
+// A previous selection must never leave its forward strike on a stale quote.
+{
+  const html=fs.readFileSync(path.join(__dirname,'../../docs/index.html'),'utf8');
+  const program=html.slice(html.indexOf('      function renderTopKpiStrip()'),html.indexOf('      function chartNumber('));
+  const el={},getElementById=k=>el[k]??={style:{}};
+  let surface;
+  const render=vm.runInNewContext(program+';renderTopKpiStrip',{
+    document:{getElementById},currentRow:()=>row,activeSymbol:row.symbol,DeskSurface:{display:()=>surface},
+    displayedClosingRisk:()=>({h10:10,h30:12}),enrichItemWithBlack76(){},
+    observedSpread:(iv,h)=>iv==null?null:iv-h,missingAtmIv:()=>'Missing',
+    formatLiveNumber:(n,d,u='')=>n==null?'—':n.toFixed(d)+u,formatIv:n=>n==null?'—':n.toFixed(2)+'%'
+  });
+  surface=asClose(-162,closeMs-1);
+  render();
+  assert.equal(el.kpiForwardStrike.textContent,'10,050');
+  assert.equal(el.atmIvHeading.textContent,'Fwd ATM IV');
+  assert.equal(el.kpiAtmIv.textContent,'13.00%');
+  assert.match(el.kpiForwardSub.textContent,/Spot ATM 10,000 · 16.00%/);
+  surface=asClose(0);
+  render();
+  assert.equal(el.kpiForwardStrike.textContent,'10,050');
+  assert.equal(el.kpiForwardIv.textContent,'13.00%');
+  assert.equal(el.atmIvHeading.textContent,'Spot ATM IV');
+  assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  assert.equal(el.kpiVrpSpread.textContent,'+4.00 pp');
+  surface=asClose(60001);
+  render();
+  assert.equal(el.kpiForwardStrike.textContent,'');
+  assert.equal(el.kpiForwardIv.textContent,'');
+  assert.equal(el.kpiVrpSpread.textContent,'—');
+  assert.match(el.kpiIvRankSub.textContent,/Last IV only/);
+  surface=display({...row,rate:null},at+500);
+  render();
+  assert.equal(el.forwardHeading.textContent,'Spot');
+  assert.equal(el.kpiForwardStrike.textContent,'');
+  assert.equal(el.kpiForwardSub.textContent,'Forward unavailable');
+  assert.equal(JSON.stringify(row),before);
+}
 const ratio=chain=>display({...row,chain},at+500).pcr;
 assert.equal(ratio(openInterest),1.5);
 assert.equal(ratio(openInterest.slice(2,43)),1.5);
@@ -143,6 +182,18 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   assert.equal(drawn.length,view.marks.filter(Boolean).length+4);
   assert.equal(drawn.filter(([v])=>v.endsWith('%')).length,drawn.length);
   assert.deepEqual(drawn.filter(([,x])=>x===135).map(a=>a[2]),[84,116]);
+  const lines=[];
+  api.drawAnchor({chartArea:{width:250,left:50,right:300,top:10,bottom:200},
+    scales:{x:{getPixelForValue:i=>[75,125,175,225,275][i]}},
+    ctx:{save(){},restore(){},setLineDash(){},beginPath(){},stroke(){},
+      moveTo:(...p)=>lines.push(p),lineTo:(...p)=>lines.push(p)}});
+  assert.deepEqual(lines,[[175,10],[175,200]]);
+  const actual=graph.data.datasets[0].data;
+  graph.data.datasets[1].data=[11,12,actual[2],null,15];
+  drawn.length=0;
+  api.drawValues(chart);
+  assert.equal(drawn.filter(([,x])=>x===135).length,1,'Shared ATM anchor labelled once');
+  graph.data.datasets[1].data=old.values;
   chart.isDatasetVisible=i=>i===1;
   drawn.length=0;
   api.drawValues(chart);

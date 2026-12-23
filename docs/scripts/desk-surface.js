@@ -305,6 +305,22 @@ const DeskSurface = (() => {
     return {rows,load};
   }
 
+  // Follow the category scale, including the offset and the width of the y-axis.
+  function drawAnchor({ctx,chartArea:area,scales}) {
+    if (!area || area.width<1) return;
+    const x=scales.x.getPixelForValue(labels.indexOf('ATM'));
+    if (!Number.isFinite(x) || x<area.left || x>area.right) return;
+    ctx.save();
+    ctx.strokeStyle='#839dbc';
+    ctx.lineWidth=1.25;
+    ctx.setLineDash([5,5]);
+    ctx.beginPath();
+    ctx.moveTo(x,area.top);
+    ctx.lineTo(x,area.bottom);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Put the upper value above the pair and the lower one below it. This
   // also separates identical marks and crossings, including on narrow screens.
   function drawValues(chart) {
@@ -325,6 +341,8 @@ const DeskSurface = (() => {
         if (p && !p.skip && Number.isFinite(p.x) && Number.isFinite(p.y))
           points.push({x:p.x,y:p.y,text:ds.data[i].toFixed(2)+'%',color:ds.borderColor});
       });
+      // The adjusted reference is anchored to today's ATM. Draw it once.
+      if (i===2 && points.length===2 && data.datasets[0].data[i]===data.datasets[1].data[i]) points.pop();
       points.sort((a,b)=>a.y-b.y).forEach((p,j)=>{
         const y=Math.max(area.top+8,Math.min(area.bottom-8,p.y+(j?16:-16)));
         ctx.fillStyle=p.color;
@@ -407,7 +425,7 @@ const DeskSurface = (() => {
   }
 
 
-  const skewNames=['ATM IV','25Δ RR','25Δ BF','10Δ RR','10Δ BF'];
+  const skewNames=['ATM IV','25Δ Put skew','25Δ BF','10Δ Put skew','10Δ BF'];
   function skewMetrics(v) {
     const out=[positive(v?.[2])?v[2]:null];
     for (const [p,c] of [[1,3],[0,4]]) {
@@ -497,12 +515,12 @@ const DeskSurface = (() => {
     const ref=result?.metrics || [];
     const fmt=(n,unit,sign=false)=>!Number.isFinite(n)?'—':
       (sign && n>=.005?'+':'')+(Math.abs(n)<.005?0:n).toFixed(2)+unit;
-    document.getElementById('skewColumn').textContent=isMedian?'Median':'Upstox';
-    document.getElementById('skewNote').textContent=isMedian ?
-      'Raw IV · RR put − call · BF vs ATM · paired medians' :
-      (actualBroker==='Nubra'?'Nubra − Upstox · ':'')+
-      (view?.source==='Future'||view?.source==='Parity'?'Forward vs spot ATM · ':'Spot ATM · ')+
-      'Raw IV · RR put − call · BF vs ATM';
+    document.getElementById('skewColumn').textContent=isMedian?'Median':result?.label?.split(' · ').pop() || 'Reference';
+    document.getElementById('skewNote').textContent=[
+      !isMedian && actualBroker==='Nubra' && 'Nubra − Upstox',
+      !isMedian && (view?.source==='Future'||view?.source==='Parity') && 'Forward vs spot ATM',
+      'Raw IV', isMedian && 'Paired medians', 'Put skew = put − call', 'BF = average wing IV − ATM IV'
+    ].filter(Boolean).join(' · ');
     host.innerHTML=skewNames.map((name,i)=>{
       const a=actual[i], b=ref[i], unit=i?'':'%';
       const d=Number.isFinite(a)&&Number.isFinite(b)?a-b:null;
@@ -525,7 +543,11 @@ const DeskSurface = (() => {
       borderDash:[6,4],borderWidth:2,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true});
     opts.plugins.legend.display=true;
     opts.plugins.legend.align='center';
-    opts.plugins.legend.labels={...opts.plugins.legend.labels,usePointStyle:true,pointStyleWidth:12};
+    opts.plugins.legend.labels={...opts.plugins.legend.labels,usePointStyle:true,pointStyleWidth:12,
+      generateLabels(chart) {
+        return Chart.defaults.plugins.legend.labels.generateLabels(chart).map(item=>
+          item.datasetIndex===1 && baseline?.adjusted ? {...item,text:item.text+' · ATM-adjusted'} : item);
+      }};
     opts.interaction={mode:'index',intersect:false};
     opts.scales.x.offset=true;
     Object.assign(opts.scales.x.ticks,{autoSkip:false,maxTicksLimit:5,maxRotation:0,minRotation:0,
@@ -551,6 +573,6 @@ const DeskSurface = (() => {
     return {data:{labels,datasets},opts,baseline,caption,progress};
   }
   const forwardMark = r => forward(r,r.chain || []);
-  return {reading,labels,typical,plot,upstoxHistory,drawValues,forwardMark,display,closeWindow,
+  return {reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,display,closeWindow,
     parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges,smileView};
 })();
