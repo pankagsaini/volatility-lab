@@ -55,18 +55,29 @@ const DeskSurface = (() => {
       oldest:Math.min(...pairs.map(x=>x.oldest))};
   }
 
-  // The feed has no independent strike master. Require a neighbouring
-  // interval to corroborate each local step crossed by the forward band.
-  // This accepts a run of wider strikes but rejects isolated holes, even
-  // when both ends of the band appear nearer to the same remaining strike.
+  // Two missing alternate strikes also produce equal adjacent gaps.
+  // A wider run bounded by finer strikes is ambiguous. At a transition
+  // to a coarser outer grid require at least three matching intervals.
   function continuous(grid,low,high) {
     if (grid.length<3) return false;
-    for (let j=1;j<grid.length;j++) {
-      const left=grid[j-1].k, right=grid[j].k;
-      if (low>=right || high<=left) continue;
-      const step=right-left;
-      if (!(j>=2 && Math.abs(left-grid[j-2].k-step)<1e-6) &&
-          !(j+1<grid.length && Math.abs(grid[j+1].k-right-step)<1e-6)) return false;
+    const steps=grid.slice(1).map((n,i)=>n.k-grid[i].k);
+    const eps=1e-6;
+    // Check all narrower steps on both sides in linear time. Multi-tier
+    // grids can have more than one legitimate change of strike spacing.
+    const rightMin=steps.slice();
+    for (let j=steps.length-2;j>=0;j--) rightMin[j]=Math.min(steps[j],rightMin[j+1]);
+    let leftMin=Infinity;
+    for (let i=0;i<steps.length;) {
+      const step=steps[i];
+      let end=i+1;
+      while (end<steps.length && Math.abs(steps[end]-step)<eps) end++;
+      if (low<grid[end].k && high>grid[i].k) {
+        const finerLeft=leftMin<step-eps, finerRight=end<steps.length && rightMin[end]<step-eps;
+        if (finerLeft && finerRight) return false;
+        if (end-i<(finerLeft || finerRight ? 3 : 2)) return false;
+      }
+      leftMin=Math.min(leftMin,step);
+      i=end;
     }
     return true;
   }
