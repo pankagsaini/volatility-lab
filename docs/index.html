@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-27q3IANJPy7N9PLLhTW6Clown2QdSYBsnDjym5jkzzg='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PQ3aWyDpb728LCsLMr1zdtDPKzyWwrv9x/LyDpEQj2k='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -257,7 +257,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=research-4" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=research-5" />
 <style>
     #regimeCoverage:empty,#phoneCoverage:empty,#smileSource:empty{display:none}
     @media(max-width:760px){#regimeCoverage{display:none}#phoneCoverage:not(:empty){display:block}}
@@ -2601,9 +2601,11 @@
             && arrived <= captured && ['available_at', 'retrieved_at'].every(k => !risk[k] || Date.parse(risk[k]) <= captured);
           var metadata = payload.catalogue && payload.catalogue.indices && payload.catalogue.indices[sym];
           const spec = metadata?.contracts?.[expiry];
-          const lot = metadata?.option_lot_sizes?.[expiry] ?? spec?.lot_size ?? null;
           const matches = (metadata?.futures || []).filter(f => String(f.expiry).slice(0,10) === expiry);
           const future = matches.length === 1 ? matches[0] : null;
+          const kind = spec ? (spec.weekly ? 'Weekly' : 'Monthly') : future ? 'Monthly' : (metadata ? 'Weekly' : 'Listed');
+          const lot = metadata?.option_lot_sizes?.[expiry] ?? spec?.lot_size ??
+            publishedLot(sym, expiry, sessionDay, asOf, kind, future?.instrument_key);
           var futureQuote = future && quotes.get(future.instrument_key);
           const completeOi = chain.every(n => Number.isFinite(n.cOi) && Number.isFinite(n.pOi));
           const callOi = chain.reduce((sum,n) => sum + n.cOi, 0);
@@ -2628,7 +2630,7 @@
             greeksAt:rec.chain_retrieved_at,
             futureBook: futureQuote ? {expiry, lotSize:future.lot_size, key:future.instrument_key, fBid:liveNumber(bid.price), fAsk:liveNumber(ask.price),
               fBidQty:liveNumber(bid.quantity), fAskQty:liveNumber(ask.quantity), fQuoteAt:futureQuote.timestamp} : matches.length ? {expiry} : null,
-            expiry: expiry, kind: spec ? (spec.weekly ? 'Weekly' : 'Monthly') : future ? 'Monthly' : (metadata ? 'Weekly' : 'Listed'), dte: dte, spot: spot, atm: atm.k,
+            expiry: expiry, kind, dte: dte, spot: spot, atm: atm.k,
             chain: chain, snapshotId: asOf, sessionDate: sessionDay, pricingAsOf: asOf,
             riskAsOf: validRisk ? risk.as_of : null, riskSource: validRisk ? risk.source : null,
             atmEvidence, brokerAtmIv, iv: brokerAtmIv, cIv: atm.cIv, pIv: atm.pIv,
@@ -2789,6 +2791,49 @@
       var lastCloudBookCoverage = null;
       var lastCloudIntegrity = null;
       var lastCloudBookEnrichment = null;
+      // Quotes and the published contract catalogue load independently. Never
+      // delay a quote or apply an older snapshot to obtain a missing lot size.
+      let publishedLots = null;
+      function acceptPublishedLots(payload) {
+        if (!validCloudCapture(payload)) return false;
+        const {catalogue,day} = payload;
+        const at = liveTimestamp(payload.retrieved_at);
+        if (!catalogue?.indices || catalogue.day !== day ||
+            new Date(at + 19800000).toISOString().slice(0,10) !== day ||
+            (publishedLots && at < publishedLots.at)) return false;
+        publishedLots = {day,at,indices:catalogue.indices};
+        return true;
+      }
+
+      function publishedLot(symbol, expiry, day, stamp, kind, futureKey) {
+        if (!publishedLots || publishedLots.day !== day || publishedLots.at > liveTimestamp(stamp) ||
+            !['NIFTY','BANKNIFTY'].includes(symbol)) return null;
+        const spec = publishedLots.indices[symbol];
+        const lot = spec?.option_lot_sizes?.[expiry];
+        if (!Number.isSafeInteger(lot) || lot <= 0 || !Array.isArray(spec.option_expiries) ||
+            !spec.option_expiries.includes(expiry) || !Array.isArray(spec.futures)) return null;
+        const matches = spec.futures.filter(f => f?.expiry === expiry);
+        if (kind === 'Weekly') return matches.length === 0 ? lot : null;
+        return kind === 'Monthly' && futureKey && matches.length === 1 &&
+          matches[0].instrument_key === futureKey ? lot : null;
+      }
+
+      function completePrimaryLots() {
+        let changed = false;
+        for (const symbol of ['NIFTY','BANKNIFTY']) {
+          for (const row of marketCatalog[symbol] || []) {
+            if (row.lotSize != null || row.symbol !== symbol || row.catalogueOnly ||
+                !row.snapshotId || row.snapshotId !== lastSyncedRetrievedAt) continue;
+            const lot = publishedLot(symbol,row.expiry,row.sessionDate,row.snapshotId,row.kind,row.futureBook?.key);
+            if (lot === null) continue;
+            row.lotSize = lot;
+            enrichItemWithBlack76(row);
+            changed = true;
+          }
+        }
+        return changed;
+      }
+
       function applyMarketSnapshot(payload) {
         var next = normalizeLiveSnapshot(payload); // Validate and derive everything before committing state.
         TradingSessions.applyDated(next.observed, payload.retrieved_at);
@@ -2812,9 +2857,9 @@
       }
 
       function restoreMarketSnapshot(payload) {
-        if (typeof D1Feed !== 'undefined') D1Feed.remember('primary',payload);
         if (!validCloudCapture(payload) || liveTimestamp(payload.retrieved_at) <= liveTimestamp(lastSyncedRetrievedAt)) return false;
         applyMarketSnapshot(payload);
+        if (typeof D1Feed !== 'undefined') D1Feed.remember('primary',payload);
         snapshotSource = 'saved';
         liveSnapshotAccepted = false;
         loadedCloudCapture = false;
@@ -2826,7 +2871,12 @@
           const response = await fetch('latest-snapshot.json', {cache:'no-cache',signal:AbortSignal.timeout(15000)});
           if (!response.ok) return;
           const payload = await response.json();
-          if (liveTimestamp(payload.retrieved_at) <= liveTimestamp(lastSyncedRetrievedAt)) return;
+          const hasLots = acceptPublishedLots(payload);
+          if (liveTimestamp(payload.retrieved_at) <= liveTimestamp(lastSyncedRetrievedAt)) {
+            if (hasLots && completePrimaryLots() &&
+                ['NIFTY','BANKNIFTY'].includes(activeSymbol)) renderActiveOptionsTab();
+            return;
+          }
           await loadPricingInputs();
           if (!restoreMarketSnapshot(payload)) return;
           rememberMarketSnapshot(payload);
