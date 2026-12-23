@@ -558,6 +558,13 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
         report += " Paused after the recovery window closed."
     if remaining:
         report += f" Pending for {latest}: {', '.join(sorted(remaining))}."
+        # Progress is distinct from a completion or exhausted-retries receipt.
+        # It never suppresses the next eligible watchdog attempt.
+        if (latest and latest != today and output and not problems and not incomplete
+                and request_limit > budget[0] and (budget[0] <= 0 or "window" in blocked
+                                                    or time.monotonic() >= deadline)):
+            with open(output, "a", encoding="utf8") as out:
+                print("progress=" + pass_name(latest, sources, True) + "-progress", file=out)
     elif latest and any(day == latest for day, _ in incomplete):
         report += f" Evidence incomplete for {latest}. No history certification."
         if output and not problems:

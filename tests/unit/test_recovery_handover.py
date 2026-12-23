@@ -137,7 +137,7 @@ def test_current_session_first_and_no_duplicate_or_incomplete_loops():
         assert decide(rows, "18:00", checked={today, result}) is None
 
 
-@pytest.mark.parametrize("phase", ["legacy", "capped", "partial", "done"])
+@pytest.mark.parametrize("phase", ["legacy", "capped", "partial", "done", "progress"])
 def test_report_keeps_pause_visible_and_requires_matching_receipt(monkeypatch, phase):
     rows = inventories()
     if phase != "legacy":
@@ -145,12 +145,15 @@ def test_report_keeps_pause_visible_and_requires_matching_receipt(monkeypatch, p
     sources = {s:DAY+g for g,syms in watch.GROUPS.items() for s in syms}
     key = watch.pass_name(DAY, sources, True)
     monkeypatch.setattr(watch, "has_receipt", lambda name, _: name == {
-        "legacy":key, "capped":None, "partial":key+"-incomplete", "done":key}[phase])
+        "legacy":key, "capped":None, "partial":key+"-incomplete", "done":key, "progress":key+"-progress"}[phase])
     def status(clock):
         return " ".join(continuity.historical_status(DAY, sources, at(clock), rows, [completed()]))
     assert not status("07:45")
     if phase == "done":
         assert not status("12:00") and not status("18:00")
+    elif phase == "progress":
+        assert not status("12:00") and "overdue" in status("16:30")
+        assert decide(rows, "18:00", checked={key+"-progress"}) == (watch.RECOVERY, DAY)
     elif phase == "partial":
         assert "incomplete" in status("12:00")
     else:

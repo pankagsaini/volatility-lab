@@ -175,6 +175,7 @@ def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_al
     monkeypatch.setattr(job, "download", download)
     job.run(tmp_path, request_limit=1)
     assert seen == ["NIFTY"] and "checked=" not in output.read_text()
+    assert "progress=" + job.pass_name(day, dict.fromkeys(symbols, "abc"), True) + "-progress" in output.read_text().splitlines()
     output.write_text("")
     job.run(tmp_path, request_limit=1)
     assert seen == symbols

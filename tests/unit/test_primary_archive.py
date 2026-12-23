@@ -102,7 +102,7 @@ def test_headroom_warns_before_exhaustion_and_handles_missing_quota(tmp_path, mo
         (tmp_path/g/"original.json.gz").write_bytes(b"x"*50)
     (tmp_path/(DAY+"-pack.json.gz")).write_bytes(b"x"*10)
     db = SimpleNamespace(sizes={k: 100 for s in p.a.KEYS for k in (s, "EOD_"+s)},
-                         read=lambda *_: [{"chains": T, "books": T}])
+                         read=lambda *_: [{"chains": T, "books": T, "sealedChains": T, "sealedBooks": T}])
     monkeypatch.setattr(storage, "measure", lambda *_: (1000, 2000))
     monkeypatch.setattr(storage, "previous", lambda *_: {"day": "2026-12-16", "driveUsageBytes": 1})
     def check():
