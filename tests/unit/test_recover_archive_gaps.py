@@ -184,6 +184,35 @@ def test_capped_run_restarts_only_unfinished_symbols_and_issues_receipt_after_al
     assert seen == symbols
 
 
+def test_last_eligible_expiry_precedes_longer_chains_across_indices(tmp_path, monkeypatch, clock):
+    day = clock.now(job.IST).date().isoformat()
+    times = ["10:38"]
+    data = {"digest":"verified", "files":1, "coverage":{}, "recoveryProof":{}}
+    for sym in ("NIFTY", "BANKNIFTY"):
+        data["coverage"][sym] = {"missingNativeRanges":times}
+        proof, instruments = recovery_fixture(day, sym, times)
+        data["recoveryProof"][sym] = proof
+        instruments[sym]["bars"] = {"10:38":[1]}
+        option = instruments.pop("NSE_FO|321")
+        option["bars"] = {}
+        if sym == "BANKNIFTY":
+            option["contract"]["expiry"] = job.next_expiry(day)
+        instruments["opt-"+sym] = option
+        job.save(tmp_path / "gap-candles" / f"{sym}-{day}.json.gz",
+                 {"day":day, "plan":signature(times, "verified", proof), "instruments":instruments})
+    (tmp_path / "primary-imports.json").write_text(json.dumps({day:data}))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+    seen = []
+    def download(key, *args):
+        seen.append(key)
+        return {"10:38":[1]}
+    monkeypatch.setattr(job, "download", download)
+    job.run(tmp_path, request_limit=1)
+    assert seen == ["opt-BANKNIFTY"]
+    job.run(tmp_path, request_limit=1)
+    assert seen == ["opt-BANKNIFTY", "opt-NIFTY"]
+
+
 def test_latest_receipt_does_not_hide_older_capped_sessions(tmp_path, monkeypatch):
     old, latest = "2026-12-09", "2026-12-10"
     clock = "10:38"

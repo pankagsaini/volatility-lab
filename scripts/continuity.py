@@ -284,7 +284,7 @@ def coverage_audit(expected, receipts):
 
 
 def historical_status(day, sources, now, receipts, history):
-    """Allow only a proven next-morning pause. Unconfirmed work stays actionable."""
+    """Distinguish capped work from a missed run. Neither certifies recovery."""
     target = date.fromisoformat(day)
     if now < watch.history_start(target) + 2 * HOUR:
         return []
@@ -305,6 +305,15 @@ def historical_status(day, sources, now, receipts, history):
                     print("\n"+message, file=summary)
             return []
         return [message]
+    if not refresh and target == now.date() - timedelta(days=1):
+        # A morning checkpoint cannot vouch for a resumed evening pass.
+        # Leave the finding open until there is an actual terminal receipt.
+        resume = datetime.combine(now.date(), time(16, 30), IST)
+        recent = [run for run in history if run.get("updated_at")
+                  and max(now - 2 * HOUR, resume) < datetime.fromisoformat(run["updated_at"]) <= now]
+        if recent and watch.has_receipt(key + "-progress", recent):
+            return [f"{day} historical candles pending. A capped pass saved progress within two hours. "
+                    "Automatic retries remain enabled. No completion receipt. Native gaps remain separate."]
     return [f"{day} historical candle check is overdue. {reason} Native gaps remain separately recorded."]
 
 

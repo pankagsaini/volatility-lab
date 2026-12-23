@@ -771,7 +771,6 @@ function doGet(e) {
   } else if (action === 'catalogue') {
     result = JSON.parse(props.getProperty('PILOT_CATALOGUE') || 'null') || {};
   } else if (action === 'status') {
-    const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
     let schedule = 'after_first_successful_pilot_capture', watchdog = false;
     if (props.getProperty('MINUTE_SCHEDULE') === 'enabled') {
       const handlers = ScriptApp.getProjectTriggers().map(t=>t.getHandlerFunction());
@@ -782,20 +781,32 @@ function doGet(e) {
     try { archiveFolderReady = !!pilotFolder_(); } catch (_) { /* Share only the result of the owner-side check. */ }
     const writer = JSON.parse(props.getProperty('LAST_ARCHIVE_WRITER') || 'null');
     const primaryConfigured = !!(props.getProperty('PRIMARY_ARCHIVE_URL') || props.getProperty('SECONDARY_ARCHIVE_SECRET'));
-    result = {feed:'index-pilot', minute_schedule:schedule, watchdog_installed:watchdog, archive_folder_ready:archiveFolderReady,
-      watchdog_at_ms:props.getProperty('WATCHDOG_AT_MS'),
-      primary_archive_configured:primaryConfigured, last_archive_writer:writer,
-      last_primary_write_fallback:JSON.parse(props.getProperty('LAST_PRIMARY_WRITE_FALLBACK') || 'null'),
-      archive_storage:primaryConfigured && writer?.writer !== 'secondary_fallback' ? (writer?.writer === 'primary' ? writer.storage : 'unknown') : archiveStorage_(),
-      last_archived_at:latest?.stamp || null, last_archived_symbols:latest?.symbols || null,
-      last_success:JSON.parse(props.getProperty('LAST_PILOT_SUCCESS') || 'null'),
-      last_error:JSON.parse(props.getProperty('LAST_PILOT_ERROR') || 'null'),
-      last_budget_skip:JSON.parse(props.getProperty('LAST_PILOT_BUDGET_SKIP') || 'null'),
-      last_overlap:props.getProperty('LAST_PILOT_OVERLAP') || null,
-      research_mark_count:props.getKeys().filter(k=>PILOT_MARK_KEY.test(k)).length,
-      cadence_minutes:1, runtime_limit_minutes:85, runtime_used_ms:runtimeWindow_(props,Date.now()).ms, first:run?.first || null, scheduled:Object.values(run?.slots || {}).sort((a,b) => a-b),
-      preflight:run?.preflight || null, observations:(run?.observations || []).map(
-      ({target, started, status, elapsed_ms, chains}) => ({target, started, status, elapsed_ms, chains}))};
+
+    const stamp = x => typeof x === 'string' &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(x) &&
+      Number.isFinite(Date.parse(x)) ? x : null;
+    const symbols = a => Array.isArray(a) && a.every(s => ['SENSEX','FINNIFTY','MIDCPNIFTY'].includes(s)) ? a : null;
+    const ok = v => v === 'ok' ? 'ok' : 'unknown';
+    const success = JSON.parse(props.getProperty('LAST_PILOT_SUCCESS') || 'null');
+    const watchdogAt = props.getProperty('WATCHDOG_AT_MS');
+    const ms = runtimeWindow_(props, Date.now()).ms;
+    result = {
+      feed:'index-pilot', minute_schedule:schedule, watchdog_installed:watchdog, archive_folder_ready:archiveFolderReady,
+      watchdog_at_ms:/^\d{13}$/.test(watchdogAt) ? watchdogAt : null,
+      primary_archive_configured:primaryConfigured,
+      last_archive_writer:writer && {
+        writer:['primary','secondary_fallback'].includes(writer.writer) ? writer.writer : 'unknown',
+        at:stamp(writer.at),storage:ok(writer.storage)
+      },
+      archive_storage:primaryConfigured && writer?.writer === 'primary' ? ok(writer.storage) : 'unknown',
+      last_archived_at:stamp(latest?.stamp),last_archived_symbols:symbols(latest?.symbols),
+      last_success:success && {
+        at:stamp(success.at), status:success.status === 'complete' ? 'complete' : 'unconfirmed',
+        missing_symbols:symbols(success.missing_symbols),
+        marks:Array.isArray(success.marks) ? success.marks.filter(m=>['close','1515','close_BFO','close_NFO'].includes(m)) : []
+      },
+      cadence_minutes:1, runtime_limit_minutes:85, runtime_used_ms:Number.isFinite(ms) && ms>=0 ? ms : -1
+    };
   } else if (latest && e?.parameter?.since === latest.stamp) {
     result = {feed:'index-pilot', unchanged:true, retrieved_at:latest.stamp};
   } else if (latest) {
