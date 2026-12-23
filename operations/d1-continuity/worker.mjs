@@ -3,6 +3,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import {clock,dateIST,get,minute,put,schedule,symbols} from './archive.mjs';
 import {checkPublication,publication} from './publication.mjs';
 import {archive,part,writeIndex} from './transfer.mjs';
+import {TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
 import {captureStatus,heartbeat,inspect,compare,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
 
 import {opening,closing,verifyClose} from './health.mjs';
@@ -75,7 +76,7 @@ export default {
         findings.push('exchange clock absent');
       }
     }catch{findings.push('schedule or status unavailable');}
-    let outcome='idle';
+    let outcome='idle',retry=false;
     try{
       // Never spend the recovery budget during a current capture window.
       const afterHours=!active.length && (hhmm<'0830'||hhmm>='1600') &&
@@ -103,6 +104,20 @@ export default {
         hints:['JSON','property','binding','fetch','undefined','Illegal invocation','not a function','network','D1','abort','timeout','timed out','request','parse','redirect','SSL','quota','memory'].filter(k=>String(error.message).includes(k))};
       outcome='failed';
       try{await put(env.NIFTY,'continuity/last-reason',{at:now,reason});}catch{findings.push('status unavailable');}
+      // The next market tick already retries uncommitted blocks. Only defer a
+      // first isolated Drive response between healthy, consecutive checks.
+      if(error instanceof TemporaryDriveError && temporaryDriveStatus(error.code) &&
+        env.HEARTBEAT && active.length && !captureStatus({findings}).findings.length && Date.now()<now+minute &&
+        ['NFO','BFO'].every(k=>window[k]?.some(([a,b])=>a<=now && now+minute<=b))){
+        try{
+          const previous=await get(env.NIFTY,'continuity/status');
+          const warning=archiveWarning(await get(env.NIFTY,'continuity/backlog'));
+          if(warning)findings.push(warning);
+          retry=!warning && previous?.at===now-minute && !previous.retryAt &&
+            ['current','exported'].includes(previous.archive) &&
+            Array.isArray(previous.findings) && !previous.findings.length;
+        }catch{findings.push('status unavailable');}
+      }
       findings.push('archive pending');
     }
     if(!active.length && outcome!=='exported' && outcome!=='failed' && (hhmm>='1930'||hhmm<'0830')){
@@ -118,7 +133,13 @@ export default {
     }
     const status=captureStatus({at:now,active:active.length,archive:outcome,findings});
     if(!env.HEARTBEAT)status.findings.push('monitor unconfigured');
-    try{await put(env.NIFTY,'continuity/status',status);}catch{status.findings.push('status unavailable');}
+    if(retry && status.findings.length===1 && status.findings[0]==='archive pending')status.retryAt=now+minute;
+    try{
+      const saved=await put(env.NIFTY,'continuity/status',status);
+      // Never send OK while a block is outstanding. Missing heartbeat
+      // supervision stays independent if the next scheduled tick disappears.
+      if(status.retryAt && saved?.meta?.changes===1 && Date.now()<status.retryAt)return;
+    }catch{status.findings.push('status unavailable');}
     await heartbeat(env,status);
     if(status.findings.length)throw Error('Review daily status');
   },
