@@ -104,6 +104,74 @@ async function summaries(day){
 }
 function count(db,table){return db.sql.prepare('SELECT count(*) AS n FROM '+table).get().n}
 const sample={};
+// Use the real archive, RPC entry points, cursor and heartbeat logic. Only
+// simulate the provider responses. The scheduled minute is the sole retry.
+{
+  const providers=globalThis.fetch,inspect=runner.inspect,archive=runner.archive;
+  const t=open+8*minute;
+  let code,upload,challenge;
+  runner.desk=async()=>true;
+  globalThis.fetch=async(url,init={})=>{
+    const u=new URL(url);
+    if(['volatilitylab.in','live.volatilitylab.in'].includes(u.hostname))return new Response(null,{status:200});
+    if(code && u.hostname==='www.googleapis.com' && !u.pathname.endsWith('fixture_folder_1') &&
+        (init.method==='POST')===upload){
+      if(challenge==='unknown')throw Error('Drive 503');
+      if(challenge==='mixed' && u.searchParams.get('q')?.includes('-SENSEX-'))return new Response(null,{status:401});
+      if(challenge==='receipt')return Response.json({...privateFile,id:'file',size:0,sha256Checksum:'wrong'});
+      return new Response(null,{status:code});
+    }
+    return providers(url,init);
+  };
+  const begin=async()=>{
+    reset();await seed();challenge=null;code=0;
+    const healthy=await tick(t-minute);
+    assert.equal(healthy.pulse,'OK');
+    assert.equal((await get(env.NIFTY,key)).next,2);
+  };
+  for(const post of [false,true]){
+    upload=post;
+    for(const error of [401,403,408,429,500,501,502,503,504]){
+      await begin();code=error;
+      const first=await tick(t),status=await get(env.NIFTY,'continuity/status');
+      assert.equal((await get(env.NIFTY,key)).next,2);
+      assert.equal(status.archive,'failed');
+      assert.deepEqual(status.findings,['archive pending']);
+      if([429,500,502,503,504].includes(code)){
+        assert.equal(first.pulse,null);
+        assert.equal(first.failure,undefined);
+        assert.equal(status.retryAt,t+minute);
+        assert.equal((await get(env.NIFTY,'continuity/last-reason')).reason,'Drive '+code);
+      }else assert.equal(first.pulse,'archive pending');
+      code=0;
+      assert.equal((await tick(t+minute)).pulse,'OK');
+      assert.equal((await get(env.NIFTY,key)).next,4);
+    }
+  }
+  for(const mode of ['repeat','different','busy','unknown','mixed','receipt','auth','capture','database','gap','backlog']){
+    await begin();
+    upload=mode==='receipt';code=503;challenge=mode;
+    if(mode==='auth')failDrive=503;
+    if(mode==='capture')runner.inspect=async()=>({ok:false});
+    if(mode==='database')failPut=true;
+    if(mode==='gap')await put(env.NIFTY,'continuity/status',{at:t-2*minute,archive:'current',findings:[]});
+    if(mode==='backlog')await put(env.NIFTY,'continuity/backlog',{oldest:day});
+    const result=await tick(t);
+    if(['repeat','different','busy'].includes(mode)){
+      assert.equal(result.pulse,null);
+      if(mode==='different')code=429;
+      if(mode==='busy')runner.archive=async()=>'busy';
+      assert.match((await tick(t+minute)).pulse,/archive pending/);
+      runner.archive=archive;
+    }else{
+      assert.match(result.pulse,/archive pending/);
+      if(mode==='capture')assert.match(result.pulse,/NIFTY capture/);
+      if(mode==='database')assert.match(result.pulse,/status unavailable/);
+    }
+    runner.inspect=inspect;
+  }
+  reset();globalThis.fetch=providers;delete runner.desk;delete runner.inspect;delete runner.archive;
+}
 for(const n of [4,5,6]){
   reset();await seed();const begin=midnight+n*d+minute*30;
   failDrive=429;

@@ -2,6 +2,12 @@ import {Buffer} from 'node:buffer';
 import {check,digest} from './archive.mjs';
 const host='https://www.googleapis.com';
 const fields='id,size,sha256Checksum,shared,ownedByMe,trashed';
+// Only a real HTTP response from the Drive data endpoint qualifies.
+// Token renewal, network exceptions and invalid receipts stay fail-fast.
+export const temporaryDriveStatus=code=>[429,500,502,503,504].includes(code);
+export class TemporaryDriveError extends Error {
+  constructor(code){super('Drive '+code);this.code=code;}
+}
 export async function authorize(secret,request=(url,init)=>fetch(url,init)) {
   const {folder,client_id,client_secret,refresh_token}=JSON.parse(secret);
   check(/^[\w-]{12,128}$/.test(folder),'Bad folder');
@@ -22,6 +28,7 @@ export async function authorize(secret,request=(url,init)=>fetch(url,init)) {
 async function drive(auth,path,init={},request=(url,init)=>fetch(url,init)) {
   const r=await request(host+path,{...init,headers:{...init.headers,Authorization:'Bearer '+auth.token},
     redirect:'manual',signal:AbortSignal.timeout(22000)});
+  if(!r.ok && temporaryDriveStatus(r.status))throw new TemporaryDriveError(r.status);
   check(r.ok,'Drive '+r.status);
   return r.json();
 }

@@ -1,5 +1,5 @@
 import {block,check,clock,get,minute,put,schedule,symbols} from './archive.mjs';
-import {authorize,manifest,upload} from './drive.mjs';
+import {authorize,manifest,upload,TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
 
 const prefix='d1-export/v1/';
 const chunkSize=2;
@@ -18,7 +18,12 @@ export function readyParts(slots,index,now,limit) {
 export async function part(env,symbol,day,dates,times,cutoff,auth){
   const {bytes,hash,stats}=await block(env,symbol,day,dates,times,cutoff);
   const name=day+'-'+symbol+'-'+clock(times[0])+'-'+hash+'.vl1';
-  return {...await upload(auth,name,bytes,hash),stats};
+  try{return {...await upload(auth,name,bytes,hash),stats};}
+  catch(error){
+    // Carry only a verified status across RPC. Never classify exception text.
+    if(error instanceof TemporaryDriveError)return {driveRetry:error.code};
+    throw error;
+  }
 }
 
 export function orderedReceipts(slots,files,day,symbol) {
@@ -67,6 +72,10 @@ export async function writeIndex(db,symbol,day,hours,auth,now,limit,writePart,se
     return 'sealed';
   }
   const files=await Promise.all(chunks.map(times=>writePart(symbol,day,dates,times,cutoff,auth)));
+  if(files.some(file=>temporaryDriveStatus(file?.driveRetry))){
+    check(limit===1 && files.length===1,'Drive archive failed');
+    return {driveRetry:files[0].driveRetry};
+  }
   // A partial Drive outage leaves the cursor unchanged. Already uploaded files
   // are checked by name and SHA-256 on retry, even after a process exit.
   const next={...state,expected:slots.length,at:now,front:state.front||0,full:state.full||0};
@@ -83,7 +92,7 @@ export async function writeIndex(db,symbol,day,hours,auth,now,limit,writePart,se
 }
 
 export async function archive(env,runner,day,hours,now,catchUp=false) {
-  const ready=[],failed=[];
+  const ready=[],failed=[],temporary=[];
   for(const symbol of symbols) {
     try {
       const state=await get(env[symbol],prefix+day);
@@ -95,14 +104,35 @@ export async function archive(env,runner,day,hours,now,catchUp=false) {
   }
   if(ready.length){
     check(env.DRIVE,'Drive absent');
-    const auth=await authorize(env.DRIVE);
+    // If another index already failed, even a temporary folder error is urgent.
+    let auth;
+    try{auth=await authorize(env.DRIVE);}
+    catch(error){
+      if(failed.length)throw Error('Drive archive failed');
+      throw error;
+    }
     // During catch-up 5 index tasks + 5 x 4 parts. During market hours
     // reserve loopback calls for all five inspections and stream checks.
     const work=await Promise.allSettled(ready.map(s=>runner.archive(s,day,hours,auth,now,catchUp?4:1)));
-    failed.push(...ready.filter((_,i)=>work[i].status==='rejected'));
+    let contested=false;
+    for(const [i,r] of work.entries()){
+      if(r.status==='fulfilled' && temporaryDriveStatus(r.value?.driveRetry)){
+        temporary.push(r.value.driveRetry);
+      }else if(r.status==='fulfilled' && (Number.isSafeInteger(r.value) && r.value>0 ||
+        r.value==='verified'||r.value==='sealed'))continue;
+      else if(r.status==='fulfilled' && (r.value==='busy'||r.value==='waiting')){
+        contested=true;
+        continue;
+      }
+      failed.push(ready[i]);
+    }
+    // A competing writer is not evidence that a pending retry succeeded.
+    if(contested && (temporary.length || (await get(env.NIFTY,'continuity/status'))?.retryAt))
+      throw Error('Drive archive failed');
   }
   if(failed.length){
-    await put(env.NIFTY,'continuity/latest-error',{day,now,failed});
+    await put(env.NIFTY,'continuity/latest-error',{day,now,failed,...(temporary.length?{temporary}:{})});
+    if(!catchUp && failed.length===temporary.length)throw new TemporaryDriveError(temporary[0]);
     throw Error('Drive archive failed');
   }
   return ready.length?'exported':'current';
