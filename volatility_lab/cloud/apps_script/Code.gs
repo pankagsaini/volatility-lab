@@ -1412,11 +1412,11 @@ function auditStatus() {
 function captureIntegrity_(properties, stamp, day) {
   const capturedAt = timestampMillis_(stamp);
   return {
-    status: properties.getProperty('COLLECTOR_STATUS'),
+    status: /^snapshot complete /.test(properties.getProperty('COLLECTOR_STATUS')) ? 'complete' : 'unconfirmed',
     captured_at: stamp || null,
     age_seconds: Number.isFinite(capturedAt) ? Math.max(0, (Date.now() - capturedAt) / 1000) : null,
     snapshot_gap: properties.getProperty('SNAPSHOT_GAP_DAY') === String(day || '').slice(0, 10)
-      ? (properties.getProperty('SNAPSHOT_GAP') || 'Detected snapshot gap')
+      ? 'Detected snapshot gap'
       : null,
     raw_snapshot_retention: 'indefinite'
   };
@@ -1425,7 +1425,7 @@ function captureIntegrity_(properties, stamp, day) {
 // Public capture reads can encounter pre-separation archives or status properties.
 function marketFieldsOnly_(data) {
   if (data && typeof data === 'object') {
-    for (const key of Object.keys(data)) if (key.startsWith('forward_')) delete data[key];
+    for (const key of Object.keys(data)) if (key.startsWith('forward_') || ['file_id','file_name','filename','folder_id','errors','error'].includes(key)) delete data[key];
   }
   return data;
 }
@@ -1476,7 +1476,7 @@ function doGet(e) {
 
     if (action === 'status') {
       if (cache) {
-        const cachedStatus = cache.get('DOGET_COLLECTOR_STATUS_V1');
+        const cachedStatus = cache.get('DOGET_COLLECTOR_STATUS_V2');
         if (cachedStatus) {
           return ContentService.createTextOutput(cachedStatus).setMimeType(ContentService.MimeType.JSON);
         }
@@ -1485,27 +1485,25 @@ function doGet(e) {
       try {
         triggers = ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
       } catch (err) { }
+
+      const ms = key => {
+        const v = properties.getProperty(key);
+        return /^\d{13}$/.test(v) ? v : null;
+      };
+      const used = readRuntimeBudget_(properties,'RUNTIME_BUDGET',Date.now()).ms;
+      const limit = runtimePolicy_(properties).snapshot_minutes;
       const statusJson = JSON.stringify({
-        archive_storage: archiveStorage_(),
-        watchdog_at_ms: properties.getProperty('WATCHDOG_AT_MS'),
-        status: properties.getProperty('COLLECTOR_STATUS'),
-        last_snapshot: JSON.stringify(marketFieldsOnly_(readJsonProperty_(properties, 'LAST_SNAPSHOT', null))),
-        last_snapshot_slot: properties.getProperty('LAST_SNAPSHOT_SLOT'),
-        mode: properties.getProperty('SCHEDULE_MODE'),
-        interval: properties.getProperty('INTERVAL_MINUTES') || '1',
-        regular_window_ist: regularWindowLabel_(day_(new Date())),
-        triggers: triggers,
-        calendar: properties.getProperty('MARKET_CALENDAR'),
-        budget: JSON.stringify(readRuntimeBudget_(properties, 'RUNTIME_BUDGET', Date.now())),
-        runtime_policy: runtimePolicy_(properties),
-        last_snapshot_at_ms: properties.getProperty('LAST_SNAPSHOT_AT_MS'),
-        snapshot_gap: properties.getProperty('SNAPSHOT_GAP'),
-        collection_only: true,
-        capture_profile: 'minute_snapshots_only',
-        raw_snapshot_retention: 'indefinite'
+        runtime_used_ms: Number.isSafeInteger(used) && used >= 0 ? used : -1,
+        runtime_limit_minutes: Number.isSafeInteger(limit) && limit > 0 ? limit : -1,
+        archive_storage: archiveStorage_() === 'ok' ? 'ok' : 'unknown',
+        watchdog_at_ms: ms('WATCHDOG_AT_MS'),
+        mode: properties.getProperty('SCHEDULE_MODE') === 'intraday' ? 'intraday' : 'unknown',
+        interval: (properties.getProperty('INTERVAL_MINUTES') || '1') === '1' ? '1' : null,
+        triggers: triggers.filter(t => ['scheduledCapture','scheduledWatchdog'].includes(t)),
+        last_snapshot_at_ms: ms('LAST_SNAPSHOT_AT_MS')
       });
       if (cache) {
-        try { cache.put('DOGET_COLLECTOR_STATUS_V1', statusJson, CONFIG.doGetCacheSeconds); } catch (e) { }
+        try { cache.put('DOGET_COLLECTOR_STATUS_V2', statusJson, CONFIG.doGetCacheSeconds); } catch (e) { }
       }
       return ContentService.createTextOutput(statusJson).setMimeType(ContentService.MimeType.JSON);
     }
@@ -1518,7 +1516,7 @@ function doGet(e) {
     if (action !== 'latest') return respond(JSON.stringify({ error: 'Unknown data action' }));
     const fileId = properties.getProperty('LATEST_SNAPSHOT_FILE_ID');
     const last = readJsonProperty_(properties, 'LAST_SNAPSHOT', null);
-    const cachedSnap = cache && fileId ? cache.get('DOGET_CAPTURE_DATA_V1_' + fileId) : null;
+    const cachedSnap = cache && fileId ? cache.get('DOGET_CAPTURE_DATA_V2_' + fileId) : null;
     const since = e?.parameter?.since;
     const matchesLast = since && fileId && last && last.file_id === fileId && last.status === 'complete'
       && last.retrieved_at === since;
@@ -1566,11 +1564,11 @@ function doGet(e) {
     payload.closing_risk = publishedClosingRisk_(values);
     const outStr = JSON.stringify(payload);
     if (cache && fromPointer && outStr.length < 95000) {
-      try { cache.put('DOGET_CAPTURE_DATA_V1_' + fileId, outStr, CONFIG.doGetCacheSeconds); } catch (e) { }
+      try { cache.put('DOGET_CAPTURE_DATA_V2_' + fileId, outStr, CONFIG.doGetCacheSeconds); } catch (e) { }
     }
     return respond(outStr);
   } catch (err) {
-    return respond(JSON.stringify({ error: safeError_(err) }));
+    return respond(JSON.stringify({ error: 'Data temporarily unavailable' }));
   }
 }
 

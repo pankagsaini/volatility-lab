@@ -293,6 +293,8 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
         expiry = item["contract"].get("expiry")
         if expired(expiry, today):
             continue
+        if phase in ("next_day", "later") and (expiry == next_expiry(today)) != (phase == "next_day"):
+            continue
         wanted = pending(item, today == day)
         if item.get("retryEmptyAfter") and now < datetime.fromisoformat(item["retryEmptyAfter"]):
             continue
@@ -361,6 +363,11 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
         if jobs and (i // BATCH_SIZE) % 16 == 15:
             write(path, state)
     return failures
+
+
+def next_expiry(today):
+    """The last evening to query a still-eligible contract with tomorrow's expiry."""
+    return (date.fromisoformat(today) + timedelta(days=1)).isoformat()
 
 
 class DriveCandles:
@@ -433,11 +440,16 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
         # Save every affected index on the latest date before spending the
         # window on its option chains. Reuse the prepared local checkpoint.
         ordered = sorted(tasks, reverse=True)
-        passes = [(task, phase) for phase in ("index", "options") for task in ordered if task[0] == latest]
+        # Give every index a turn at tomorrow's expiry before a long-dated
+        # chain can consume the shared cap. Never retry an instrument in both phases.
+        phases = ("index", "next_day", "later") if latest == today else ("index", "options")
+        passes = [(task, phase) for phase in phases for task in ordered if task[0] == latest]
         passes.extend((task, phase) for task in ordered if task[0] != latest for phase in ("index", "options"))
-        prepared = set()
+        prepared, urgent = set(), set()
         for (day, group, sym, wanted, count, digest), phase in passes:
-            if phase == "options" and (day, sym) not in prepared:
+            if phase != "index" and (day, sym) not in prepared:
+                continue
+            if phase == "next_day" and (day, sym) not in urgent:
                 continue
             if time.monotonic() >= deadline or "all" in blocked:
                 break
@@ -461,7 +473,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             if not recovery_open(day, today):
                 print(f"{sym} {day}: recovery deferred outside the recovery window.")
                 continue
-            if store and phase != "options":
+            if store and phase == "index":
                 store.restore(path)
             write = store.write if store else save
             state = json.loads(gzip.decompress(path.read_bytes())) if path.exists() else {
@@ -540,6 +552,9 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     continue
                 if any(pending(v, today == day) for v in values):
                     prepared.add((day, sym))
+                    if day == today and any(v["contract"].get("expiry") == next_expiry(today)
+                                            and pending(v, True) for v in values):
+                        urgent.add((day, sym))
             if not any(pending(v, today == day) for v in values):
                 if unmapped or unknown or excluded or any(set(v["wanted"]).intersection(v["empty"]) for v in values):
                     incomplete.add((day, sym))
@@ -549,6 +564,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     # Intraday responses alone cannot prove next-day history availability.
                     store.finish(path, settlement)
                 unfinished.discard((day, sym))
+                prepared.discard((day, sym))
             if budget[0] != before:
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."

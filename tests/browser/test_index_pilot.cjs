@@ -95,7 +95,10 @@ const first = context.armPilot();
 assert.equal(first,Date.parse('2026-12-04T09:16:00+05:30'));
 assert.equal(context.armPilot(),first);
 assert.deepEqual([...triggers.values()],Array.from({length:5},(_,i)=>first+i*60000));
-assert.deepEqual(status().scheduled,[...triggers.values()]);
+const stored = key => JSON.parse(props.get(key));
+assert.deepEqual(Object.values(stored('PILOT_RUN').slots).sort((a,b)=>a-b),[...triggers.values()]);
+for (const field of ['scheduled','observations','last_error','last_budget_skip','research_mark_count','preflight'])
+  assert.equal(Object.hasOwn(status(),field),false);
 assert.equal(files.length,0);
 assert.equal(context.doGet({}).status,'awaiting_capture');
 for (const [id,time] of [...triggers]) {
@@ -107,7 +110,7 @@ for (const [id,time] of [...triggers]) {
   capture(); // Redelivery never duplicates the observation or private archive.
 }
 assert.equal(files.length,4);
-assert.deepEqual(status().observations.map(o=>o.status),['complete','complete','failed','complete','complete']);
+assert.deepEqual(stored('PILOT_RUN').observations.map(o=>o.status),['complete','complete','failed','complete','complete']);
 const latest = context.doGet({});
 assert.deepEqual(Object.keys(latest.catalogue.indices).sort(),Object.keys(keys).sort());
 assert.equal(latest.catalogue.indices.SENSEX.option_expiries.length,2);
@@ -143,7 +146,7 @@ props.set('RESEARCH_MARK_2026-06-01_close','old');
 now=Date.parse(nextDay+'T15:22:08+05:30');
 folder.getSharingAccess=()=>'ANYONE';
 assert.throws(()=>context.captureSessionMinute(),/folder unavailable/);
-assert.equal(status().last_error.reason,'archive_folder');
+assert.equal(stored('LAST_PILOT_ERROR').reason,'archive_folder');
 assert.equal(props.has('RESEARCH_MARK_2026-06-01_close'),false);
 folder.getSharingAccess=()=>'PRIVATE';
 for (let m=23;m<=40;m++) {
@@ -162,7 +165,8 @@ for (let m=23;m<=40;m++) {
 }
 assert.equal(files.length,24);
 assert.equal(status().last_success.at,new Date(now).toISOString());
-assert.deepEqual(status().last_success.option_only.sort(),Object.keys(keys).sort());
+assert.deepEqual(stored('LAST_PILOT_SUCCESS').option_only.sort(),Object.keys(keys).sort());
+assert.equal(Object.hasOwn(status().last_success,'option_only'),false);
 assert.equal(context.doGet({parameter:{action:'marks'}}).marks[nextDay+'_close'],new Date(now).toISOString());
 staleCash=false;
 failedSymbol=keys.FINNIFTY; expiryToday='2026-12-10'; shorterBfo=true;
@@ -221,13 +225,13 @@ const create=folder.createFile, lastSuccess=status().last_success;
 folder.createFile=blob=>({getId:()=>'incomplete',getSize:()=>blob.getBytes().length-1});
 now+=60000;
 assert.throws(()=>context.captureSessionMinute(),/archive write/);
-assert.equal(status().last_error.reason,'archive_write');
+assert.equal(stored('LAST_PILOT_ERROR').reason,'archive_write');
 assert.deepEqual(status().last_success,lastSuccess);
 folder.createFile=create;
 context.captureSessionMinute();
 assert.equal(status().last_success.at,new Date(now).toISOString());
-assert.equal(status().last_error.reason,'archive_write','a past error retains its own time');
-assert.equal(status().research_mark_count,Object.keys(context.doGet({parameter:{action:'marks'}}).marks).length);
+assert.equal(stored('LAST_PILOT_ERROR').reason,'archive_write','a past error retains its own time');
+assert.equal([...props.keys()].filter(k=>/^RESEARCH_MARK_/.test(k)).length,Object.keys(context.doGet({parameter:{action:'marks'}}).marks).length);
 now+=60000; staleCash=true; staleOptionTrades=true;
 context.captureSessionMinute();
 const quoteOnly=context.doGet({}).option_only.records[0].data[0].call_options.market_data;
@@ -235,7 +239,7 @@ assert.equal(quoteOnly.ltp,null,'A current book cannot give yesterday or an earl
 assert.deepEqual([quoteOnly.bid_price,quoteOnly.ask_price],[10,12]);
 now+=60000; lockedBooks=true;
 assert.throws(()=>context.captureSessionMinute(),/fresh index quote or option quote/);
-assert.equal(status().last_error.reason,'stale_quotes');
+assert.equal(stored('LAST_PILOT_ERROR').reason,'stale_quotes');
 for (const [id,type] of triggers) if (type==='recurring') triggers.delete(id);
 assert.equal(status().minute_schedule,'missing_trigger');
 context.recoverPilotSchedule(); context.recoverPilotSchedule();
@@ -394,13 +398,13 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   assert.throws(()=>context.captureSessionMinute(),/archive write/);
   context.writePilotArchive_=upload;
   assert.equal(props.get('PILOT_CLAIM_MINUTE'),String(Math.floor(now/60000)));
-  assert.equal(status().last_error.slot,Math.floor(now/60000)-1);
+  assert.equal(stored('LAST_PILOT_ERROR').slot,Math.floor(now/60000)-1);
   assert.equal(status().last_success.at,new Date(now).toISOString());
   assert.equal(files.length,before+5);
   now+=60000;
   props.set('MINUTE_RUNTIME',JSON.stringify({buckets:[[Math.floor(now/900000)*900000,84*60000]]}));
   context.captureSessionMinute();
-  assert.equal(status().last_budget_skip.limit_ms,85*60000-90000,'protect the close');
+  assert.equal(stored('LAST_PILOT_BUDGET_SKIP').limit_ms,85*60000-90000,'protect the close');
   assert.equal(files.length,before+5);
   assert(!stateLocked);
 }

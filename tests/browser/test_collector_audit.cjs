@@ -111,7 +111,8 @@ for (const action of ['ledger','forward_ledger']) {
   assert.equal(JSON.parse(get({action}).text).error, 'Unknown data action');
 }
 values.set('LATEST_SNAPSHOT_FILE_ID', 'fixture');
-cached.set('DOGET_CAPTURE_DATA_V1_fixture', JSON.stringify({status: 'complete'}));
+cached.set('DOGET_CAPTURE_DATA_V1_fixture', JSON.stringify({status: 'obsolete', file_id:'private'}));
+cached.set('DOGET_CAPTURE_DATA_V2_fixture', JSON.stringify({status: 'complete'}));
 assert.equal(JSON.parse(get({action: 'latest'}).text).status, 'complete');
 const jsonp=get({action: 'latest',callback:'onSnapshot'});
 assert.equal(jsonp.mime,'javascript');
@@ -126,9 +127,11 @@ for (const action of ['eod_backfill','backfill_eod','manual_download','download_
 }
 values.set('LAST_SNAPSHOT',JSON.stringify({status:'complete',forward_test_ledger:{private:true}}));
 const status = JSON.parse(get({action:'status'}).text);
-assert.equal(status.capture_profile, 'minute_snapshots_only');
-assert.equal(status.runtime_policy.eod_reserve_minutes, 0);
-assert.deepEqual(JSON.parse(status.last_snapshot),{status:'complete'});
+assert.deepEqual(Object.keys(status).sort(), ['archive_storage','interval','last_snapshot_at_ms','mode',
+  'runtime_limit_minutes','runtime_used_ms','triggers','watchdog_at_ms']);
+assert.equal(cloud.runtimePolicy_(cloud.PropertiesService.getScriptProperties()).eod_reserve_minutes,0);
+assert.deepEqual(cloud.marketFieldsOnly_(JSON.parse(values.get('LAST_SNAPSHOT'))),{status:'complete'});
+assert.match(source,/capture_profile: 'minute_snapshots_only'/);
 assert.throws(() => cloud.capture_('eod'), /Unsupported capture mode/);
 // The expiry desk accepts only paired two-sided books at the fixed anchor and
 // the nearest listed strike to spot; no LTP fallback and no distance synthesis.
@@ -242,7 +245,7 @@ assert(calls.every(p => p.get('orderBy') === 'modifiedTime desc'
   && p.get('q').includes("name contains '2026-11-18_'")));
 assert.equal(response({day: '2026-11-26'}).error, 'No complete archive for 2026-11-26');
 calls.length = 0;
-assert.equal(response({day: "x'"}).error, 'Invalid archive date');
+assert.equal(response({day: "x'"}).error, 'Data temporarily unavailable');
 assert.equal(calls.length, 0);
 
 blankPages = 1;
@@ -292,7 +295,7 @@ assert.equal(response({since: stamp}).unchanged, true);
 assert.equal(response({since: stamp}).unchanged, true);
 assert.deepEqual(reads, ['new'], 'cache a validated timestamp across conditional reads');
 broken[0].readError = Error('Drive quota exceeded');
-assert.match(response({day: '2026-11-26'}).error, /permissions, network or quota/);
+assert.match(response({day: '2026-11-26'}).error, /^Data temporarily unavailable$/);
 
 archives.splice(0, archives.length, ...Array.from({length: 65}, (_, i) => {
   const day = new Date(Date.UTC(2026, 10, 28 - i)).toISOString().slice(0, 10);

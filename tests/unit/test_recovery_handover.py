@@ -45,6 +45,25 @@ def decide(rows, when, recovery=None, archives=None, checked=(), calendar=hours)
     return watch.decide(at(when), rows.__getitem__, runs.__getitem__, calendar, lambda name, _: name in checked)
 
 
+@pytest.mark.parametrize("clock,ok,expired,capped", [
+    ("16:29", True, False, False), ("17:00", True, False, False),
+    ("17:01", True, False, True), ("18:59", False, False, False),
+    ("18:59", True, True, False), ("19:01", True, False, False)])
+def test_evening_capped_receipt_is_visible_without_certifying(monkeypatch, clock, ok, expired, capped):
+    rows = inventories()
+    prove(rows)
+    sources = {s:DAY+g for g,syms in watch.GROUPS.items() for s in syms}
+    name = watch.pass_name(DAY, sources, True) + "-progress"
+    artifact = {"expired":expired,"workflow_run":{"id":1}}
+    monkeypatch.setattr(watch, "api", lambda path: {"artifacts":[artifact] if path.endswith("="+name) else []})
+    run = dict(completed(clock), conclusion="success" if ok else "failure")
+    alert, = continuity.historical_status(DAY, sources, at("19:00"), rows, [run])
+    assert ("capped" in alert) == capped
+    assert ("overdue" in alert) != capped
+    changed, = continuity.historical_status(DAY, dict(sources, NIFTY="different"), at("19:00"), rows, [run])
+    assert "overdue" in changed
+
+
 def test_old_receipt_cannot_certify_new_contract_checks():
     old = sha256(json.dumps(["quote-evidence-v2", [], {}, {}], sort_keys=True).encode()).hexdigest()
     assert archive.receipt_digest([], {}, "2026-12-16", {}) == old
