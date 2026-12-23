@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.snapshot_membership import UNDERLYINGS, active_chain_times  # noqa: E402
+from volatility_lab.core.market_calendar import is_trading_day  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 MINUTE = timedelta(minutes=1)
@@ -195,7 +196,19 @@ def check_snapshot(label, report, cutoffs, now, alerts, live=False):
             alerts.append(f"{label} {symbol} {issue}")
 
 
-def assess(documents, now, live, published):
+def closing_file_cutoff(close, now):
+    """Only the exchange closing file can lag the first evening publication."""
+    # Same final check as operations/d1-continuity/publication.mjs. Do not
+    # postpone a missing file, older session, bad date or empty contracts.
+    if close.date() == now.date() and now.time() < clock(22, 30):
+        for offset in range(1, 22):
+            prior = close - timedelta(days=offset)
+            if is_trading_day(prior.date(), include_special=True):
+                return prior
+    return close
+
+
+def assess(documents, now, live, published, *, awaiting=None):
     alerts = []
     if "repository" in documents:
         size_kib = documents["repository"].get("size")
@@ -209,10 +222,12 @@ def assess(documents, now, live, published):
             if group == "primary":
                 triggers = status.get("triggers") or []
                 configured = (status.get("mode") == "intraday" and str(status.get("interval")) == "1"
+                              and isinstance(triggers, list) and len(triggers) == 2
                               and all(t in triggers for t in ("scheduledCapture", "scheduledWatchdog")))
                 write_stamp = timestamp(status.get("last_snapshot_at_ms"))
             else:
                 configured = (status.get("minute_schedule") == "enabled" and status.get("watchdog_installed") is True
+                              and type(status.get("cadence_minutes")) is int and status["cadence_minutes"] == 1
                               and status.get("archive_folder_ready") is True)
                 writer = status.get("last_archive_writer") or {}
                 if status.get("primary_archive_configured") is not True or writer.get("writer") != "primary":
@@ -220,6 +235,11 @@ def assess(documents, now, live, published):
                 write_stamp = timestamp(writer.get("at"))
             if not configured:
                 alerts.append(f"{group} minute capture or recovery trigger is unavailable")
+            limit, used = status.get("runtime_limit_minutes"), status.get("runtime_used_ms")
+            if type(limit) is not int or limit != 85 or type(used) is not int or used < 0:
+                alerts.append(f"{group} collector runtime budget is unverified")
+            elif used >= (limit - 5) * 60000:
+                alerts.append(f"{group} collector has reached the five-minute runtime reserve")
             beat = timestamp(status.get("watchdog_at_ms"))
             if not beat or not now - 100 * MINUTE <= beat <= now + MINUTE:
                 alerts.append(f"{group} watchdog has no recent execution receipt")
@@ -259,7 +279,14 @@ def assess(documents, now, live, published):
                 check_day(name, sym, forecast.get("training_through"), published[ex], now, alerts)
             if documents.get("eod-chains.json") is not None:
                 entry = documents["eod-chains.json"].get("indices", {}).get(sym, {})
-                check_day("eod-chains.json", sym, entry.get("day"), published[ex], now, alerts)
+                close = published[ex]
+                cutoff = closing_file_cutoff(close, now)
+                observed = entry.get("day")
+                if cutoff != close and observed == cutoff.date().isoformat() and entry.get("contracts"):
+                    if awaiting is not None:
+                        awaiting.append(sym)
+                else:
+                    check_day("eod-chains.json", sym, observed, close, now, alerts)
                 if not entry.get("contracts"):
                     alerts.append(f"eod-chains.json {sym} has no contracts")
     return alerts
@@ -288,7 +315,7 @@ def read_document(name, url):
     return fetch(url)
 
 
-def run(*, errors=None):
+def run(*, errors=None, awaiting=None):
     now = datetime.now(IST)
     urls = endpoints()
     errors = [] if errors is None else errors
@@ -311,7 +338,7 @@ def run(*, errors=None):
             except Exception as exc:
                 errors.append(f"{name} unreadable ({type(exc).__name__})")
     # A broker capture can finish while the requests are in flight.
-    return sorted(errors + assess(documents, datetime.now(IST), live, published))
+    return sorted(errors + assess(documents, datetime.now(IST), live, published, awaiting=awaiting))
 
 
 def main(argv=None):
@@ -321,15 +348,22 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.report_only and not args.report:
         parser.error("--report-only requires --report")
-    errors = []
+    errors, awaiting = [], []
     try:
-        failures = run(errors=errors)
+        failures = run(errors=errors, awaiting=awaiting)
     except Exception as error:
         errors.append(f"Capture health check could not complete ({type(error).__name__})")
         failures = errors
     if args.report:
         args.report.write_text(json.dumps(failures), encoding="utf-8")
-    print("\n".join(failures) if failures else "Both collectors and all five published index datasets are current.")
+        # Keep automatic refresh independent from paging the owner.
+        args.report.with_suffix(".pending.json").write_text(json.dumps(awaiting), encoding="utf-8")
+    if awaiting:
+        print("Waiting for exchange closing data. Standard refresh still eligible for", ", ".join(awaiting))
+    if failures:
+        print("\n".join(failures))
+    elif not awaiting:
+        print("Both collectors and all five published index datasets are current.")
     return int(bool(errors) or (bool(failures) and not args.report_only))
 
 

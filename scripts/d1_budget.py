@@ -41,7 +41,7 @@ def levels(measured):
             for k, limit in LIMITS.items()}
 
 
-def reconcile(api, day, measured):
+def reconcile(api, day, measured, *, now=None):
     base = "repos/" + REPO + "/issues"
     pages = api("GET", base + "?creator=github-actions%5Bbot%5D&state=open&per_page=100", paginate=True)
     current = next((i for page in pages for i in page if "pull_request" not in i
@@ -54,6 +54,13 @@ def reconcile(api, day, measured):
             body += "\n\nAnalytics unavailable. Quota and recovery remain unverified."
     else:
         active = levels(measured)
+        # Keep warnings while capture is exposed. A first 50% crossing late
+        # in the UTC day is routine. Never drop an existing incident, a 70%
+        # warning or an analytics failure because a clock passed a threshold.
+        if (now is not None and not current and now.astimezone(UTC).hour >= 17
+                and max(active.values()) == 50):
+            print("After-close D1 usage below 70 percent. Recorded in the job log.")
+            return
         if not any(active.values()):
             if current:
                 api("PATCH", base + "/" + str(current["number"]), {"state": "closed"})
@@ -81,7 +88,7 @@ def main():
         from .capture_health_issue import gh
         if os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_REF") != "refs/heads/master":
             raise SystemExit("Unexpected watch target")
-        reconcile(gh, now.date().isoformat(), usage)
+        reconcile(gh, now.date().isoformat(), usage, now=now)
         if usage is None:
             raise SystemExit("Unable to verify current D1 usage")
         print("Current UTC usage levels", levels(usage))

@@ -112,6 +112,7 @@ jobs:
             /volatility_lab/core/derivatives_holidays.py
             /scripts/capture_health_issue.py
             /scripts/continuity.py
+            /scripts/weekly_health.py
             /scripts/retention_audit.py
             /scripts/retention_client.py
             /scripts/archive_watchdog.py
@@ -161,3 +162,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHECK_OUTCOME: ${{ steps.continuity.outcome }}
         run: python3 scripts/capture_health_issue.py --continuity --report "$RUNNER_TEMP/continuity.json"
+      - name: Summarize the week after the Friday closing-file deadline
+        if: ${{ success() && !inputs.test_notification && github.event_name != 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.weekly_health
