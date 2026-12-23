@@ -23,7 +23,23 @@ const ExpiryChain = (() => {
     if (strikes.some((k,i) => i > 0 && k-strikes[i-1] < gap)) return -1;
     return spot-strikes[lo] <= strikes[hi]-spot ? lo : hi;
   }
-  function capture(rec, symbol, day, asOf) {
+  // Interpret the exact record that supplied this LTP. Do not borrow a
+  // timestamp from an enriched quote and do not rewrite the broker's prices.
+  function tradeInfo(option, side, at) {
+    const md=option?.chain_market_data || option?.market_data;
+    if (!positive(md?.ltp)) return {};
+    const raw=md.last_trade_time;
+    const trade=/^\d{10}$/.test(String(raw)) ? Number(raw)*1000 : quoteTime(raw);
+    const dated=Number.isFinite(trade) && trade>0 && trade<=at;
+    const bid=md.bid_price, ask=md.ask_price;
+    const book=positive(bid) && positive(ask) && bid<ask;
+    const flag=!dated ? 'Undated' : dayAt(trade)!==dayAt(at) || at-trade>120000 ? 'Old trade' : '';
+    const quote=!book ? 'No book' : md.ltp<bid || md.ltp>ask ? 'Outside book' :
+      200*(ask-bid)/(ask+bid)>=3 ? 'Wide spread' : '';
+    return {[side+'Note']:[flag,quote].filter(Boolean).join(' · '),
+      [side+'Trade']:dated ? 'Last trade '+dayAt(trade)+' '+ist(trade)+' IST' : 'Trade time unverified'};
+  }
+  function capture(rec, symbol, day, asOf, displayQuality=false) {
     if (!keys[symbol] || rec?.label !== symbol + '|' + day || !Array.isArray(rec.data) || !rec.data.length) return null;
     const at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
     const reportAt = Date.parse(asOf);
@@ -38,7 +54,9 @@ const ExpiryChain = (() => {
     if (center < 0) return null;
     const atm = chain[center].strike_price;
     const rows = chain.slice(Math.max(0,center-10),center+11).map(r => ({
-      k:r.strike_price, call:legValues(r.call_options), put:legValues(r.put_options)
+      k:r.strike_price, call:legValues(r.call_options), put:legValues(r.put_options),
+      ...(displayQuality ? tradeInfo(r.call_options,'call',at) : {}),
+      ...(displayQuality ? tradeInfo(r.put_options,'put',at) : {})
     }));
     const {call,put} = rows.find(r => r.k === atm);
     const ids = [chain[center].call_options,chain[center].put_options].map(o =>
@@ -388,7 +406,7 @@ const ExpiryChain = (() => {
       el('expiryChainTime').textContent='Awaiting expiry-session chain.';
       el('expiryIvCoverage').textContent='Awaiting paired call and put IV.';
     }
-    return {show,clear,tick() {
+    return {show,clear,redraw() { if (current) draw(); },tick() {
       if (current) {
         draw();
         refresh(range.key,feeds.get(range.key),current.expiry);

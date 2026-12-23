@@ -29,7 +29,7 @@ for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','ob
   'forwardInterval','termNote','termForwardMark','black76Price','black76Greeks','black76IvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab3Smile',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
-  'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','deskExpirySession','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
@@ -168,7 +168,8 @@ const eodFixture = {NIFTY:[
   ['2022-11-14',16,'dhan_historical'],['2026-11-09',20,'upstox_live'],['2026-11-12',22,'upstox_live']
 ], BANKNIFTY:[['2026-11-11',11,'upstox_live']]};
 web.window.VL_PUBLIC_STATE = {};
-web.eod.setHistory({schema:1,source:'Dhan closing-minute IV',series:eodFixture});
+web.eod.setHistory({schema:1,source:'Dhan closing-minute IV',series:eodFixture,
+  listed:{NIFTY:['2026-11-17','2025-01-02','2026-11-10'],BANKNIFTY:['2026-11-17'],FINNIFTY:['2026-11-24']}});
 web.REAL_HISTORICAL_1Y={NIFTY:[{...observation,d:'2026-11-09',l:'09 Nov',hvCloseDate:'2026-11-09',h10:12,h30:14},
   {d:'2026-11-11',l:'11 Nov',iv:null,hvCloseDate:'2026-11-09',h10:12,h30:14},
   {...observation,d:'2026-11-12',l:'12 Nov',hvCloseDate:'2026-11-12',iv:22,h10:13,h30:15}]};
@@ -221,7 +222,21 @@ for (const [metric, mean] of [['ATM IV','15.00%'],['HV10','10.00%'],['HV30','11.
   assert.deepEqual(cells.slice(2,6),['100%','2',mean,mean],metric+' displays the percentile beside its eligible sample size');
 }
 historyRows.splice(-2); ivHistory.splice(-2); web.renderTab1Regime();
-const dated = d => ({d, dailyIv:15});
+const dated = d => ({d, dailyIv:15,ivExpiry:'2027-03-02'});
+{
+  const row={d:'2026-11-26',h30:12.34,dailyIv:15,rollingClose:true};
+  for (const ivExpiry of [undefined,null,'','2026-11-25','2026-11-26','2026-11-31','invalid']) {
+    const [sample]=web.recordedDistributionRows([{...row,ivExpiry}],null);
+    assert.equal(sample.dailyIv,null);
+    assert.equal(sample.h30,12.34);
+    assert.equal(row.dailyIv,15);
+  }
+  assert.equal(web.recordedDistributionRows([{...row,ivExpiry:'2026-12-29'}],null)[0].dailyIv,15);
+  const seed=vm.runInContext('createEodDesk({})',web);
+  seed.setHistory({schema:1,source:'Dhan closing-minute IV',series:{NIFTY:[['2026-11-26',15]]},
+    listed:{NIFTY:['2026-12-29','2026-11-31','2026-12-01']}});
+  assert.equal(seed.history('NIFTY')[0][3],'2026-12-01');
+}
 const boundary = ['2025-02-27','2025-02-28','2027-02-28'].map(dated);
 assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,null),r=>r.d),['2025-02-28','2027-02-28']);
 assert.deepEqual(Array.from(web.recordedDistributionRows(boundary,'2027-03-01'),r=>r.d),['2027-02-28']);

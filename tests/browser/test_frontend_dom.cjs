@@ -364,7 +364,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#smileViewSelect, #smileSurface').count(),0);
     assert(await page.locator('#smileMainCanvas').isVisible());
     assert.equal(await page.locator('#smileMarks strong').count(),1);
-    assert.match(await page.locator('#smileMarks').innerText(),/Upstox median pending · 2\/10 matched closes per wing/);
+    assert.match(await page.locator('#smileMarks').innerText(),/Upstox median pending · 2\/10 paired closes per delta/);
     assert(await page.locator('#smileReferenceNote').isHidden());
     assert.match(await page.locator('#smileChainTime').innerText(),/2026-11-23/);
     assert.deepEqual(await page.locator('#skewRows th').allTextContents(),

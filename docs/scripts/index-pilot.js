@@ -94,13 +94,20 @@ window.IndexPilot = (() => {
     if (source === 'published' && payload.status !== 'complete') return false;
     if (source === 'retained' && (names.length !== 1 || names[0] !== retainedFor || stamp > Date.parse(lastArchiveStamp))) return false;
     if (source === 'live' && stamp < Date.parse(lastArchiveStamp)) return false;
+    // After a failed refresh the previous payload alone cannot restore live status.
+    if (source === 'live' && !feed.verified && stamp <= Date.parse(feed.stamp)) return false;
     // A slower response may fill a different index, but can never replace a newer chain.
-    // A published snapshot can arrive first with the same stamp but no session history.
+    // Validate the actual live chains before confirming an equal-time
+    // published receipt, even when the response carries no minute history.
     const newer = names.filter(sym => !stamps[sym] || stamp > Date.parse(stamps[sym]) ||
-      (source !== 'published' && stamp === Date.parse(stamps[sym]) &&
-       payload.expiry_iv_history?.day === payload.day && payload.expiry_iv_history.series?.[sym]?.length));
+      (source === 'live' && stamp === Date.parse(stamps[sym])));
     if (newer.length) {
-      handlers.apply(payload, Object.fromEntries(newer.map(sym=>[sym,keys[sym]])), history);
+      // The desk renders synchronously inside apply. Use this report's
+      // exchange cutoff for that draw, reverting it if validation fails.
+      const priorSession = latestSession;
+      if (!latestSession || session.day >= latestSession.day) latestSession = session;
+      try { handlers.apply(payload, Object.fromEntries(newer.map(sym=>[sym,keys[sym]])), history); }
+      catch (error) { latestSession = priorSession; throw error; }
       for (const sym of newer) stamps[sym] = payload.retrieved_at;
     }
     if (source === 'live') {
@@ -108,7 +115,6 @@ window.IndexPilot = (() => {
       liveSymbols = new Set(names);
       missingSymbols = Object.keys(keys).filter(sym=>!liveSymbols.has(sym));
     }
-    if ((newer.length || source === 'live') && (!latestSession || session.day >= latestSession.day)) latestSession = session;
     return newer.length > 0 || source === 'live';
   }
   async function loadPublishedSnapshot() {
@@ -179,8 +185,9 @@ window.IndexPilot = (() => {
         lastArchiveStamp=p.retrieved_at;
         feed.kind = 'updated'; feed.verified = true;
         await Promise.all(missingSymbols.map(restoreMissing));
-      } catch (_) {
-        feed.kind = 'unavailable'; feed.verified = false;
+      } catch (error) {
+        feed.kind = error?.code === 'OLDER_CHAIN' ? 'older' : 'unavailable';
+        feed.verified = false;
       } finally {
         request = null;
         handlers.afterRefresh();
