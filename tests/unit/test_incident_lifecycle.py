@@ -1,4 +1,5 @@
 """Verify incident classification without contacting a broker or hosted database."""
+from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -80,7 +81,7 @@ def test_dispatch_limit_resets_per_session():
 
 
 def test_legacy_rows_do_not_mask_overdue_rows_or_trigger_deletion():
-    with sqlite3.connect(":memory:") as conn:
+    with closing(sqlite3.connect(":memory:")) as conn:
         conn.row_factory = sqlite3.Row
         conn.executescript((archive_capacity.SCHEMAS / "buffer.sql").read_text())
         start = recovery.minute(START.replace(hour=0, minute=0))
