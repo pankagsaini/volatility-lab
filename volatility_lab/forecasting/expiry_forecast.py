@@ -38,11 +38,11 @@ def sessions(start, end, *, allow_provisional=False):
     return list(_cached_sessions(start_d.isoformat(), end_d.isoformat(), allow_provisional))
 
 
-def estimated_session_count(through, expiry):
+def estimated_session_count(through, expiry, *, sourced_year=None):
     """Count confirmed sessions first, then Mon–Fri until the listed expiry (inclusive)."""
     start = pd.Timestamp(through).date() + timedelta(days=1)
     end = pd.Timestamp(expiry).date()
-    boundary = date(LAST_SOURCED_HOLIDAY_YEAR, 12, 31)
+    boundary = date(LAST_SOURCED_HOLIDAY_YEAR if sourced_year is None else sourced_year, 12, 31)
     if start > end or end <= boundary:
         raise ValueError('Estimated horizon requires a future unsourced expiry.')
     known = len(sessions(start, min(end, boundary)))
@@ -182,7 +182,8 @@ def eligible_history(frame):
     expiries = pd.to_datetime(out['Expiry']).dt.date
     same_day_mask = stamps.dt.date == expiries
     intraday_mask = (~same_day_mask) & stamps.map(lambda stamp: stamp.year <= LAST_SOURCED_HOLIDAY_YEAR and completed_cutoff(stamp) != stamp.date())
-    provisional = expiries.map(lambda d: d.year > LAST_SOURCED_HOLIDAY_YEAR)
+    from volatility_lab.core.market_calendar import sourced_year_at
+    provisional = expiries.map(lambda d: d.year) > stamps.map(lambda stamp: sourced_year_at(stamp.date()))
     closed_dates = {day for day in set(expiries[~provisional])
                     if pd.isna(day) or day.year < MIN_SUPPORTED_YEAR or session_window(day) is None}
     closed = expiries.isin(closed_dates)

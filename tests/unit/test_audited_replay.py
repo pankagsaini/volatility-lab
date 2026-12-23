@@ -119,4 +119,4 @@ def test_missing_invalid_future_and_string_spot_timestamps():
     assert not trade_review.freshness({"asof":now},now,"2026-11-19T04:00:00Z")["fresh"]
     assert trade_review.freshness({"asof":now},now,now.isoformat())["fresh"]
     with pytest.raises(CalendarHorizonError,match="Provisional"):
-        expiry_close("2027-01-05")
+        expiry_close("2028-01-04")

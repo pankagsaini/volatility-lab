@@ -49,8 +49,8 @@ def test_split_exchange_session(day):
 def test_muhurat_windows_and_provisional_year():
     assert [t.time() for t in session_window("2023-11-12")] == [time(18, 15), time(19, 15)]
     assert [t.time() for t in session_window("2024-11-01")] == [time(18), time(19)]
-    now = datetime(2027, 1, 4, 17, tzinfo=IST)
-    assert completed_session(now) == date(2026, 12, 31)
+    now = datetime(2028, 1, 4, 17, tzinfo=IST)
+    assert completed_session(now) == date(2027, 12, 31)
     with pytest.raises(ValueError, match="Retain dated forecasts"):
         refresh_forecasts.refresh(now=now)
 
@@ -65,7 +65,7 @@ def test_last_sourced_close_keeps_publication_available_without_guessing_roll_da
     assert close_observation(raw, "NIFTY", close) is None
 
 
-@pytest.mark.parametrize("expiry", ["2026-12-12", "2026-12-25", "2027-01-04"])
+@pytest.mark.parametrize("expiry", ["2026-12-12", "2026-12-25", "2028-01-04"])
 def test_invalid_expiry_blocked_at_estimation_and_retention(expiry):
     anchor = session_window("2026-12-04")[1]
     with pytest.raises(ValueError, match="verified trading session|Provisional"):

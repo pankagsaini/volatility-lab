@@ -459,7 +459,14 @@ const server = http.createServer((request,response) => {
             for (const point of series) {
               const record=entry.forecast.expiries.find(r=>r.expiry===point.expiry);
               const sourced=await daily.evaluate(expiry=>Number.isFinite(TradingSessions.expiryMillis(expiry)),point.expiry);
-              assert.equal(point.y,sourced ? record?.egarch ?? null : record?.estimated_egarch ?? null);
+              // A new calendar cannot promote a forecast trained on provisional holidays.
+              const provisional=record?.calendar_status==='Provisional future holidays';
+              const estimate=record?.calendar_status==='Estimated weekday horizon';
+              if (provisional || (sourced && estimate)) {
+                assert.equal(point.y,null,'Do not relabel a pre-circular forecast as verified');
+              } else {
+                assert.equal(point.y,sourced ? record?.egarch ?? null : record?.estimated_egarch ?? null);
+              }
               if (!sourced && record?.estimated_egarch) {
                 assert((await daily.locator('#expiryComparisonBody').textContent()).includes('15.25%'+record.estimated_sessions+' est. sessions'));
                 assert.match(await daily.locator('#termForecastSource').textContent(),/estimated sessions/);

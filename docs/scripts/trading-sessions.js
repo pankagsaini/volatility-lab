@@ -27,7 +27,7 @@ const TradingSessions = (() => {
     ['2026-11-08', {startMins:860, endMins:940, label:'MUHURAT'}],
     ['2025-10-21', {startMins:825, endMins:885, label:'MUHURAT'}]
   ]);
-  const annual = {}; // verified annual schedules
+  const annual = {"2027":{"closed":["2027-01-26","2027-03-10","2027-03-22","2027-03-26","2027-04-14","2027-04-15","2027-04-19","2027-05-17","2027-06-16","2027-10-29"],"muhurat":"2027-10-29"}}; // verified annual schedules
   const dated = {}; // dated NFO timings
   for (const record of Object.values(annual)) {
     record.closed.forEach(day => holidays.add(day));

@@ -88,7 +88,7 @@ def remember_forecasts(history, forecasts, generated, seen, source):
                         or (expiry == seen_day and seen >= expiry_close(expiry))
                         or datetime.fromisoformat(point["as_of"]) > released):
                     continue
-                verify_forecast_availability([point], require_estimates=True)
+                verify_forecast_availability([point], require_estimates=True, released_at=released)
                 if point.get("estimated_egarch") is not None and "sessions" not in point:
                     estimates[expiry] = point["estimated_egarch"]
                     counts[expiry] = point["estimated_sessions"]

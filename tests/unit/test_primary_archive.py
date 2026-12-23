@@ -60,6 +60,8 @@ def test_session_without_google_keeps_book_gaps(s, tmp_path, monkeypatch):
     info, _ = p.build(s, DAY, [(START, START+timedelta(minutes=1))], T+2*p.a.MIN, native, db,
                       SimpleNamespace(store=save), tmp_path)
     assert info["frontAvailable"] == info["cloudChains"] == 2
+    assert info["atmByExpiry"][EXP] == dict(expected=2, states={"paired": 2},
+                                            pairSources={"D1": 2}, unpairedMinutes=p.a.ranges(set()))
     assert info["completeSnapshotMinutes"] == 0
     assert info["missingReferenceMinutes"] and info["missingOptionBookMinutes"]
     assert saved[info["verifiedArchive"]]["minutes"][0][1][EXP]["chain"] == "D1"
@@ -88,6 +90,10 @@ def test_missing_front_is_counted_without_rewriting_export(tmp_path, monkeypatch
     info, _ = p.build("NIFTY", DAY, [(START, START+timedelta(minutes=1))], T+2*p.a.MIN, native, db,
                       SimpleNamespace(store=lambda n, data: n), tmp_path)
     assert info["frontAvailable"] == 0 and info["cloudChains"] == 2
+    assert info["atmByExpiry"][EXP]["pairSources"] == {"D1": 2}
+    q = info["atmByExpiry"]["2026-12-22"]
+    assert q["expected"] == sum(q["states"].values()) == 2
+    assert q["pairSources"] == {} and q["unpairedMinutes"] == p.a.ranges({T, T+p.a.MIN})
     assert info["catalogueOmissions"] == ["2026-12-22"] and info["exportBytes"] == 126
 
 

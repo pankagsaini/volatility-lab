@@ -69,7 +69,11 @@ def test_live_catalogue_supersedes_static_and_rejects_missing_index(monkeypatch)
         publisher.build(html, None, catalogue=actual)
 
 
-def test_current_risk_can_publish_when_all_listed_expiries_await_calendar():
+def test_current_risk_can_publish_when_all_listed_expiries_await_calendar(monkeypatch):
+    # Reproduce the pre-circular environment of this November capture.
+    from volatility_lab.forecasting import expiry_forecast
+    monkeypatch.setattr(expiry_forecast, 'LAST_SOURCED_HOLIDAY_YEAR', 2026)
+    monkeypatch.setattr(publisher, 'LAST_SOURCED_HOLIDAY_YEAR', 2026)
     data = Path(__file__).parents[2] / 'volatility_lab/data'
     as_of = datetime.fromisoformat('2026-11-17T17:00:00+05:30')
     catalog = {'BANKNIFTY': [{'expiry': '2027-01-25'}]}
@@ -92,13 +96,13 @@ def test_one_ready_expiry_cannot_hide_another_missing_forecast(bad):
     ready = {'expiry': '2026-12-08', 'egarch': 12.6, 'status': 'Ready'}
     with pytest.raises(ValueError, match='2026-12-15'):
         publisher.verify_forecast_availability([ready, {'expiry': '2026-12-15', 'egarch': bad}])
-    publisher.verify_forecast_availability([ready, {'expiry': '2027-01-05'}])
+    publisher.verify_forecast_availability([ready, {'expiry': '2028-01-04'}])
 
 
 def test_reject_duplicate_unverified_and_failed_model_points():
     ready = {'expiry': '2026-12-08', 'egarch': 12.6}
     publisher.verify_forecast_availability([dict(ready, status='PerformanceWarning')])
-    for extra in (ready, dict(ready, expiry='2027-01-05'), dict(ready, expiry='2026-12-15', status='Failed')):
+    for extra in (ready, dict(ready, expiry='2028-01-04'), dict(ready, expiry='2026-12-15', status='Failed')):
         with pytest.raises(ValueError):
             publisher.verify_forecast_availability([ready, extra])
 

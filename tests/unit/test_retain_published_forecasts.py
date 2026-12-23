@@ -67,10 +67,10 @@ def test_older_training_session_cannot_win_on_generation_time(tmp_path, publicat
 
 def test_year_rollover_retains_original_generation_time(tmp_path, publication):
     _, deployed = publication
-    retain.retain(datetime.fromisoformat("2027-01-04T18:00:00+05:30"))
+    retain.retain(datetime.fromisoformat("2028-01-04T18:00:00+05:30"))
     state = json.loads((tmp_path / "docs/live_state.json").read_bytes())
     assert state["forecast_update"] == {**deployed["forecast_update"],
-                                        "calendar_status": "Awaiting sourced 2027 calendar"}
+                                        "calendar_status": "Awaiting sourced 2028 calendar"}
     assert state["forecasts"]["NIFTY"]["training_through"] == deployed["forecast_update"]["completed_session"]
 
 
@@ -81,7 +81,7 @@ def test_old_numeric_estimates_for_provisional_expiries_are_withheld(tmp_path, p
         '2026-11-14T18:00:00+05:30' if deployed_is_newer else local['forecast_update']['generated_at'])
     for source in (local, deployed):
         for series in source['forecasts'].values():
-            series['expiries'].append(dict(series['expiries'][0], expiry='2027-01-25'))
+            series['expiries'].append(dict(series['expiries'][0], expiry='2028-01-25'))
     path = tmp_path / 'docs/live_state.json'
     path.write_text(json.dumps(local))
     retain.retain(NOW)

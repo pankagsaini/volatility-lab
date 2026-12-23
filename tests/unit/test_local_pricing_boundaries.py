@@ -27,7 +27,7 @@ def test_expired_radar_and_live_contract_defaults(tmp_path, monkeypatch):
     monkeypatch.setattr(web_data, 'datetime', Clock)
     row = {'Instrument': 'NIFTY', 'Price': 25000, 'IV': 14, 'IV-RV Spread': 3,
            'As of': '2026-12-15T15:29:59+05:30', 'Expiry': '2026-12-15'}
-    rows = [row, dict(row, Expiry='2027-01-05'), dict(row, Expiry='2026-12-22', IV=18)]
+    rows = [row, dict(row, Expiry='2028-01-04'), dict(row, Expiry='2026-12-22', IV=18)]
     monkeypatch.setattr(expiry_data, 'load_snapshot', lambda *a, **kw: {'rows': rows})
     monkeypatch.setattr(option_context, 'load_daily_context', lambda *a, **kw: [])
     monkeypatch.setattr(option_context, 'recorded_forecast_context', lambda *a, **kw: {})
@@ -38,10 +38,10 @@ def test_expired_radar_and_live_contract_defaults(tmp_path, monkeypatch):
         record = {'spot': 25000, 'broker_option_chain': [{'strike_price': 25000, 'expiry': r['Expiry']}]}
         (tmp_path / f"nifty_option_quotes_{r['Expiry']}.json").write_text(json.dumps(record))
     available = web_data.get_available_expiries('NIFTY')
-    assert [r['expiry'] for r in available] == ['2026-12-22', '2027-01-05']
+    assert [r['expiry'] for r in available] == ['2026-12-22', '2028-01-04']
     assert web_data.get_option_chain_table('NIFTY')['expiry'] == '2026-12-22'
-    assert web_data.get_option_chain_table('NIFTY', '2027-01-05')['dte'] is None
-    assert web_data.get_trade_radar('NIFTY', '2027-01-05')['bias_action'] == 'Withheld'
+    assert web_data.get_option_chain_table('NIFTY', '2028-01-04')['dte'] is None
+    assert web_data.get_trade_radar('NIFTY', '2028-01-04')['bias_action'] == 'Withheld'
 
 
 def test_monitor_refresh_preserves_depth_and_broker_only_expiries(tmp_path, monkeypatch):
@@ -50,7 +50,7 @@ def test_monitor_refresh_preserves_depth_and_broker_only_expiries(tmp_path, monk
     monkeypatch.setattr(expiry_data, 'datetime', Clock)
     monkeypatch.setattr(expiry_data.base, 'INDICES', {'NIFTY': 'NIFTY 50'})
     monitor = expiry_data.ExpiryMonitor()
-    expiries = ['2026-12-15', '2026-12-29', '2027-01-25', '2027-02-23', '2031-06-24']
+    expiries = ['2026-12-15', '2026-12-29', '2028-01-25', '2028-02-29', '2031-06-24']
     monitor.nfo = pd.DataFrame([
         dict(name='NIFTY', expiry=date.fromisoformat(day), strike=25000, instrument_type=kind,
              instrument_key=day+kind, lot_size=65, tradingsymbol=day+kind)
@@ -89,7 +89,7 @@ def test_monitor_refresh_preserves_depth_and_broker_only_expiries(tmp_path, monk
     assert first['Black-76 ATM IV'] > 0
     assert all(r['IV'] == 15 and r['Synthetic future'] is None for r in later)
     assert all(r['Pricing model'] == 'Broker IV only' for r in later)
-    assert (tmp_path / 'nifty_option_quotes_2027-01-25.json').is_file()
+    assert (tmp_path / 'nifty_option_quotes_2028-01-25.json').is_file()
 
 
 def test_futures_decorators_enter_writer_context(tmp_path, monkeypatch):

@@ -149,7 +149,7 @@ def choose(cloud, google):
 
 
 def next_quality(rec, identity, point, raw, minute):
-    """One mutually exclusive state per minute of the actual second expiry."""
+    """One mutually exclusive ATM state per scheduled minute for this expiry."""
     if point and point[2] is not None:
         return "paired"
     if rec:
@@ -266,6 +266,8 @@ def build(sym, day, periods, until, native, db, archive, root):
     absent = defaultdict(set)
     counts = defaultdict(int)
     second = defaultdict(lambda: defaultdict(int))
+    coverage = defaultdict(lambda: {"states": defaultdict(int), "pairSources": defaultdict(int)})
+    gaps = defaultdict(set)
     group = "primary" if sym in a.GROUPS["primary"] else "secondary"
     basis_files = []
     offset = 0
@@ -379,11 +381,19 @@ def build(sym, day, periods, until, native, db, archive, root):
                             counts["ivOnlyRecords"] += 1
                     except a.BAD:
                         absent["missingBackupIVReceipts"].add(t)
+                state = next_quality(rec, identity, point, raw, t)
+                coverage[exp]["states"][state] += 1
+                if state == "paired":
+                    source = "D1Receipt" if line.get("ivOnly") else src
+                    a.check(source in ("D1Receipt", "D1", "Google"))
+                    coverage[exp]["pairSources"][source] += 1
+                else:
+                    gaps[exp].add(t)
                 if i == 1:
                     # Already decoded in memory. No extra reads or attempt to pair different ticks.
                     quality = second[exp]
                     quality["expected"] += 1
-                    quality[next_quality(rec, identity, point, raw, t)] += 1
+                    quality[state] += 1
                     if raw is not None and not valid_clock(raw, t):
                         quality["rejectedChainClocks"] += 1
                     if compact is not None and not valid_clock(compact, t):
@@ -435,6 +445,16 @@ def build(sym, day, periods, until, native, db, archive, root):
         counts.setdefault(k, 0)
     stats = dict(counts, expectedMinutes=len(slots), **{k: a.ranges(v) for k, v in absent.items()})
     stats["nextByExpiry"] = {exp: dict(q) for exp, q in second.items()}
+    stats["atmByExpiry"] = {}
+    for exp, data in sorted(coverage.items()):
+        states, sources = dict(data["states"]), dict(data["pairSources"])
+        expected, paired = sum(states.values()), states.get("paired", 0)
+        a.check(sum(sources.values()) == paired and len(gaps[exp]) == expected - paired)
+        stats["atmByExpiry"][exp] = dict(expected=expected, states=states, pairSources=sources,
+                                          unpairedMinutes=a.ranges(gaps[exp]))
+        a.write_summary(f'{sym} · ATM {exp} · paired {paired}/{expected} · '
+                        f'D1 {sources.get("D1", 0)} · Google {sources.get("Google", 0)} · '
+                        f'receipt {sources.get("D1Receipt", 0)} · gaps {len(gaps[exp])}')
     stats["nextUnavailable"] = sum(q["expected"] - q.get("paired", 0) for q in second.values())
     for exp, q in second.items():
         a.write_summary(f'{sym} · next {exp} · pairs {q.get("paired", 0)}/{q["expected"]} · '

@@ -110,8 +110,10 @@ def test_ewma_expiry_variance_scales_with_sessions_using_one_year(monkeypatch):
 
 def test_estimated_horizon_counts_verified_days_then_weekdays_only():
     from volatility_lab.forecasting.expiry_forecast import estimated_session_count
-    # Dec 25 is a confirmed holiday. Jan 1, 4 and 5 are provisional weekdays.
-    assert estimated_session_count('2026-12-24', '2027-01-05') == 7
+    # Dec 24 and 27–31 trade in 2027. Jan 3 and 4, 2028 are provisional.
+    assert estimated_session_count('2027-12-23', '2028-01-04') == 8
+    with pytest.raises(ValueError, match='unsourced'):
+        estimated_session_count('2026-12-24', '2027-01-05')
 
 
 @pytest.mark.parametrize("horizon", [1, 7, 265])

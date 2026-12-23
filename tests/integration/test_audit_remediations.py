@@ -1165,7 +1165,8 @@ class TestTrack10DataIntegrityAndPackaging(unittest.TestCase):
         self.assertIsNone(check_horizon_warning(datetime.date(2025, 11, 10)))
 
         # 3. Warn before the last sourced year ends.
-        warn = check_horizon_warning(datetime.date(2026, 6, 1))
+        self.assertIsNone(check_horizon_warning(datetime.date(2026, 6, 1)))
+        warn = check_horizon_warning(datetime.date(2027, 6, 1))
         self.assertIsNotNone(warn)
         self.assertIn("WARNING", warn)
         self.assertIn("expires in", warn)

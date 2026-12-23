@@ -65,6 +65,19 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
   clock.updateMarketClock();
   assert.match(elements.integrity,/ATM option evidence incomplete/);
   assert.match(elements.marketClockText.textContent,/quotes not live/);
+  clock.showCaptureState=()=>{};
+  clock.lastCloudIntegrity={};
+  clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:true});
+  clock.updateMarketClock(new Date(now+59000));
+  assert.equal(elements.marketClockText.textContent,'Live quotes');
+  clock.updateMarketClock(new Date(now+60000));
+  assert.match(elements.marketClockText.textContent,/quotes not live/);
+  for(const extra of [{atmEvidence:undefined},{spotQuoteAt:new Date(now-60000).toISOString()},
+      {ivCapturedAt:new Date(now+1).toISOString()}]) {
+    clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:true,...extra});
+    clock.updateMarketClock(new Date(now));
+    assert.match(elements.marketClockText.textContent,/quotes not live/);
+  }
   Object.assign(clock,{activeResTab:'zerodte',deskSessionDay:'2026-11-13',
     marketCatalog:{NIFTY:[{expiry:'2026-11-17'}]}});
   clock.updateMarketClock();

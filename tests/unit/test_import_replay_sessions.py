@@ -193,8 +193,8 @@ def test_corrupt_conflicting_and_ineligible_sources_leave_catalog_unchanged(tmp_
 
 def test_broker_confirmed_session_beyond_static_calendar(tmp_path):
     base, out, raw, _ = setup(tmp_path)
-    day = "2027-01-05"
-    snapshot(raw, "09:20:05", day=day, expiries=("2027-01-07", "2027-01-28"))
+    day = "2028-01-04"
+    snapshot(raw, "09:20:05", day=day, expiries=("2028-01-06", "2028-01-27"))
     local = lambda clock: datetime.fromisoformat(day + "T" + clock + "+05:30")
     windows = dict.fromkeys(importer.SECONDARY, (local("09:15:00"), local("15:45:00")))
     inputs = (day, "secondary", raw, out, base, None, tmp_path / "research.json")
