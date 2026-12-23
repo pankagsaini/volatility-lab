@@ -104,6 +104,82 @@ async function summaries(day){
 }
 function count(db,table){return db.sql.prepare('SELECT count(*) AS n FROM '+table).get().n}
 const sample={};
+// Local five-index replay. Keep the market checks, committed archive bytes
+// and publication deadlines fixed while bounding scheduled traffic.
+{
+  reset();await seed();
+  const provider=globalThis.fetch;
+  let retired=0,site=0,models=0,published=0,collectors=0;
+  runner.desk=async()=>{collectors++;return true;};
+  runner.publication=async()=>{published++;return true;};
+  globalThis.fetch=async(url,init={})=>{
+    const u=new URL(url);
+    if(u.hostname==='live.volatilitylab.in'){retired++;throw Error('Retired');}
+    if(u.hostname!=='volatilitylab.in')return provider(url,init);
+    if(u.pathname==='/expiry-volatility-models.json'){
+      models++;
+      return Response.json({indices:Object.fromEntries(symbols.map(s=>[s,{through:day,variance:Array(375).fill(1)}]))});
+    }
+    site++;
+    return new Response(null,{status:200});
+  };
+  let readsAndWrites=0,internal=0;
+  for(let i=-2;i<398;i++){
+    const run=await tick(open+i*minute);
+    assert.equal(run.pulse,'OK');
+    readsAndWrites+=run.calls;internal+=run.service;
+  }
+  assert.equal(collectors,260);
+  assert.equal(site,130);
+  assert(readsAndWrites<=20000 && internal<=4200);
+  assert.equal(objects.size,985);
+  for(const s of symbols){
+    const sealed=await get(env[s],key);
+    assert(sealed.done && sealed.front===391 && sealed.full===391);
+    const contents=objects.get(sealed.receipt.name);
+    assert.equal(hash(contents),sealed.receipt.hash);
+    const files=JSON.parse(contents).files;
+    assert.equal(files.length,196);
+    for(const file of files)assert.equal(hash(objects.get(file.name)),file.hash);
+  }
+  const due=midnight+1170*minute;
+  await put(env.NIFTY,'close-check/'+day,{at:due,bad:['Nubra close NIFTY']});
+  let eveningCalls=0;
+  for(let i=0;i<240;i++){
+    const run=await tick(due+i*minute);
+    assert.equal(run.pulse,'OK');
+    eveningCalls+=run.calls;
+    assert.equal(published,i<180?4:9);
+  }
+  assert(eveningCalls<=640);
+  assert.equal(retired,0);
+  assert.equal(models,1);
+  assert.deepEqual((await get(env.NIFTY,'close-check/'+day)).bad,['Nubra close NIFTY']);
+  // Keep the model failure retry and the separate publication cache.
+  await put(env.NIFTY,'model-check/'+day,{at:due+239*minute,bad:['model review unavailable']});
+  assert.match((await tick(due+268*minute)).pulse,/model review unavailable/);
+  assert.equal(models,1);
+  assert.equal((await tick(due+269*minute)).pulse,'OK');
+  assert.equal(models,2);
+  reset();await seed();
+  const prepare=env.NIFTY.prepare;
+  let injected=false;
+  env.NIFTY.prepare=sql=>{
+    if(!injected&&sql.startsWith('SELECT (SELECT data FROM daily')){
+      injected=true;throw Error('Interrupted grouped read');
+    }
+    return prepare(sql);
+  };
+  assert.match((await tick(open+8*minute)).pulse,/status unavailable/);
+  assert(injected);
+  for(const s of symbols)assert.equal((await get(env[s],key)).next,2);
+  runner.desk=async group=>group!=='primary';
+  assert.match((await tick(open+9*minute)).pulse,/check primary/);
+  assert.match((await tick(open+10*minute)).pulse,/check primary/);
+  runner.desk=async()=>true;
+  assert.equal((await tick(open+12*minute)).pulse,'OK');
+  reset();globalThis.fetch=provider;delete runner.desk;delete runner.publication;
+}
 // Use the real archive, RPC entry points, cursor and heartbeat logic. Only
 // simulate the provider responses. The scheduled minute is the sole retry.
 {

@@ -1,12 +1,12 @@
 import {archiveWarning,backlog} from './backlog.mjs';
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import {clock,dateIST,get,minute,put,schedule,symbols} from './archive.mjs';
+import {clock,dailyRows,dateIST,get,minute,put,symbols} from './archive.mjs';
 import {checkPublication,publication} from './publication.mjs';
-import {archive,part,writeIndex} from './transfer.mjs';
+import {archive,part,prefix,writeIndex} from './transfer.mjs';
 import {TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
-import {captureStatus,heartbeat,inspect,compare,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
+import {captureStatus,heartbeat,inspect,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
 
-import {opening,closing,verifyClose} from './health.mjs';
+import {verifyClose} from './health.mjs';
 
 export class Task extends WorkerEntrypoint {
   async archive(symbol,day,hours,auth,now,limit) {
@@ -14,16 +14,16 @@ export class Task extends WorkerEntrypoint {
   }
   async part(...args) {return part(this.env,...args);}
   async inspect(symbol,day,hours,now) {
-    return inspect(this.env,symbol,day,hours,now);
+    const rows=await dailyRows(this.env[symbol],['listed/'+day,prefix+day]);
+    const {ok}=await inspect(this.env,symbol,day,hours,now,rows('listed/'+day));
+    const state=rows(prefix+day);
+    return {ok,cursor:state?{next:state.next,done:state.done}:null};
   }
   async desk(group,now) {
     const relay=group==='primary'?this.env.PRIMARY_STATUS:this.env.SECONDARY_STATUS;
     return checkDesk(relay,group,now,undefined,true);
   }
   async publication(...args) {return publication(...args);}
-  async probe(symbol,day,connect) {return compare(this.env,symbol,day,connect?'connect':'ticks');}
-  async closing(symbol,day,end) {return closing(this.env,symbol,day,end);}
-  async compare(symbol,day) {return compare(this.env,symbol,day);}
 }
 
 export default {
@@ -35,10 +35,26 @@ export default {
     const actual=Date.now();
     if(!Number.isSafeInteger(now)||actual<now||actual>=now+minute)return;
     const findings=[];
-    let active=[],window;
+    const cursors=new Map();
+    const evening=hhmm>='1930'||hhmm<'0830';
+    const targetDay=hhmm>='1930'?day:dateIST(now-86400000);
+    const keys=['hours/'+day,'partial-hours/'+day,'continuity/backlog'];
+    if(evening){
+      if(targetDay!==day)keys.push('hours/'+targetDay);
+      keys.push('model-check/'+targetDay,'publication/'+targetDay);
+    }
+    let active=[],window,read;
     try {
-      window=await get(env.NIFTY,'hours/'+day);
-      window ||= await get(env.NIFTY,'partial-hours/'+day);
+      try{
+        read=await dailyRows(env.NIFTY,keys);
+        window=read('hours/'+day)||read('partial-hours/'+day);
+      }catch{
+        // Keep the source checks and independent export alive on a failed
+        // grouped lookup. A recovered clock must not hide the read failure.
+        read=undefined;
+        findings.push('status unavailable');
+        window=await get(env.NIFTY,'hours/'+day)||await get(env.NIFTY,'partial-hours/'+day);
+      }
       if(window){
         for(const k of ['NFO','BFO'])if(!window[k]?.length)findings.push(k+' hours absent');
         const target=now-2*minute;
@@ -47,31 +63,18 @@ export default {
         const records=await Promise.allSettled(active.map(s=>runner.inspect(s,day,window,now)));
         for(const [i,r] of records.entries()) {
           if(r.status!=='fulfilled'||!r.value.ok)findings.push(active[i]+' capture');
+          if(r.status==='fulfilled' && r.value.cursor!==undefined)cursors.set(active[i],r.value.cursor);
         }
         if(active.length && now/minute%3===0){
-          const checks=['primary','secondary','volatilitylab.in','live.volatilitylab.in'];
+          const checks=['primary','secondary','volatilitylab.in'];
           const results=await Promise.allSettled(checks.map((k,i)=>i<2?runner.desk(k,Date.now()):siteAvailable(k)));
           const bad=checks.flatMap((k,i)=>results[i].value===true?[]:[k+(results[i].value==='runtime'?' runtime':'')]);
           await put(env.NIFTY,'desk/'+day,{at:now,bad});
+          if(bad.length)findings.push('check '+bad.join(','));
+        }else if(active.length){
+          const desk=await get(env.NIFTY,'desk/'+day);
+          if(desk?.bad?.length && now-desk.at<=4*minute)findings.push('check '+desk.bad.join(','));
         }
-        const desk=await get(env.NIFTY,'desk/'+day);
-        if(active.length && desk?.bad?.length && now-desk.at<=4*minute)findings.push('check '+desk.bad.join(','));
-        if(Object.values(window).some(periods=>periods.some(([a,b])=>now>=a-2*minute&&now<b))){
-          findings.push(...await opening(env.NIFTY,day,window,now,runner));
-        }
-        // Only compare in memory, after the two source clocks have advanced.
-        const streaming=active.filter(s=>{
-          const {cutoff,slots}=schedule(window,day,s);
-          return now<cutoff && slots.includes(now);
-        });
-        if(streaming.length && now/minute%5===0){
-          await new Promise(r=>setTimeout(r,7000));
-          const probe=await Promise.allSettled(streaming.map(s=>runner.compare(s,day)));
-          const bad=streaming.filter((_,i)=>probe[i].status!=='fulfilled'||probe[i].value!=='matched');
-          await put(env.NIFTY,'comparison/'+day,{at:now,checked:streaming.length,unverified:bad});
-        }
-        const prior=await get(env.NIFTY,'comparison/'+day);
-        if(streaming.length && prior?.unverified?.length && now-prior.at<=6*minute)findings.push('Nubra '+prior.unverified.join(','));
       } else if(hhmm>='0917' && hhmm<'1548' && await sessionDue(day)){
         findings.push('exchange clock absent');
       }
@@ -82,7 +85,7 @@ export default {
       const afterHours=!active.length && (hhmm<'0830'||hhmm>='1600') &&
         !Object.values(window||{}).some(periods=>periods.some(([a,b])=>a<=now&&now<=b+2*minute));
       if(afterHours && day>=env.START_DAY){
-        const {snapshot,job}=await backlog(env,day,now);
+        const {snapshot,job}=await backlog(env,day,now,read);
         const warning=archiveWarning(snapshot);
         if(warning)findings.push(warning);
         // Reserve a check slot every 15 minutes for delayed publication and
@@ -93,9 +96,9 @@ export default {
       }else{
         if(window&&day>=env.START_DAY){
           const catchUp=!active.length && ['BFO','NFO'].every(k=>now>window[k]?.at(-1)?.[1]+2*minute);
-          outcome=await archive(env,runner,day,window,now,catchUp);
+          outcome=await archive(env,runner,day,window,now,catchUp,cursors);
         }
-        const warning=archiveWarning(await get(env.NIFTY,'continuity/backlog'));
+        const warning=archiveWarning(read?read('continuity/backlog'):await get(env.NIFTY,'continuity/backlog'));
         if(warning)findings.push(warning);
       }
     }catch(error){
@@ -120,13 +123,12 @@ export default {
       }
       findings.push('archive pending');
     }
-    if(!active.length && outcome!=='exported' && outcome!=='failed' && (hhmm>='1930'||hhmm<'0830')){
+    if(!active.length && outcome!=='exported' && outcome!=='failed' && evening){
       try{
-        const target=hhmm>='1930'?day:dateIST(now-86400000);
-        const hours=target===day?window:await get(env.NIFTY,'hours/'+target);
-        if(hours && target>=env.START_DAY){
-          findings.push(...await verifyClose(env.NIFTY,target,hours,now,runner));
-          const bad=await checkPublication(env.NIFTY,target,hours,now,runner);
+        const hours=targetDay===day?window:read?read('hours/'+targetDay):await get(env.NIFTY,'hours/'+targetDay);
+        if(hours && targetDay>=env.START_DAY){
+          findings.push(...await verifyClose(env.NIFTY,targetDay,hours,now,read));
+          const bad=await checkPublication(env.NIFTY,targetDay,hours,now,runner,read);
           if(bad.length)findings.push('publication behind '+bad.join(','));
         }
       }catch{findings.push('publication unavailable');}

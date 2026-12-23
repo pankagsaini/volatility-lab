@@ -50,7 +50,7 @@ export async function publication(file,day,hours,now,request=(url,init)=>fetch(u
   return symbols.slice(2).every(s=>data.indices?.[s]?.forecast?.training_through===day);
 }
 
-export async function checkPublication(db,day,hours,now,runner){
+export async function checkPublication(db,day,hours,now,runner,read){
   // Allow the two routine evening builds to finish. Check the exchange file
   // later as NSE can publish after the first successful Pages deployment.
   const close=Math.max(hours.NFO.at(-1)[1],hours.BFO.at(-1)[1]);
@@ -58,7 +58,7 @@ export async function checkPublication(db,day,hours,now,runner){
   const final=Math.max(Date.parse(day+'T22:30:00+05:30'),due);
   if(now<due)return [];
   const key='publication/'+day;
-  const previous=await get(db,key);
+  const previous=read?read(key):await get(db,key);
   const all=now>=final;
   if(previous&&previous.all===all&&(!previous.bad.length||now-previous.at<15*minute))return previous.bad;
   const files=[...forecasts,...snapshots,...(all?[closing]:[])];

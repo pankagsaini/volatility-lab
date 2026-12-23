@@ -15,8 +15,8 @@ function sealed(state,day,symbol,n){
 // five-day rolling deletion threshold. Never attest to expired raw payloads.
 // Page on the first unresolved older date until its receipts can be verified.
 // The history pointer skips only dates already checked or without saved hours.
-export async function backlog(env,day,now){
-  const db=env.NIFTY, saved=await get(db,stateKey);
+export async function backlog(env,day,now,read){
+  const db=env.NIFTY, saved=read?read(stateKey):await get(db,stateKey);
   // Suppress repeated inventory scans during healthy, quiet periods. Do
   // not cache across midnight or when a historical review is unfinished.
   if(saved?.start===env.START_DAY && saved.day===day && saved.oldest===null &&
@@ -25,17 +25,23 @@ export async function backlog(env,day,now){
   const since=saved?.start===env.START_DAY ? saved.since : env.START_DAY;
   check(/^\d{4}-\d\d-\d\d$/.test(since) && since>=env.START_DAY && since<=day);
   const days=new Map();
-  // At most two indexed ranges and two first-row probes. Prefer full hours.
+  // One request, two bounded index ranges and at most two first-row probes.
+  const queries=[],args=[];
   for(const prefix of ['partial-hours/','hours/']){
-    const data=await db.prepare('SELECT id,data FROM daily WHERE id>=? AND id<=? ORDER BY id LIMIT 7')
-      .bind(prefix+(env.START_DAY>first?env.START_DAY:first),prefix+day).all();
-    check(data.success && data.results.length<=6);
-    for(const row of data.results)days.set(row.id.slice(prefix.length),JSON.parse(row.data));
+    queries.push('SELECT * FROM (SELECT id,data FROM daily WHERE id>=? AND id<=? ORDER BY id LIMIT 7)');
+    args.push(prefix+(env.START_DAY>first?env.START_DAY:first),prefix+day);
     if(since<first){
-      const old=await db.prepare('SELECT id,data FROM daily WHERE id>=? AND id<? ORDER BY id LIMIT 1')
-        .bind(prefix+since,prefix+first).first();
-      if(old)days.set(old.id.slice(prefix.length),JSON.parse(old.data));
+      queries.push('SELECT * FROM (SELECT id,data FROM daily WHERE id>=? AND id<? ORDER BY id LIMIT 1)');
+      args.push(prefix+since,prefix+first);
     }
+  }
+  const inventory=await db.prepare(queries.join(' UNION ALL ')).bind(...args).all();
+  check(inventory.success);
+  // Full hours take precedence even if the database returns rows out of order.
+  for(const prefix of ['partial-hours/','hours/']){
+    const rows=inventory.results.filter(r=>r.id.startsWith(prefix));
+    check(rows.filter(r=>r.id.slice(prefix.length)>=first).length<=6);
+    for(const row of rows)days.set(row.id.slice(prefix.length),JSON.parse(row.data));
   }
   const ordered=[...days.keys()].sort();
   const labels=ordered.map(d=>'d1-export/v1/'+d);
@@ -68,7 +74,9 @@ export async function backlog(env,day,now){
     if(d<first || !Number.isFinite(open) || now>=open+5*dayMs)expired.push(d);
     else eligible.push({day:d,hours});
   }
-  const recheck=!waiting.length && cursor>=first ? now+15*minute : null;
+  // Offset quiet inventory work once from the quarter-hour publication
+  // slots. Never extend the original maximum cache lifetime.
+  const recheck=!waiting.length && cursor>=first ? now+(now/minute%15===0?14:15)*minute : null;
   const snapshot={start:env.START_DAY,day,since:cursor,oldest:waiting[0]||null,expired:expired[0]||null,recheck};
   if(JSON.stringify(saved)!==JSON.stringify(snapshot))await put(db,stateKey,snapshot);
   // Choose one eligible date per invocation. Alternate fairly when one date
