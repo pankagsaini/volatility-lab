@@ -166,6 +166,12 @@ def due(history, now, since, cooldown):
     return True
 
 
+def snapshot_budget(history, since):
+    """Bound automatic dispatches between session cutoffs, even on persistent failures."""
+    return sum(run.get("event") == "workflow_dispatch" and datetime.fromisoformat(run["created_at"]) >= since
+               for run in history) < 2
+
+
 def snapshot_cutoff(now, windows):
     """Let the EOD cron run first. Match the audit's IST rollover at 08:00."""
     day = now.date() - timedelta(days=int(now.hour < 8))
@@ -228,7 +234,7 @@ def replay_quality(expected, published, openings=None):
             line += (f" · fresh ATM trade pairs {trades}/{points}, sized book pairs {books}/{points}, "
                      f"09:22 trade pairs {data.get('atmTradePairsAt0922', 0)}")
             # Book updates can be current even when one ATM leg has not traded.
-            # Never let one evidence type certify the other or hide a shortfall.
+            # Keep both measures visible. Quotes alone never prove a trade.
             if (not all(type(n) is int for n in (points, trades, books)) or points <= 0
                     or not 0 <= trades <= points or not 0 <= books <= points):
                 alerts.append(f"{label} invalid paired coverage counts. {line}")
@@ -236,8 +242,13 @@ def replay_quality(expected, published, openings=None):
                 if books * 2 < max(points, total):
                     alerts.append(f"{label} fewer than half have fresh sized ATM books. {line}")
                 if trades * 2 < max(points, total):
-                    alerts.append(f"{label} fewer than half have fresh ATM trades. "
-                                  f"A sized book does not establish a recent trade. {line}")
+                    if (trades * 10 >= max(points, total) and books * 100 >= 95 * max(points, total)
+                            and native * 100 >= 95 * total and not protected
+                            and data.get("nativeClose") is True and data.get("bookAtClose") is True):
+                        line += " · low trade coverage despite fresh books. Research only, no implied fills."
+                    else:
+                        alerts.append(f"{label} fewer than half have fresh ATM trades. "
+                                      f"A sized book does not establish a recent trade. {line}")
         if unresolved > 0:
             print(f"::warning::{line}")
         lines.append(line)
@@ -273,7 +284,7 @@ def coverage_audit(expected, receipts):
 
 
 def historical_status(day, sources, now, receipts, history):
-    """Keep the finding visible during the live-session pause and after a capped run."""
+    """Allow only a proven next-morning pause. Unconfirmed work stays actionable."""
     target = date.fromisoformat(day)
     if now < watch.history_start(target) + 2 * HOUR:
         return []
@@ -285,7 +296,15 @@ def historical_status(day, sources, now, receipts, history):
         return [f"{day} historical recovery incomplete. Verify missing bars and contract maps."]
     reason = "Needs a fresh contract and session inventory." if refresh else "No matching completion receipt."
     if watch.history_deferred(target, now):
-        return [f"{day} historical candle recovery pending. {reason} Paused for live IV until at least 16:30 IST."]
+        message = f"{day} historical candle recovery pending. {reason} Paused for live IV until at least 16:30 IST."
+        if (not refresh and target == now.date() - timedelta(days=1)
+                and watch.has_receipt(key + "-progress", history)):
+            print(message)
+            if path := os.getenv("GITHUB_STEP_SUMMARY"):
+                with open(path, "a", encoding="utf8") as summary:
+                    print("\n"+message, file=summary)
+            return []
+        return [message]
     return [f"{day} historical candle check is overdue. {reason} Native gaps remain separately recorded."]
 
 
@@ -410,7 +429,7 @@ def main(*, report_only=False):
         since = snapshot_cutoff(now, sessions(day))
         if since and day == date(2026, 12, 21):
             start(SNAPSHOTS, since, 35 * MINUTE, "-f", "day=2026-12-21", "-f", "reset_check=true")
-        elif since:
+        elif since and snapshot_budget(running.get(SNAPSHOTS, []), since):
             start(SNAPSHOTS, since, HOUR)
 
     def archive_backlog():

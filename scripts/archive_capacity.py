@@ -17,10 +17,16 @@ BUFFER_DAYS = 6  # Five retained calendar days and the incoming session.
 
 def previous(archive, day):
     """At most one read of a hash-verified private prior report."""
+    doc = latest_report(archive, day)
+    return dict(doc.get("capacity", {}), day=doc["day"]) if doc else {}
+
+
+def latest_report(archive, day, *, same_day=False):
+    """Read one immutable report, verifying its bytes and session before use."""
     candidates = []
     for name, item in archive.files.items():
         match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})-report-([0-9a-f]{64})\.json\.gz", name)
-        if match and match[1] < day:
+        if match and (match[1] == day if same_day else match[1] < day):
             candidates.append((match[1], item.get("modifiedTime", ""), match[2], item))
     if not candidates:
         return {}
@@ -36,7 +42,7 @@ def previous(archive, day):
     doc = unzip(raw)
     if doc["day"] != prior or doc["schema"] != 1 or doc.get("through") is not None:
         raise ValueError("Wrong comparison day")
-    return dict(doc.get("capacity", {}), day=prior)
+    return doc
 
 
 def measure(folder, day, sym):

@@ -381,6 +381,28 @@ class Archive:
         return name
 
 
+def staging_status(db, name, start):
+    """Separate protected pre-export rows from overdue sealed staging. Only indexed seeks."""
+    from scripts.primary_archive import START as first_export
+    floor = minute(datetime.fromisoformat(first_export).replace(tzinfo=IST))
+    oldest = db.read(name, "SELECT (SELECT minute FROM chains ORDER BY minute LIMIT 1) AS chains, "
+                           "(SELECT minute FROM books ORDER BY minute LIMIT 1) AS books, "
+                           "(SELECT minute FROM chains WHERE minute>=? ORDER BY minute LIMIT 1) AS sealedChains, "
+                           "(SELECT minute FROM books WHERE minute>=? ORDER BY minute LIMIT 1) AS sealedBooks",
+                     [floor, floor])[0]
+    for key in ("chains", "books"):
+        first = oldest[key]
+        if type(first) is not int or first <= 0 or first % MIN:
+            return "unverified"
+        candidate = oldest["sealed" + key.title()]
+        if (type(candidate) is not int or candidate % MIN or candidate < floor or candidate < first
+                or (first >= floor and candidate != first) or candidate >= start + 86400000):
+            return "unverified"
+        if candidate < start - 5*86400000:
+            return "overdue"
+    return "protected legacy rows" if min(oldest["chains"], oldest["books"]) < floor else "current"
+
+
 def capacity(report, root, service, db, archive=None):
     """Post-close only. Keep quota values private and never gate a write on a forecast."""
     from scripts import archive_capacity as storage
@@ -409,13 +431,13 @@ def capacity(report, root, service, db, archive=None):
     total = 0
     for sym in KEYS:
         try:
-            # Permanent sizes come from the existing catalogue reads. Two
-            # primary-key seeks replace the full-day payload scan.
             name = "EOD_"+sym
-            oldest = db.read(name, "SELECT (SELECT minute FROM chains ORDER BY minute LIMIT 1) AS chains, "
-                                   "(SELECT minute FROM books ORDER BY minute LIMIT 1) AS books")[0]
-            if any(not positive(oldest[k]) or oldest[k] < start - 5*86400000 for k in ("chains", "books")):
-                warnings.append(f"{sym} D1 staging retention unverified or overdue.")
+            status = staging_status(db, name, start)
+            report.setdefault("staging", {})[sym] = status
+            if status in ("unverified", "overdue"):
+                warnings.append(f"{sym} D1 staging retention {status}.")
+            elif status == "protected legacy rows":
+                write_summary(f"{sym} has protected rows before the first sealed export. Included in storage totals.")
             sample = storage.measure(root/sym, day, sym)
             row, alerts = storage.project(sym, db.sizes[sym], db.sizes[name], sample, prior.get(sym, {}))
             estimates[sym] = row
@@ -435,6 +457,66 @@ def write_summary(line):
     if os.getenv('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
             print(line, file=stream)
+
+
+def isolated_gap(report, windows):
+    """Identify exactly one unpaired front minute with all five source packs intact."""
+    if (report.get("source") != "cloudflare" or report.get("through") is not None
+            or set(report.get("primaryMarks", {})) != set(KEYS) or set(report.get("indices", {})) != set(KEYS)):
+        return None
+    gap = None
+    day = report["day"]
+    packs = []
+    for sym in sorted(KEYS):
+        row = report["indices"][sym]
+        for key, label in (("verifiedArchive", "verified"), ("primaryPack", "desk")):
+            name = row.get(key, "")
+            if not re.fullmatch(rf"{day}-{sym}-{label}-[a-f0-9]{{64}}\.json\.gz", name):
+                return None
+            packs.append(name)
+        if any(row.get(k) for k in (
+            "incompleteChains", "missingBackupChains", "missingBackupIVReceipts", "missingReferenceMinutes",
+            "missingOptionBookMinutes", "missingBackupQuotes", "rejectedQuoteGroups", "rejectedBackupRecords",
+            "quoteReadError", "catalogueOmissions", "unconfirmedExpiries", "pendingListingChanges",
+            "priorCatalogueUnavailable")):
+            return None
+        periods = windows["BFO" if sym == "SENSEX" else "NFO"]
+        opened, closed = periods[0][0], periods[-1][1]
+        slots, _ = calendar(periods, minute(closed) + MIN)
+        total = row.get("expectedMinutes")
+        front = row.get("frontAvailable")
+        complete = row.get("completeSnapshotMinutes")
+        if (any(type(v) is not int for v in (total, front, complete))
+                or total != len(slots) or total <= 0 or front != complete):
+            return None
+        missing = row.get("missingFrontIV", [])
+        if front == total and not missing:
+            continue
+        if (gap or total < 100 or front != total - 1 or not isinstance(missing, list)
+                or len(missing) != 1 or not re.fullmatch(r"\d\d:\d\d", missing[0])):
+            return None
+        protected = max(opened, min(closed - timedelta(minutes=15), closed.replace(hour=15, minute=15)))
+        allowed = slots - {minute(opened), minute(closed), minute(protected)}
+        if missing[0] not in {as_time(t).strftime("%H:%M") for t in allowed}:
+            return None
+        gap = sym, missing[0]
+    return (gap, packs) if gap else None
+
+
+def review_gap(report, archive, windows):
+    """Require a matching earlier session report and identical immutable pack digests."""
+    from scripts.archive_capacity import latest_report
+    current = isolated_gap(report, windows)
+    if not current:
+        return False
+    previous = latest_report(archive, report["day"], same_day=True)
+    if not previous or isolated_gap(previous, windows) != current:
+        return False
+    (sym, clock), _ = current
+    report["recordedGaps"] = {sym: [clock]}
+    write_summary(f"::warning::{report['day']} {sym} {clock} IST front IV still unavailable on readback. "
+                  "Excluded from research. No replacement or further automatic retry for this observation.")
+    return True
 
 
 def run(day, now, root, *, through=None, db=None, archive=None, source=native_inventory, windows=None):
@@ -461,6 +543,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     marks = {}
     report = {'day': day, 'through': through, 'schema': 1, 'indices': {}}
     findings = []
+    market_gaps = []
+    fallback = []
     write_summary(f'## {day} IST · '+('through '+through if through else 'closed session'))
     write_summary('|Index|Minutes|Missing Google chains|Restored chains|IV-only records|Recovered front pairs|Valid front minutes|Recovered quote groups|Reference sets recovered|Complete minutes|')
     write_summary('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
@@ -507,13 +591,13 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                     full = summary.get('completeSnapshotMinutes')
                     if not (type(expected) is int and expected > 0 and type(front) is int
                             and type(full) is int and full == front == expected):
-                        findings.append(f'{day} {sym} incomplete evidence. Front IV {front}/{expected}, '
-                                        f'complete {full}/{expected}. Keep gaps excluded.')
+                        market_gaps.append(f'{day} {sym} incomplete evidence. Front IV {front}/{expected}, '
+                                           f'complete {full}/{expected}. Keep gaps excluded.')
                 write_summary('|'+sym+'|'+ '|'.join(str(summary.get(k, 'unknown')) for k in (
                     'expectedMinutes', 'googleMissingChains', 'recoveredChains', 'ivOnlyRecords', 'recoveredFrontPairs', 'frontAvailable',
                     'recoveredQuoteGroups', 'recoveredReferences', 'completeSnapshotMinutes'))+'|')
                 if primary and summary.get('googleFallbackChains'):
-                    findings.append(f"{day} {sym} used {summary['googleFallbackChains']} Google fallback chains.")
+                    fallback.append(f"{day} {sym} used {summary['googleFallbackChains']} Google fallback chains.")
                 if summary.get('catalogueOmissions'):
                     findings.append(f"{day} {sym} omitted listed expiries " + ", ".join(summary['catalogueOmissions']))
                 if summary.get("unconfirmedExpiries"):
@@ -529,7 +613,8 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
                 for k in ('missingFrontIV', 'incompleteChains', 'missingBackupChains', 'missingBackupIVReceipts',
                           'missingReferenceMinutes', 'missingOptionBookMinutes', 'missingBackupQuotes'):
                     if summary.get(k):
-                        findings.append(f'{day} {sym} {k} '+', '.join(summary[k][:12]) + (' …' if len(summary[k]) > 12 else ''))
+                        target = market_gaps if primary and k == 'missingFrontIV' else findings
+                        target.append(f'{day} {sym} {k} '+', '.join(summary[k][:12]) + (' …' if len(summary[k]) > 12 else ''))
                 if summary['rejectedBackupRecords']:
                     findings.append(f'{day} {sym} invalid Cloudflare data withheld.')
             except Exception as err:
@@ -546,6 +631,17 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     if primary and set(marks) == set(KEYS):
         report['primaryMarks'] = marks
         report['source'] = 'cloudflare'
+        for line in fallback:
+            write_summary("- "+line)
+    else:
+        findings.extend(fallback)
+    if market_gaps and not findings and primary and isinstance(archive, Archive):
+        try:
+            if review_gap(report, archive, windows):
+                market_gaps.clear()
+        except Exception as err:
+            findings.append(f'{day} prior gap comparison failed ({type(err).__name__}).')
+    findings.extend(market_gaps)
     report['findings'] = findings
     archive.store(day+'-report', report)
     for msg in findings:

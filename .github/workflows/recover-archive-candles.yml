@@ -79,15 +79,15 @@ jobs:
           args=()
           if [[ -n "$SESSION_DAY" ]]; then args=(--day "$SESSION_DAY"); fi
           python -u -m scripts.recover_archive_gaps --data .session-archive --prior-runs "$RUNNER_TEMP/prior-runs.json" "${args[@]}"
-      - name: Record completed or explicitly incomplete evidence without uploading market data
-        if: ${{ success() && (steps.candles.outputs.checked || steps.candles.outputs.partial) }}
+      - name: Record completion, pending progress or exhausted attempts without market data
+        if: ${{ success() && (steps.candles.outputs.checked || steps.candles.outputs.partial || steps.candles.outputs.progress) }}
         env:
-          CHECKED: ${{ steps.candles.outputs.checked || steps.candles.outputs.partial }}
+          CHECKED: ${{ steps.candles.outputs.checked || steps.candles.outputs.partial || steps.candles.outputs.progress }}
         run: printf '%s\n' "$CHECKED" > "$RUNNER_TEMP/checked.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ success() && (steps.candles.outputs.checked || steps.candles.outputs.partial) }}
+        if: ${{ success() && (steps.candles.outputs.checked || steps.candles.outputs.partial || steps.candles.outputs.progress) }}
         with:
-          name: ${{ steps.candles.outputs.checked || steps.candles.outputs.partial }}
+          name: ${{ steps.candles.outputs.checked || steps.candles.outputs.partial || steps.candles.outputs.progress }}
           path: ${{ runner.temp }}/checked.txt
           if-no-files-found: error
           retention-days: 7
