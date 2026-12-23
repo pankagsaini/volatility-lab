@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PsZf/hnlxtR6q5oTjaal7t3IpK4QFdFFp0CKt97ykY8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-27q3IANJPy7N9PLLhTW6Clown2QdSYBsnDjym5jkzzg='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -48,18 +48,18 @@
   <script src="scripts/d1-feed.js?v=2"></script>
   <script src="scripts/index-pilot.js?v=d1-1"></script>
   <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=8"></script>
+  <script src="scripts/desk-surface.js?v=9"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=forecast-6"></script>
   <script src="scripts/eod-desk.js?v=forecast-6"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="vendor/chart.umd.js?v=4.4.1"></script>
   <style>
-      #skewControls {display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:10px 0 12px;color:#b9c9df;font-size:13px}
+      #skewControls {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;color:#b9c9df;font-size:13px}
       #skewReference {background:#101b2c;border:1px solid #2d4360;color:#edf5ff;border-radius:8px;font-size:13px}
       #skewReference {padding:6px 8px;min-height:36px;color-scheme:dark}
       #skewControls :focus-visible{outline:2px solid #65d9ff;outline-offset:2px}
-      #skewSummary {margin-top:14px;color:#dce8f6;font-size:13px}
+      #skewSummary {margin-top:6px;color:#dce8f6;font-size:13px}
       #skewSummary table {width:100%;table-layout:fixed;border-collapse:collapse;font-size:inherit;font-variant-numeric:tabular-nums}
       #skewSummary td,#skewSummary th {padding:7px 3px;border-bottom:1px solid #1d2d44;text-align:right;white-space:nowrap}
       #skewSummary th {font-weight:500;color:#a7bcd6}
@@ -74,7 +74,7 @@
         #skewReference {max-width:60%}
         #skewSummary {font-size:12px}
         #skewSummary td,#skewSummary th {padding:7px 1px}
-        #skewSummary th:first-child{width:23%}
+        #skewSummary th:first-child{width:32%}
       }
     :root {
       --bg: #070b12;
@@ -257,7 +257,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=chains-3" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=research-4" />
 <style>
     #regimeCoverage:empty,#phoneCoverage:empty,#smileSource:empty{display:none}
     @media(max-width:760px){#regimeCoverage{display:none}#phoneCoverage:not(:empty){display:block}}
@@ -276,6 +276,14 @@
         <span>Volatility Lab<span class="brand-caption block">Indian index options</span></span>
       </a>
 
+      <section class="workspace-intro" aria-labelledby="workspaceTitle">
+        <div><h1 id="workspaceTitle">Research</h1></div>
+        <div id="headerOptionsControls" class="context-controls">
+          <div class="seg-group" id="symbolSegmented" aria-label="Market index"><button type="button" data-sym="NIFTY" class="sym-btn seg-btn active">NIFTY 50</button><button type="button" data-sym="BANKNIFTY" class="sym-btn seg-btn">BANKNIFTY</button></div>
+          <select id="phoneSymbol" class="phone-only desk-select" aria-label="Market index"></select>
+          <select id="activeExpirySelect" aria-label="Listed Expiry" class="desk-select mono"></select>
+        </div>
+      </section>
       <div class="header-actions">
         <span id="marketClockPill"><span id="livePulseDot" class="hidden"></span><span id="marketClockText">Checking market status</span></span>
         <button type="button" id="syncDesk" aria-label="Refresh market data" title="Check for the latest captured market data" aria-busy="false" class="refresh-button">
@@ -283,14 +291,6 @@
         </button>
       </div>
     </header>
-    <section class="workspace-intro" aria-labelledby="workspaceTitle">
-      <div><h1 id="workspaceTitle">Research</h1></div>
-      <div id="headerOptionsControls" class="context-controls">
-        <div class="seg-group" id="symbolSegmented" aria-label="Market index"><button type="button" data-sym="NIFTY" class="sym-btn seg-btn active">NIFTY 50</button><button type="button" data-sym="BANKNIFTY" class="sym-btn seg-btn">BANKNIFTY</button></div>
-        <select id="phoneSymbol" class="phone-only desk-select" aria-label="Market index"></select>
-        <select id="activeExpirySelect" aria-label="Listed Expiry" class="desk-select mono"></select>
-      </div>
-    </section>
     <div class="data-status-bar">
       <span id="snapshotAsOf"></span><span id="liveCaptureIntegrity" role="status">Checking market data…</span>
       <span>India VIX <strong id="headerVixVal" class="text-slate-200">—</strong></span>
@@ -306,8 +306,9 @@
       <!-- ROW 1: 6 PURE QUANTITATIVE KPI CARDS (Zero Trading Tips) -->
       <div id="optionsKpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <div class="kpi-card border-t-2 border-t-sky-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">Spot / Forward</span><span class="phone-only">Spot</span></div>
-          <div id="kpiSpot" class="text-lg mono font-extrabold text-white mt-0.5">—</div>
+          <div id="forwardHeading" class="text-[11px] font-bold uppercase text-slate-300">Spot</div>
+          <div class="forward-quote text-lg mono"><span id="kpiForwardStrike"></span> <span id="kpiForwardIv"></span></div>
+          <div class="spot-quote text-lg mono"><span class="spot-label">Spot </span><span id="kpiSpot">—</span></div>
           <button type="button" class="phone-only phone-toggle quote-toggle" aria-expanded="false"
                   aria-controls="kpiForwardSub kpiExpMove kpiSafeBandSub kpiSkew25 kpiSkewSub"
                   aria-label="Forward, expected move and skew">Forward &amp; more</button>
@@ -339,7 +340,7 @@
         </div>
 
         <div class="kpi-card border-t-2 border-t-purple-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300">25Δ RR / BF</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300">25Δ Put skew / BF</div>
           <div id="kpiSkew25" class="text-lg mono font-extrabold text-violet-300 mt-0.5">—</div>
           <div id="kpiSkewSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
@@ -485,7 +486,7 @@
                   <th class="py-3 px-3 text-violet-300" scope="col" title="DTE-matched forecast for the displayed curve">EGARCH</th>
                   <th class="py-3 px-3 text-purple-300" scope="col" title="Volatility implied from the preceding expiry">Forward vol</th>
                   <th class="py-3 px-3 text-emerald-300" scope="col" title="ATM IV minus HV30">VRP(30)</th>
-                  <th class="py-3 px-3" scope="col" title="Recorded spot ATM at capture">ATM strike</th>
+                  <th class="py-3 px-3" scope="col" title="ATM basis for each expiry at capture">ATM strike</th>
                   <th class="py-3 px-3" scope="col">Forward mark</th>
                 </tr></thead>
                 <tbody id="expiryComparisonBody" class="divide-y divide-[#1a2639]"></tbody>
@@ -499,27 +500,24 @@
         <!-- =============================================================== -->
         <div id="panel-smile" class="hidden space-y-4">
           <div class="bg-[#080d16] border border-[#24344d] rounded-xl p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <span class="text-xs font-bold uppercase tracking-wider text-slate-200">
-                Volatility smile
-              </span>
+            <div class="smile-heading">
+              <h2 class="research-heading">Volatility smile</h2>
+              <div id="skewControls" aria-label="Time lapse skew" role="group">
+                <label for="skewReference">Time lapse skew</label>
+                <select id="skewReference" aria-label="Smile reference">
+                  <option value="median">20-close median</option>
+                  <option value="close">Previous close</option>
+                  <option value="open">Market open</option>
+                  <option value="15">15 min ago</option>
+                  <option value="30">30 min ago</option>
+                  <option value="60">60 min ago</option>
+                </select>
+              </div>
             </div>
-            <div id="skewControls" aria-label="Time lapse skew" role="group">
-              <label for="skewReference">Time lapse skew</label>
-              <select id="skewReference" aria-label="Smile reference">
-                <option value="median">20-close median</option>
-                <option value="close">Previous close</option>
-                <option value="open">Market open</option>
-                <option value="15">15 min ago</option>
-                <option value="30">30 min ago</option>
-                <option value="60">60 min ago</option>
-              </select>
-            </div>
-            <div id="smileMarks" style="display:grid;grid-template-columns:repeat(5,1fr);text-align:center;font-size:12px;color:#cbd5e1;margin:10px 0"></div>
-            <div id="smile2dPanel" class="relative" style="height: 390px;">
+            <div id="smileMarks"></div>
+            <div id="smile2dPanel" class="relative">
               <canvas id="smileMainCanvas"></canvas>
             </div>
-            <div id="smileSource" class="text-xs text-slate-300 mt-2"></div>
             <div id="skewSummary">
               <table aria-label="Time lapse skew comparison">
                 <thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col" id="skewColumn">Median</th><th scope="col">Δ (pp)</th></tr></thead>
@@ -527,6 +525,7 @@
               </table>
               <div id="skewNote"></div>
             </div>
+            <div id="smileSource" class="text-xs text-slate-300 mt-2"></div>
           </div>
 
           <details open id="smileChainPanel" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
@@ -615,6 +614,9 @@
       // --- On-Point Value Label Plugin ---
       var directLabelsPlugin = {
         id: 'directLabelsPlugin',
+        beforeDatasetsDraw: function(chart) {
+          if (chart.canvas?.id === 'smileMainCanvas') DeskSurface.drawAnchor(chart);
+        },
         afterDatasetsDraw: function(chart) {
           var ctx = chart.ctx;
           const occupiedLabels = [];
@@ -1501,13 +1503,20 @@
         var r = currentRow();
         if (!r) {
           document.querySelectorAll('#optionsKpis [id], #headerVixVal').forEach(el => { el.textContent = '—'; });
+          document.getElementById('kpiForwardStrike').textContent = '';
+          document.getElementById('kpiForwardIv').textContent = '';
+          document.getElementById('forwardHeading').textContent = 'Spot';
+          document.getElementById('atmIvHeading').textContent = 'ATM IV';
+          document.getElementById('kpiForwardSub').title = '';
+          document.getElementById('kpiSkew25').title = '';
           return;
         }
         enrichItemWithBlack76(r, true);
         const completed = displayedClosingRisk(activeSymbol, r);
         const surface = DeskSurface.display(r);
         var capturedIv = surface.marks[2]?.iv ?? null;
-        document.getElementById('atmIvHeading').textContent = 'ATM IV';
+        document.getElementById('atmIvHeading').textContent = surface.stale ? 'Last spot ATM IV' :
+          surface.forward ? 'Fwd ATM IV' : 'Spot ATM IV';
         var vrp30 = observedSpread(capturedIv, completed.h30);
         var vrp10 = observedSpread(capturedIv, completed.h10);
         var movePts = r.spot > 0 && capturedIv > 0 && r.dte >= 0 ? r.spot * (capturedIv / 100.0) * Math.sqrt(r.dte / 365.0) : NaN;
@@ -1517,22 +1526,29 @@
 
         var atmIvVal = surface.raw;
         document.getElementById('kpiSpot').textContent = r.spot?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—';
-        const forward = surface.verifiedForward;
+        // At the close the plotted ATM is spot-based. Only promote a verified
+        // forward strike, and never replace the IV used for the spread or move.
+        const forward = !surface.stale && surface.verifiedForward;
+        const strike = forward && (surface.window ? surface.otherStrike : surface.strike);
+        document.getElementById('forwardHeading').textContent = strike ? 'Fwd ATM · '+forward.source : 'Spot';
+        document.getElementById('kpiForwardStrike').textContent = strike ? strike.toLocaleString('en-IN') : '';
+        const different = strike && surface.otherStrike && surface.otherStrike !== surface.strike;
+        document.getElementById('kpiForwardIv').textContent = different && surface.window ? formatIv(surface.otherIv) : '';
         const basis = document.getElementById('kpiForwardSub');
-        basis.textContent = forward ? forward.source+' '+formatLiveNumber(forward.value,1) : 'Forward unavailable';
-        if (surface.otherStrike && surface.otherStrike !== surface.strike) {
-          basis.textContent += (surface.window ? ' · Fwd ATM ' : ' · Spot ATM ') +
-            surface.otherStrike.toLocaleString('en-IN')+' · '+formatIv(surface.otherIv);
+        basis.textContent = surface.stale ? 'Outside close window' :
+          forward ? forward.source+' '+formatLiveNumber(forward.value,1) : 'Forward unavailable';
+        if (different && !surface.window) {
+          basis.textContent += ' · Spot ATM '+surface.otherStrike.toLocaleString('en-IN')+' · '+formatIv(surface.otherIv);
         }
         basis.title = forward ? (forward.source==='Future' ? 'Expiry-matched future' :
           'Put–call parity · '+forward.pairs+' paired strikes') + ' · '+formatLiveNumber(forward.low,2)+' – '+formatLiveNumber(forward.high,2)
-          : 'No unique forward ATM verified at capture';
+          : surface.stale ? 'Outside close window' : 'No unique forward ATM verified at capture';
         document.getElementById('kpiAtmIv').textContent = formatIv(atmIvVal);
         const sameStrike = surface.strike === r.atm;
         const quoteNote = capturedIv === null ? (!surface.strike || sameStrike ? missingAtmIv(r) : 'IV pair unavailable')
           : sameStrike ? r.modelDecision?.atmWarning || r.streamQuality?.quality || '' : surface.marks[2]?.flag ? 'Indicative' : '';
         const ivCaption = document.getElementById('kpiIvRankSub');
-        ivCaption.textContent = [surface.strike > 0 ? (surface.forward ? 'Fwd ATM ' : 'Spot ATM ') + surface.strike.toLocaleString('en-IN') : '',
+        ivCaption.textContent = [surface.strike > 0 ? 'Strike ' + surface.strike.toLocaleString('en-IN') : '',
           surface.note, surface.stale ? 'Last IV only' : quoteNote].filter(Boolean).join(' · ');
         ivCaption.style.color = surface.stale || quoteNote ? '#fbbf24' : '';
         document.getElementById('kpiHvGarch').textContent = formatLiveNumber(completed.h10, 2, '%') + ' / ' + formatLiveNumber(completed.h30, 2, '%');
@@ -1549,7 +1565,7 @@
         skewCell.title = skew===null ? '' : '25Δ put '+formatIv(surface.marks[1].iv)+
           ' · 25Δ call '+formatIv(surface.marks[3].iv)+' · Put minus call';
         document.getElementById('kpiSkewSub').textContent = [
-          surface.stale ? 'Outside close window' : skew===null ? 'No 25Δ bracket' : 'Put−Call',
+          surface.stale ? 'Outside close window' : skew===null ? 'No 25Δ bracket' : 'Put − call · BF vs ATM',
           skew!==null && surface.interpolated && 'Interpolated', skew!==null && surface.indicative && 'Indicative',
           !surface.stale && surface.oiCount!==null && 'PCR (±20) '+formatLiveNumber(surface.pcr,2),
           !surface.stale && surface.oiCount!==null && surface.oiCount<82 && 'OI '+surface.oiCount+'/82'
@@ -2130,12 +2146,12 @@
         const marks = view.marks;
         strip.style.display=progress?'grid':'none';
         ctx.setAttribute('role','img');
-        ctx.setAttribute('aria-label',smileData.datasets.map(ds=>ds.label+' '+ds.data.map((v,i)=>
+        ctx.setAttribute('aria-label',smileData.datasets.map((ds,j)=>ds.label+(j && baseline?.adjusted?' ATM-adjusted ':' ')+ds.data.map((v,i)=>
           DeskSurface.labels[i]+' '+formatIv(v)).join(', ')).join('. '));
         strip.innerHTML = progress ? ['10Δ P','25Δ P','Median','25Δ C','10Δ C'].map((label,i)=>{
           const n=progress[i], ready=n>=10;
           const value=i===2?'Closes':ready?n+' ✓':n+'/10';
-          return '<div>'+label+'<br><strong class="mono" style="color:'+
+          return '<div>'+label+' <strong class="mono" style="color:'+
             (i===2?'#cbd5e1':ready?'#6ee7b7':'#ffbf59')+'">'+value+'</strong></div>';
         }).join('') : '';
         const quality = eod.closingQuality(activeSymbol,r.expiry,r.kind);
@@ -2144,7 +2160,8 @@
         const time = when && Number.isFinite(Date.parse(when)) ? new Date(when).toLocaleString('en-GB',
           {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : '';
         source.textContent = r.catalogueOnly ? r.expiry+' · Awaiting quotes' :
-          [r.expiry, time, view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
+          [r.expiry, time, view.strike && (view.forward ? 'Fwd ATM ' : 'Spot ATM ')+view.strike.toLocaleString('en-IN'),
+           view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
            marks.some(p=>p?.flag) && '○ Indicative', !marks.some(Boolean) && 'No verified points',
            caption
           ].filter(Boolean).join(' · ');

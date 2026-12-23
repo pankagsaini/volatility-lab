@@ -314,6 +314,25 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#smileViewSelect, #smileSurface').count(),0);
     assert(await page.locator('#smileMainCanvas').isVisible());
     assert.equal(await page.locator('#smileMarks strong').count(),5);
+    assert.deepEqual(await page.locator('#skewRows th').allTextContents(),
+      ['ATM IV','25Δ Put skew','25Δ BF','10Δ Put skew','10Δ BF']);
+    assert.match(await page.locator('#skewNote').textContent(),/Put skew = put − call.*BF = average wing IV − ATM IV/);
+    for (const [width,height] of [[1366,768],[390,844],[320,720],[844,390],[1440,1000]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>scrollTo(0,0));
+      await page.waitForFunction(()=>Math.abs(Chart.getChart('smileMainCanvas').width-
+        document.getElementById('smile2dPanel').clientWidth)<2);
+      const chart=await page.locator('#smileMainCanvas').boundingBox();
+      const table=await page.locator('#skewSummary').boundingBox();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      assert(Math.abs(table.y-chart.y-chart.height)<12,'Changes sit directly under the smile');
+      if(width===1366 || width===390) assert(chart.y+chart.height<height,'Full smile visible without scrolling');
+      assert(await page.evaluate(()=>{
+        const {chartArea:a,scales}=Chart.getChart('smileMainCanvas');
+        return Math.abs(scales.x.getPixelForValue(2)-(a.left+a.right)/2)<1;
+      }));
+      if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'smile-'+width+'.png')});
+    }
     await page.locator('#smileWidth').selectOption('3');
     assert(await page.evaluate(()=>{
       const chart=Chart.getChart('smileMainCanvas');
