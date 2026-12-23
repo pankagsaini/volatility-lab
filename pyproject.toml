@@ -27,7 +27,7 @@ dependencies = [
     "scipy>=1.11.0",
     "plotly>=5.18.0",
     "requests>=2.31.0",
-    "pypdf>=4.0.0",
+    "pypdf>=7.2.0",
     "arch>=6.3.0",
 ]
 
@@ -49,7 +49,7 @@ dev = [
 ]
 
 [dependency-groups]
-publishing = ["pypdf>=4.0"]
+publishing = ["pypdf>=7.2.0"]
 
 [tool.uv]
 required-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'win32' and platform_machine == 'AMD64'"]
