@@ -61,7 +61,7 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
   clock.snapshotSource='saved';
   clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp});
   clock.updateMarketClock();
-  assert.equal(elements.integrity,'Last recorded broker capture');
+  assert.equal(elements.integrity,'Quotes not live');
   assert.match(elements.snapshotAsOf.textContent,/13 Nov 2026/);
   assert.match(elements.marketClockText.textContent,/quotes not live/);
   clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:false});
@@ -75,8 +75,19 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
   clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:true});
   clock.updateMarketClock(new Date(now+59000));
   assert.equal(elements.marketClockText.textContent,'Live quotes');
+  assert.match(elements.snapshotAsOf.textContent,/^Live · /);
   clock.updateMarketClock(new Date(now+60000));
   assert.match(elements.marketClockText.textContent,/quotes not live/);
+  assert.match(elements.snapshotAsOf.textContent,/^Snapshot · /);
+  clock.window.IndexPilot={keys:{NIFTY:true},statusFor:()=>({verified:true})};
+  clock.updateMarketClock(new Date(now+60000));
+  assert.equal(elements.integrity,'Quotes not live');
+  clock.getMarketSessionState=()=>({isOpen:false,status:'Market closed'});
+  clock.updateMarketClock(new Date(now+60000));
+  assert.equal(elements.integrity,'');
+  assert.match(elements.snapshotAsOf.textContent,/^Snapshot · /);
+  delete clock.window.IndexPilot;
+  clock.getMarketSessionState=()=>({isOpen:true});
   for(const extra of [{atmEvidence:undefined},{spotQuoteAt:new Date(now-60000).toISOString()},
       {ivCapturedAt:new Date(now+1).toISOString()}]) {
     clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:true,...extra});

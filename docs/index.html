@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-PQ3aWyDpb728LCsLMr1zdtDPKzyWwrv9x/LyDpEQj2k='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-d/xarJH0b0ddSEee7EFAsOwV/SRQ7aznTkSlV2MdaKA='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -257,7 +257,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=research-5" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=research-6" />
 <style>
     #regimeCoverage:empty,#phoneCoverage:empty,#smileSource:empty{display:none}
     @media(max-width:760px){#regimeCoverage{display:none}#phoneCoverage:not(:empty){display:block}}
@@ -293,6 +293,7 @@
     </header>
     <div class="data-status-bar">
       <span id="snapshotAsOf"></span><span id="liveCaptureIntegrity" role="status">Checking market data…</span>
+      <span class="spot-quote">Spot <strong id="kpiSpot">—</strong></span>
       <span>India VIX <strong id="headerVixVal" class="text-slate-200">—</strong></span>
       <span id="refreshStatus" role="status" aria-live="polite"></span>
     </div>
@@ -306,9 +307,8 @@
       <!-- ROW 1: 6 PURE QUANTITATIVE KPI CARDS (Zero Trading Tips) -->
       <div id="optionsKpis" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <div class="kpi-card border-t-2 border-t-sky-400">
-          <div id="forwardHeading" class="text-[11px] font-bold uppercase text-slate-300">Spot</div>
+          <div class="text-[11px] font-bold uppercase text-slate-300" id="forwardHeading">Fwd ATM<span class="phone-only" id="forwardSource"></span></div>
           <div class="forward-quote text-lg mono"><span id="kpiForwardStrike"></span> <span id="kpiForwardIv"></span></div>
-          <div class="spot-quote text-lg mono"><span class="spot-label">Spot </span><span id="kpiSpot">—</span></div>
           <button type="button" class="phone-only phone-toggle quote-toggle" aria-expanded="false"
                   aria-controls="kpiForwardSub kpiExpMove kpiSafeBandSub kpiSkew25 kpiSkewSub"
                   aria-label="Forward, expected move and skew">Forward &amp; more</button>
@@ -322,13 +322,13 @@
         </div>
 
         <div class="kpi-card border-t-2 border-t-emerald-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">HV10 / HV30</span><span class="phone-only">HV10 / HV30</span></div>
+          <div class="text-[11px] font-bold uppercase text-slate-300">HV30 <span id="kpiHvAsOf"></span></div>
           <div id="kpiHvGarch" class="text-lg mono font-extrabold text-emerald-300 mt-0.5">—</div>
-          <div id="kpiHvAsOf" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
+          <div id="kpiHv10" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
         </div>
 
         <div class="kpi-card border-t-2 border-t-emerald-400">
-          <div class="text-[11px] font-bold uppercase text-slate-300"><span class="wide-label">VRP(30)</span><span class="phone-only">VRP(30)</span></div>
+          <div class="text-[11px] font-bold uppercase text-slate-300">VRP(30)</div>
           <div id="kpiVrpSpread" class="text-lg mono font-extrabold text-emerald-400 mt-0.5">—</div>
           <div id="kpiGarchGapSub" class="text-[11px] mono text-sky-300 mt-0.5">—</div>
         </div>
@@ -342,7 +342,10 @@
         <div class="kpi-card border-t-2 border-t-purple-400">
           <div class="text-[11px] font-bold uppercase text-slate-300">25Δ Put skew / BF</div>
           <div id="kpiSkew25" class="text-lg mono font-extrabold text-violet-300 mt-0.5">—</div>
-          <div id="kpiSkewSub" class="text-[11px] mono text-slate-300 mt-0.5">—</div>
+          <details class="skew-details">
+            <summary id="kpiSkewSub">—</summary>
+            <div id="kpiSkewDetail"></div>
+          </details>
         </div>
       </div>
 
@@ -837,15 +840,16 @@
         if (noContract) setLiveCaptureIntegrity(lastCloudRefresh?.kind === 'unavailable' ? 'Connection unavailable' : '', 'text-slate-300', true);
         else if (!stamp) setLiveCaptureIntegrity('Awaiting option capture for this expiry', 'text-slate-300', true);
         else if (legsMissing && (pilot || snapshotSource === 'cloud')) setLiveCaptureIntegrity('ATM option evidence incomplete · quotes not live', 'text-violet-300', true);
-        else if (pilot) setLiveCaptureIntegrity(fresh ? 'Latest broker capture' : 'Last recorded pilot capture', 'text-slate-300', true);
+        else if (pilot) setLiveCaptureIntegrity(st.isOpen && !fresh ? 'Quotes not live' : '', 'text-violet-300', true);
         else if (lastCloudRefresh.kind === 'unavailable') setLiveCaptureIntegrity('Connection unavailable · showing the dated snapshot', 'text-violet-300');
         else if (snapshotSource === 'cloud') showCaptureState(lastCloudIntegrity, st.isOpen, fresh);
-        else setLiveCaptureIntegrity('Last recorded broker capture', 'text-slate-300');
+        else setLiveCaptureIntegrity(st.isOpen ? 'Quotes not live' : '', 'text-violet-300');
         txt.textContent = noContract ? 'No listed 0DTE contract' : st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
         const asOf = document.getElementById('snapshotAsOf');
         if (asOf) {
           const loading = !pilot && snapshotSource === 'archive' && ['idle', 'loading'].includes(lastCloudRefresh?.kind);
-          asOf.textContent = noContract ? activeSymbol+' · '+deskSessionDay : !stamp ? '' : (pilot ? 'Pilot capture · ' : snapshotSource === 'archive' ? 'Dated archive · ' : 'Snapshot · ')
+          const label = fresh ? 'Live' : !pilot && snapshotSource === 'archive' ? 'Dated archive' : 'Snapshot';
+          asOf.textContent = noContract ? activeSymbol+' · '+deskSessionDay : !stamp ? '' : label+' · '
             + new Date(stamp).toLocaleString('en-GB', {day:'2-digit', month:'short', year:'numeric',
               hour:'2-digit', minute:'2-digit', second:'2-digit', timeZone:'Asia/Kolkata'}) + ' IST' + (loading ? ' · loading latest snapshot…' : '');
         }
@@ -1502,13 +1506,13 @@
       function renderTopKpiStrip() {
         var r = currentRow();
         if (!r) {
-          document.querySelectorAll('#optionsKpis [id], #headerVixVal').forEach(el => { el.textContent = '—'; });
-          document.getElementById('kpiForwardStrike').textContent = '';
+          document.querySelectorAll('#optionsKpis [id]:not(#forwardHeading), #headerVixVal, #kpiSpot').forEach(el => { el.textContent = '—'; el.title = ''; });
+          document.getElementById('kpiHvAsOf').textContent = '';
           document.getElementById('kpiForwardIv').textContent = '';
-          document.getElementById('forwardHeading').textContent = 'Spot';
+          document.getElementById('forwardSource').textContent = '';
           document.getElementById('atmIvHeading').textContent = 'ATM IV';
-          document.getElementById('kpiForwardSub').title = '';
-          document.getElementById('kpiSkew25').title = '';
+          document.getElementById('kpiIvRankSub').style.color = '';
+          document.getElementById('kpiSkewDetail').textContent = '';
           return;
         }
         enrichItemWithBlack76(r, true);
@@ -1530,16 +1534,13 @@
         // forward strike, and never replace the IV used for the spread or move.
         const forward = !surface.stale && surface.verifiedForward;
         const strike = forward && (surface.window ? surface.otherStrike : surface.strike);
-        document.getElementById('forwardHeading').textContent = strike ? 'Fwd ATM · '+forward.source : 'Spot';
-        document.getElementById('kpiForwardStrike').textContent = strike ? strike.toLocaleString('en-IN') : '';
+        document.getElementById('forwardSource').textContent = forward ? ' · '+forward.source : '';
+        document.getElementById('kpiForwardStrike').textContent = strike ? strike.toLocaleString('en-IN') : '—';
         const different = strike && surface.otherStrike && surface.otherStrike !== surface.strike;
         document.getElementById('kpiForwardIv').textContent = different && surface.window ? formatIv(surface.otherIv) : '';
         const basis = document.getElementById('kpiForwardSub');
         basis.textContent = surface.stale ? 'Outside close window' :
-          forward ? forward.source+' '+formatLiveNumber(forward.value,1) : 'Forward unavailable';
-        if (different && !surface.window) {
-          basis.textContent += ' · Spot ATM '+surface.otherStrike.toLocaleString('en-IN')+' · '+formatIv(surface.otherIv);
-        }
+          forward ? forward.source+' '+forward.value.toLocaleString('en-IN',{minimumFractionDigits:1,maximumFractionDigits:1}) : 'Forward unavailable';
         basis.title = forward ? (forward.source==='Future' ? 'Expiry-matched future' :
           'Put–call parity · '+forward.pairs+' paired strikes') + ' · '+formatLiveNumber(forward.low,2)+' – '+formatLiveNumber(forward.high,2)
           : surface.stale ? 'Outside close window' : 'No unique forward ATM verified at capture';
@@ -1548,28 +1549,41 @@
         const quoteNote = capturedIv === null ? (!surface.strike || sameStrike ? missingAtmIv(r) : 'IV pair unavailable')
           : sameStrike ? r.modelDecision?.atmWarning || r.streamQuality?.quality || '' : surface.marks[2]?.flag ? 'Indicative' : '';
         const ivCaption = document.getElementById('kpiIvRankSub');
-        ivCaption.textContent = [surface.strike > 0 ? 'Strike ' + surface.strike.toLocaleString('en-IN') : '',
-          surface.note, surface.stale ? 'Last IV only' : quoteNote].filter(Boolean).join(' · ');
+        // The status bar already gives the contract's IV timestamp when available.
+        const alternate = different && !surface.window
+          ? 'Spot ATM '+surface.otherStrike.toLocaleString('en-IN')+' · '+formatIv(surface.otherIv)
+          : surface.strike > 0 && surface.strike !== strike ? 'Strike '+surface.strike.toLocaleString('en-IN') : '';
+        ivCaption.textContent = [alternate, !r.ivCapturedAt && surface.note, surface.stale ? 'Last IV only' : quoteNote].filter(Boolean).join(' · ');
         ivCaption.style.color = surface.stale || quoteNote ? '#fbbf24' : '';
-        document.getElementById('kpiHvGarch').textContent = formatLiveNumber(completed.h10, 2, '%') + ' / ' + formatLiveNumber(completed.h30, 2, '%');
-        document.getElementById('kpiHvAsOf').textContent = completed.asOf ? 'Close · ' + completed.asOf : 'Awaiting completed close';
-        document.getElementById('kpiVrpSpread').textContent = vrp30 === null ? '—' : (vrp30 >= 0 ? '+' : '') + formatLiveNumber(vrp30, 2) + ' pp';
-        document.getElementById('kpiVrpSpread').className = 'text-lg mono font-extrabold mt-0.5 ' + (vrp30 >= 0 ? 'text-emerald-400' : 'text-rose-400');
-        document.getElementById('kpiGarchGapSub').textContent = surface.stale ? 'Outside close window' : vrp30 === null ? (capturedIv === null ? 'ATM IV unavailable' : 'HV30 unavailable') : 'VRP(10) ' + formatLiveNumber(vrp10,2,' pp');
-        document.getElementById('kpiExpMove').textContent = Number.isFinite(movePts) ? '±' + Math.round(movePts) + ' pts (±' + movePct.toFixed(2) + '%)' : '—';
-        document.getElementById('kpiSafeBandSub').textContent = Number.isFinite(movePts) ? '1σ Band: ' + low.toLocaleString('en-IN') + ' – ' + high.toLocaleString('en-IN') : 'Missing IV or expiry inputs';
-        const {rr:skew,bf:butterfly} = surface;
+        document.getElementById('kpiHvGarch').textContent = formatLiveNumber(completed.h30, 2, '%');
+        document.getElementById('kpiHv10').textContent = 'HV10 '+formatLiveNumber(completed.h10, 2, '%');
+        const hvDate = document.getElementById('kpiHvAsOf');
+        hvDate.textContent = !completed.asOf ? 'Awaiting close' :
+          completed.asOf === r.sessionDate && r.ivCapturedAt ? '' : 'Close · ' + completed.asOf;
         const signed=value=>Number.isFinite(value)?(value>=0?'+':'')+value.toFixed(2):'—';
+        const spread=value=>Number.isFinite(value) ? signed(value)+' pp' : '—';
+        document.getElementById('kpiVrpSpread').textContent = spread(vrp30);
+        document.getElementById('kpiVrpSpread').className = 'text-lg mono font-extrabold mt-0.5 ' + (vrp30 >= 0 ? 'text-emerald-400' : 'text-rose-400');
+        document.getElementById('kpiGarchGapSub').textContent = surface.stale ? 'Outside close window' : vrp30 === null ? (capturedIv === null ? 'ATM IV unavailable' : 'HV30 unavailable') : 'VRP(10) ' + spread(vrp10);
+        document.getElementById('kpiExpMove').textContent = Number.isFinite(movePts) ? '±' + Math.round(movePts).toLocaleString('en-IN') + ' (' + movePct.toFixed(2) + '%)' : '—';
+        document.getElementById('kpiSafeBandSub').textContent = Number.isFinite(movePts) ? low.toLocaleString('en-IN') + ' – ' + high.toLocaleString('en-IN') : 'Missing IV or expiry inputs';
+        const {rr:skew,bf:butterfly} = surface;
         const skewCell = document.getElementById('kpiSkew25');
         skewCell.textContent=signed(skew)+' / '+signed(butterfly)+' pp';
         skewCell.title = skew===null ? '' : '25Δ put '+formatIv(surface.marks[1].iv)+
           ' · 25Δ call '+formatIv(surface.marks[3].iv)+' · Put minus call';
-        document.getElementById('kpiSkewSub').textContent = [
-          surface.stale ? 'Outside close window' : skew===null ? 'No 25Δ bracket' : 'Put − call · BF vs ATM',
-          skew!==null && surface.interpolated && 'Interpolated', skew!==null && surface.indicative && 'Indicative',
-          !surface.stale && surface.oiCount!==null && 'PCR (±20) '+formatLiveNumber(surface.pcr,2),
-          !surface.stale && surface.oiCount!==null && surface.oiCount<82 && 'OI '+surface.oiCount+'/82'
-        ].filter(Boolean).join(' · ');
+        const hasOi = !surface.stale && surface.oiCount!==null;
+        const quality = surface.stale ? 'Outside close window' : skew===null ? 'No 25Δ bracket' :
+          surface.indicative ? 'Indicative' : surface.interpolated ? 'Interpolated' : '';
+        const summary = document.getElementById('kpiSkewSub');
+        summary.textContent = [hasOi && 'PCR '+formatLiveNumber(surface.pcr,2),quality,
+          hasOi && surface.oiCount<82 && 'OI '+surface.oiCount+'/82'
+        ].filter(Boolean).join(' · ') || 'Calculation';
+        document.getElementById('kpiSkewDetail').textContent = [
+          'Skew = put IV − call IV. BF = average wing IV − ATM IV.',
+          skew!==null && surface.interpolated && 'Interpolated at 25Δ.',
+          hasOi && 'PCR uses spot ATM ±20 strikes.'
+        ].filter(Boolean).join(' ');
         var vixEl = document.getElementById('headerVixVal');
         if (vixEl) vixEl.textContent = formatIv(r.vix);
       }
@@ -2775,12 +2789,12 @@
       function showCaptureState(integrity, open, fresh) {
         const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(lastSyncedRetrievedAt)) / 60000));
         const paused = /budget|runtime.*limit/i.test(integrity?.status || '');
-        const message = !open ? 'Last recorded session snapshot' : fresh ? 'Latest broker capture'
+        const message = !open || fresh ? ''
           : (paused ? 'Collector paused at its runtime limit' : 'Capture delayed') + ' · last update ' + minutes + ' min ago';
         const unavailable = Object.entries(lastCloudBookCoverage || {}).filter(([,row]) => row.usable_legs === 0).map(([symbol]) => symbol);
-        const bookMessage = unavailable.length ? ' · No verified option books for ' + unavailable.join(', ')
-          : lastCloudBookEnrichment === 'failed' ? ' · Option-book enrichment failed' : '';
-        setLiveCaptureIntegrity(message + bookMessage, (open && !fresh) || bookMessage ? 'text-violet-300' : 'text-slate-300');
+        const bookMessage = unavailable.length ? 'No verified option books for ' + unavailable.join(', ')
+          : lastCloudBookEnrichment === 'failed' ? 'Option-book enrichment failed' : '';
+        setLiveCaptureIntegrity([message,bookMessage].filter(Boolean).join(' · '), 'text-violet-300');
       }
 
       var lastCloudRefresh = {kind:'idle'};

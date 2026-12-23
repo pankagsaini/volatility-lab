@@ -88,7 +88,9 @@ const server = http.createServer((request,response) => {
       await page.evaluate(()=>window.scrollTo(0,0));
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       assert((await page.locator('#regimeMainCanvas').boundingBox()).y < 700,'Chart must start in the first phone viewport');
-      assert(await page.locator('#liveCaptureIntegrity').isVisible());
+      assert(await page.locator('#snapshotAsOf').isVisible());
+      assert(await page.locator('.data-status-bar #kpiSpot').isVisible());
+      assert(!/pilot|last recorded/i.test(await page.locator('.data-status-bar').innerText()));
       assert(await page.locator('#regimeCoverage').isHidden());
       assert(await page.locator('#kpiExpMove').isHidden());
       if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-regime-'+width+'.png'),fullPage:true});
@@ -122,6 +124,11 @@ const server = http.createServer((request,response) => {
       await toggle.click({position:{x:20,y:2}});
       assert(await page.locator('#kpiExpMove').isVisible());
       assert(await page.locator('#kpiForwardSub').isVisible());
+      assert(await page.locator('#kpiSkewDetail').isHidden());
+      await page.locator('#kpiSkewSub').click();
+      assert(await page.locator('#kpiSkewDetail').isVisible());
+      assert.match(await page.locator('#kpiSkewDetail').innerText(),/Skew = put IV − call IV/);
+      await page.locator('#kpiSkewSub').click();
       await toggle.click({position:{x:20,y:42}});
       assert(await page.locator('#kpiExpMove').isHidden());
     }
@@ -203,6 +210,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await front.locator('option[value="0"]').count(),0);
     assert.match(await page.locator('[data-tab="zerodte"]').innerText(),/active/);
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
+    assert(await page.locator('#kpiSpot').isHidden(),'Do not attach the general spot to the 0DTE clock');
     assert(await page.locator('#zerodtePreview').isVisible());
     assert.match(await page.locator('#zerodteSessionHours').innerText(),/09:15–15:40 IST/);
     await page.locator('[data-tab="term"]').click();
@@ -318,7 +326,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#expiryComparisonBody tr[aria-current=true]').count(),1);
     const firstTerm = await page.locator('#expiryComparisonBody tr').first().locator('td').allTextContents();
     assert.equal(firstTerm.length,7);
-    const expectedSpread = Number.parseFloat(firstTerm[1]) - Number.parseFloat(displayedRisk.split('/')[1]);
+    const expectedSpread = Number.parseFloat(firstTerm[1]) - Number.parseFloat(displayedRisk);
     assert(Math.abs(Number.parseFloat(firstTerm[4]) - expectedSpread) < .011,'Term spread and header must use the same completed HV30');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'term.png'),fullPage:true});
     await page.locator('[data-tab="smile"]').click();
@@ -434,12 +442,13 @@ const server = http.createServer((request,response) => {
           '2026-12-02':{NIFTY:[25000,90,90,90,90],BANKNIFTY:[55000,90,90,90,90]}}}}));
       await cold.goto('http://127.0.0.1:'+server.address().port);
       await cold.waitForFunction(()=>document.getElementById('snapshotAsOf').textContent.includes('02 Dec 2026'));
-      await cold.waitForFunction(()=>/Last recorded broker capture|showing the dated snapshot/.test(document.getElementById('liveCaptureIntegrity').textContent));
+      await cold.waitForFunction(()=>/Quotes not live|showing the dated snapshot/.test(document.getElementById('liveCaptureIntegrity').textContent));
       assert.match(await cold.locator('#marketClockText').textContent(),/quotes not live/);
       for (const [sym,hv,spread] of [['NIFTY','20.60% / 16.54%','+0.71 pp'],['BANKNIFTY','29.07% / 21.96%','-4.71 pp']]) {
         await cold.locator('[data-sym="'+sym+'"]').click();
         assert.equal(await cold.locator('[data-range].active').textContent(),'10D');
-        assert.equal(await cold.locator('#kpiHvGarch').textContent(),hv);
+        assert.equal(await cold.locator('#kpiHvGarch').textContent(),hv.split(' / ')[1]);
+        assert.equal(await cold.locator('#kpiHv10').textContent(),'HV10 '+hv.split(' / ')[0]);
         assert.equal(await cold.locator('#kpiHvAsOf').textContent(),'Close · 2026-12-01');
         assert.equal(await cold.locator('#kpiVrpSpread').textContent(),spread);
         assert.equal(await cold.evaluate(s=>window.marketCatalog[s][0].riskAsOf,sym),null);
@@ -450,9 +459,10 @@ const server = http.createServer((request,response) => {
         schema:1,provider:'Upstox daily candles',through:'2026-12-01',closing_risk:prices,
         files:Object.fromEntries(['nifty','banknifty'].map(s=>[s+'_one_year.csv',{sha256:'a'.repeat(64)}]))}}));
       await cold.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-      await cold.waitForFunction(()=>document.getElementById('kpiHvGarch').textContent==='30.00% / 22.00%');
+      await cold.waitForFunction(()=>document.getElementById('kpiHvGarch').textContent==='22.00%' && document.getElementById('kpiHv10').textContent==='HV10 30.00%');
       await cold.locator('[data-sym="NIFTY"]').click();
-      assert.equal(await cold.locator('#kpiHvGarch').textContent(),'21.00% / 17.00%');
+      assert.equal(await cold.locator('#kpiHvGarch').textContent(),'17.00%');
+      assert.equal(await cold.locator('#kpiHv10').textContent(),'HV10 21.00%');
       assert.equal(await cold.locator('[data-range].active').textContent(),'10D');
     } finally { await cold.close(); }
     // Each additional desk can open all four tabs before its first broker capture.
@@ -545,7 +555,8 @@ const server = http.createServer((request,response) => {
       assert.equal(await pilotPage.locator('.sym-btn.active').getAttribute('data-sym'),'NIFTY');
       for (const sym of Object.keys(keys)) {
         await pilotPage.selectOption('#phoneSymbol',sym);
-        assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Pilot capture.*09:17/);
+        assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/^(Live|Snapshot) · .*09:17/);
+        assert(!/pilot/i.test(await pilotPage.locator('.data-status-bar').innerText()));
         const detail = await pilotPage.evaluate(s => {const item=window.marketCatalog[s][0];
           return [item.kind,item.lotSize,item.riskAsOf,window.REAL_HISTORICAL_1Y[s].some(r=>r.hvCloseDate==='2026-12-03')];},sym);
         assert.deepEqual(detail,[sym==='SENSEX'?'Weekly':'Monthly',25,'2026-12-03',true]);
@@ -568,7 +579,7 @@ const server = http.createServer((request,response) => {
       // Select the live contract rather than the nearer published closing chain.
       const option=pilotPage.locator('#activeExpirySelect option').filter({hasText:expiry});
       await pilotPage.locator('#activeExpirySelect').selectOption(await option.getAttribute('value'));
-      assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/Snapshot.*09:16/);
+      assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/^(Live|Snapshot) · .*09:16/);
       assert.equal(await pilotPage.locator('.res-tab-btn').count(),4);
       assert.equal(await pilotPage.locator('.sym-btn').count(),5);
       for (const viewport of [{width:390,height:844}, {width:844,height:390}]) {
