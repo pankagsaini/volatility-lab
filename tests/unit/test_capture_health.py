@@ -43,12 +43,13 @@ def documents(now, published):
     result = {"primary status": {"mode": "intraday", "interval": "1", "archive_storage": "ok",
                                  "triggers": ["scheduledCapture", "scheduledWatchdog"],
                                  "last_snapshot_at_ms": str(int(now.timestamp() * 1000))},
-              "secondary status": {"minute_schedule": "enabled", "watchdog_installed": True,
+              "secondary status": {"minute_schedule": "enabled", "watchdog_installed": True, "cadence_minutes": 1,
                                    "archive_folder_ready": True, "primary_archive_configured": True,
                                    "archive_storage": "ok", "last_archive_writer": {"at": now.isoformat(), "writer": "primary"}},
               "live_state.json": {"forecasts": {}}, "index-research.json": {"indices": {}},
               "eod-chains.json": {"indices": {}}}
     for group, symbols in health.GROUPS.items():
+        result[group + " status"].update(runtime_limit_minutes=85, runtime_used_ms=60000)
         result[group + " status"]["watchdog_at_ms"] = int(now.timestamp()*1000)
         result[group + " latest"] = report(symbols, now)
         result["latest-snapshot.json" if group == "primary" else "secondary-latest-snapshot.json"] = report(symbols, published)
@@ -118,6 +119,41 @@ class TestData(unittest.TestCase):
 
     def test_healthy_market(self):
         self.assertEqual(self.assess(), [])
+
+    def test_runtime_reserve_and_trigger_drift(self):
+        for group in health.GROUPS:
+            s = self.docs[group + " status"]
+            for used in (None, -1, False, "0", 80 * 60000, 85 * 60000):
+                s["runtime_used_ms"] = used
+                self.assertTrue(any(group in x and "runtime" in x for x in self.assess()))
+            s["runtime_used_ms"] = 80 * 60000 - 1
+        self.assertEqual(self.assess(), [])
+        self.docs["primary status"]["triggers"].append("scheduledCapture")
+        self.docs["secondary status"]["cadence_minutes"] = 5
+        self.assertEqual(sum("trigger" in x for x in self.assess()), 2)
+
+    def test_exchange_file_waits_only_for_previous_verified_session(self):
+        for day, prior in (("2026-12-21", "2026-12-18"), ("2026-12-22", "2026-12-21"),
+                           ("2026-12-28", "2026-12-24")):
+            for hour in ("19:42", "22:29", "22:30"):
+                now = at(day, hour)
+                live, due = health.targets(now, regular)
+                docs = documents(now, due["NFO"])
+                entries = docs["eod-chains.json"]["indices"]
+                for entry in entries.values():
+                    entry["day"] = prior
+                waiting = []
+                alerts = health.assess(docs, now, live, due, awaiting=waiting)
+                self.assertEqual(len(waiting), 0 if hour == "22:30" else 5)
+                self.assertEqual(len(alerts), 5 if hour == "22:30" else 0)
+                entries["NIFTY"]["day"] = "2026-12-04"
+                entries["FINNIFTY"]["contracts"] = {}
+                docs["live_state.json"]["forecasts"]["BANKNIFTY"]["training_through"] = prior
+                docs["primary status"]["watchdog_at_ms"] = None
+                alerts = health.assess(docs, now, live, due)
+                for label in ("eod-chains.json NIFTY", "FINNIFTY has no contracts", "live_state.json BANKNIFTY",
+                              "primary watchdog"):
+                    self.assertTrue(any(label in x for x in alerts), label)
 
     def test_watchdog_receipts_required_even_outside_market_hours(self):
         self.live = {}
@@ -271,6 +307,23 @@ class TestRepositoryRead(unittest.TestCase):
             self.assertEqual(health.read_document("secondary status", "url"), {"fallback":True})
             gh.side_effect = OSError
             self.assertEqual(health.read_document("repository", "url"), {"fallback":True})
+
+
+def test_closing_file_grace_preserves_the_same_repair_signal(tmp_path):
+    from scripts.continuity import needs_publication
+    path = tmp_path / "capture-health.json"
+    def pending(*, errors, awaiting):
+        awaiting.append("NIFTY")
+        return []
+    args = ["--report-only", "--report", str(path)]
+    with patch.object(health, "run", side_effect=pending):
+        assert health.main(args) == 0
+    assert json.loads(path.read_bytes()) == [] and needs_publication(path)
+    with patch.object(health, "run", return_value=[]):
+        assert health.main(args) == 0
+    assert not needs_publication(path)
+    path.write_text('["eod-chains.json NIFTY has no contracts"]')
+    assert needs_publication(path)
 
 
 def test_report_only_keeps_real_issues_and_fails_on_incomplete_checks(tmp_path):

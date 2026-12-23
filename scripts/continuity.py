@@ -187,6 +187,12 @@ def snapshot_cutoff(now, windows):
     return ready if now >= ready + 5 * MINUTE else None
 
 
+def needs_publication(report):
+    pending = report.with_suffix(".pending.json")
+    return (report.exists() and any(f.startswith(PUBLIC) for f in json.loads(report.read_bytes()))
+            or pending.exists() and bool(json.loads(pending.read_bytes())))
+
+
 def page_cutoff(now):
     # Normal runs have first chance. Never replay three old builds in a row.
     return max(t for offset in (0, 1) for h in (8, 17, 20)
@@ -488,7 +494,7 @@ def main(*, report_only=False):
                 alerts.extend(historical_status(day, sources, now, receipts, running[watch.RECOVERY]))
         print("Session coverage:", len(rows), "verified,", len(missing), "missing.")
         report = Path(os.environ["RUNNER_TEMP"]) / "capture-health.json"
-        if report.exists() and any(f.startswith(PUBLIC) for f in json.loads(report.read_bytes())):
+        if needs_publication(report):
             start(PAGES, now, HOUR)
 
     def backups():
