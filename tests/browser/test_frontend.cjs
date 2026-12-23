@@ -218,7 +218,7 @@ web.renderTab1Regime();
 assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
 for (const [metric, mean] of [['ATM IV','15.00%'],['HV10','10.00%'],['HV30','11.50%'],['VRP(30)','3.50 pp']]) {
   const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
-  assert.deepEqual(cells.slice(2,6),[mean,mean,'100%','2'],metric+' displays the percentile beside its eligible sample size');
+  assert.deepEqual(cells.slice(2,6),['100%','2',mean,mean],metric+' displays the percentile beside its eligible sample size');
 }
 historyRows.splice(-2); ivHistory.splice(-2); web.renderTab1Regime();
 const dated = d => ({d, dailyIv:15});
@@ -250,7 +250,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.equal(live[1],'17.42%');
   assert.match(element('regimeRiskCapture').textContent,/11:05 IST, 13 Nov/);
   assert.doesNotMatch(element('regimeRankTableBody').innerHTML,/11:05 IST|13 Nov|2026-11-/);
-  assert.deepEqual(live.slice(2,6),['21.00%','21.00%','0%','2']);
+  assert.deepEqual(live.slice(2,6),['0%','2','21.00%','21.00%']);
   assert.match(cells('VRP(30)')[1],/2\.42 pp/);
   assert.equal(riskCells()[2],'2.42 pp');
   assert.equal(cells('HV30')[1],'15.00%');
@@ -259,7 +259,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.equal(web.regimeChart.data.datasets[1].data.at(-1),null);
   web.activeExpiryIdx=1;web.renderTab1Regime();
   assert.match(cells('ATM IV')[1],/25\.00%/);
-  assert.deepEqual(cells('ATM IV').slice(2),['—','—','No front rank','—','—']);
+  assert.deepEqual(cells('ATM IV').slice(2),['No front rank','—','—','—','—']);
   assert.match(cells('VRP(30)')[1],/10\.00 pp/);
   assert.equal(riskCells()[2],'10.00 pp');
   second.brokerAtmIv=24;web.renderTab1Regime();
@@ -270,7 +270,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.equal(web.regimeChart.data.datasets[0].data.at(-1),22,'Do not join a deferred expiry to front history');
   web.activeMetric='spread';web.renderTab1Regime();
   assert.notEqual(web.regimeChart.data.datasets[0].data.at(-1),9);
-  assert.deepEqual(cells('VRP(30)').slice(2),['—','—','No front rank','—','—']);
+  assert.deepEqual(cells('VRP(30)').slice(2),['No front rank','—','—','—','—']);
   web.activeMetric='levels';web.window._simulatedNowIST=stamp;
   for(const invalid of [{eod:true,eodAtmIv:19},{brokerAtmIv:null},{ivCapturedAt:'2026-11-12T15:40:00+05:30',sessionDate:'2026-11-12'},
       {ivCapturedAt:today+'T11:06:00+05:30'}]){
@@ -279,7 +279,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
     assert.match(element('regimeRiskCapture').textContent,/Awaiting broker IV/);
     assert.match(cells('VRP(30)')[1],/—/);
     assert.equal(riskCells()[2],'—');
-    assert.deepEqual(cells('ATM IV').slice(2),['—','—','No front rank','—','—']);
+    assert.deepEqual(cells('ATM IV').slice(2),['No front rank','—','—','—','—']);
   }
   web.activeExpiryIdx=0;web.marketCatalog=originalCatalogue;web.Date=originalClock;
   web.window._simulatedNowIST=originalDay;web.renderTab1Regime();
@@ -336,7 +336,7 @@ web.window.VL_PUBLIC_STATE.atm_iv_history = {FINNIFTY:['2026-11-09','2026-11-10'
 web.marketCatalog.FINNIFTY=[{...lastObservation,expiry:'2026-11-24',brokerAtmIv:13}];
 web.activeSymbol='FINNIFTY';web.renderTab1Regime();
 const finCells = Array.from(auditRow('ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
-assert.deepEqual(finCells.slice(4,6),['50%','2'],'FINNIFTY percentile uses strictly prior closing IV observations');
+assert.deepEqual(finCells.slice(2,4),['50%','2'],'FINNIFTY percentile uses strictly prior closing IV observations');
 web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,7]);
 assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));
@@ -362,10 +362,11 @@ assert.equal((comparisonBody.innerHTML.match(/data-compare-expiry=/g) || []).len
 assert.equal((comparisonBody.innerHTML.match(/aria-current="true"/g) || []).length,1);
 assert.match(comparisonBody.innerHTML,/17.00%/);
 assert.match(comparisonBody.innerHTML,/Forecast pending/);
-  assert.match(element('termForecastSource').textContent,/1\/2 ATM IVs .*1\/2 forecasts .*single point/);
+assert.match(element('termForecastSource').textContent,/1\/2 ATM IVs .*1\/2 forecasts .*single point/);
+assert.equal(element('termVintage').textContent,'EGARCH at quote · Trained through 2026-11-11');
 web.marketCatalog.NIFTY.push({...web.marketCatalog.NIFTY[1],expiry:'2027-01-05',sessionDate:'2026-11-12',dte:null});
 web.renderTab2Term();
-  assert.match(element('termForecastSource').textContent,/1\/3 forecasts .*2027 calendar pending/);
+assert.match(element('termForecastSource').textContent,/1\/3 forecasts .*2027 calendar pending/);
 assert.match(comparisonBody.innerHTML,/54d.*2027 calendar pending/);
 assert.equal(web.termChart.data.datasets[1].data[2].y,null);
 const references = web.window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries;
@@ -373,7 +374,7 @@ references.push({expiry:'2027-01-05',as_of:'2026-11-11T15:40:00+05:30',training_
   status:'Ready',calendar_status:'Estimated weekday horizon',estimated_egarch:16.25,estimated_sessions:37});
 web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/16\.25%.*37 est\. sessions/);
-  assert.match(element('termForecastSource').textContent,/2\/3 forecasts .*1 with estimated sessions/);
+assert.match(element('termForecastSource').textContent,/2\/3 forecasts .*1 with estimated sessions/);
 assert.equal(web.termChart.data.datasets[1].data[2].y,16.25);
 assert.equal(web.termChart.data.datasets[1].pointStyle[2],'triangle');
 assert.equal(web.termChart.data.datasets[0].data[2].y,null);
@@ -381,7 +382,27 @@ references.pop();
 web.marketCatalog.NIFTY.pop();
 web.renderTab2Term();
 assert.match(comparisonBody.innerHTML,/2026-12-29[\s\S]*?ATM call IV unavailable/);
-assert.match(comparisonBody.innerHTML,/22.00%.*15:40:05 IST, 12 Nov/);
+assert.match(comparisonBody.innerHTML,/22\.00%/);
+assert.equal(element('termQuoteTime').textContent,'IV marks · 12 Nov 2026 · 15:40:05 IST');
+assert.doesNotMatch(comparisonBody.innerHTML,/15:40:05/);
+{
+  const second = web.marketCatalog.NIFTY[1];
+  const checkCapture = (ivCapturedAt, sessionDate = second.sessionDate) => {
+    web.marketCatalog.NIFTY[1] = {...second,sessionDate,ivCapturedAt};
+    web.renderTab2Term();
+    return element('termQuoteTime').textContent;
+  };
+  assert.equal(checkCapture('2026-11-12T10:10:08Z'),'IV marks · 12 Nov 2026 IST');
+  assert.match(comparisonBody.innerHTML,/22\.00%.*15:40:05.*15:40:08/);
+  assert.equal(checkCapture('2026-11-11T15:40:05+05:30','2026-11-11'),'');
+  assert.match(comparisonBody.innerHTML,/15:40:05 IST, 12 Nov 2026.*15:40:05 IST, 11 Nov 2026/);
+  assert.equal(checkCapture('2026-11-11T15:40:05+05:30'),'');
+  assert.match(comparisonBody.innerHTML,/Awaiting capture/,'Reject a quote that contradicts the recorded session date');
+  assert.equal(checkCapture(null),'');
+  assert.match(comparisonBody.innerHTML,/15:40:05 IST, 12 Nov 2026.*Awaiting capture/);
+  web.marketCatalog.NIFTY[1] = second;
+  web.renderTab2Term();
+}
 assert(!html.includes('id="termMainTableBody"'));
 assert.doesNotMatch(comparisonBody.innerHTML,/0\.000133/);
 const listedMark = {fut:24012.5, syn:24001.25, modelDecision:{source:'listed_future'},
@@ -451,9 +472,10 @@ for (const now of ['2026-12-07T16:00','2026-12-08T00:30','2026-12-08T09:14','202
   web.deskSessionDay=web.researchSessionDay();
   web.renderTab6ZeroDteDesk();
   assert.equal(element('zerodtePreview').hidden,false);
-  assert.match(element('zerodteContractBadge').textContent,/NIFTY 2026-12-08 · active/);
+  assert.equal(element('zerodteContractBadge').textContent,'NIFTY · 2026-12-08');
+  assert.equal(element('zerodteSubtitle').textContent,'Awaiting quotes');
   assert.match(element('zerodteSessionHours').textContent,/09:15–15:30 IST/);
-  assert.match(element('zerodtePriorCapture').textContent,/Previous session ATM IV · 13.70% · 2026-12-07 15:45 IST/);
+  assert.match(element('zerodtePriorCapture').textContent,/13.70% · 7 Dec · 15:45 IST/);
 }
 decFront.sessionDate='2026-12-08';
 decFront.ivCapturedAt='2026-12-08T08:30:00+05:30';

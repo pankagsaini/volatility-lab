@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-d/xarJH0b0ddSEee7EFAsOwV/SRQ7aznTkSlV2MdaKA='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-oaCinFTVAw1bPdCMjHx+8BJRP0ZS7puMSVnGgiTd86g='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -48,7 +48,7 @@
   <script src="scripts/d1-feed.js?v=2"></script>
   <script src="scripts/index-pilot.js?v=d1-1"></script>
   <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=9"></script>
+  <script src="scripts/desk-surface.js?v=10"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
   <script src="scripts/options-charts.js?v=forecast-6"></script>
   <script src="scripts/eod-desk.js?v=forecast-6"></script>
@@ -241,7 +241,7 @@
     #expiryComparisonTable .term-note { color: #94a3b8; font-size: 11px; margin-top: 3px; }
     #expiryComparisonTable .expiry-link { white-space: nowrap; }
     #expiryComparisonTable tr[aria-current=true] > :first-child { background: #11283c; }
-    #expiryComparisonTable td:nth-child(n+4), #regimeRankTableBody td:not(:nth-child(5)) { white-space: nowrap; }
+    #expiryComparisonTable td:nth-child(n+4), #regimeRankTableBody td:not(:nth-child(3)) { white-space: nowrap; }
     @media (max-width: 760px) {
       #expiryComparisonTable.merged-term { min-width: 730px; table-layout: auto; }
       #expiryComparisonTable.merged-term th:first-child { width: 98px; }
@@ -257,7 +257,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=research-6" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=research-7" />
 <style>
     #regimeCoverage:empty,#phoneCoverage:empty,#smileSource:empty{display:none}
     @media(max-width:760px){#regimeCoverage{display:none}#phoneCoverage:not(:empty){display:block}}
@@ -365,8 +365,8 @@
               <option value="levels">IV &amp; HV</option><option value="spread">VRP</option>
             </select>
             <div class="seg-group">
-              <button type="button" data-metric="levels" class="metric-btn seg-btn active"><span class="wide-label">IV, HV10 &amp; HV30 (%)</span><span class="phone-only">IV &amp; HV</span></button>
-              <button type="button" data-metric="spread" class="metric-btn seg-btn"><span class="wide-label">VRP</span><span class="phone-only">VRP</span></button>
+              <button type="button" data-metric="levels" class="metric-btn seg-btn active">IV &amp; HV</button>
+              <button type="button" data-metric="spread" class="metric-btn seg-btn">VRP</button>
             </div>
             <div class="seg-group">
               <button type="button" data-range="10D" class="range-btn seg-btn active" title="Last 10 trading sessions">10D</button>
@@ -383,11 +383,11 @@
         <!-- =============================================================== -->
         <div id="panel-regime" class="space-y-4">
           <div class="bg-[#080d16] border border-[#24344d] rounded-xl p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <div class="plot-heading">
               <span id="regimeGraphHeading" class="text-xs font-bold uppercase tracking-wider text-slate-200">
-                NIFTY · ATM IV (%) vs. HV10 (%) &amp; HV30 (%)
+                Volatility history
               </span>
-
+              <span id="historyWindow"></span>
             </div>
             <div class="relative" style="height: 410px;">
               <canvas id="regimeMainCanvas" aria-describedby="phoneCoverage regimeCoverage"></canvas>
@@ -417,7 +417,7 @@
 
           <!-- Companion Tables: Pure Quantitative Statistics -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div class="lg:col-span-7 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]">
+            <div id="distributionPanel" class="lg:col-span-7 overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]" tabindex="0" role="region" aria-label="Distribution">
               <div class="px-3.5 py-2 bg-[#111c2d] border-b border-[#24344d] flex justify-between items-center">
                 <span class="text-xs font-bold uppercase text-white">Distribution</span>
                 <span id="regimeHistoryDates" class="text-xs mono text-slate-400"></span>
@@ -427,10 +427,10 @@
                   <tr class="border-b border-[#24344d] text-slate-300">
                     <th class="py-2 px-3">Metric</th>
                     <th class="py-2 px-3 text-right">Latest</th>
-                    <th class="py-2 px-3 text-right">Median</th>
-                    <th class="py-2 px-3 text-right">Mean</th>
                     <th class="py-2 px-3 text-right">Percentile</th>
                     <th class="py-2 px-3 text-right" title="Prior observations">Prior n</th>
+                    <th class="py-2 px-3 text-right">Median</th>
+                    <th class="py-2 px-3 text-right">Mean</th>
                     <th class="py-2 px-3 text-right">Z-score</th>
                   </tr>
                 </thead>
@@ -464,10 +464,11 @@
         <!-- =============================================================== -->
         <div id="panel-term" class="hidden space-y-4">
           <div class="bg-[#080d16] border border-[#24344d] rounded-xl p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div class="plot-heading">
               <span id="termGraphHeading" class="text-xs font-bold uppercase tracking-wider text-slate-200">
                 ATM IV by listed expiry
               </span>
+              <span id="termVintage"></span>
             </div>
             <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Term structure chart">
             <div class="relative" style="height: 410px; min-width: 0;">
@@ -479,10 +480,13 @@
 
 
           <section aria-labelledby="expiryComparisonHeading">
-            <h2 id="expiryComparisonHeading" class="research-heading mb-3">Expiry comparison</h2>
+            <div class="plot-heading">
+              <h2 id="expiryComparisonHeading" class="research-heading">Expiry comparison</h2>
+              <span id="termQuoteTime"></span>
+            </div>
             <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]" tabindex="0"
                  role="region" aria-labelledby="expiryComparisonHeading">
-              <table id="expiryComparisonTable" class="merged-term w-full text-right text-xs mono">
+              <table id="expiryComparisonTable" class="merged-term w-full text-right text-xs mono" aria-describedby="termQuoteTime">
                 <thead class="bg-[#111c2d] text-slate-300"><tr>
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
                   <th class="py-3 px-3 text-sky-300" scope="col">ATM IV</th>
@@ -504,7 +508,7 @@
         <div id="panel-smile" class="hidden space-y-4">
           <div class="bg-[#080d16] border border-[#24344d] rounded-xl p-4">
             <div class="smile-heading">
-              <h2 class="research-heading">Volatility smile</h2>
+              <h2 class="research-heading">Smile by delta</h2>
               <div id="skewControls" aria-label="Time lapse skew" role="group">
                 <label for="skewReference">Time lapse skew</label>
                 <select id="skewReference" aria-label="Smile reference">
@@ -526,9 +530,16 @@
                 <thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col" id="skewColumn">Median</th><th scope="col">Δ (pp)</th></tr></thead>
                 <tbody id="skewRows"></tbody>
               </table>
-              <div id="skewNote"></div>
             </div>
-            <div id="smileSource" class="text-xs text-slate-300 mt-2"></div>
+            <div class="smile-meta">
+              <div id="smileSource"></div>
+              <details id="smileMethod" class="skew-details">
+                <summary>Raw IV details</summary>
+                <div id="skewNote"></div>
+                <div id="smileMarkDetail"></div>
+              </details>
+              <div id="smileReferenceNote"></div>
+            </div>
           </div>
 
           <details open id="smileChainPanel" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
@@ -549,23 +560,25 @@
         <!-- Every series is recorded quote data; benchmarks are labelled.   -->
         <!-- =============================================================== -->
         <div id="panel-zerodte" class="hidden space-y-4">
-          <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <div class="plot-heading">
             <h2 id="zerodteContractBadge" class="text-sm font-bold text-white">Expiry day</h2>
             <p id="zerodteSubtitle" class="text-xs text-slate-300"></p>
           </div>
 
           <div id="zerodtePreview" hidden class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-0.5">
-            <p id="zerodteSessionHours" class="text-sm font-bold text-white"></p>
-            <p id="zerodtePriorCapture" class="text-xs mono text-slate-300"></p>
+            <div><span>Trading hours</span><p id="zerodteSessionHours"></p></div>
+            <div id="priorMark"><span>Prior session ATM IV</span><p id="zerodtePriorCapture"></p></div>
           </div>
 
           <section class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
-            <h3 class="text-sm font-bold text-white">Intraday ATM IV · 1 minute</h3>
+            <div class="plot-heading">
+              <h3 class="research-heading">ATM IV · 1 min</h3>
+              <p id="expiryIvCoverage"></p>
+            </div>
             <div class="relative" style="height:250px"><canvas id="expiryIvCanvas" role="img" aria-label="One-minute expiry-day ATM implied volatility in percent"></canvas></div>
-            <p id="expiryIvCoverage" class="text-xs mono text-slate-300"></p>
           </section>
           <section aria-labelledby="remainingVolTitle" class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
-            <h3 id="remainingVolTitle" class="text-sm font-bold text-white">Volatility to close</h3>
+            <h3 id="remainingVolTitle" class="text-sm font-bold text-white">Estimated volatility to close</h3>
             <p id="remainingVolValue" class="text-xl mono font-bold text-white">—</p>
             <p id="remainingVolNote" class="text-xs mono text-slate-300">Awaiting a listed expiry session.</p>
           </section>
@@ -628,13 +641,12 @@
           const unit = chart.options.plugins.directLabelsPlugin.unit || '';
         // Keep the last prices clear of the curves, including a neighbouring series.
         if (chart.canvas?.id === 'smileMainCanvas') return DeskSurface.drawValues(chart);
-        const term = chart.canvas?.id === 'termMainCanvas';
         const compact = chart.width <= 600 || window.matchMedia?.('(max-height: 500px)')?.matches;
-        const paths = compact || term ? chart.data.datasets.flatMap((_,i) => {
+        const paths = chart.data.datasets.flatMap((_,i) => {
           if (!chart.isDatasetVisible(i)) return [];
           const nodes = chart.getDatasetMeta(i).data;
           return nodes.flatMap((p,j) => p.skip ? [] : [[!j || nodes[j-1].skip ? p : nodes[j-1],p]]);
-        }) : [];
+        });
         function clearOfLines(x,y,w) {
           return !paths.some(([a,b]) => {
             if (Math.max(a.x,b.x) < x-w || Math.min(a.x,b.x) > x+w) return false;
@@ -651,7 +663,7 @@
               return {pt, value: typeof raw === 'object' ? raw?.y : raw};
             }).filter(({pt,value}) => !pt.skip && Number.isFinite(value));
             const budget = compact ? 1 :
-              ds.pointValueLabels ? points.length : Math.max(2, Math.floor(area.width / 110));
+              ds.pointValueLabels ? points.length : Math.max(2, Math.floor(area.width / 250));
             const count = Math.min(budget, points.length);
             ctx.save();
             ctx.font = '12px sans-serif';
@@ -661,8 +673,17 @@
               const {pt,value} = points[count === 1 ? points.length - 1 : Math.round(j*(points.length-1)/Math.max(1,count-1))];
               const label = unit === '₹' ? '₹'+Math.round(value).toLocaleString('en-IN') : value.toFixed(2)+unit;
               const w = ctx.measureText(label).width/2 + 3;
-              const x = Math.max(area.left+w, Math.min(area.right-w,pt.x));
-              const y = [-10,18,-27,35,-44,52].map(offset => Math.max(area.top+13, Math.min(area.bottom-2,pt.y+offset)))
+              // Where a forecast and observed IV nearly meet, keep the higher
+              // reading above the lower one, including at the edge of the plot.
+              const peer = ds.pointValueLabels && paths.find(([,p]) =>
+                p !== pt && Math.abs(p.x-pt.x)<1 && Math.abs(p.y-pt.y)<22)?.[1];
+              const above = peer && pt.y < peer.y;
+              const beside = compact && peer && pt.x + 2*w + 8 <= area.right;
+              const x = beside ? pt.x+w+8 : Math.max(area.left+w, Math.min(area.right-w,pt.x));
+              const offsets = !peer ? [-10,18,-27,35,-44,52] :
+                above ? [-10,-27,-44] : [18,35,52];
+              const y = offsets.map(offset => Math.max(area.top+13, Math.min(area.bottom-2,pt.y+offset)))
+                .filter(y => !peer || (above ? y<pt.y : y>pt.y))
                 .find(y => clearOfLines(x,y,w) && occupiedLabels.every(r => Math.abs(x-r.x)>=w+r.w || Math.abs(y-r.y)>=15));
               if (y === undefined) continue;
               ctx.fillText(label,x,y);
@@ -707,7 +728,10 @@
               position: 'top',
               align: 'start',
               labels: {
-                color: '#ffffff',
+                color: '#d9e4f4',
+                usePointStyle: true,
+                pointStyleWidth: 9,
+                boxHeight: 7,
                 font: ctx => ({family: "'Plus Jakarta Sans', sans-serif", size: ctx.chart.width <= 600 ? 11 : 13, weight: '500'}),
                 boxWidth: ctx => ctx.chart.width <= 600 ? 10 : 14,
                 padding: ctx => ctx.chart.width <= 600 ? 9 : 18
@@ -1404,7 +1428,7 @@
         const choice = researchTabChoices.get(activeSymbol + '/' + deskSessionDay);
         const tab = choice || (expiring ? 'zerodte' : lastResearchTab);
         if (tab !== activeResTab) selectResearchTab(tab);
-        document.getElementById('expiryActivity').textContent = expiring ? ' · active' : '';
+        document.getElementById('expiryActivity').textContent = expiring ? ' · ' + shortDeskDate(deskSessionDay) : '';
         expiryTab.title = expiring ? activeSymbol + ' · ' + deskSessionDay : 'No listed expiry for ' + deskSessionDay;
         document.getElementById('workspaceOptions').classList.toggle('no-research-expiry', activeExpiryIdx < 0);
         sel.disabled = activeExpiryIdx < 0;
@@ -1749,6 +1773,11 @@
         }
 
         var totalLabels = labels.length;
+        const windowLabel = document.getElementById('historyWindow');
+        const firstDay = slice[0]?.d, lastDay = slice.at(-1)?.d;
+        const dateLabel = d => shortDeskDate(d) + ' ' + d.slice(0,4);
+        windowLabel.textContent = !firstDay || !lastDay ? '' : firstDay === lastDay ? dateLabel(lastDay) :
+          (firstDay.slice(0,4) === lastDay.slice(0,4) ? shortDeskDate(firstDay) : dateLabel(firstDay)) + ' – ' + dateLabel(lastDay);
         const plottedIv = activeMetric === 'spread' ? [spread30Arr, spread10Arr] : [ivArr];
         const crossesGap = plottedIv.some(values =>
           values.slice(values.findIndex(Number.isFinite), values.findLastIndex(Number.isFinite)).includes(null));
@@ -1894,10 +1923,10 @@
           return '<tr class="hover:bg-[#111c2d]">' +
             '<td class="py-2 px-3 font-bold text-white">' + row.m + '</td>' +
             '<td class="py-2 px-3 text-right font-bold text-sky-300">' + row.s.c + '</td>' +
-            '<td class="py-2 px-3 text-right text-slate-300">' + row.s.med + '</td>' +
-            '<td class="py-2 px-3 text-right text-slate-300">' + row.s.mean + '</td>' +
             '<td class="py-2 px-3 text-right font-bold text-sky-300">' + (row.unranked ? 'No front rank' : row.s.p) + '</td>' +
             '<td class="py-2 px-3 text-right text-slate-300">' + (row.unranked ? '—' : row.s.count) + '</td>' +
+            '<td class="py-2 px-3 text-right text-slate-300">' + row.s.med + '</td>' +
+            '<td class="py-2 px-3 text-right text-slate-300">' + row.s.mean + '</td>' +
             '<td class="py-2 px-3 text-right text-emerald-300">' + row.s.z + '</td>' +
           '</tr>';
         }).join('');
@@ -1941,8 +1970,14 @@
         }
         const allH30 = regimeLookback(eligible, '1Y').map(pt => pt.h30);
         document.getElementById('regimeRiskAsOf').textContent = riskDay ? 'HV through ' + shortDeskDate(riskDay) : 'HV unavailable';
-        document.getElementById('regimeRiskCapture').textContent = (expiry ? shortDeskDate(expiry) + ' expiry · ' : '') +
+        const riskCapture = document.getElementById('regimeRiskCapture');
+        riskCapture.textContent = (expiry ? shortDeskDate(expiry) + ' expiry · ' : '') +
           (recordedIv !== null ? 'IV ' + formatIv(recordedIv) + ' at ' + quoteLabel : market.isOpen ? quoteLabel : 'Recorded IV unavailable');
+        // Retain the table's mark whenever it differs from the plotted contract.
+        const chartMark = document.getElementById('regimeCoverage').textContent || '';
+        riskCapture.hidden = recordedIv !== null && !!expiry && !reading.vsFront &&
+          chartMark.includes(shortDeskDate(expiry) + ' expiry · ' + quoteLabel) &&
+          document.getElementById('kpiAtmIv').textContent === formatIv(recordedIv);
         var windows = [
           { w: 'HV10', hv: risk?.h10 }, { w: 'HV20', hv: risk?.h20 }, { w: 'HV30', hv: risk?.h30 },
           { w: 'HV30 · 60-session mean', hv: observedMean(allH30.slice(-60)) },
@@ -2013,14 +2048,25 @@
         const estimated = curve.filter(c => c.estimatedSessions).length;
         const reasons = new Map();
         for (const {reason} of curve) if (reason) reasons.set(reason, (reasons.get(reason) || 0) + 1);
+        const vintage = document.getElementById('termVintage');
+        vintage.textContent = [current ? 'Latest close EGARCH' : 'EGARCH at quote',
+          training.length === 1 ? 'Trained through ' + training[0] : ''].filter(Boolean).join(' · ');
         document.getElementById('termForecastSource').textContent = [
           marks.filter(Number.isFinite).length + '/' + list.length + ' ATM IVs',
-          current ? 'Latest close EGARCH' : 'EGARCH at quote', ready + '/' + list.length + ' forecasts' + (ready === 1 ? ' (single point)' : ''),
+          ready + '/' + list.length + ' forecasts' + (ready === 1 ? ' (single point)' : ''),
           estimated ? '▲ ' + estimated + ' with estimated sessions' : '',
-          ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')'),
-          training.length === 1 ? 'Trained through ' + training[0] + ' close' : ''
+          ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')')
         ].filter(Boolean).join(' · ');
         const axisDays = list.map(displayExpiryDays);
+        // Only share a date or time when it applies to every expiry.
+        const captures = list.map(item => istDayAndMinute(item.ivCapturedAt));
+        const sharedDay = captures.length > 1 && captures[0]?.day &&
+          captures.every(at => at?.day === captures[0].day) ? captures[0].day : null;
+        const clocks = captures.map(at => at && new Date(at.ms + 19800000).toISOString().slice(11,19));
+        const sameClock = sharedDay && clocks.every(t => t === clocks[0]);
+        document.getElementById('termQuoteTime').textContent = sharedDay
+          ? 'IV marks · ' + shortDeskDate(sharedDay) + ' ' + sharedDay.slice(0,4) + (sameClock ? ' · ' + clocks[0] : '') + ' IST'
+          : '';
 
         for (var i = 0; i < list.length; i++) {
           var item = list[i];
@@ -2033,8 +2079,11 @@
           const completed = displayedClosingRisk(activeSymbol, item);
           const vrp = observedSpread(ivArr[i], completed.h30);
           const c = curve[i];
-          const at = istDayAndMinute(item.ivCapturedAt);
-          const stamp = at ? (view.note || fmtIstClockMin(at.mins)+' IST')+', '+shortDeskDate(at.day) : 'Awaiting capture';
+          const at = captures[i];
+          const stamp = !at ? 'Awaiting capture' : [
+            view.stale && 'Outside close window',
+            !sameClock && (sharedDay ? clocks[i] : clocks[i] + ' IST, ' + shortDeskDate(at.day) + ' ' + at.day.slice(0,4))
+          ].filter(Boolean).join(' · ');
           const ivNote = view.stale ? 'Last IV '+formatIv(view.raw) : at && ivArr[i] === null ?
             (view.strike && view.strike!==item.atm ? 'IV pair unavailable' : missingAtmIv(item)) : '';
           const forecastNote = c.estimatedSessions ? c.estimatedSessions + ' est. sessions' : '';
@@ -2082,7 +2131,7 @@
             }
           ]
         };
-        termData.datasets.push({label:current ? 'Latest close EGARCH RV (%)' : 'EGARCH at quote (%)',
+        termData.datasets.push({label:'EGARCH RV (%)',
           data:curve.map(c => c.egarch ?? null),
           pointStyle:curve.map(c => c.estimatedSessions ? 'triangle' : 'circle'),
           segment:{borderDash:ctx=>curve[ctx.p0DataIndex].estimatedSessions || curve[ctx.p1DataIndex].estimatedSessions ? [5,4] : undefined},
@@ -2092,10 +2141,11 @@
         });
         const opts = chartOpts('%', false);
         opts.scales.x.type = 'linear';
+        opts.scales.y.grace = '15%';
         opts.scales.x.ticks.minRotation = 0;
         opts.scales.x.ticks.maxRotation = 0;
         opts.scales.x.ticks.autoSkip = false;
-        opts.scales.x.title = {display: true, text: 'Days to expiry', color: '#cbd5e1'};
+        opts.scales.x.title = {display: true, text: 'Expiry · spaced by DTE', color: '#a5b6ca'};
         opts.scales.x.afterBuildTicks = axis => {
           const days = axisDays.filter(Number.isFinite);
           // Thin only the axis text. Keep every contract at its true day spacing.
@@ -2116,7 +2166,6 @@
           const expiry = list[axisDays.indexOf(d)]?.expiry;
           return expiry && this.chart?.width ? shortDeskDate(expiry) : expiry || '';
         };
-        opts.scales.x.title.text = 'Listed expiry · spaced by days remaining';
         opts.plugins.tooltip.callbacks = {...opts.plugins.tooltip.callbacks, title: items => items[0]?.raw.expiry || ''};
         termChart = updateOrCreateChart(termChart, ctx, 'line', termData, opts);
       }
@@ -2134,14 +2183,17 @@
         const shown = snap && view?.strike && snap.rows.some(n => n.k===view.strike) ? {...snap,atm:view.strike} : snap;
         window.smileChainDesk.show(shown);
         document.getElementById('smileChainTime').textContent = shown
-          ? (view?.forward ? 'Fwd ATM ' : 'Spot ATM ') + shown.atm.toLocaleString('en-IN') : 'Awaiting ATM';
+          ? [r.expiry,r.kind].filter(Boolean).join(' · ') : 'Awaiting ATM';
         const strip = document.getElementById('smileMarks');
         const source = document.getElementById('smileSource');
+        const refNote = document.getElementById('smileReferenceNote');
+        const markDetail = document.getElementById('smileMarkDetail');
         if (!r) {
           smileChart?.destroy();
           smileChart = null;
           DeskSurface.showChanges(null,null,false);
           strip.innerHTML = source.textContent = document.getElementById('chainSource').textContent = '';
+          refNote.textContent = markDetail.textContent = '';
           return;
         }
         var ctx = document.getElementById('smileMainCanvas');
@@ -2155,30 +2207,47 @@
             if (activeResTab==='smile') { renderTab3Smile(); }
           });
         }
-        const {data:smileData,opts,caption,progress,baseline} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false),upstoxSmiles.rows,'Upstox',null,period);
+        const {data:smileData,opts,caption,progress,baseline,coverage,referenceNote} = DeskSurface.plot(r,activeSymbol,view,chartOpts('%',false),upstoxSmiles.rows,'Upstox',null,period);
         DeskSurface.showChanges(view,baseline,period==='median','Upstox');
         const marks = view.marks;
         strip.style.display=progress?'grid':'none';
         ctx.setAttribute('role','img');
         ctx.setAttribute('aria-label',smileData.datasets.map((ds,j)=>ds.label+(j && baseline?.adjusted?' ATM-adjusted ':' ')+ds.data.map((v,i)=>
           DeskSurface.labels[i]+' '+formatIv(v)).join(', ')).join('. '));
-        strip.innerHTML = progress ? ['10Δ P','25Δ P','Median','25Δ C','10Δ C'].map((label,i)=>{
-          const n=progress[i], ready=n>=10;
-          const value=i===2?'Closes':ready?n+' ✓':n+'/10';
-          return '<div>'+label+' <strong class="mono" style="color:'+
-            (i===2?'#cbd5e1':ready?'#6ee7b7':'#ffbf59')+'">'+value+'</strong></div>';
-        }).join('') : '';
+        const sameCount = progress && [1,3,4].every(i => progress[i] === progress[0]);
+        if (sameCount) {
+          strip.innerHTML = '<div class="shared-progress">Upstox median pending · <strong>' +
+            progress[0] + '/10</strong> matched closes per wing</div>';
+        } else {
+          strip.innerHTML = progress ? ['10Δ P','25Δ P','Median','25Δ C','10Δ C'].map((label,i)=>{
+            const n=progress[i], ready=n>=10;
+            const value=i===2?'Closes':ready?n+' ✓':n+'/10';
+            return '<div>'+label+' <strong class="mono" style="color:'+
+              (i===2?'#cbd5e1':ready?'#6ee7b7':'#ffbf59')+'">'+value+'</strong></div>';
+          }).join('') : '';
+        }
         const quality = eod.closingQuality(activeSymbol,r.expiry,r.kind);
         document.getElementById('chainSource').textContent = ['○ Indicative IV · Θ/day · Γ/pt',quality].filter(Boolean).join(' · ');
         const when = r.ivCapturedAt || r.snapshotId;
         const time = when && Number.isFinite(Date.parse(when)) ? new Date(when).toLocaleString('en-GB',
           {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})+' IST' : '';
-        source.textContent = r.catalogueOnly ? r.expiry+' · Awaiting quotes' :
-          [r.expiry, time, view.strike && (view.forward ? 'Fwd ATM ' : 'Spot ATM ')+view.strike.toLocaleString('en-IN'),
-           view.stale && 'Outside close window', r.closeLabel, marks.some(p=>p?.interpolated) && 'Interpolated',
-           marks.some(p=>p?.flag) && '○ Indicative', !marks.some(Boolean) && 'No verified points',
-           caption
-          ].filter(Boolean).join(' · ');
+        const baseMark = view.strike && (view.forward ? 'Fwd ATM ' : 'Spot ATM ')+view.strike.toLocaleString('en-IN');
+        const interpolated = marks.some(p=>p?.interpolated);
+        const indicative = marks.some(p=>p?.flag);
+        // The chart is ATM-adjusted, whereas the comparison table uses raw IV.
+        // Leave the reference clock, gaps and data quality in view.
+        source.textContent = r.catalogueOnly ? 'Awaiting quotes' : [
+          baseMark, !r.ivCapturedAt && time, r.closeLabel,
+          view.stale && 'Outside close window', !marks.some(Boolean) && 'No verified points',
+          indicative ? '○ Indicative' : interpolated && 'Interpolated',
+          coverage
+        ].filter(Boolean).join(' · ');
+        // The legend already identifies the broker and ATM adjustment.
+        refNote.textContent = r.catalogueOnly || sameCount ? '' :
+          progress && !baseline ? 'Upstox median pending' : (referenceNote ?? caption);
+        markDetail.textContent = [r.expiry, time, interpolated && 'Interpolated',
+          baseline?.quoteNote ? baseline.caption : baseline?.adjusted && 'Only the reference curve is ATM-adjusted.'
+        ].filter(Boolean).join(' · ');
         smileChart = updateOrCreateChart(smileChart, ctx, 'line', smileData, opts);
       }
 
@@ -2210,22 +2279,21 @@
         if (!ready) {
           if (r && inSession) window.expiryIvDesk?.show({symbol:activeSymbol,expiry:r.expiry},start,end,hours);
           else window.expiryIvDesk?.clear();
-          if (badge) badge.textContent = r ? activeSymbol + ' ' + r.expiry + ' · active' : 'No listed expiry for ' + deskSessionDay;
-          if (subtitle) subtitle.textContent = r ? 'Awaiting quotes' : 'No expiry session';
+          if (badge) badge.textContent = r ? activeSymbol + ' · ' + r.expiry : 'No listed expiry for ' + deskSessionDay;
+          if (subtitle) subtitle.textContent = r ? 'Awaiting quotes' : '';
           if (r) {
             const cutoff = istDayAndMinute(end);
             document.getElementById('zerodteSessionHours').textContent = hours && cutoff
-              ? 'Expiry trading hours · ' + r.expiry + ' · ' + fmtIstClockMin(hours.startMins) + '–' + fmtIstClockMin(cutoff.mins) + ' IST'
-              : 'Expiry trading hours awaiting confirmation';
+              ? fmtIstClockMin(hours.startMins) + '–' + fmtIstClockMin(cutoff.mins) + ' IST'
+              : 'Awaiting confirmation';
             const priorIv = !r.catalogueOnly && capture && capture.ms <= Date.now() && capture.day === r.sessionDate &&
               capture.day === TradingSessions.previous(r.expiry) ? deskIv(r) : null;
             document.getElementById('zerodtePriorCapture').textContent = priorIv === null ? ''
-              : 'Previous session ATM IV · ' + formatIv(priorIv) + ' · ' + capture.day + ' ' + fmtIstClockMin(capture.mins) + ' IST';
+              : formatIv(priorIv) + ' · ' + shortDeskDate(capture.day) + ' · ' + fmtIstClockMin(capture.mins) + ' IST';
           }
           return;
         }
-        if (badge) badge.textContent = activeSymbol + ' ' + r.expiry + ' · 0DTE · ' +
-          fmtIstClockMin(capture.mins) + ' IST capture';
+        if (badge) badge.textContent = activeSymbol + ' · ' + r.expiry;
         if (subtitle) subtitle.textContent = r.expiryChain ? 'Spot ' + r.expiryChain.spot.toLocaleString('en-IN') +
           ' · ATM ' + r.expiryChain.atm.toLocaleString('en-IN') : '';
         window.expiryIvDesk?.show({...r,symbol:activeSymbol},start,end,hours);

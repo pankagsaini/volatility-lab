@@ -414,6 +414,7 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
     assert.match(result.caption,/Upstox/);
     assert.match(result.caption,/History to 10:15 IST \(15m behind\)/);
     assert.match(result.caption,/Spot ATM/);
+    assert.match(result.quoteNote,/^Ref · .* IST · Spot ATM.*History to 10:15 IST \(15m behind\)/);
     assert.deepEqual([...result.mean],[29,25,19,20,null]);
     assert.deepEqual([...result.metrics],[13,5,3.5,null,null]);
   }
@@ -443,6 +444,8 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   }
   assert.equal(chart('close').baseline.raw[2],17);
   assert.match(chart('close').caption,/Missing 25Δ P/);
+  assert.match(chart('close').referenceNote,/Spot ATM.*Indicative.*Missing 25Δ P/);
+  assert.doesNotMatch(chart('close').referenceNote,/ATM-adjusted/);
   assert.equal(chart('close').baseline.mean[1],null);
   close.at-=60000;
   assert(!chart('close').baseline);
