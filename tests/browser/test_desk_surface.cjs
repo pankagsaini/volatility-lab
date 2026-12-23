@@ -27,8 +27,7 @@ assert.equal(v.forward.pairs,7);
 assert.equal(forwardMark(row).value,v.forward.value);
 assert(Math.abs(v.forward.value-10055)<1e-8);
 assert.equal(v.strike,10050);
-assert.equal(smileView(row,'median').strike,10050);
-for(const p of ['open','15','30','60','close']){
+for(const p of ['open','15','30','60','close','median']){
   const spot=smileView(row,p);
   assert.equal(spot.source,'Spot');
   assert.equal(spot.strike,10000);
@@ -55,6 +54,38 @@ const monthly={...row,kind:'Monthly',futureBook:{key:'f',expiry:row.expiry,fQuot
   fBid:10099,fAsk:10101,fBidQty:10,fAskQty:10}};
 assert.equal(reading(monthly).source,'Future');
 assert.equal(reading(monthly).strike,10100);
+// A regular NIFTY grid with an omitted 25,700 must not promote 25,650
+// for the audit's 25,681.55 futures midpoint. Use the actual price band.
+{
+  const sample={...monthly,spot:25526,atm:25550,expiry:'2027-01-25',
+    futureBook:{...monthly.futureBook,expiry:'2027-01-25',fBid:25680.1,fAsk:25683},
+    chain:monthly.chain.map(n=>({...n,k:n.k+15550}))};
+  const without=k=>({...sample,chain:sample.chain.filter(n=>n.k!==k)});
+  assert.equal(reading(sample).strike,25700);
+  const missing=reading(without(25700));
+  assert(missing.gridGap);
+  assert.equal(missing.forward,null);
+  assert.equal(missing.strike,25550);
+  assert.equal(missing.marks[2].iv,16);
+  assert.equal(forwardMark(without(25700)).value,25681.55);
+  // A removed strike below the forward also creates a hole, but a
+  // distant gap has no bearing on the verified local interval.
+  assert(reading(without(25650)).gridGap);
+  assert.equal(reading(without(25450)).strike,25700);
+  assert(variant(r=>r.chain.splice(6,1)).gridGap,'Parity must apply the same check');
+  const check=(strikes,fBid,fAsk)=>reading({...monthly,
+    chain:strikes.map((k,i)=>({...monthly.chain[i],k})).reverse(),
+    futureBook:{...monthly.futureBook,fBid,fAsk}});
+  const irregular=[9900,9950,10000,10100,10200,10300];
+  assert.equal(check(irregular,10051,10053).strike,10100,'Supported wider segment');
+  assert.equal(check(irregular,10048,10049.95).strike,10000);
+  assert.equal(check(irregular,10050,10051).forward,null,'Touch lower midpoint');
+  assert.equal(check(irregular,10049,10050).forward,null,'Touch upper midpoint');
+  assert.equal(check(irregular,10049,10051).forward,null,'Span midpoint');
+  assert.equal(check([10000,10100],10090,10092).forward,null,'Sparse pair');
+  assert.equal(check([9900,9950,10000,10100,10150],10090,10092).forward,null);
+  assert.equal(check([9900,9950,10000,10100,10150],10099,10101).forward,null,'Straddle hole');
+}
 for(const change of [{expiry:'2026-12-29'},{fBidQty:9},{fQuoteAt:at-5001},{fBid:10074,fAsk:10076}])
   assert.equal(reading({...monthly,futureBook:{...monthly.futureBook,...change}}).source,'Spot');
 assert.equal(reading({...row,futureBook:monthly.futureBook}).source,'Parity');
@@ -83,14 +114,58 @@ console.log('Passed forward and spot ATM, synchronized books, paired IV, RR/BF, 
 const display = vm.runInNewContext(fs.readFileSync(
   path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+'; DeskSurface.display',
   {Date:clock,TradingSessions:{session:d=>d===row.sessionDate?{endMins:945}:null}});
+{
+  const marked=(fn,now=at+500,origin=monthly)=>{
+    const sample=structuredClone(origin);
+    fn(sample);
+    return display(sample,now);
+  };
+  assert(marked(()=>{}).aligned);
+  assert(marked(r=>r.ivCapturedAt=at-5000).aligned);
+  assert(marked(r=>r.chain[7].pQuoteAt=at-5000).aligned);
+  for (const fn of [r=>r.ivCapturedAt=at-5001,r=>r.greeksAt=at-5001,r=>r.ivCapturedAt=at+1,
+                    r=>r.futureBook.fQuoteAt=at-5001,r=>r.spotQuoteAt=at-5001,r=>r.ivCapturedAt=null]){
+    const result=marked(fn);
+    assert.equal(result.verifiedForward,null);
+    assert.equal(result.raw,16);
+  }
+  for (const fn of [r=>r.chain[7].pQuoteAt=at-5001,r=>r.chain[5].cQuoteAt=at-5001,
+                    r=>r.chain[7].pQuoteAt=at+1,r=>r.chain[7].cQuoteAt=null,
+                    r=>r.atmEvidence=false,r=>r.chain[5].uCallIv=null,r=>r.chain[7].uPutIv=0,
+                    r=>r.chain.splice(7,1),r=>r.greeksAt=at-5001]) assert(!marked(fn).aligned);
+  const flagged=marked(r=>{r.chain[7].pSmileIssue='Outside book';r.chain[5].cWide=true;});
+  assert(flagged.centerFlag && flagged.otherFlag && flagged.aligned);
+  assert.equal(flagged.raw,16);
+  assert.equal(flagged.otherIv,16);
+  assert(!marked(()=>{},at-1).aligned);
+  for (const [origin,change] of [[monthly,r=>r.futureBook.fQuoteAt=at-5000],
+                                 [row,r=>r.chain[3].pQuoteAt=at-5000]]) {
+    assert(marked(change,at+54999,origin).aligned);
+    assert(!marked(change,at+55000,origin).aligned);
+  }
+}
 const closeMs=Date.parse(row.sessionDate+'T15:45:00+05:30');
-const asClose=(dt,now=closeMs+100000)=>{
+const asClose=(dt,now=closeMs+100000,change=()=>{})=>{
   const atClose=closeMs+dt;
   const sample=structuredClone(row);
   Object.assign(sample,{snapshotId:atClose,ivCapturedAt:atClose,spotQuoteAt:atClose-400});
   for(const n of sample.chain)Object.assign(n,{cQuoteAt:atClose-300,pQuoteAt:atClose-300});
+  change(sample);
   return display(sample,now);
 };
+{
+  const flagged=asClose(0,closeMs,r=>{
+    r.chain[6].pSmileIssue='Outside book';
+    r.chain[6].pQuoteAt=null;
+  });
+  assert(flagged.otherFlag && !flagged.centerFlag && !flagged.aligned);
+  assert.equal(flagged.otherIv,13);
+  assert.equal(flagged.raw,16);
+  const gap=asClose(0,closeMs,r=>r.chain.splice(6,1));
+  assert(gap.gridGap && !gap.aligned);
+  assert.equal(gap.verifiedForward,null);
+  assert.equal(gap.raw,16);
+}
 assert.equal(asClose(-162,closeMs-1).strike,10050);
 for(const dt of [-60000,-162,0,35048,60000]){
   const mark=asClose(dt);
@@ -138,6 +213,23 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   assert.equal(el.kpiIvRankSub.textContent,'Strike 10,000');
   assert.equal(el.kpiHvGarch.textContent,'12.00%');
   assert.equal(el.kpiHv10.textContent,'HV10 10.00%');
+  surface=asClose(0,closeMs,r=>r.chain[6].cSmileIssue='Outside book');
+  render();
+  assert.equal(el.kpiForwardIv.textContent,'○ 13.00%');
+  assert.match(el.kpiForwardIv.title,/Indicative/);
+  assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  surface=asClose(0,closeMs,r=>r.chain.splice(6,1));
+  render();
+  assert.equal(el.kpiForwardIv.textContent,'');
+  assert.equal(el.kpiForwardIv.title,'');
+  assert.equal(el.kpiForwardStrike.textContent,'—');
+  assert.match(el.kpiForwardSub.textContent,/Strike gap/);
+  assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  surface=asClose(-162,closeMs-1,r=>r.chain[5].pWide=true);
+  render();
+  assert.equal(el.kpiIvRankSub.textContent,'Spot ATM 10,000 · ○ 16.00%');
+  assert.equal(el.kpiAtmIv.textContent,'13.00%');
+  surface=asClose(0);
   surface={...surface,otherStrike:surface.strike,otherIv:surface.raw,indicative:true,interpolated:true,pcr:.94,oiCount:82};
   render();
   assert.equal(el.kpiForwardIv.textContent,'');
@@ -236,8 +328,10 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
 // Every observation is an independent prior session, matched on listed
 // calendar DTE and contract family. The real chart path gets the same test.
 {
+  const table={};
   const api=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+
     ';DeskSurface',{Date:class extends Date{static now(){return closeMs+60000;}},
+      document:{getElementById:id=>table[id]??={}},
       TradingSessions:{session:()=>({endMins:945}),previous:d=>new Date(Date.parse(d)-86400000).toISOString().slice(0,10)}});
   const iso=t=>new Date(t).toISOString().slice(0,10), D=86400000;
   const r={...row,ivCapturedAt:closeMs},view=asClose(0), broker='Upstox';
@@ -252,19 +346,20 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const nine=observations.slice(0,9);
   assert.equal(medianOf(nine),null);
   const ten=medianOf(observations.slice(0,10));
-  assert.deepEqual([...ten.counts],[10,10,0,10,9]);
-  assert.deepEqual([...ten.mean],[21.5,17,16,15,null]);
+  assert.deepEqual([...ten.counts],[9,10,0,10,9]);
+  assert.deepEqual([...ten.mean],[null,17,16,15,null]);
   const adjusted=api.plot(r,r.symbol,view,{plugins:{legend:{},tooltip:{callbacks:{}}},scales:{x:{ticks:{}}}},
     mapOf(observations),broker,null,'median').baseline;
   assert.equal(adjusted.adjusted,true);
   assert.equal(adjusted.mean[2],view.marks[2].iv);
   assert.deepEqual([...adjusted.metrics],[21,2,0,null,null]);
   const full=medianOf(observations.slice().reverse());
-  assert.deepEqual([...full.counts],[20,20,0,20,9]);
-  assert.deepEqual([...full.mean],[26.5,17,16,15,null]);
-  const outliers=structuredClone(observations);
+  assert.deepEqual([...full.counts],[9,20,0,20,9]);
+  assert.deepEqual([...full.mean],[null,17,16,15,null]);
+  const outliers=observations.map(x=>({...x,values:[...x.values.slice(0,4),x.values[2]+2]}));
   outliers[19].values[0]=1000;
   assert.equal(medianOf(outliers).mean[0],26.5);
+  assert.deepEqual([...medianOf(outliers).counts],[20,20,0,20,20]);
   for(const extra of [sample(0),sample(-1),sample(10,2),sample(10,6),
       {...sample(10),symbol:'OTHER'},{...sample(10),kind:'Monthly'},{...sample(10),broker:'Nubra'},
       {...sample(10),values:[1,1,null,1,1]},{...sample(10),at:sample(10).at-60001},
@@ -292,7 +387,7 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   assert.deepEqual([...short.progress],[9,9,0,9,9]);
   const sparse=api.plot(r,r.symbol,view,opts,mapOf(nine.map((x,i)=>({...x,
     values:[i<1?15:null,16,17,i<2?18:null,null]}))),broker);
-  assert.deepEqual([...sparse.progress],[1,9,0,2,0]);
+  assert.deepEqual([...sparse.progress],[0,2,0,2,0]);
   assert.equal(sparse.data.datasets.length,1);
   const waiting=api.plot(r,r.symbol,view,opts,new Map(),broker);
   assert.equal(waiting.progress,null);
@@ -300,7 +395,7 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const complete=api.plot(r,r.symbol,view,opts,mapOf(observations.map(x=>({...x,values:[15,16,17,18,19]}))),broker);
   assert.equal(complete.progress,null);
   assert.equal(complete.data.datasets.length,2);
-  assert.match(short.caption,/9\/10 matched/);
+  assert.match(short.caption,/9\/10 paired/);
   const native=items=>mapOf(items.map(a=>({...a,broker:'Nubra'})));
   const desk=items=>api.plot(r,r.symbol,view,opts,native(items),'Nubra',mapOf(observations));
   const thin=nine.map(row=>({...row,values:[null,15,16,17,null]}));
@@ -308,21 +403,49 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   assert.deepEqual([...tie.progress],[9,9,0,9,9]);
   assert.match(tie.caption,/Upstox median pending/);
   const early=desk(nine);
-  assert.equal(early.data.datasets[1].label,'Upstox median');
-  assert.deepEqual([...early.progress],[20,20,0,20,9]);
-  assert.deepEqual([...early.data.datasets[1].data],[26.5,17,16,15,null]);
+  assert.equal(early.data.datasets[1].label,'Upstox paired median');
+  assert.deepEqual([...early.progress],[9,20,0,20,9]);
+  assert.deepEqual([...early.data.datasets[1].data],[null,17,16,15,null]);
   const own=desk(observations.slice(0,10));
-  assert.equal(own.data.datasets[1].label,'Nubra median');
-  assert.deepEqual([...own.data.datasets[1].data],[21.5,17,16,15,null]);
+  assert.equal(own.data.datasets[1].label,'Nubra paired median');
+  assert.deepEqual([...own.data.datasets[1].data],[null,17,16,15,null]);
   assert.deepEqual([...own.data.datasets[0].data],[...early.data.datasets[0].data]);
   assert.equal(api.plot(r,r.symbol,view,opts,native(nine),'Nubra',mapOf(nine)).data.datasets.length,1);
   assert.equal(api.plot(r,r.symbol,{...view,stale:true},opts,native(nine),'Nubra',mapOf(observations)).baseline,null);
   const chart=api.plot(r,r.symbol,view,opts,mapOf([fallback,...observations]),broker);
   assert.match(chart.data.datasets[1].label,/median/);
-  assert.deepEqual([...chart.data.datasets[1].data],[26.5,17,16,15,null]);
+  assert.deepEqual([...chart.data.datasets[1].data],[null,17,16,15,null]);
   assert.equal(chart.data.datasets[0].data[2],chart.data.datasets[1].data[2]);
-  assert.equal(chart.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:1}),'20 matched closes');
+  assert.equal(chart.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:1}),'Derived from 20 paired closes');
   assert.equal(chart.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:2}),'Current ATM anchor');
+  const disjoint=observations.slice(0,20).map((x,i)=>({...x,
+    values:i<10?[23,21,20,null,null]:[null,null,20,19,18]}));
+  const split=api.plot(r,r.symbol,view,opts,mapOf(disjoint),broker);
+  assert.equal(split.baseline,null,'Ten of each wing on different days are zero pairs');
+  assert.deepEqual([...split.progress],[0,0,0,0,0]);
+  assert.equal(split.data.datasets.length,1);
+  // Independent wing medians of 20 and 20 would give BF 0. The median
+  // of daily BF is 1, reversing the difference from this actual BF of 0.5.
+  const divergent=observations.slice(0,12).map((x,i)=>{
+    const [put,call]=[[23,19],[20,23],[19,20]][i%3];
+    return {...x,values:[call,put,20,call,put]};
+  });
+  const reference=api.plot(r,r.symbol,view,opts,mapOf(divergent),broker);
+  assert.deepEqual([...reference.baseline.metrics],[20,-1,1,1,1]);
+  assert.deepEqual([...reference.data.datasets[1].data],[17.5,16.5,16,17.5,16.5]);
+  assert.deepEqual([...api.skewMetrics(reference.data.datasets[1].data)].slice(1),
+    [...reference.baseline.metrics].slice(1));
+  assert.equal(view.bf-reference.baseline.metrics[2],-.5);
+  api.showChanges(view,reference.baseline,true,broker);
+  assert.match(table.skewRows.innerHTML,/25Δ BF<\/th><td>\+0.50<\/td><td>\+1.00<\/td><td class="sk-down">-0.50<\/td>/);
+  assert.match(table.skewNote.textContent,/spot ATM IV.*Paired skew and BF/);
+  assert.match(reference.caption,/paired skew and BF medians.*Spot ATM.*25Δ 12 closes.*10Δ 12 closes/);
+  assert.equal(medianOf(divergent,{},v),null,'Spot history cannot benchmark a forward ATM');
+  const mixed=divergent.map((x,i)=>({...x,values:i<3?[null,...x.values.slice(1)]:x.values}));
+  const partial=medianOf(mixed);
+  assert.deepEqual([...partial.counts],[9,12,0,12,9]);
+  assert.deepEqual([...partial.mean],[null,16.5,16,17.5,null]);
+  assert.deepEqual([...partial.metrics],[20,-1,1,null,null]);
   console.log('Matched observations, strict prior dates, median, maturity bands, isolation and fallback passed.');
 }
 

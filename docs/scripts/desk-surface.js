@@ -18,45 +18,71 @@ const DeskSurface = (() => {
       200*(ask-bid)/(ask+bid)<width && [p+'BidQty',p+'AskQty'].every(k=>positive(node[k]) && node[k]>=lot);
   }
 
+  const maxLag=r=>r.streamQuality?3000:5000;
+  function signalTimes(r) {
+    const times=[ms(r.spotQuoteAt),ms(r.ivCapturedAt)];
+    if (r.greeksAt!=null) times.push(ms(r.greeksAt));
+    return times;
+  }
+
   // Use the expiry-matched book for monthly contracts. For weekly parity,
   // discount at the validated rate and intersect executable bid/ask bounds.
   function forward(r,grid) {
-    const stamp=ms(r.snapshotId), spot=ms(r.spotQuoteAt), lag=r.streamQuality?3000:5000;
-    if (r.eod || r.closeLabel || r.catalogueOnly || !positive(r.spot) || !same([spot],stamp,lag) ||
+    const stamp=ms(r.snapshotId), lag=maxLag(r);
+    if (r.eod || r.closeLabel || r.catalogueOnly || !positive(r.spot) || !same(signalTimes(r),stamp,lag) ||
         day(stamp)!==r.sessionDate || !(r.expiry>r.sessionDate || (r.expiry===r.sessionDate && positive(r.tCal)))) return null;
     const f=r.futureBook;
     if (r.kind==='Monthly') {
-      if (!f?.key || f.expiry!==r.expiry || !same([spot,ms(f.fQuoteAt)],stamp,lag) ||
+      if (!f?.key || f.expiry!==r.expiry || !same([ms(f.fQuoteAt)],stamp,lag) ||
           !book(f,'f',f.lotSize??r.lotSize,.1) || (r.streamQuality&&!r.streamQuality.usableFuture)) return null;
-      return {value:(f.fBid+f.fAsk)/2,low:f.fBid,high:f.fAsk,source:'Future'};
+      return {value:(f.fBid+f.fAsk)/2,low:f.fBid,high:f.fAsk,source:'Future',oldest:ms(f.fQuoteAt)};
     }
     if (!positive(r.tCal) || !Number.isFinite(r.rate) || r.kind!=='Weekly') return null;
     const factor=Math.exp(r.rate*r.tCal);
     const pairs=[];
     for (const n of grid.slice().sort((a,b)=>Math.abs(a.k-r.spot)-Math.abs(b.k-r.spot)).slice(0,7)) {
-      if (!n.cKey || !n.pKey || n.cKey===n.pKey ||
-          !same([spot,ms(n.cQuoteAt),ms(n.pQuoteAt)],stamp,lag) ||
+      const times=[ms(n.cQuoteAt),ms(n.pQuoteAt)];
+      if (!n.cKey || !n.pKey || n.cKey===n.pKey || !same(times,stamp,lag) ||
           !book(n,'c',r.lotSize,3) || !book(n,'p',r.lotSize,3)) continue;
       const low=n.k+factor*(n.cBid-n.pAsk), high=n.k+factor*(n.cAsk-n.pBid);
-      if (positive(low) && positive(high)) pairs.push({low,high,mid:(low+high)/2});
+      if (positive(low) && positive(high)) pairs.push({low,high,mid:(low+high)/2,oldest:Math.min(...times)});
     }
     if (!pairs.length) return null;
     const value=median(pairs.map(x=>x.mid)), low=Math.max(...pairs.map(x=>x.low)),
       high=Math.min(...pairs.map(x=>x.high));
     if (low>high) return null;
-    return {value:Math.max(low,Math.min(high,value)), low,high,source:'Parity',pairs:pairs.length};
+    return {value:Math.max(low,Math.min(high,value)), low,high,source:'Parity',pairs:pairs.length,
+      oldest:Math.min(...pairs.map(x=>x.oldest))};
+  }
+
+  // The feed has no independent strike master. Require a neighbouring
+  // interval to corroborate each local step crossed by the forward band.
+  // This accepts a run of wider strikes but rejects isolated holes, even
+  // when both ends of the band appear nearer to the same remaining strike.
+  function continuous(grid,low,high) {
+    if (grid.length<3) return false;
+    for (let j=1;j<grid.length;j++) {
+      const left=grid[j-1].k, right=grid[j].k;
+      if (low>=right || high<=left) continue;
+      const step=right-left;
+      if (!(j>=2 && Math.abs(left-grid[j-2].k-step)<1e-6) &&
+          !(j+1<grid.length && Math.abs(grid[j+1].k-right-step)<1e-6)) return false;
+    }
+    return true;
   }
 
   function anchor(r,grid) {
     const f=forward(r,grid);
+    const spot={node:grid.find(n=>n.k===r.atm),level:r.spot,source:'Spot',forward:null};
     // Only identify a unique nearest listed strike when the entire
     // admissible forward interval resolves to the same strike.
     if (f && f.low>=grid[0].k && f.high<=grid.at(-1).k) {
+      if (!continuous(grid,f.low,f.high)) return {...spot,gridGap:true};
       const i=grid.findIndex((n,j)=>(!j || f.low>(grid[j-1].k+n.k)/2) &&
         (j===grid.length-1 || f.high<(n.k+grid[j+1].k)/2));
       if (i>=0) return {node:grid[i],level:f.value,source:f.source,forward:f};
     }
-    return {node:grid.find(n=>n.k===r.atm),level:r.spot,source:'Spot',forward:null};
+    return spot;
   }
 
   // Older verified history embeds a paired broker average and per-leg
@@ -122,7 +148,7 @@ const DeskSurface = (() => {
     const marks=[pick('p',-.10),pick('p',-.25),atm,pick('c',.25),pick('c',.10)];
     const put=marks[1],call=marks[3], pair=put && call;
     const rr=pair ? put.iv-call.iv : null, bf=pair && atm ? (put.iv+call.iv)/2-atm.iv : null;
-    return {marks,missing:[...missing],strike:a.node?.k,source:a.source,forward:a.forward,rr,bf,
+    return {marks,missing:[...missing],strike:a.node?.k,source:a.source,forward:a.forward,gridGap:!!a.gridGap,rr,bf,
       indicative:!!(put?.flag || call?.flag || (bf!==null && atm?.flag)),interpolated:!!(put?.interpolated || call?.interpolated)};
   }
 
@@ -157,6 +183,23 @@ const DeskSurface = (() => {
     return calls>0 && Number.isFinite(puts/calls) ? puts/calls : null;
   }
 
+  // Broker IV remains an observation even if a book timestamp is missing.
+  // Live status additionally requires every contributing event clock,
+  // including both strikes when the header compares forward and spot.
+  function aligned(row,grid,selected,forward,now) {
+    const stamp=ms(row.snapshotId), times=signalTimes(row);
+    if (!positive(row.spot) || row.atmEvidence!==true || !Number.isFinite(stamp) ||
+        stamp>now || day(stamp)!==row.sessionDate) return false;
+    for (const strike of new Set([row.atm,selected])) {
+      const node=grid.find(n=>n.k===strike);
+      if (!center(row,{node})) return false;
+      times.push(ms(node.cQuoteAt),ms(node.pQuoteAt));
+      if (row.streamQuality) times.push(ms(node.cStatsAt),ms(node.pStatsAt));
+    }
+    if (forward) times.push(forward.oldest);
+    return same(times,stamp,maxLag(row)) && now-Math.min(...times)<60000;
+  }
+
   function display(row,now=Date.now()) {
     const window=closeWindow(row,now);
     const view=reading(row,!!window);
@@ -164,7 +207,7 @@ const DeskSurface = (() => {
     const alternative=window && view.strike ? anchor(row,grid) : null;
     const forward=window ? alternative?.forward : view.forward;
     const other=window ? alternative : {node:grid.find(n=>n.k===row.atm)};
-    const otherIv=other?.node && other.node.k!==view.strike ? center(row,other)?.iv : null;
+    const alternate=other?.node && other.node.k!==view.strike ? center(row,other) : null;
     const stale=!!window && !window.eligible;
     const raw=view.marks[2]?.iv ?? null;
     const stamp=ms(row.ivCapturedAt||row.snapshotId);
@@ -173,7 +216,11 @@ const DeskSurface = (() => {
     const i=grid.findIndex(n=>n.k===row.atm);
     const oiCount=i<0 ? null : grid.slice(Math.max(0,i-20),i+21).reduce((count,n)=>
       count+[n.cOi,n.pOi].filter(x=>Number.isFinite(x)&&x>=0).length,0);
-    const meta={window,stale,note,raw,oiCount,verifiedForward:forward,otherStrike:other?.node?.k,otherIv};
+    const gridGap=!!(view.gridGap || alternative?.gridGap);
+    const meta={window,stale,note,raw,oiCount,verifiedForward:forward,otherStrike:other?.node?.k,
+      otherIv:alternate?.iv??null,otherFlag:!!alternate?.flag,centerFlag:!!view.marks[2]?.flag,gridGap,
+      aligned:!stale && !gridGap && positive(raw) &&
+        aligned(row,grid,forward && window ? other?.node?.k : view.strike,forward,now)};
     if (stale) return {...view,...meta,marks:Array(5).fill(null),rr:null,bf:null,pcr:null};
     return {...view,...meta,indicative:!!window || view.indicative,
       pcr:view.strike ? spotPcr(grid,row.atm) : null};
@@ -197,7 +244,7 @@ const DeskSurface = (() => {
   // Never copy a sparse wing from another contract on the same date.
   function comparison(r,symbol,view,history,broker) {
     const at=ms(r.ivCapturedAt||r.snapshotId), atm=view.marks[2]?.iv;
-    if (!history || !positive(atm) || view.stale || r.eod || r.catalogueOnly ||
+    if (!history || !positive(atm) || view.stale || (view.source && view.source!=='Spot') || r.eod || r.catalogueOnly ||
         !['Weekly','Monthly'].includes(r.kind) || !Number.isFinite(at) || at>Date.now() ||
         day(at)!==r.sessionDate || typeof TradingSessions==='undefined') return null;
     const target=calendarDte(r.sessionDate,r.expiry);
@@ -215,36 +262,33 @@ const DeskSurface = (() => {
       if (!prev || gap<prev.gap || (gap===prev.gap && row.expiry<prev.row.expiry))
         dates.set(row.day,{row,gap});
     }
-    const days=[...dates.keys()].sort().reverse();
-    const counts=[], wings=[0,1,3,4], mean=[null,null,atm,null,null];
-    counts[2]=0;
-    for (const i of wings) {
-      const spreads=[];
-      for (const date of days) {
-        const v=dates.get(date).row.values;
-        if (positive(v[i])) spreads.push(v[i]-v[2]);
-        if (spreads.length===20) break;
-      }
-      counts[i]=spreads.length;
-      if (spreads.length<10) continue;
-      const estimate=atm+median(spreads);
-      if (positive(estimate)) mean[i]=estimate;
-    }
-    // Each metric is a median of paired observations from a single close.
-    // Subtracting independent wing medians can compare disjoint sessions.
-    const observations=days.map(d=>dates.get(d).row.values);
-    const grouped=observations.map(skewMetrics);
-    const metrics=skewNames.map((_,i)=>{
-      const sample=grouped.map(v=>v[i]).filter(Number.isFinite).slice(0,20);
-      return sample.length>=10 ? median(sample) : null;
+    const closes=[...dates.keys()].sort().reverse().map(date=>{
+      const {row}=dates.get(date);
+      return {expiry:row.expiry,metrics:skewMetrics(row.values)};
     });
-    const used=wings.filter(i=>positive(mean[i])).map(i=>counts[i]);
-    if (!used.length) return {broker,counts,best:Math.max(...counts)};
-    const min=Math.min(...used),max=Math.max(...used);
+    const counts=[0,0,0,0,0], mean=[null,null,atm,null,null], samples=[];
+    const metrics=[null,null,null,null,null];
+    // The raw ATM row has its own close history. At each delta the chart
+    // and both table statistics share the same most recent paired closes.
+    if (closes.length>=10) metrics[0]=median(closes.slice(0,20).map(x=>x.metrics[0]));
+    for (const [delta,p,c,i] of [[25,1,3,1],[10,0,4,3]]) {
+      const paired=closes.filter(x=>Number.isFinite(x.metrics[i]) && Number.isFinite(x.metrics[i+1])).slice(0,20);
+      counts[p]=counts[c]=paired.length;
+      if (paired.length<10) continue;
+      const skew=median(paired.map(x=>x.metrics[i])), bf=median(paired.map(x=>x.metrics[i+1]));
+      metrics[i]=skew;
+      metrics[i+1]=bf;
+      // Solve the two definitions for a reference curve at today's spot
+      // ATM. These are derived levels, never independent observed wing IVs.
+      const put=atm+bf+skew/2, call=atm+bf-skew/2;
+      if (positive(put) && positive(call)) { mean[p]=put; mean[c]=call; }
+      const contracts=new Set(paired.map(x=>x.expiry)).size;
+      samples.push(delta+'Δ '+paired.length+' closes / '+contracts+(contracts===1?' expiry':' expiries'));
+    }
+    if (!samples.length) return {broker,counts,best:Math.max(...counts)};
     const range=lo===hi?String(lo):lo+'–'+hi;
-    return {mean,counts,broker,metrics,label:broker+' median',adjusted:true,
-      caption:'ATM-adjusted · '+range+' calendar DTE · '+(min===max?min:min+'–'+max)+(used.length===4 ? ' closes per wing' :
-          ' closes · '+used.length+'/4 wings')};
+    return {mean,counts,broker,metrics,label:broker+' paired median',adjusted:true,
+      caption:['Curve from paired skew and BF medians','Spot ATM',range+' calendar DTE',...samples].join(' · ')};
   }
 
   function typical(r,symbol,view,history,broker) {
@@ -265,7 +309,7 @@ const DeskSurface = (() => {
       (other.best===native.best && total(other)>total(native))) ? other : native;
     if (!pending) return null;
     if (!history?.size && !upstox?.size) return {caption:'Waiting for reference history'};
-    return {...pending,caption:pending.broker+' median pending · '+pending.best+'/10 matched closes on best wing'};
+    return {...pending,caption:pending.broker+' median pending · '+pending.best+'/10 paired closes at best delta'};
   }
 
   // One history request per session across all symbols. Keep this map
@@ -435,12 +479,11 @@ const DeskSurface = (() => {
     return out;
   }
 
-  // The intraday archive and prior close use the nearest spot strike.
-  // Re-read the current broker's own chain on that basis for timed mode only.
-  // The header and the DTE median retain their established forward convention.
+  // Minute and closing archives both use spot ATM. Keep this comparison
+  // independent of a verified forward displayed separately in the header.
   function smileView(row,period,now=Date.now()) {
     const view=display(row,now);
-    if (period==='median' || view.stale || view.source==='Spot') return view;
+    if (view.stale || view.source==='Spot') return view;
     return {...reading(row,true),stale:false};
   }
 
@@ -521,7 +564,8 @@ const DeskSurface = (() => {
     document.getElementById('skewNote').textContent=[
       !isMedian && actualBroker==='Nubra' && 'Nubra − Upstox',
       !isMedian && (view?.source==='Future'||view?.source==='Parity') && 'Forward vs spot ATM',
-      'Raw IV', isMedian && 'Paired medians', 'Put skew = put − call', 'BF = average wing IV − ATM IV'
+      isMedian ? 'Raw spot ATM IV · Paired skew and BF medians' : 'Raw IV',
+      'Put skew = put − call', 'BF = average wing IV − ATM IV'
     ].filter(Boolean).join(' · ');
     host.innerHTML=skewNames.map((name,i)=>{
       const a=actual[i], b=ref[i], unit=i?'':'%';
@@ -563,7 +607,7 @@ const DeskSurface = (() => {
           return timeLabel(baseline.at)+' IST'+(baseline.adjusted && positive(n)?' · raw '+n.toFixed(2)+'%':'');
         }
         return it.dataIndex===2 ? 'Current ATM anchor' :
-          baseline.counts[it.dataIndex]+' matched closes';
+          'Derived from '+baseline.counts[it.dataIndex]+' paired closes';
       }
       return [m?.interpolated?'Interpolated':null,m?.flag?'Indicative':null].filter(Boolean).join(' · ');
     };

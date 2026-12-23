@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-oaCinFTVAw1bPdCMjHx+8BJRP0ZS7puMSVnGgiTd86g='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-VNevWjqQQR6U3PTfNv2mhYX38s/Lzsj4muzSACnA00k='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,12 +46,12 @@
 
 
   <script src="scripts/d1-feed.js?v=2"></script>
-  <script src="scripts/index-pilot.js?v=d1-1"></script>
-  <script src="scripts/expiry-chain.js?v=9"></script>
-  <script src="scripts/desk-surface.js?v=10"></script>
+  <script src="scripts/index-pilot.js?v=decision-1"></script>
+  <script src="scripts/expiry-chain.js?v=decision-1"></script>
+  <script src="scripts/desk-surface.js?v=decision-1"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
-  <script src="scripts/options-charts.js?v=forecast-6"></script>
-  <script src="scripts/eod-desk.js?v=forecast-6"></script>
+  <script src="scripts/options-charts.js?v=decision-1"></script>
+  <script src="scripts/eod-desk.js?v=decision-1"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="vendor/chart.umd.js?v=4.4.1"></script>
   <style>
@@ -484,14 +484,16 @@
               <h2 id="expiryComparisonHeading" class="research-heading">Expiry comparison</h2>
               <span id="termQuoteTime"></span>
             </div>
+            <p id="termHorizons" class="research-caption" style="margin-bottom:8px">EGARCH spans the training close to expiry (245 sessions/year).
+              Forward vol shows IV (calendar days) and EGARCH between expiries. Broker IV annualization is unverified.</p>
             <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]" tabindex="0"
                  role="region" aria-labelledby="expiryComparisonHeading">
-              <table id="expiryComparisonTable" class="merged-term w-full text-right text-xs mono" aria-describedby="termQuoteTime">
+              <table id="expiryComparisonTable" class="merged-term w-full text-right text-xs mono" aria-describedby="termQuoteTime termHorizons">
                 <thead class="bg-[#111c2d] text-slate-300"><tr>
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
                   <th class="py-3 px-3 text-sky-300" scope="col">ATM IV</th>
-                  <th class="py-3 px-3 text-violet-300" scope="col" title="DTE-matched forecast for the displayed curve">EGARCH</th>
-                  <th class="py-3 px-3 text-purple-300" scope="col" title="Volatility implied from the preceding expiry">Forward vol</th>
+                  <th class="py-3 px-3 text-violet-300" scope="col" title="Cumulative EGARCH forecast from the training close to expiry">EGARCH</th>
+                  <th class="py-3 px-3 text-purple-300" scope="col" title="Forward IV and interval EGARCH from the previous expiry to this one">Forward vol</th>
                   <th class="py-3 px-3 text-emerald-300" scope="col" title="ATM IV minus HV30">VRP(30)</th>
                   <th class="py-3 px-3" scope="col" title="ATM basis for each expiry at capture">ATM strike</th>
                   <th class="py-3 px-3" scope="col">Forward mark</th>
@@ -512,7 +514,7 @@
               <div id="skewControls" aria-label="Time lapse skew" role="group">
                 <label for="skewReference">Time lapse skew</label>
                 <select id="skewReference" aria-label="Smile reference">
-                  <option value="median">20-close median</option>
+                  <option value="median">10–20 close median</option>
                   <option value="close">Previous close</option>
                   <option value="open">Market open</option>
                   <option value="15">15 min ago</option>
@@ -842,6 +844,30 @@
         return getMarketSessionState(nowDate);
       }
 
+      function deskExpirySession(row, symbol) {
+        if (!row) return null;
+        const listed = window.IndexPilot?.sessionFor?.(symbol,row.expiry);
+        return TradingSessions.expirySession(row.expiry,symbol,listed === undefined ? row.exchangeWindow : listed);
+      }
+
+      // The contract can expire while its exchange segment is still open.
+      // Recheck wall time on wake as well as at the scheduled boundary.
+      let expiryDeadline, expiryTimer;
+      function syncExpiryCutoff(end, now) {
+        if (expiryDeadline === end && expiryTimer != null && now < end) return;
+        if (expiryTimer != null) clearTimeout(expiryTimer);
+        expiryTimer = null;
+        if (now >= end && expiryDeadline === end) {
+          window.remainingVolDesk?.tick();
+          window.expiryIvDesk?.redraw();
+        }
+        expiryDeadline = now < end ? end : undefined;
+        if (expiryDeadline) expiryTimer = setTimeout(() => {
+          expiryTimer = null;
+          updateMarketClock();
+        }, end - now);
+      }
+
       function updateMarketClock(nowDate) {
         var st = getMarketSessionState(nowDate,activeSymbol);
         var pill = document.getElementById('marketClockPill');
@@ -849,26 +875,32 @@
         var txt = document.getElementById('marketClockText');
         if (!pill || !txt) return st;
         const pilot = window.IndexPilot?.keys[activeSymbol] ? window.IndexPilot.statusFor(activeSymbol) : null;
-        const selected = typeof activeResTab !== 'undefined' && activeResTab === 'zerodte'
-          ? (marketCatalog[activeSymbol] || []).find(item => item.expiry === deskSessionDay)
-          : currentRow();
-        const noContract = typeof activeResTab !== 'undefined' && activeResTab === 'zerodte' &&
-          !selected && !!deskSessionDay && (marketCatalog[activeSymbol] || []).some(r => r.expiry > deskSessionDay);
+        const zero = typeof activeResTab !== 'undefined' && activeResTab === 'zerodte';
+        const selected = zero ? (marketCatalog[activeSymbol] || []).find(item => item.expiry === deskSessionDay) : currentRow();
+        const noContract = zero && !selected && !!deskSessionDay && (marketCatalog[activeSymbol] || []).some(r => r.expiry > deskSessionDay);
+        const now = nowDate === undefined ? Date.now() : new Date(nowDate).getTime();
+        const session = zero ? deskExpirySession(selected,activeSymbol) : null;
+        const expired = !!session && now >= session.end;
+        if (nowDate === undefined) syncExpiryCutoff(session?.end,now);
         const stamp = selected?.ivCapturedAt;
-        var age = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - Date.parse(stamp)) / 1000;
-        const spotStamp = liveTimestamp(selected?.spotQuoteAt);
-        const spotAge = ((nowDate ? new Date(nowDate).getTime() : Date.now()) - spotStamp) / 1000;
         const legsMissing = selected?.atmEvidence !== true;
-        var fresh = !legsMissing && !!selected?.ivCapturedAt && st.isOpen && (pilot ? pilot.verified : liveSnapshotAccepted) &&
-          age >= 0 && age < 60 && spotAge >= 0 && spotAge < 60;
+        const recent = st.isOpen && !legsMissing && (pilot ? pilot.verified : liveSnapshotAccepted)
+          && selected.sessionDate === st.day && !!selected.greeksAt && (!zero || (now >= session?.start && now < session.end))
+          && now >= liveTimestamp(stamp) && now - liveTimestamp(stamp) < 60000;
+        const quote = recent && DeskSurface.display(selected,now);
+        const fresh = quote?.aligned === true;
         if (noContract) setLiveCaptureIntegrity(lastCloudRefresh?.kind === 'unavailable' ? 'Connection unavailable' : '', 'text-slate-300', true);
+        else if (expired) setLiveCaptureIntegrity('', 'text-slate-300', true);
         else if (!stamp) setLiveCaptureIntegrity('Awaiting option capture for this expiry', 'text-slate-300', true);
         else if (legsMissing && (pilot || snapshotSource === 'cloud')) setLiveCaptureIntegrity('ATM option evidence incomplete · quotes not live', 'text-violet-300', true);
+        else if (recent && !fresh) setLiveCaptureIntegrity(quote.gridGap ? 'Strike gap · quotes not live' : 'ATM quotes not synchronized or incomplete', 'text-violet-300', true);
+        else if ((pilot || lastCloudRefresh).kind === 'older') setLiveCaptureIntegrity('Older snapshot rejected · previous capture retained', 'text-violet-300', true);
         else if (pilot) setLiveCaptureIntegrity(st.isOpen && !fresh ? 'Quotes not live' : '', 'text-violet-300', true);
         else if (lastCloudRefresh.kind === 'unavailable') setLiveCaptureIntegrity('Connection unavailable · showing the dated snapshot', 'text-violet-300');
         else if (snapshotSource === 'cloud') showCaptureState(lastCloudIntegrity, st.isOpen, fresh);
         else setLiveCaptureIntegrity(st.isOpen ? 'Quotes not live' : '', 'text-violet-300');
-        txt.textContent = noContract ? 'No listed 0DTE contract' : st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
+        txt.textContent = noContract ? 'No listed 0DTE contract' : expired ? 'Contract expired'
+          : st.isOpen ? (fresh ? 'Live quotes' : 'Market open · quotes not live') : st.status;
         const asOf = document.getElementById('snapshotAsOf');
         if (asOf) {
           const loading = !pilot && snapshotSource === 'archive' && ['idle', 'loading'].includes(lastCloudRefresh?.kind);
@@ -1556,14 +1588,17 @@
         document.getElementById('kpiSpot').textContent = r.spot?.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—';
         // At the close the plotted ATM is spot-based. Only promote a verified
         // forward strike, and never replace the IV used for the spread or move.
-        const forward = !surface.stale && surface.verifiedForward;
+        const forward = !surface.stale && !surface.gridGap && surface.verifiedForward;
         const strike = forward && (surface.window ? surface.otherStrike : surface.strike);
         document.getElementById('forwardSource').textContent = forward ? ' · '+forward.source : '';
         document.getElementById('kpiForwardStrike').textContent = strike ? strike.toLocaleString('en-IN') : '—';
         const different = strike && surface.otherStrike && surface.otherStrike !== surface.strike;
-        document.getElementById('kpiForwardIv').textContent = different && surface.window ? formatIv(surface.otherIv) : '';
+        const forwardIv = document.getElementById('kpiForwardIv');
+        const indicativeForward = different && surface.window && surface.otherFlag && surface.otherIv > 0;
+        forwardIv.textContent = different && surface.window ? (indicativeForward ? '○ ' : '') + formatIv(surface.otherIv) : '';
+        forwardIv.title = indicativeForward ? 'Indicative broker IV · check option trades and quotes' : '';
         const basis = document.getElementById('kpiForwardSub');
-        basis.textContent = surface.stale ? 'Outside close window' :
+        basis.textContent = surface.stale ? 'Outside close window' : surface.gridGap ? 'Strike gap · spot only' :
           forward ? forward.source+' '+forward.value.toLocaleString('en-IN',{minimumFractionDigits:1,maximumFractionDigits:1}) : 'Forward unavailable';
         basis.title = forward ? (forward.source==='Future' ? 'Expiry-matched future' :
           'Put–call parity · '+forward.pairs+' paired strikes') + ' · '+formatLiveNumber(forward.low,2)+' – '+formatLiveNumber(forward.high,2)
@@ -1571,11 +1606,11 @@
         document.getElementById('kpiAtmIv').textContent = formatIv(atmIvVal);
         const sameStrike = surface.strike === r.atm;
         const quoteNote = capturedIv === null ? (!surface.strike || sameStrike ? missingAtmIv(r) : 'IV pair unavailable')
-          : sameStrike ? r.modelDecision?.atmWarning || r.streamQuality?.quality || '' : surface.marks[2]?.flag ? 'Indicative' : '';
+          : sameStrike ? r.modelDecision?.atmWarning || r.streamQuality?.quality || (surface.centerFlag ? 'Indicative' : '') : surface.centerFlag ? 'Indicative' : '';
         const ivCaption = document.getElementById('kpiIvRankSub');
         // The status bar already gives the contract's IV timestamp when available.
         const alternate = different && !surface.window
-          ? 'Spot ATM '+surface.otherStrike.toLocaleString('en-IN')+' · '+formatIv(surface.otherIv)
+          ? 'Spot ATM '+surface.otherStrike.toLocaleString('en-IN')+' · '+(surface.otherFlag && surface.otherIv>0 ? '○ ' : '')+formatIv(surface.otherIv)
           : surface.strike > 0 && surface.strike !== strike ? 'Strike '+surface.strike.toLocaleString('en-IN') : '';
         ivCaption.textContent = [alternate, !r.ivCapturedAt && surface.note, surface.stale ? 'Last IV only' : quoteNote].filter(Boolean).join(' · ');
         ivCaption.style.color = surface.stale || quoteNote ? '#fbbf24' : '';
@@ -1727,7 +1762,13 @@
 
       function recordedDistributionRows(history, sessionDay) {
         const rows = history.filter(pt => pt.d >= '2025-01-01' && (!sessionDay || pt.d < sessionDay))
-          .map(pt => (pt.ivBasis || pt.intradayArchive) ? {...pt,dailyIv:null} : pt)
+          // Keep raw IV and unreconciled dates on the chart. A front rank needs a dated contract.
+          .map(pt => {
+            const e = pt.ivExpiry;
+            const verified = typeof e === 'string' && /^\d{4}-\d\d-\d\d$/.test(e) && e > pt.d &&
+              Number.isFinite(Date.parse(e)) && new Date(e).toISOString().slice(0,10) === e;
+            return pt.ivBasis || pt.intradayArchive || !verified ? {...pt,dailyIv:null} : pt;
+          })
           .filter(pt => [pt.dailyIv,pt.h10,pt.h30].some(Number.isFinite));
         return regimeLookback(rows, '2Y', sessionDay);
       }
@@ -2004,8 +2045,10 @@
         return {vol: Math.sqrt(change / (t1 - t0)), slope: change === 0 ? 'Flat' : 'Rising'};
       }
 
-      function termNote(text) {
-        return text ? '<div class="term-note">' + escapeHtml(text) + '</div>' : '';
+      function termNote(text, warning = false) {
+        if (!text) return '';
+        const note = warning ? '<span style="color:#ffbf59">' + escapeHtml(text) + '</span>' : escapeHtml(text);
+        return '<div class="term-note">' + note + '</div>';
       }
 
       function termForwardMark(item) {
@@ -2014,15 +2057,19 @@
         const quotedBook = item.snapshotId && item.chain?.length;
         const verified = quotedBook ? DeskSurface.forwardMark(item) : null;
         if (quotedBook && !verified) return '—';
-        if (verified?.source === 'Parity') return formatLiveNumber(verified.value, 1) + termNote('Synthetic');
+        // Match the header's decimal rounding, including half-ticks such as 25681.55.
+        const mark = value => Number(value).toLocaleString('en-IN', {
+          useGrouping:false, minimumFractionDigits:1, maximumFractionDigits:1
+        });
+        if (verified?.source === 'Parity') return mark(verified.value) + termNote('Synthetic');
         const future = verified?.value ?? chartNumber(item.fut);
         if (future > 0 && (verified?.source === 'Future' || item.modelDecision?.source === 'listed_future')) {
           const quoted = istDayAndMinute(item.futureBook?.fQuoteAt);
-          return formatLiveNumber(future, 1) + termNote(quoted ? 'Listed · ' + fmtIstClockMin(quoted.mins) + ' IST' : 'Listed');
+          return mark(future) + termNote(quoted ? 'Listed · ' + fmtIstClockMin(quoted.mins) + ' IST' : 'Listed');
         }
-        if (chartNumber(item.syn) > 0) return formatLiveNumber(item.syn, 1) + termNote('Synthetic');
+        if (chartNumber(item.syn) > 0) return mark(item.syn) + termNote('Synthetic');
         if (future > 0 && item.closeLabel && item.kind === 'Monthly') {
-          return formatLiveNumber(future, 1) + termNote('Listed LTP');
+          return mark(future) + termNote('Listed LTP');
         }
         return '—';
       }
@@ -2037,6 +2084,7 @@
         document.getElementById('termGraphHeading').textContent = 'ATM IV by expiry';
         const views = list.map(row => DeskSurface.display(row));
         const marks = views.map((v,i) => v.stale ? null : list[i].chain?.length ? v.raw : deskIv(list[i]));
+        const quality = list.map((row,i) => (marks[i] ?? views[i].raw) == null ? '' : OptionsCharts.termQuality(row, views[i]));
         const comparisons = list.map(row => OptionsCharts.comparison(window.VL_PUBLIC_STATE, activeSymbol, row, eod));
         // Use one forecast vintage for the chart and table. Keep quote-time models separate.
         const now = Date.now();
@@ -2074,7 +2122,11 @@
           const view = views[i];
           ivArr.push(marks[i]);
           const prevItem = list[i - 1];
-          const interval = forwardInterval(prevItem ? {dte: prevItem.dte, iv: ivArr[i - 1]} : null,
+          // Both DTEs must share a snapshot. Keep asynchronous marks visible on their own.
+          const paired = prevItem && captures[i] && captures[i-1]?.day === captures[i].day &&
+            Math.abs(captures[i].ms - captures[i-1].ms) < 60000 && prevItem.snapshotId === item.snapshotId &&
+            prevItem.ivSource === item.ivSource;
+          const interval = forwardInterval(paired ? {dte: prevItem.dte, iv: ivArr[i - 1]} : null,
             {dte: item.dte, iv: ivArr[i]});
           const completed = displayedClosingRisk(activeSymbol, item);
           const vrp = observedSpread(ivArr[i], completed.h30);
@@ -2086,7 +2138,17 @@
           ].filter(Boolean).join(' · ');
           const ivNote = view.stale ? 'Last IV '+formatIv(view.raw) : at && ivArr[i] === null ?
             (view.strike && view.strike!==item.atm ? 'IV pair unavailable' : missingAtmIv(item)) : '';
-          const forecastNote = c.estimatedSessions ? c.estimatedSessions + ' est. sessions' : '';
+          const dates = start => shortDeskDate(start) + ' – ' + shortDeskDate(item.expiry);
+          const sessions = n => n + (n === 1 ? ' session' : ' sessions');
+          const forecastNote = c.estimatedSessions ? c.estimatedSessions + ' est. sessions' : c.sessions ? sessions(c.sessions) : '';
+          const hasInterval = Number.isFinite(interval.vol);
+          const forecast = hasInterval ? OptionsCharts.intervalForecast(curve[i-1], c) : null;
+          const forwardNotes = hasInterval || interval.slope === 'Inverted'
+            ? termNote(dates(prevItem.expiry)) +
+              (hasInterval ? termNote('EGARCH ' + (forecast ? formatIv(forecast.egarch) : '—')) : '') +
+              (forecast ? termNote(sessions(forecast.sessions)) : '') +
+              (quality[i-1] || quality[i] ? termNote('Indicative inputs', true) : '')
+            : !paired && ivArr[i-1] > 0 && ivArr[i] > 0 ? termNote('Unmatched quotes', true) : '';
           const expiry = escapeHtml(item.expiry);
           const dte = formatLiveNumber(axisDays[i], 0);
           const cycle = [item.kind, dte === '—' ? '' : dte + 'd'].filter(Boolean).join(' · ');
@@ -2096,10 +2158,12 @@
           rowsHtml += '<tr' + (chosen ? ' aria-current="true" class="bg-sky-500/15"' : '') + '>' +
             '<td class="text-left"><button type="button" class="expiry-link" data-compare-expiry="' + expiry +
               '" aria-label="Inspect smile for ' + expiry + '">' + expiry + '</button>' + termNote(cycle) + '</td>' +
-            '<td class="text-sky-300">' + formatIv(ivArr[i]) + termNote(stamp) + termNote(item.closeLabel) + termNote(ivNote) + '</td>' +
+            '<td class="text-sky-300">' + formatIv(ivArr[i]) + termNote(quality[i], true) +
+              termNote(stamp) + termNote(item.closeLabel) + termNote(ivNote) + '</td>' +
             '<td class="text-violet-300">' + (c.reason ? escapeHtml(c.reason) : formatIv(c.egarch)) +
-              termNote(forecastNote) + (c.egarch != null && ivArr[i] === null ? termNote('Forecast only') : '') + '</td>' +
-            '<td class="text-purple-300">' + forwardVol + '</td>' +
+              termNote(forecastNote) + (c.egarch != null ? termNote(dates(c.training)) : '') +
+              (c.egarch != null && ivArr[i] === null ? termNote('Forecast only') : '') + '</td>' +
+            '<td class="text-purple-300">' + forwardVol + forwardNotes + '</td>' +
             '<td class="' + (vrp === null ? 'text-slate-400' : vrp >= 0 ? 'text-emerald-400' : 'text-rose-400') +
               '">' + spread + '</td>' +
             '<td>' + escapeHtml((view.strike ?? item.atm)?.toLocaleString('en-IN') ?? '—') +
@@ -2131,7 +2195,7 @@
             }
           ]
         };
-        termData.datasets.push({label:'EGARCH RV (%)',
+        termData.datasets.push({label:'EGARCH to expiry (%)',
           data:curve.map(c => c.egarch ?? null),
           pointStyle:curve.map(c => c.estimatedSessions ? 'triangle' : 'circle'),
           segment:{borderDash:ctx=>curve[ctx.p0DataIndex].estimatedSessions || curve[ctx.p1DataIndex].estimatedSessions ? [5,4] : undefined},
@@ -2217,7 +2281,7 @@
         const sameCount = progress && [1,3,4].every(i => progress[i] === progress[0]);
         if (sameCount) {
           strip.innerHTML = '<div class="shared-progress">Upstox median pending · <strong>' +
-            progress[0] + '/10</strong> matched closes per wing</div>';
+            progress[0] + '/10</strong> paired closes per delta</div>';
         } else {
           strip.innerHTML = progress ? ['10Δ P','25Δ P','Median','25Δ C','10Δ C'].map((label,i)=>{
             const n=progress[i], ready=n>=10;
@@ -2261,9 +2325,7 @@
         const subtitle = document.getElementById('zerodteSubtitle');
         const captureTime = r?.ivCapturedAt;
         const capture = istDayAndMinute(captureTime);
-        const listedWindow = r && window.IndexPilot?.sessionFor?.(activeSymbol,r.expiry);
-        const observedWindow = listedWindow === undefined ? r?.exchangeWindow : listedWindow;
-        const session = r && TradingSessions.expirySession(r.expiry,activeSymbol,observedWindow);
+        const session = deskExpirySession(r,activeSymbol);
         const {hours,start,end} = session || {};
         const onBreak = t => { const mins=(t/60000+330)%1440; return mins>=hours?.breakStart && mins<hours?.breakEnd; };
         const inSession = start <= Date.now() && Date.now() < end && !onBreak(Date.now());
@@ -2571,6 +2633,18 @@
           ...(Array.isArray(nfo.windows) ? {windows:nfo.windows.map(minutes)} : {})});
         const observed = TradingSessions.captureHours(dated, asOf);
         const localHours = observed || TradingSessions.session(sessionDay);
+        const expiryWindow = sym => {
+          const session = payload.exchange_session;
+          if (session?.exchanges) return session.exchanges[sym === 'SENSEX' ? 'BFO' : 'NFO'] ?? null;
+          if (session?.day === sessionDay) return session;
+          if (sym !== 'SENSEX' && dated?.day === sessionDay) {
+            const period = w => ({start:midnight + w.startMins*60000,end:midnight + w.endMins*60000});
+            return {...period(dated), ...(Array.isArray(dated.windows) ? {windows:dated.windows.map(period)} : {})};
+          }
+        };
+        const expiryEnd = (sym,expiry) => expiry === sessionDay
+          ? TradingSessions.expirySession(expiry,sym,expiryWindow(sym))?.end
+          : TradingSessions.expiryMillis(expiry,observed);
         const eventOK = (value, receipt, bse) => {
           const at = liveTimestamp(value), received = liveTimestamp(receipt);
           if (!(captured - 120000 <= at && at <= received && received <= captured)) return false;
@@ -2607,7 +2681,7 @@
           if (!isFinite(greeksAge) || greeksAge < recordAge || greeksAge > 120000) throw new Error('Stale chain Greeks');
           // Neither exchange supplied a publication time for the 22 December circulars.
           var dte = expiry.startsWith('2027-') && sessionDay <= '2026-12-22' ? NaN :
-            (TradingSessions.expiryMillis(expiry, observed) - captured) / 86400000;
+            (expiryEnd(sym,expiry) - captured) / 86400000;
           // Broker observations remain usable beyond the verified market-calendar horizon.
           // A model requiring an exact expiry clock still receives no time to expiry.
           if (expiry < sessionDay || (expiry === sessionDay && !(dte > 0))) return;
@@ -2695,19 +2769,11 @@
           var inputs = currentPricingInputs(sym, asOf);
           var futureDepth = futureQuote && futureQuote.depth || {};
           var bid = (futureDepth.buy || [])[0] || {}, ask = (futureDepth.sell || [])[0] || {};
-          let exchangeWindow;
-          if (expiry === sessionDay) {
-            const session = payload.exchange_session;
-            if (session?.exchanges) exchangeWindow = session.exchanges[sym === 'SENSEX' ? 'BFO' : 'NFO'] ?? null;
-            else if (session?.day === expiry) exchangeWindow = session;
-            else if (sym !== 'SENSEX' && dated?.day === expiry)
-              exchangeWindow = {start:midnight + dated.startMins*60000,end:midnight + dated.endMins*60000};
-          }
           const atmEvidence = !!(atm.cKey && atm.pKey && atm.uCallIv > 0 && atm.uPutIv > 0);
           const brokerAtmIv = atmEvidence ? (atm.uCallIv + atm.uPutIv) / 2 : null;
           var item = { rate: inputs.rate, dividend: inputs.dividend, symbol: sym, lotSize:lot, spotQuoteAt: spotQuote && spotQuote.timestamp,
             cashSpot: spotQuote ? liveNumber(spotQuote.last_price) : null, chainSpot: coherentSpot ? chainSpot : null,
-            exchangeWindow,
+            exchangeWindow:expiry === sessionDay ? expiryWindow(sym) : undefined,
             catalogueDay:payload.catalogue?.day,
             greeksAt:rec.chain_retrieved_at,
             futureBook: futureQuote ? {expiry, lotSize:future.lot_size, key:future.instrument_key, fBid:liveNumber(bid.price), fAsk:liveNumber(ask.price),
@@ -2740,7 +2806,7 @@
           if (expiry !== sessionDay) return;
           const previous = (marketCatalog[sym] || []).find(x => x.expiry === expiry &&
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
-          item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf);
+          item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf,true);
           const history = payload.expiry_iv_history, snap = item.expiryChain;
           // The current raw chain outranks the collector's cached tuple for
           // this minute. A missing grid must also mask any older cached point.
@@ -2825,7 +2891,7 @@
           if (!catalog[sym].length) throw new Error('Missing active chain for ' + sym);
           var metadata = payload.catalogue && payload.catalogue.indices && payload.catalogue.indices[sym];
           if (metadata && (metadata.option_expiries || []).some(function(exp) {
-            return (exp > sessionDay || TradingSessions.expiryMillis(exp, observed) > captured) && !seen[sym + '|' + exp];
+            return (exp > sessionDay || expiryEnd(sym,exp) > captured) && !seen[sym + '|' + exp];
           })) throw new Error('Incomplete expiry membership');
           history[sym] = combineDailyCaptures(REAL_HISTORICAL_1Y[sym] || [], payload.daily_history?.[sym], sessionDay);
           var base = catalog[sym][0];
@@ -2916,8 +2982,46 @@
         return changed;
       }
 
+      // One envelope can contain chains fetched at different times. Validate
+      // the entire group before advancing any clock, including on a source
+      // switch. Keep only the latest session's timestamps for each index.
+      const acceptedChainTimes = new Map();
+      function acceptChainTimes(next) {
+        const day = next.sessionDay, updates = new Map(), now = Date.now();
+        const older = () => { throw Object.assign(new Error('Older option chain'),{code:'OLDER_CHAIN'}); };
+        const start = Date.parse(day + 'T00:00:00+05:30');
+        const key = symbol => 'vl.market.chainTimes.v1.' + symbol;
+        for (const [symbol, rows] of Object.entries(next.catalog)) {
+          const times = {};
+          let stored;
+          try { stored = JSON.parse(localStorage.getItem(key(symbol))); } catch (_) {}
+          for (const prior of [acceptedChainTimes.get(symbol),stored]) {
+            if (!/^\d{4}-\d\d-\d\d$/.test(prior?.day) || prior.day < day) continue;
+            const midnight = Date.parse(prior.day + 'T00:00:00+05:30');
+            for (const [expiry,at] of Object.entries(prior.times || {})) {
+              if (/^\d{4}-\d\d-\d\d$/.test(expiry) && expiry >= day && Number.isSafeInteger(at) &&
+                  at >= midnight && at < midnight + 86400000 && at <= now) {
+                if (prior.day > day) older();
+                times[expiry] = Math.max(times[expiry] || 0,at);
+              }
+            }
+          }
+          for (const row of rows) {
+            const at = liveTimestamp(row.ivCapturedAt);
+            if (at < start || at < times[row.expiry]) older();
+            times[row.expiry] = at;
+          }
+          updates.set(symbol,{day,times});
+        }
+        for (const [symbol, clocks] of updates) {
+          acceptedChainTimes.set(symbol,clocks);
+          try { localStorage.setItem(key(symbol),JSON.stringify(clocks)); } catch (_) {}
+        }
+      }
+
       function applyMarketSnapshot(payload) {
         var next = normalizeLiveSnapshot(payload); // Validate and derive everything before committing state.
+        acceptChainTimes(next);
         TradingSessions.applyDated(next.observed, payload.retrieved_at);
         lastCloudBookCoverage = payload.option_book_coverage || null;
         lastCloudBookEnrichment = payload.enrichment_status || null;
@@ -2993,7 +3097,12 @@
               return false;
             }
             if (!validCloudCapture(payload)) throw new Error('Incomplete capture');
-            if (stamp < previous) { liveSnapshotAccepted = false; updateMarketClock(); lastCloudRefresh = {kind:'older'}; return false; }
+            if (stamp < previous) {
+              liveSnapshotAccepted = false;
+              lastCloudRefresh = {kind:'older'};
+              updateMarketClock();
+              return false;
+            }
             const fresh = isFreshValidatedCloudSnapshot(payload);
             lastCloudIntegrity = integrity;
             if (stamp === previous && loadedCloudCapture) {
@@ -3014,7 +3123,8 @@
             return true;
           })
           .catch(function(error) {
-            lastCloudRefresh = {kind:'unavailable',timedOut:error?.name==='TimeoutError'||error?.name==='AbortError'};
+            lastCloudRefresh = error?.code === 'OLDER_CHAIN' ? {kind:'older'} :
+              {kind:'unavailable',timedOut:error?.name==='TimeoutError'||error?.name==='AbortError'};
             liveSnapshotAccepted = false;
             updateMarketClock();
             return false;
@@ -3213,6 +3323,7 @@
           }
           payload = {...payload, closing_risk:closes, risk_metrics:risk};
           const next = normalizeLiveSnapshot(payload, keys);
+          acceptChainTimes(next);
           TradingSessions.applyDated(next.observed, payload.retrieved_at);
           const expiry = currentRow()?.expiry;
           Object.assign(marketCatalog, next.catalog);
@@ -3246,6 +3357,7 @@
         function refreshVisibleDesk() {
           if (!visibleOptions()) return;
           checkDeskRollover();
+          updateMarketClock();
           pollMarketDesk(true);
           refreshPublications();
         }
@@ -3257,7 +3369,8 @@
         window.addEventListener('pageshow',event => { if (event.persisted) refreshVisibleDesk(); });
         // Expire the badge locally. This timer never polls either collector.
         setInterval(function() {
-          if (!document.hidden && document.getElementById('marketClockText')?.textContent === 'Live quotes') updateMarketClock();
+          if (!document.hidden && (Date.now() >= expiryDeadline ||
+              document.getElementById('marketClockText')?.textContent === 'Live quotes')) updateMarketClock();
         }, 1000);
         setInterval(function() {
           checkDeskRollover();

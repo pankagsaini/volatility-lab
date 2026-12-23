@@ -48,4 +48,102 @@ for(const [symbol,near,far,count,estimate] of [
     assert.equal(at(available,bad).egarch,null);
   }
 }
-console.log('Term forecasts verified for five indices, including dated estimates and release boundaries.');
+// The 23 December NIFTY close gives opposite orderings for the full and
+// interval forecasts. Exercise the displayed values with their actual dates.
+const html=fs.readFileSync(path.join(__dirname,'../../docs/index.html'),'utf8');
+function inline(name) {
+  const i=html.indexOf('      function '+name+'(');
+  assert(i>0,name);
+  return html.slice(i,html.indexOf('\n      }',i)+8);
+}
+const asOf='2026-12-23', captured=asOf+'T15:45:37+05:30', releaseAt=asOf+'T23:49:48+05:30';
+const currentTime=Date.parse('2026-12-24T02:30:00+05:30');
+const expires=['2026-12-29','2027-01-05','2027-01-12'];
+const expiries=expires.map((expiry,i)=>({expiry,training_through:asOf,as_of:asOf+'T15:45:00+05:30',
+  sessions:[3,8,13][i],egarch:[11.2151219,12.2044319,12.7485087][i]}));
+const state={forecasts:{NIFTY:{training_through:asOf,generated_at:releaseAt,expiries}}};
+const charts=new Function(script('trading-sessions')+script('options-charts')+';return OptionsCharts')();
+const [,near,far]=expiries.map(item=>charts.latestForecast(state,'NIFTY',item,currentTime));
+const matched=charts.intervalForecast(near,far);
+assert.equal(matched.sessions,5);
+assert(Math.abs(matched.egarch-13.573745974842637)<1e-10);
+assert.equal(charts.intervalForecast(undefined,far),null);
+assert.equal(charts.intervalForecast(near,undefined),null);
+for(const bad of [{sessions:8},{sessions:7},{sessions:null},{estimatedSessions:13},{egarch:null},{egarch:5},
+  {generated:far.generated+1},{generated:null},{available:releaseAt},{training:'2026-12-22'},{reason:'Timing unverified'}]){
+  assert.equal(charts.intervalForecast(near,{...far,...bad}),null,JSON.stringify(bad));
+}
+// Historical quote-time receipts can have the same training date but
+// different release times. An older receipt without counts remains usable
+// for its published cumulative value only.
+const receipt={training:asOf,generated_at:releaseAt,available_at:'2026-12-24T09:30:00+05:30',
+  values:{[expires[1]]:near.egarch,[expires[2]]:far.egarch},sessions:{[expires[1]]:8,[expires[2]]:13}};
+const received=(expiry,release)=>charts.comparison({},'NIFTY',{expiry,ivCapturedAt:'2026-12-24T10:00:00+05:30'},
+  {forecastAt:()=>release});
+const first=received(expires[1],receipt);
+assert.deepEqual(charts.intervalForecast(first,received(expires[2],receipt)),matched);
+for(const changes of [{sessions:undefined},{generated_at:asOf+'T23:49:49+05:30'},{available_at:'2026-12-24T09:31:00+05:30'}]) {
+  const second=received(expires[2],{...receipt,...changes});
+  assert.equal(second.egarch,far.egarch);
+  assert.equal(charts.intervalForecast(first,second),null);
+}
+
+const node={k:25550,cLtp:100,pLtp:100,cBid:99,pBid:99,cAsk:101,pAsk:101,cBidQty:50,pBidQty:50,
+  cAskQty:50,pAskQty:50,cTradeAt:captured,pTradeAt:captured,cQuoteAt:captured,pQuoteAt:captured};
+function quality(changes,centerFlag=false) {
+  return charts.termQuality({atm:25500,chain:[{k:25500},{...node,...changes}]},{strike:25550,centerFlag});
+}
+assert.equal(quality({}),'');
+assert.equal(quality({},true),'Indicative');
+assert.equal(quality({cBid:98.5,cAsk:101.5}),'');
+assert.match(quality({pAsk:104}),/Wide spread >3%/);
+assert.match(quality({cTradeAt:null}),/Undated LTP/);
+assert.match(quality({pSmileIssue:'Old trade',pTradeAt:null}),/Old LTP/);
+assert.match(quality({pQuoteAt:null}),/Book unverified/);
+assert.match(quality({cBid:90,cLtp:103}),/Wide spread >3% · LTP outside book/);
+assert.match(quality({pSmileIssue:'Outside book',pTradeAt:null}),/LTP time unverified/);
+
+const elements={};
+const display=new Function('OptionsCharts','state','elements','Date',
+  ['escapeHtml','shortDeskDate','formatLiveNumber','chartNumber','formatIv','fmtIstClockMin','istDayAndMinute',
+    'liveTimestamp','forwardInterval','termNote','termForwardMark','renderTab2Term'].map(inline).join('\n')+`
+  const window={innerWidth:390,VL_PUBLIC_STATE:state},activeSymbol='NIFTY',eod=null;
+  const document={getElementById:id=>elements[id]??={}};
+  const DeskSurface={display:r=>({strike:r.atm,raw:r.brokerAtmIv}),forwardMark:r=>r.verified};
+  const currentRow=()=>rows[0],researchExpiries=()=>rows,snapshotRow=r=>r;
+  const displayedClosingRisk=()=>({}), observedSpread=()=>null, displayExpiryDays=r=>Math.round(r.dte);
+  const chartOpts=()=>({scales:{x:{ticks:{}},y:{}},plugins:{tooltip:{}}}),updateOrCreateChart=()=>null;
+  const missingAtmIv=()=>'IV pair unavailable';
+  let termChart,rows;
+  return {mark:termForwardMark,render(items){rows=items;renderTab2Term();return elements.expiryComparisonBody.innerHTML;}};`
+)(charts,state,elements,class extends Date {static now(){return currentTime;}});
+const rows=expires.map((expiry,i)=>({expiry,ivCapturedAt:captured,sessionDate:asOf,snapshotId:captured,
+  atm:node.k,chain:[{...node}],brokerAtmIv:[9.93,11.22,11.845][i],dte:[6,13,20][i]-.010852083333333}));
+const table=()=>Array.from(display.render(rows).matchAll(/<tr[^>]*>(.*?)<\/tr>/g),
+  tr=>Array.from(tr[1].matchAll(/<td[^>]*>(.*?)<\/td>/g),td=>td[1].replace(/<[^>]+>/g,' ')));
+assert.match(html,/Broker IV annualization is unverified/);
+assert.match(display.mark({...rows[0],verified:{source:'Future',value:25681.55}}),/^25681\.6/);
+let rendered=table();
+assert.equal(rendered[2].length,7);
+assert.match(rendered[2][2],/12\.75%.*13 sessions.*23 Dec – 12 Jan/);
+assert.match(rendered[2][3],/12\.92%.*5 Jan – 12 Jan.*EGARCH 13\.57%.*5 sessions/);
+assert.doesNotMatch(rendered[2][3],/Indicative|premium|discount/i);
+rows[1].chain[0].cLtp=105;
+rendered=table();
+assert.match(rendered[1][1],/11\.22%.*LTP outside book/);
+for(const i of [1,2]) assert.match(rendered[i][3],/Indicative inputs/);
+rows[1].brokerAtmIv=null;
+rendered=table();
+assert.equal(rendered[1][3],'—');
+assert.equal(rendered[2][3],'—');
+assert.match(rendered[2][2],/12\.75%/);
+rows[1].brokerAtmIv=11.22;
+rows[1].ivCapturedAt=asOf+'T15:44:37+05:30';
+assert.match(table()[2][3],/^—.*Unmatched quotes/);
+rows[1].ivCapturedAt=captured;
+rows[1].snapshotId=asOf+'T15:45:38+05:30';
+assert.match(table()[2][3],/^—.*Unmatched quotes/);
+rows[1].snapshotId=captured;
+expiries[1].sessions++;
+assert.match(table()[2][3],/12\.92%.*EGARCH —/);
+console.log('Term horizons, release boundaries, quote warnings, rounding and gaps verified.');

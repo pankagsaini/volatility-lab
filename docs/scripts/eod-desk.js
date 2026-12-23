@@ -39,7 +39,12 @@ function createEodDesk(math) {
       (!row.exchangeListing || row.expiry >= sessionDay));
   }
   function setHistory(data) {
-    if (data?.schema === 1 && data.source === 'Dhan closing-minute IV') { seed = data.series || {}; listed = data.listed || {}; }
+    if (data?.schema !== 1 || data.source !== 'Dhan closing-minute IV') return;
+    seed = data.series || {};
+    // Use only valid listed dates. If the catalogue ends early, keep the mark unverified.
+    listed = Object.fromEntries(Object.entries(data.listed || {}).map(([sym, dates]) => [sym,
+      (Array.isArray(dates) ? dates : []).filter(d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) &&
+        Number.isFinite(Date.parse(d)) && new Date(d).toISOString().slice(0,10) === d).sort()]));
   }
   function history(sym, surface) {
     const now = Date.now(), today = new Date(now+19800000).toISOString().slice(0,10);

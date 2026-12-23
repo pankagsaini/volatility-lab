@@ -113,7 +113,7 @@ const OptionsCharts = (() => {
       return {reason:'Latest close pending'};
     const generated = generatedAt(state, symbol);
     if (!(stamp(record.as_of) <= generated && generated <= now)) return {reason:'Release time unverified'};
-    return {training:completed, egarch:estimated ? record.estimated_egarch : record.egarch,
+    return {training:completed, generated, sessions:record.sessions, egarch:estimated ? record.estimated_egarch : record.egarch,
       estimatedSessions:estimated ? record.estimated_sessions : null};
   }
   function comparison(state, symbol, row, archive, verifiedAt = Date.now()) {
@@ -128,7 +128,8 @@ const OptionsCharts = (() => {
     if (expired) return {iv,egarch:null,egarchGap:null,reason:'Expiry passed',context:'Expiry passed'};
     const release = !standalone && archive?.forecastAt(symbol, row.expiry, sessionDay, captured);
     if (release) return {iv, egarch:release.values?.[row.expiry] ?? release.estimates[row.expiry], context,
-      training:release.training, available:release.available_at, egarchGap:null,
+      training:release.training, generated:stamp(release.generated_at), available:release.available_at, egarchGap:null,
+      sessions:release.values?.[row.expiry] ? release.sessions?.[row.expiry] : null,
       estimatedSessions:release.estimates?.[row.expiry] ? release.sessions[row.expiry] : null};
     const seen = state?.forecasts?.[symbol]?.observed_at ?? state?.forecastObservedAt;
     if (standalone) {
@@ -149,7 +150,42 @@ const OptionsCharts = (() => {
     }
     const egarch = blocked ? null : estimated ? record.estimated_egarch : record.egarch;
     return {iv, egarch, reason:blocked, context:blocked || context, estimatedSessions:!blocked && estimated ? record.estimated_sessions : null,
-      training:!blocked ? record.training_through : null, egarchGap:null}; // Broker annualization is unverified.
+      training:!blocked ? record.training_through : null, generated:!blocked ? generated : null,
+      sessions:!blocked ? record.sessions : null, egarchGap:null}; // Broker annualization is unverified.
   }
-  return {smile, strikeSmile, straddleSeries, latestForecast, tooltipName, forecast, comparison};
+  // Subtract cumulative variance only within one verified release. The caller
+  // supplies adjacent listed expiries, never the next nonempty observation.
+  function intervalForecast(near, far) {
+    if (!near?.training || near.training !== far?.training || !Number.isFinite(near.generated) ||
+        near.generated !== far.generated || near.available !== far.available ||
+        ![near,far].every(c => !c.reason && !c.estimatedSessions && positive(c.egarch) &&
+          Number.isInteger(c.sessions) && c.sessions > 0)) return null;
+    const sessions = far.sessions - near.sessions;
+    const variance = far.sessions * far.egarch ** 2 - near.sessions * near.egarch ** 2;
+    return sessions > 0 && positive(variance) ? {egarch:Math.sqrt(variance / sessions), sessions} : null;
+  }
+
+  // Inspect the displayed strike, which can differ from the chain's spot ATM.
+  // A trade or book warning does not replace the captured pair of broker IVs.
+  function termQuality(row, view) {
+    const node = row.chain?.find(n => n.k === (view.strike ?? row.atm));
+    if (!node) return 'Quotes unverified';
+    const issues = new Set();
+    for (const p of ['c','p']) {
+      const bid = node[p+'Bid'], ask = node[p+'Ask'], price = node[p+'Ltp'];
+      const book = positive(bid) && positive(ask) && ask > bid;
+      const issue = node[p+'SmileIssue'];
+      if (node[p+'Wide'] || (book && 200*(ask-bid)/(ask+bid) > 3)) issues.add('Wide spread >3%');
+      if (issue === 'Outside book' || (book && positive(price) && (price < bid || price > ask))) issues.add('LTP outside book');
+      if (!book || !node[p+'QuoteAt'] || !positive(node[p+'BidQty']) || !positive(node[p+'AskQty'])) issues.add('Book unverified');
+      if (!positive(price) || issue === 'No trade') issues.add('No trade');
+      else if (issue === 'Old trade') issues.add('Old LTP');
+      // The parser can reject an old timestamp while giving an outside-book
+      // warning precedence. Do not claim that the source omitted a timestamp.
+      else if (!node[p+'TradeAt']) issues.add(issue === 'Outside book' ? 'LTP time unverified' : 'Undated LTP');
+    }
+    if (!issues.size && (view.centerFlag || view.marks?.[2]?.flag)) issues.add('Indicative');
+    return [...issues].join(' · ');
+  }
+  return {smile, strikeSmile, straddleSeries, latestForecast, tooltipName, forecast, comparison, intervalForecast, termQuality};
 })();

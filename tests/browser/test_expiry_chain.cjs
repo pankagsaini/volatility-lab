@@ -14,6 +14,24 @@ const snap=get(rec);
 assert.equal(snap.at,open+2000);
 assert.equal(snap.atm,25250,'At the midpoint the lower listed strike wins');
 assert.equal(snap.iv,16);
+{
+  const test=structuredClone(rec);
+  const atm=test.data.find(r=>r.strike_price===25250);
+  const at=open+2000;
+  const inspect=()=>capture(test,'NIFTY',day,iso(open+8000),true).rows[10];
+  Object.assign(atm.call_options.market_data,{last_trade_time:at-500});
+  assert.match(inspect().callNote,/Undated/,'Do not date chain LTP using a different record');
+  const md=atm.call_options.chain_market_data;
+  Object.assign(md,{bid_price:10.45,ask_price:10.55,last_trade_time:at-501});
+  assert.equal(inspect().callNote,'');
+  md.last_trade_time=at-14400000;
+  assert.equal(inspect().callNote,'Old trade');
+  Object.assign(md,{last_trade_time:at+1,bid_price:11,ask_price:11.05});
+  assert.equal(inspect().callNote,'Undated · Outside book');
+  assert.equal(inspect().call[1],10.5);
+  assert.equal(get(test).iv,snap.iv);
+  assert(!Object.hasOwn(get(test).rows[10],'callNote'),'archive shape stays unchanged');
+}
 for (const key of [undefined, '', '  ', 'NSE_FO|PE']) {
   const invalid=structuredClone(rec);
   invalid.data.find(r=>r.strike_price===25250).call_options.instrument_key=key;

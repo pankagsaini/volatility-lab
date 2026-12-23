@@ -39,12 +39,13 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-c
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8'),web);
 for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black76Greeks', 'black76Price',
   'black76IvDec', 'black76Iv', 'currentPricingInputs', 'relativeBookSpread', 'selectOptionPricing', 'enrichItemWithBlack76', 'liveNumber', 'liveTimestamp', 'liveBookValid',
-  'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'currentRow', 'snapshotRow', 'getMarketSessionState', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
+  'liveDeltaIv', 'capturedDeltaIv','validCloudCapture','showCaptureState','combineDailyCaptures','applyClosingRisk','normalizeLiveSnapshot', 'acceptChainTimes', 'currentRow', 'snapshotRow', 'getMarketSessionState', 'isFreshValidatedCloudSnapshot', 'applyMarketSnapshot', 'rememberMarketSnapshot', 'restoreMarketSnapshot', 'syncLiveCloudSnapshot',
   'publishedLot','acceptPublishedLots','completePrimaryLots',
   'istDayAndMinute','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','syncDeskExpiry']) {
   vm.runInContext(browserFunction(name), web);
 }
 web.publishedLots=null;
+web.acceptedChainTimes=new Map();
 web.AbortSignal=AbortSignal;
 vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnapshot()'),
   html.indexOf('      function syncLiveCloudSnapshot(')),web);
@@ -52,10 +53,16 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
 {
   const stamp=new Date(now).toISOString(), elements={};
   const clock=vm.createContext({Date:Clock,activeSymbol:'NIFTY',window:{},liveTimestamp:Date.parse,
-    getMarketSessionState:()=>({isOpen:true}), currentRow:()=>null,liveSnapshotAccepted:false,snapshotSource:'archive',
+    getMarketSessionState:()=>({isOpen:true,day:'2026-11-13'}), currentRow:()=>null,liveSnapshotAccepted:false,snapshotSource:'archive',
     lastCloudRefresh:{kind:'loading'},document:{getElementById(id){return elements[id] ||= {};}},
     setLiveCaptureIntegrity(message){elements.integrity=message;}});
-  vm.runInContext(browserFunction('updateMarketClock'),clock);
+  for (const file of ['trading-sessions.js','desk-surface.js'])
+    vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts',file),'utf8'),clock);
+  Object.assign(clock,{expiryDeadline:undefined,expiryTimer:null,setTimeout(){},clearTimeout(){}});
+  for (const name of ['deskExpirySession','syncExpiryCutoff','updateMarketClock']) vm.runInContext(browserFunction(name),clock);
+  const synced={ivCapturedAt:stamp,greeksAt:stamp,spotQuoteAt:stamp,snapshotId:stamp,sessionDate:'2026-11-13',
+    atmEvidence:true,spot:25000,atm:25000,expiry:'2026-11-17',
+    chain:[{k:25000,cKey:'call',pKey:'put',uCallIv:20,uPutIv:21,cQuoteAt:stamp,pQuoteAt:stamp}]};
   clock.updateMarketClock();
   assert.match(elements.integrity,/Awaiting option capture/);
   clock.snapshotSource='saved';
@@ -72,7 +79,7 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
   assert.match(elements.marketClockText.textContent,/quotes not live/);
   clock.showCaptureState=()=>{};
   clock.lastCloudIntegrity={};
-  clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:true});
+  clock.currentRow=()=>synced;
   clock.updateMarketClock(new Date(now+59000));
   assert.equal(elements.marketClockText.textContent,'Live quotes');
   assert.match(elements.snapshotAsOf.textContent,/^Live · /);
@@ -87,10 +94,10 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
   assert.equal(elements.integrity,'');
   assert.match(elements.snapshotAsOf.textContent,/^Snapshot · /);
   delete clock.window.IndexPilot;
-  clock.getMarketSessionState=()=>({isOpen:true});
+  clock.getMarketSessionState=()=>({isOpen:true,day:synced.sessionDate});
   for(const extra of [{atmEvidence:undefined},{spotQuoteAt:new Date(now-60000).toISOString()},
       {ivCapturedAt:new Date(now+1).toISOString()}]) {
-    clock.currentRow=()=>({ivCapturedAt:stamp,spotQuoteAt:stamp,atmEvidence:true,...extra});
+    clock.currentRow=()=>({...synced,...extra});
     clock.updateMarketClock(new Date(now));
     assert.match(elements.marketClockText.textContent,/quotes not live/);
   }
@@ -510,6 +517,7 @@ cloud.apiAll_ = requests => requests.map(req => {
 }
 
 async function main() {
+  await require('./test_quote_clock.cjs')();
   // Exercise capture_ itself through the data-only collector, with documented response shapes.
   const report = cloud.capture_('snapshot');
   const status = JSON.parse(properties.get('LAST_SNAPSHOT'));
