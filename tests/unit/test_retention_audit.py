@@ -83,6 +83,24 @@ def test_do_not_credit_an_empty_baseline_or_incomplete_guard():
                 audit.compare(sealed(), row)
 
 
+def test_prior_day_usage_does_not_break_a_complete_evening_baseline(tmp_path):
+    db = SimpleNamespace(storage={'largestBytes':196026368, 'allocatedBytes':659996672},
+                         calls=55, reads=25601, writes=0, read=None, query=None)
+    def usage(q, day):
+        return dict(day=day, status='available', d1ReadWarning=True, retentionErrors=0)
+    report = audit.observe(BEFORE, audit.BEFORE, db, lambda *args: sealed(), usage)
+    assert report['alerts'] == [] and '2026-12-21' in report['warnings'][0]
+    path = tmp_path/'report.json'
+    path.write_text(json.dumps(dict(report, run=77, finished=BEFORE.isoformat())))
+    base = audit.predecessor(path, TARGET, 77)
+    morning = audit.observe(AFTER, audit.AFTER, db, lambda *args: sealed(0), usage, base)
+    assert morning['alerts'] and morning['evidence'] == 'review_required'
+    assert morning['removed'] == dict.fromkeys(audit.SYMBOLS, 6)
+    db.storage['largestBytes'] = 400_000_000
+    unsafe = audit.observe(BEFORE, audit.BEFORE, db, lambda *args: sealed(), usage)
+    assert unsafe['alerts'] and unsafe['warnings']
+
+
 def test_realistic_pair_and_denied_metrics():
     db = SimpleNamespace(storage={'largestBytes':204439552,'allocatedBytes':648404992},
                          calls=22, reads=13668, writes=0, read=None, query=None)
