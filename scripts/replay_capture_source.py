@@ -82,7 +82,7 @@ class ReplayReader(DriveReader):
         }
         if folder.get("driveId"):
             params.update(corpora="drive", driveId=folder["driveId"])
-        seen, tokens = {}, set()
+        seen, tokens, empty = {}, set(), set()
         while True:
             page = self._metadata("", params)
             if page.get("incompleteSearch") or not isinstance(page.get("files"), list):
@@ -90,6 +90,15 @@ class ReplayReader(DriveReader):
             for row in page["files"]:
                 name = row["name"]
                 if not SNAPSHOT_NAME.fullmatch(name) or not lower <= name[:10] <= upper:
+                    continue
+                # Drive can leave an empty object after an interrupted upload.
+                # Require independent agreement on zero length. Never download
+                # it, count it as a minute or let it mask a real same-name file.
+                if (row.get("size") in ("0", 0) and type(row["size"]) in (str, int)
+                        and row.get("md5Checksum") == md5(b"", usedforsecurity=False).hexdigest()
+                        and DRIVE_ID.fullmatch(row["id"])):
+                    day_string(name[:10])
+                    empty.add(name)
                     continue
                 capture = checked_capture(row)
                 previous = seen.get(name)
@@ -109,6 +118,11 @@ class ReplayReader(DriveReader):
             tokens.add(token)
             params["pageToken"] = token
         days = {}
+        for name in sorted(empty):
+            status = "separate nonempty copy listed" if name in seen else "no usable copy listed"
+            print(f"::warning::Excluded empty capture {name} ({status})", flush=True)
+        if empty and not seen:
+            raise ValueError("Only empty captures in requested archive window")
         for name, c in sorted(seen.items()):
             days.setdefault(name[:10], []).append(dict(name=name, id=c.file_id, size=c.size, md5Checksum=c.md5))
         return days

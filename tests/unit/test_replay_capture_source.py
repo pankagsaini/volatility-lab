@@ -75,6 +75,27 @@ def test_inventory_fails_closed(monkeypatch, pages, error):
         reader.inventory(DAY, DAY)
 
 
+def test_empty_drive_objects_leave_real_gaps_and_allow_verified_peers(monkeypatch, capsys):
+    private = "private-object-id"
+    empty = row("092126", id=private, size="0", md5Checksum=md5(b"", usedforsecurity=False).hexdigest())
+    other = row("092328", size="0", md5Checksum=empty["md5Checksum"])
+    peer = row("092328", id="nonempty")
+    later = row("092428")
+    reader, _ = listing(monkeypatch, {"files": [later, other], "nextPageToken": "more"},
+                        {"files": [peer, empty]})
+    assert reader.inventory(DAY, DAY) == {DAY: [dict(f, size=len(PAYLOAD)) for f in (peer, later)]}
+    warnings = capsys.readouterr().out
+    assert warnings.count("::warning::") == 2 and private not in warnings
+    assert "no usable copy" in warnings and "separate nonempty" in warnings
+    with pytest.raises(ValueError, match="Only empty"):
+        listing(monkeypatch, {"files": [empty]})[0].inventory(DAY, DAY)
+    for bad in (dict(empty, size=False), dict(empty, id="../bad"), dict(empty, md5Checksum="")):
+        with pytest.raises(ValueError):
+            listing(monkeypatch, {"files": [bad, later]})[0].inventory(DAY, DAY)
+    with pytest.raises(ValueError, match="size"):
+        source.checked_capture(empty)
+
+
 def test_fetch_retries_interruption_and_reuses_only_verified_files(tmp_path, monkeypatch):
     reader = source.ReplayReader("folder", "token")
     calls = []

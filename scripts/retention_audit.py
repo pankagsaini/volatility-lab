@@ -240,8 +240,15 @@ def observe(now, cron, reader, snapshot, usage, base=None):
     day = (now.astimezone(timezone.utc).date()-DAY).isoformat()
     metrics = usage(reader.query, day)
     report['usage'] = metrics
+    # Evening analytics describe the previous UTC day. Keep that incident
+    # visible without discarding a valid, read-only baseline for tonight.
+    warnings = []
     if any(metrics.get(k) for k in ('d1ReadWarning', 'd1WriteWarning', 'workerWarning', 'retentionErrors')):
-        errors.append('Provider usage warning or overnight execution errors')
+        if phase == 'before' and metrics.get('day') == day:
+            warnings.append(f'Previous UTC day {day} had provider usage warnings or retention errors')
+        else:
+            errors.append('Provider usage warning or overnight execution errors')
+    report['warnings'] = warnings
     report['alerts'] = errors
     report['evidence'] = evidence(report)
     return report
@@ -289,6 +296,9 @@ def run():
                 print(f"- {k} · {value if value is not None else 'unknown'}", file=out)
         for alert in result['alerts']:
             print(f'- {alert}', file=out)
+        for warning in result['warnings']:
+            print(f'- {warning}', file=out)
+            print('::warning::'+warning)
     if result['phase'] == 'after' and result['evidence'] != 'removal_and_usage_verified':
         print('::warning::No joint confirmation of removal and usage. Review the evidence summary.')
     if result['usage']['status'] != 'available':
