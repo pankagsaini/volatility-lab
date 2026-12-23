@@ -72,13 +72,36 @@ assert.equal(reading(monthly).strike,10100);
   // distant gap has no bearing on the verified local interval.
   assert(reading(without(25650)).gridGap);
   assert.equal(reading(without(25450)).strike,25700);
+  // Losing alternate strikes looks like a valid wider segment. Exercise
+  // both directions and retain the verified spot pair on every rejection.
+  const extended={...sample,chain:Array.from({length:25},(_,i)=>({
+    ...sample.chain[(i+8)%11],k:25150+50*i,cKey:'c'+i,pKey:'p'+i
+  }))};
+  for(const missing of [[25700,25800],[25600,25700],[25700,25800,25900],
+    [25500,25600,25700,25800,25900],[25650,25750],[25650,25700,25800,25850]]) {
+    const gap=reading({...extended,chain:extended.chain.filter(n=>!missing.includes(n.k))});
+    assert(gap.gridGap, 'Unexpected forward with missing strikes '+missing);
+    assert.equal(gap.forward,null);
+    assert.equal(gap.strike,25550);
+    assert.equal(gap.marks[2].iv,16);
+  }
   assert(variant(r=>r.chain.splice(6,1)).gridGap,'Parity must apply the same check');
+  const sparseWeekly=variant(r=>{ r.chain=r.chain.filter(n=>n.k!==10050 && n.k!==10150); });
+  assert(sparseWeekly.gridGap);
+  assert.equal(sparseWeekly.forward,null);
+  assert.equal(sparseWeekly.strike,10000);
+  assert.equal(sparseWeekly.marks[2].iv,16);
   const check=(strikes,fBid,fAsk)=>reading({...monthly,
     chain:strikes.map((k,i)=>({...monthly.chain[i],k})).reverse(),
     futureBook:{...monthly.futureBook,fBid,fAsk}});
   const irregular=[9900,9950,10000,10100,10200,10300];
   assert.equal(check(irregular,10051,10053).strike,10100,'Supported wider segment');
   assert.equal(check(irregular,10048,10049.95).strike,10000);
+  assert.equal(check([9900,9950,10000,10100,10200],10051,10053).forward,null,'Unconfirmed wider edge');
+  assert.equal(check([9800,9900,10000,10050,10100],9946,9948).forward,null,'Unconfirmed lower edge');
+  assert.equal(check([9700,9800,9900,10000,10050,10100],9946,9948).strike,9900);
+  assert.equal(check([9900,10000,10100],10051,10053).strike,10100,'Uniform 100-point grid');
+  assert.equal(check([9900,9925,9950,10000,10100,10200,10300,10350],10051,10053).forward,null,'Multi-tier hole');
   assert.equal(check(irregular,10050,10051).forward,null,'Touch lower midpoint');
   assert.equal(check(irregular,10049,10050).forward,null,'Touch upper midpoint');
   assert.equal(check(irregular,10049,10051).forward,null,'Span midpoint');
