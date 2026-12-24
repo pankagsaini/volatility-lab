@@ -260,6 +260,24 @@ def pending(item, same_day):
     return set(item["wanted"]) - checked
 
 
+def checkpoint_counts(items):
+    """Partition each planned minute once. Retry exhaustion is not a candle."""
+    totals = dict(planned=0, validated=0, pending=0, unverified=0, expired=0, empty=0)
+    for item in items:
+        wanted = set(item["wanted"])
+        totals["planned"] += len(wanted)
+        seen = set()
+        for label, field in (("validated", "bars"), ("expired", "skippedExpired"),
+                             ("unverified", "unverifiedMinutes"), ("empty", "empty")):
+            subset = wanted.intersection(item.get(field, ()))
+            if seen.intersection(subset):
+                raise ValueError("Conflicting candle checkpoint evidence")
+            seen.update(subset)
+            totals[label] += len(subset)
+        totals["pending"] += len(wanted - seen)
+    return totals
+
+
 def skip_expired(state, today):
     """Retain previously downloaded bars and distinguish skips from broker empties."""
     skipped = 0
@@ -347,6 +365,15 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
                     continue
                 state["historyReady"] = True
             received = {t: v for t, v in (bars or {}).items() if t in wanted}
+            # A later request for this same instrument and historical date
+            # can include bars absent on both prior attempts. Only take
+            # validated bars from that request. Never queue another call.
+            if day != today and bars and item.get("unverifiedMinutes"):
+                unknown = set(item["unverifiedMinutes"])
+                proved = (unknown & set(item["wanted"]) & bars.keys()) - set(item.get("skippedExpired", ()))
+                if proved:
+                    item["unverifiedMinutes"] = sorted(unknown - proved)
+                    received.update({t: bars[t] for t in proved})
             item["bars"].update(received)
             missing = wanted - received.keys()
             if today == day:
@@ -441,6 +468,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     unfinished = {(day, sym) for day, _, sym, *_ in tasks}
     incomplete = set()
     inspected = set()
+    checkpoints = {}
     latest_requested = False
     budget, blocked, problems = [request_limit], set(), []
     with ExitStack() as stack, ThreadPoolExecutor(max_workers=BATCH_SIZE) as pool:
@@ -529,11 +557,14 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             if skipped:
                 print(f"{sym} {day}: skipped {skipped} expired contracts", flush=True)
             values = state["instruments"].values()
+            prior_count = checkpoint_counts(values)
             before = budget[0]
             cutoff = datetime.now(IST) if phase == "index" else prepared[day, sym]
             failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase,
                                retry_cutoff=cutoff)
             inspected.add((day, sym))
+            first = checkpoints.get((day, sym), (prior_count,))[0]
+            checkpoints[day, sym] = first, checkpoint_counts(values)
             unknown = sum(len(set(v["wanted"]).intersection(v.get("unverifiedMinutes", ()))) for v in values)
             unmapped = len(state.get("minutesWithoutContractMap", ()))
             excluded = sum(len(set(v["wanted"]).intersection(v.get("skippedExpired", ()))) for v in values)
@@ -583,6 +614,12 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 latest_requested |= day == latest
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
+    for (day, sym), (initial, final) in sorted(checkpoints.items()):
+        gain = final["validated"] - initial["validated"]
+        report += (f"\n\n{day} {sym} · {final['planned']} planned instrument-minutes, "
+                   f"{final['validated']} broker bars ({gain} added this run), "
+                   f"{final['pending']} pending, {final['unverified']} unverified after retries, "
+                   f"{final['expired']} expired skips, {final['empty']} empty. IV unchanged.")
     remaining = {sym for day, sym in unfinished if day == latest}
     output = os.getenv("GITHUB_OUTPUT")
     if "window" in blocked:

@@ -180,6 +180,11 @@ def test_archive_credentials_are_role_scoped_and_no_fallback(monkeypatch):
         grant('reader')
     fixture = dict(role='reader', refresh_token='fixture', client_id='offline', client_secret='fixture')
     monkeypatch.setenv('VL_ARCHIVE_READER', json.dumps(fixture))
+    for mode in ('', 'legacy'):
+        monkeypatch.setenv('VL_DRIVE_MODE', mode)
+        with pytest.raises(ValueError, match='mixed'):
+            grant('reader')
+    monkeypatch.setenv('VL_DRIVE_MODE', 'isolated')
     monkeypatch.setenv('VL_ARCHIVE_WRITER', json.dumps(dict(fixture, role='writer')))
     with pytest.raises(ValueError, match='reused'):
         grant('writer')

@@ -218,6 +218,7 @@ expiryToday='2026-12-10'; shorterBfo=true;
   context.captureSessionMinute();
   missingSensexExpiry=null;
   const file=JSON.parse(files.at(-1)), kept=file.archive_only.records;
+    require('./test_secondary_archive.cjs')(file);
   assert.equal(file.status,'partial');
   assert.deepEqual(kept.map(r=>r.label),['SENSEX|'+expiryToday]);
   assert.equal(kept[0].reason,'incomplete_expiries');

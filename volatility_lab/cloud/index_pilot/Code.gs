@@ -67,9 +67,9 @@ function pilotCatalogue_(day, props = PropertiesService.getScriptProperties()) {
   if (previous && previous.day === day && Object.keys(previous.indices).length === Object.keys(PILOT_INDEX).length) return previous;
   const indices = {};
   const symbols = Object.keys(PILOT_INDEX);
-  const contracts = brokerBatch_(symbols.map(sym => ({path:'option/contract', params:{instrument_key:PILOT_INDEX[sym]}})), true);
+  const contracts = brokerBatch_(symbols.map(sym => ({path:'option/contract', params:{instrument_key:PILOT_INDEX[sym]}})), true, props);
   const futures = brokerBatch_(symbols.map(sym => ({path:'instruments/search', params:{query:sym, segments:'FUT',
-    exchanges:sym === 'SENSEX' ? 'BSE' : 'NSE', records:30}})), true);
+    exchanges:sym === 'SENSEX' ? 'BSE' : 'NSE', records:30}})), true, props);
   symbols.forEach((sym,i) => {
     if (!Array.isArray(contracts[i])) return;
     const specs = {};
@@ -568,7 +568,7 @@ function captureSessionWorker_(props, started) {
       });
       if (!reserved) return;
       try {
-        const [rows] = brokerBatch_([{path:'market/timings/'+day}]);
+        const [rows] = brokerBatch_([{path:'market/timings/'+day}],false,props);
         const fresh = commonSession_(rows,day);
         if (fresh) timing.session = fresh;
         pilotState_(props, () => {

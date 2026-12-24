@@ -11,6 +11,19 @@ import requests
 from scripts import recover_archive_gaps as job
 
 
+def test_candle_exhaustion_is_separate_from_new_bars():
+    item = {"wanted":["09:15","09:16","09:17","09:18"], "bars":{"09:15":[1]},
+            "skippedExpired":["09:16"], "empty":[]}
+    before = job.checkpoint_counts([item])
+    item["unverifiedMinutes"] = ["09:17"]
+    after = job.checkpoint_counts([item])
+    assert before["validated"] == after["validated"] == 1
+    assert after == dict(planned=4, validated=1, expired=1, unverified=1, pending=1, empty=0)
+    item["unverifiedMinutes"].append("09:15")
+    with pytest.raises(ValueError, match="Conflicting"):
+        job.checkpoint_counts([item])
+
+
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     # Keep dated tests independent of the runner's time zone and job start.
@@ -22,6 +35,25 @@ def clock(monkeypatch):
             return cls.instant.astimezone(tz)
     monkeypatch.setattr(job, "datetime", Clock)
     return Clock
+
+
+def test_already_requested_dated_bars_can_resolve_missing_minutes_without_an_extra_call(monkeypatch, tmp_path):
+    day = "2026-12-10"
+    item = {"wanted":["09:15","09:16","09:17"], "contract":{"expiry":"2026-12-29"},
+            "bars":{}, "unverifiedMinutes":["09:15","09:17"], "empty":[]}
+    state = {"day": day, "instruments":{"k":item}}
+    rows = [[day + "T" + t + ":00+05:30", 12, 14, 10, 13, 0, 3] for t in ("09:15","09:16","09:18")]
+    calls = []
+    def fetch(key, instrument, requested, today, wanted):
+        calls.append((key, requested, wanted))
+        return job.select_bars(rows, requested, None)
+    monkeypatch.setattr(job, "download", fetch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for _ in range(2):
+            assert not job.recover(state, tmp_path / "state", "2026-12-11", pool, [2], set(), time.monotonic()+15)
+    assert calls == [("k", day, {"09:16"})]
+    assert item["bars"] == {"09:15":rows[0], "09:16":rows[1]}
+    assert item["unverifiedMinutes"] == ["09:17"]
 
 
 def test_actual_bar_start_is_selected_and_bad_or_duplicate_prices_are_rejected():

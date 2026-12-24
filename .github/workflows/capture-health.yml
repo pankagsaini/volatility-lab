@@ -87,8 +87,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.archive_watchdog
 
+  credential-check:
+    if: >-
+      github.ref == 'refs/heads/master' && !inputs.test_notification &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.hint.outputs.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/credential_status.py
+      - id: hint
+        env:
+          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+        run: python3 -I scripts/credential_status.py
+
   inspect:
-    needs: archive-catchup
+    needs: [archive-catchup, credential-check]
     if: >-
       !cancelled() && github.ref == 'refs/heads/master' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
@@ -112,6 +135,7 @@ jobs:
             /volatility_lab/core/derivatives_holidays.py
             /scripts/capture_health_issue.py
             /scripts/continuity.py
+            /scripts/credential_status.py
             /scripts/weekly_health.py
             /scripts/retention_audit.py
             /scripts/retention_client.py
@@ -154,7 +178,7 @@ jobs:
           ARCHIVE_CATCHUP: ${{ needs.archive-catchup.result }}
           AFTER_PUBLICATION: ${{ github.event.workflow_run.name == 'Publish website and daily forecasts' }}
           CLOUDFLARE_DISPATCH: ${{ inputs.cloudflare && github.actor == 'volatility-lab-scheduler[bot]' && github.run_attempt == '1' }}
-          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
+          UPSTOX_CREDENTIAL_STATUS: ${{ needs.credential-check.outputs.status }}
           UPSTOX_EXPIRES_ON: ${{ vars.UPSTOX_EXPIRES_ON }}
           DRIVE_EXPIRES_ON: ${{ vars.DRIVE_EXPIRES_ON }}
         run: python3 -m scripts.continuity --report-only

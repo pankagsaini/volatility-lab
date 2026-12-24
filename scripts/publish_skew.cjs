@@ -118,6 +118,7 @@ async function drive(day) {
   check(typeof folder==='string'&&/^[\w-]+$/.test(folder),'archive folder');
   const isolated=env.VL_DRIVE_MODE==='isolated';
   check(isolated||!env.VL_DRIVE_MODE||env.VL_DRIVE_MODE==='legacy','reader mode');
+  check(isolated||!(env.VL_ARCHIVE_READER||env.VL_ARCHIVE_WRITER),'mixed reader mode');
   const creds=isolated?JSON.parse(env.VL_ARCHIVE_READER):{
     client_id:env.DHAN_DRIVE_CLIENT_ID,client_secret:env.DHAN_DRIVE_CLIENT_SECRET,refresh_token:env.DHAN_DRIVE_REFRESH_TOKEN};
   check(!isolated||creds.role==='reader','reader role');

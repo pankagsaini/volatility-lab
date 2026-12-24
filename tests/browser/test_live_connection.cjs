@@ -94,6 +94,9 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
   clock.updateMarketClock(new Date(now+60000));
   assert.equal(elements.integrity,'');
   assert.match(elements.snapshotAsOf.textContent,/^Snapshot · /);
+  clock.getMarketSessionState=()=>({isOpen:false,status:'Market closed',lastClosed:'2099-01-02'});
+  clock.updateMarketClock(new Date(now+60000));
+  assert.match(elements.snapshotAsOf.textContent,/^Latest session missing · /);
   delete clock.window.IndexPilot;
   clock.getMarketSessionState=()=>({isOpen:true,day:synced.sessionDate});
   for(const extra of [{atmEvidence:undefined},{spotQuoteAt:new Date(now-60000).toISOString()},
@@ -818,6 +821,12 @@ async function main() {
     assert.equal(normal(copy).catalog.NIFTY[0].brokerAtmIv,20);
     const [near,later]=copy.records.filter(x=>x.label.startsWith('NIFTY|')).map(rec=>
       rec.data.find(r=>r.strike_price===previous.atm));
+    const laterDay=new Date(Date.parse(previous.sessionDate+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+    assert(bound.matchesContract(later.call_options,'NIFTY',later.expiry,later.strike_price,'CE',laterDay));
+    assert.equal(bound.matchesContract({instrument_key:'NSE_FO|999999999'},'NIFTY',
+      later.expiry,later.strike_price,'CE',laterDay),false,'An older list cannot certify a new ID');
+    assert.equal(bound.matchesContract(near.call_options,'NIFTY',later.expiry,
+      later.strike_price,'CE',laterDay),false,'A recycled ID cannot cross expiries');
     [near.call_options,later.call_options]=[later.call_options,near.call_options];
     const checked=normal(copy).catalog;
     assert(checked.NIFTY.every(r=>r.brokerAtmIv===null));

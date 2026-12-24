@@ -11,6 +11,8 @@ def grant(role):
         raise ValueError("Unknown archive role")
     mode = os.environ.get("VL_DRIVE_MODE", "")
     if mode in ("", "legacy"):
+        if any(os.getenv("VL_ARCHIVE_" + name) for name in ("READER", "WRITER")):
+            raise ValueError("Unknown or mixed Drive credential mode")
         return None
     if mode != "isolated" or any(os.getenv("DHAN_DRIVE_" + field) for field in
                                  ("CLIENT_ID", "CLIENT_SECRET", "REFRESH_TOKEN")):

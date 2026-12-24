@@ -78,3 +78,22 @@ assert.equal(upload(original.replace('154527','154529')).id,fallback.id);
 assert.throws(()=>upload(original, zlib.gzipSync(Buffer.from('different'))), /Conflicting capture archive/);
 assert.equal(files.length,3);
 console.log('Secondary capture archive verified: primary ownership, private folder, integrity, retries and fallback.');
+
+// Also exercise real partial snapshots supplied by the collector replay.
+module.exports = function verifyPartial(packet) {
+  assert.equal(packet.status,'partial');
+  assert(packet.archive_only.records.length);
+  const data=zlib.gzipSync(Buffer.from(JSON.stringify(packet)));
+  for(const failure of ['lost_response','offline']) {
+    const count=files.length;
+    mode=failure;
+    const name=packet.day+'_snapshot_1515'+String(count).padStart(2,'0')+'_partial.json.gz';
+    const result=upload(name,data);
+    assert.equal(result.writer,failure==='offline'?'secondary_fallback':'primary');
+    mode='ok';
+    assert.equal(upload(name,data).id,result.id);
+    assert.equal(files.length,count+1);
+    assert.deepEqual(JSON.parse(zlib.gunzipSync(files.at(-1).getBlob().getBytes())),packet);
+  }
+  return JSON.parse(zlib.gunzipSync(files.at(-1).getBlob().getBytes()));
+};

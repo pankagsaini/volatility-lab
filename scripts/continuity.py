@@ -1,6 +1,5 @@
 """Repair missed production runs and check private backup and published session receipts."""
 import argparse
-import base64
 from datetime import date, datetime, time, timedelta
 import json
 import os
@@ -11,6 +10,7 @@ import ssl
 import subprocess
 
 from scripts import archive_watchdog as watch
+from scripts.credential_status import status as recovery_status
 from scripts.check_capture_health import GROUPS, IST, MINUTE, PUBLIC, fetch, sessions, targets
 
 PAGES = "pages.yml"
@@ -328,24 +328,21 @@ def historical_status(day, sources, now, receipts, history):
         recent = [run for run in history if run.get("updated_at")
                   and max(now - 2 * HOUR, resume) < datetime.fromisoformat(run["updated_at"]) <= now]
         if recent and watch.has_receipt(key + "-progress", recent):
-            return [f"{day} historical candles pending. A capped pass saved progress within two hours. "
+            return [f"{day} historical candles pending. A capped pass saved a checkpoint within two hours. "
+                    "Only new broker bars count as recovered. "
                     "Automatic retries remain enabled. No completion receipt. Native gaps remain separate."]
     return [f"{day} historical candle check is overdue. {reason} Native gaps remain separately recorded."]
 
 
 def credential_alerts(now, env):
     warnings = []
-    token = env.get("UPSTOX_ANALYTICS_TOKEN", "").strip()
-    if token:
-        try:
-            part = token.split(".")[1]
-            # This is an expiry hint only. It never authenticates a request.
-            expiry = datetime.fromtimestamp(int(json.loads(base64.urlsafe_b64decode(part + "==="))["exp"]), IST)
-            if expiry <= now + timedelta(days=35):
-                warnings.append("The Upstox recovery credential is expired or due for renewal within 35 days.")
-        except (ValueError, TypeError, KeyError, IndexError, OSError, OverflowError):
-            if not env.get("UPSTOX_EXPIRES_ON"):
-                warnings.append("Upstox expiry unavailable. Set the UPSTOX_EXPIRES_ON repository variable.")
+    credential = recovery_status(now, env)
+    if credential == "due":
+        warnings.append("The Upstox recovery credential is expired or due for renewal within 35 days.")
+    elif credential == "unknown" and not env.get("UPSTOX_EXPIRES_ON"):
+        warnings.append("Upstox expiry unavailable. Set the UPSTOX_EXPIRES_ON repository variable.")
+    elif credential not in ("later", "unknown", "missing"):
+        warnings.append("The isolated recovery credential check did not report a status.")
     for key, label in (("DRIVE_EXPIRES_ON", "Drive offline access"), ("UPSTOX_EXPIRES_ON", "Upstox")):
         if env.get(key):
             try:
@@ -478,7 +475,7 @@ def main(*, report_only=False):
         _, expected = targets(now, calendar=calendar)
         openings = {ex: min(start for start, _ in calendar(close.date())[ex])
                     for ex, close in expected.items()}
-        if not os.environ.get("UPSTOX_ANALYTICS_TOKEN", "").strip():
+        if recovery_status(now, os.environ) == "missing":
             guard("Upstox candle access without an optional recovery token",
                   lambda: alerts.extend(candle_alerts(expected["NFO"].date(), now)))
         receipts = {group: watch.receipt(group) for group in GROUPS}
