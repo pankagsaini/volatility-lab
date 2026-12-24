@@ -108,10 +108,8 @@ def match_capture(row, meta, rows, paired, front):
         return "same_capture"
     # capture.mjs can retry only a missing front side. The second full chain is not retained.
     # Match the retry floor, post-response delay and strict time budget in capture.mjs.
-    start = row["requested_ms"]
     require(front and paired and None in point(ordered[pos])[1:]
-            and start >= max(row["minute"] + 12000, meta["received_ms"] + 1200)
-            and start + 9000 < row["minute"] + 60000)
+            and books.front_retry(row, meta["received_ms"]))
     return "retry"
 
 

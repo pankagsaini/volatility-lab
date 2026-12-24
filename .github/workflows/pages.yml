@@ -197,6 +197,8 @@ jobs:
           test ! -e docs/paper-ledger.json
           test ! -e docs/paper-risk-history.json
           python -c "import json; from pathlib import Path; assert 'ledger' not in json.loads(Path('docs/live_state.json').read_bytes())"
+      - name: Check option identities independently of chain prices
+        run: python -m scripts.contract_reference
       - name: Record published dashboard digest
         id: state_digest
         working-directory: docs

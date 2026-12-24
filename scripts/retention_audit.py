@@ -213,7 +213,22 @@ def evidence(report):
         return 'usage_unverified'
     if any(metrics.get(k) is not False for k in ('d1ReadWarning', 'd1WriteWarning', 'workerWarning')):
         return 'review_required'
-    if not metrics.get('retentionRequests') or metrics.get('retentionErrors') != 0:
+    # The two lanes can remove at most 2*38 and 3*14 temporary rows per
+    # invocation. Analytics may be partial or sampled. Never extrapolate.
+    requests = metrics.get('retentionRequests')
+    written = metrics.get('d1RowsWritten')
+    removed = report.get('removed', {})
+    if (type(requests) is not int or requests <= 0 or metrics.get('retentionErrors') != 0
+            or set(removed) != {s for s, state in outcomes.items() if state == 'removed'}
+            or any(type(n) is not int or n <= 0 for n in removed.values())):
+        return 'execution_unverified'
+    if type(written) is not int or written < sum(removed.values()):
+        return 'usage_unverified'
+    for lane, limit in ((('NIFTY', 'SENSEX'), 76), (('BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY'), 42)):
+        minimum = sum((removed.get(sym, 0) + limit - 1) // limit for sym in lane)
+        if minimum > min(240, requests):
+            return 'execution_unverified'
+    if type(metrics.get('workerRequests')) is not int or metrics['workerRequests'] < requests:
         return 'execution_unverified'
     if metrics.get('continuityErrors') != 0:
         return 'review_required'
@@ -323,7 +338,7 @@ def run():
             note = f' · {counts[0]} eligible chains and {counts[1]} eligible books' if counts else ''
             if status == 'removed':
                 removed = result['removed'][symbol]
-                note += f' · {removed} temporary rows removed · IV and protected fingerprints unchanged'
+                note += f' · {removed} temporary rows removed · IV and protected keys unchanged (protected bytes not measured)'
             print(f'- {symbol} · {status.replace("_"," ")}{note}', file=out)
         print(f"\nProbe read {result['probe']['rowsRead']} rows across {result['probe']['queries']} queries.", file=out)
         print(f"Account usage evidence is {result['usage']['status']} for {result['usage']['day']} UTC.", file=out)

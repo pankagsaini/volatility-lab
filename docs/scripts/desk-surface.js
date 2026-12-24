@@ -669,6 +669,6 @@ const DeskSurface = (() => {
     // an estimated parity price when the strike itself is unambiguous.
     return f.estimated ? anchor(r,grid,f).forward : f;
   }
-  return {reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,display,closeWindow,
+  return {reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,validPair,display,closeWindow,
     parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges,smileView};
 })();

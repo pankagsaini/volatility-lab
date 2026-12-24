@@ -165,7 +165,9 @@ def test_raw_unpriced_chain_and_followup_iv_are_distinct():
                     else:
                         if self.shifted:
                             row["put_key"] = "NSE_FO|1234"
-                        if not self.early:
+                        if self.early:
+                            row.update(requested_ms=T+505, received_ms=T+506)
+                        else:
                             row.update(requested_ms=T+12000, received_ms=T+12300)
                 yield row
 

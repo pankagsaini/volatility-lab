@@ -23,8 +23,44 @@ def enabled(day):
     return day >= START and os.environ.get("VL_CAPTURE_SOURCE") == "cloudflare"
 
 
+def include_siblings(doc, group, day):
+    """Use complete private sibling chains only with independent same-day IDs.
+
+    Never turn stale-index evidence, option-only quotes or an incomplete
+    symbol into a public complete capture. The source file stays unchanged.
+    """
+    extra = doc.get("archive_only")
+    reference = a.contract_reference.current.get()
+    if (group != "secondary" or not extra or not reference or reference["day"] != day
+            or doc.get("day") != day or doc.get("catalogue", {}).get("day") != day):
+        return doc
+    indices = dict(doc["catalogue"]["indices"])
+    records = list(doc["records"])
+    for sym, spec in extra["indices"].items():
+        if sym not in a.GROUPS[group] or sym in indices:
+            continue
+        group_rows = [r for r in extra["records"] if r["label"].startswith(sym+"|")]
+        if len({r["label"] for r in group_rows}) != len(group_rows):
+            continue
+        for rec in group_rows:
+            if rec.get("reason") != "incomplete_expiries":
+                continue
+            try:
+                exp = rec["label"].split("|")[1]
+                start, end = (books.millis(rec[k]) for k in ("chain_retrieved_at","retrieved_at"))
+                a.check(start <= end and start//60000 == end//60000 and rec["retrieved_at"] == doc["retrieved_at"])
+                a.check(a.as_time(start).date().isoformat() == day and exp in spec["option_expiries"])
+                a.inspect_chain(sym, exp, rec["data"], day=day)
+            except a.BAD:
+                continue
+            records.append(rec)
+            indices[sym] = spec
+    return dict(doc, records=records, catalogue=dict(doc["catalogue"], indices=indices))
+
+
 def original(doc, path, group, native, day):
     """Index separately so an unrelated partial capture cannot replace a good chain."""
+    doc = include_siblings(doc, group, day)
     own = {s: books.Original() for s in a.GROUPS[group]}
     a.scan_google(doc, day, group, own)
     for symbol, data in own.items():
@@ -317,7 +353,7 @@ def build(sym, day, periods, until, native, db, archive, root):
                 if path not in docs:
                     data = path.read_bytes()
                     evidence["originals"][path.name] = sha256(data).hexdigest()
-                    docs[path] = a.unzip(data)
+                    docs[path] = include_siblings(a.unzip(data), group, day)
                 return next(r for r in docs[path]["records"] if r["label"] == (
                     "quotes" if label == "reference" else sym+"|"+label))
             def book(label, grid):
@@ -405,7 +441,16 @@ def build(sym, day, periods, until, native, db, archive, root):
                     try:
                         a.check(compact and (not raw or cloud))
                         ident, valid = a.validate(compact, sym, False)
-                        if valid and (not point or (point[2] is None and ident == identity and compact["requested_ms"] >= point[0])):
+                        # Keep Google independent. A retained D1 chain can only
+                        # be supplemented by the writer's exact front retry.
+                        if raw and (compact["received_ms"], compact["requested_ms"]) != (
+                                raw["received_ms"], raw["requested_ms"]):
+                            a.check(i == 0 and not cloud[1] and valid and ident == cloud[0]
+                                    and books.front_retry(compact, raw["received_ms"]))
+                        elif raw:
+                            a.check(ident == cloud[0] and valid == cloud[1])
+                        if valid and (not point or (point[2] is None and ident == identity
+                                                    and compact["requested_ms"] >= point[0])):
                             point = [compact["received_ms"], ident[0], (compact["call_iv"]+compact["put_iv"])/2]
                             line["ivOnly"] = True
                             counts["ivOnlyRecords"] += 1

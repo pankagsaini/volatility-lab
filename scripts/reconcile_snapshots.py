@@ -17,7 +17,7 @@ import zlib
 
 import requests
 
-from scripts import snapshot_books
+from scripts import contract_reference, snapshot_books
 from scripts.replay_capture_source import fetch_captures, session_sources
 from scripts.update_session_archive import GROUPS, IST, ROOT, exchange_windows
 from scripts.import_replay_sessions import minute_ranges
@@ -108,16 +108,23 @@ def centre_row(sym, expiry, rows):
     return grid[atm_strike(grid, spot)]
 
 
-def inspect_chain(sym, expiry, rows):
+def inspect_chain(sym, expiry, rows, *, day=None):
     """Return actual nearest strike and side IDs. Zero IV is a quality gap, not a missing file."""
     row = centre_row(sym, expiry, rows)
     k = row['strike_price']
     pair = [row[s] for s in SIDES]
     keys = [s['instrument_key'] for s in pair]
     contract_check(sym, *keys)
+    check_pair(day, sym, expiry, k, *keys)
     for side in pair:
         check(isinstance(side.get('market_data'), dict) and isinstance(side.get('option_greeks'), dict))
     return (k, *keys), all(positive(s['option_greeks'].get('iv')) for s in pair)
+
+
+def check_pair(day, sym, expiry, strike, call, put):
+    reference = contract_reference.current.get()
+    for side, token in (("CE", call), ("PE", put)):
+        contract_reference.verify_leg(reference, day, token, sym, expiry, strike, side)
 
 
 BAD = (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError, zlib.error, EOFError, OverflowError)
@@ -150,7 +157,7 @@ def scan_google(doc, day, group, native):
             dt = datetime.fromisoformat(rec.get('chain_retrieved_at') or rec['retrieved_at'])
             check(dt.tzinfo is not None and dt.astimezone(IST).date().isoformat() == day)
             check(exp >= day and exp in doc['catalogue']['indices'][sym]['option_expiries'])
-            info = inspect_chain(sym, exp, rec['data'])
+            info = inspect_chain(sym, exp, rec['data'], day=day)
             key = (minute(dt), exp)
             if key not in native[sym] or info[1]:
                 native[sym][key] = info
@@ -255,10 +262,11 @@ def validate(row, sym, full):
     check(row['symbol'] == sym and key[0] <= row['requested_ms'] <= row['received_ms'] < key[0]+MIN)
     if full:
         rows = unzip(bytes.fromhex(row.pop('body')))
-        details = inspect_chain(sym, key[1], rows)
+        details = inspect_chain(sym, key[1], rows, day=as_time(key[0]).date().isoformat())
         row['chain'] = rows
         return details
     contract_check(sym, row['call_key'], row['put_key'])
+    check_pair(as_time(key[0]).date().isoformat(), sym, key[1], row['atm'], row['call_key'], row['put_key'])
     grid = json.loads(row['strikes']) if isinstance(row['strikes'], str) else row['strikes']
     check(0 < len(grid) <= 41 and positive(row['spot']))
     prior = 0
@@ -304,7 +312,8 @@ def reconcile(sym, day, periods, until, native, db):
                 # Neither its contract nor its receipt time may be substituted.
                 if key in unpriced_chains:
                     original, received = unpriced_chains[key]
-                    if not valid or identity != original or row['requested_ms'] < received:
+                    if (key not in front or not valid or identity != original
+                            or not snapshot_books.front_retry(row, received)):
                         continue
                 if key in iv_gaps and (not valid or identity != native[key][0]):
                     continue
@@ -459,8 +468,8 @@ def write_summary(line):
             print(line, file=stream)
 
 
-def isolated_gap(report, windows):
-    """Identify exactly one unpaired front minute with all five source packs intact."""
+def isolated_gap(report, windows, *, repeat=False):
+    """One isolated observation, or two separated gaps for notification only."""
     if (report.get("source") != "cloudflare" or report.get("through") is not None
             or set(report.get("primaryMarks", {})) != set(KEYS) or set(report.get("indices", {})) != set(KEYS)):
         return None
@@ -492,27 +501,37 @@ def isolated_gap(report, windows):
         missing = row.get("missingFrontIV", [])
         if front == total and not missing:
             continue
-        if (gap or total < 100 or front != total - 1 or not isinstance(missing, list)
-                or len(missing) != 1 or not re.fullmatch(r"\d\d:\d\d", missing[0])):
+        if (gap or total < 100 or not isinstance(missing, list)
+                or not 1 <= len(missing) <= (2 if repeat else 1) or front != total - len(missing)
+                or not all(isinstance(m, str) and re.fullmatch(r"\d\d:\d\d", m) for m in missing)):
             return None
         protected = max(opened, min(closed - timedelta(minutes=15), closed.replace(hour=15, minute=15)))
         allowed = slots - {minute(opened), minute(closed), minute(protected)}
-        if missing[0] not in {as_time(t).strftime("%H:%M") for t in allowed}:
+        clocks = {as_time(t).strftime("%H:%M"): t for t in allowed}
+        if any(m not in clocks for m in missing):
             return None
-        gap = sym, missing[0]
+        if len(missing) == 2 and clocks[missing[1]] - clocks[missing[0]] <= MIN:
+            return None
+        gap = sym, tuple(missing) if repeat else missing[0]
     return (gap, packs) if gap else None
 
 
 def review_gap(report, archive, windows):
     """Require a matching earlier session report and identical immutable pack digests."""
     from scripts.archive_capacity import latest_report
-    current = isolated_gap(report, windows)
+    current = isolated_gap(report, windows, repeat=True)
     if not current:
         return False
     previous = latest_report(archive, report["day"], same_day=True)
-    if not previous or isolated_gap(previous, windows) != current:
+    if not previous or isolated_gap(previous, windows, repeat=True) != current:
         return False
-    (sym, clock), _ = current
+    (sym, clocks), _ = current
+    if len(clocks) > 1:
+        # Distinguish a completed, byte-identical recheck from a crashed
+        # recovery. Keep the owner incident open and the minutes excluded.
+        report["repeatedFrontGaps"] = {sym: list(clocks)}
+        return False
+    clock, = clocks
     report["recordedGaps"] = {sym: [clock]}
     write_summary(f"::warning::{report['day']} {sym} {clock} IST front IV still unavailable on readback. "
                   "Excluded from research. No replacement or further automatic retry for this observation.")
@@ -648,6 +667,9 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
         write_summary('- '+msg)
     if len(report['indices']) != len(KEYS):
         raise RuntimeError('Not all five indices verified. See summary.')
+    if report.get("repeatedFrontGaps") and os.getenv("GITHUB_ENV"):
+        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
+            print("RECHECKED_GAP_DAY="+day, file=stream)
     return findings
 
 
@@ -659,8 +681,20 @@ def main():
     args = parser.parse_args()
     now = datetime.now(IST)
     day = args.day or (now.date()-timedelta(days=int(now.hour < 8)))
-    with TemporaryDirectory() as tmp:
-        result = run(str(day), now, Path(tmp), through=args.through)
+    # Never query the live broker or use today's IDs for an earlier session.
+    # Download each public exchange file once per same-day EOD job.
+    reference = None
+    if day == now.date() and not args.through:
+        try:
+            reference = contract_reference.directory(str(day))
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, EOFError, zlib.error):
+            write_summary("::warning::Independent option directory unavailable. Retaining the original archive checks.")
+    token = contract_reference.current.set(reference)
+    try:
+        with TemporaryDirectory() as tmp:
+            result = run(str(day), now, Path(tmp), through=args.through)
+    finally:
+        contract_reference.current.reset(token)
     if result is not None:
         args.report.write_bytes(encode(result))
         if os.getenv('GITHUB_ENV'):

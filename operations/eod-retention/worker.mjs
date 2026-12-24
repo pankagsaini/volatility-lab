@@ -213,8 +213,18 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   const status=await expire(env,visit,meter,wall,proofs,rpc);
   const record=JSON.stringify({tick:job.t,locked:false,next:cursor+1,status,proofs,proofReads:meter.proof??0,
     reads:meter.reads,writes:meter.writes});
-  const released=await control.prepare('UPDATE daily SET data=? WHERE id=? AND data=?').bind(record,key,locked).run();
-  charge(meter,released,2,1);
-  check(released.meta.changes===1 && meter.reads<=390);
+  const update='UPDATE daily SET data=? WHERE id=? AND data=?';
+  try {
+    const released=await control.prepare(update).bind(record,key,locked).run();
+    charge(meter,released,2,1);
+    check(released.meta.changes===1 && meter.reads<=390);
+  } catch (err) {
+    // A reply can fail *after* committing the cursor. Only re-latch our
+    // exact bytes. Never undo a later visit or retry a deletion. If D1
+    // stays unreachable, the scheduled failure still needs investigation.
+    const hold=JSON.stringify({tick:job.t,locked:true,reason:'release unconfirmed',next:cursor+1});
+    await control.prepare(update).bind(hold,key,record).run();
+    throw err;
+  }
   return status;
 }
