@@ -13,6 +13,7 @@ for (let i=0;i<11;i++) {
   const k=9750+i*50, diff=(10055-k)*Math.exp(-row.rate*row.tCal);
   const call=270+diff/2,put=270-diff/2;
   row.chain.push({k, cKey:'c'+i,pKey:'p'+i,cBid:call-.1,cAsk:call+.1,pBid:put-.1,pAsk:put+.1,
+    cBookSource:'Upstox /v2/market-quote/quotes',pBookSource:'Upstox /v2/market-quote/quotes',
     cBidQty:10,cAskQty:10,pBidQty:10,pAskQty:10,cQuoteAt:at-100,pQuoteAt:at-200,
     cStatsAt:at-300,pStatsAt:at-350,uCallIv:i===6?12:15,uPutIv:i===6?14:17});
 }
@@ -27,6 +28,23 @@ assert.equal(v.forward.pairs,7);
 assert.equal(forwardMark(row).value,v.forward.value);
 assert(Math.abs(v.forward.value-10055)<1e-8);
 assert.equal(v.strike,10050);
+// Six quotes agree on a strike. A seventh disjoint range must still block the price.
+{
+  const mixed=structuredClone(row);
+  const n=mixed.chain[5];
+  n.cBid+=.46;n.cAsk+=.46;
+  assert.equal(reading(mixed).forwardReason,'Conflicting parity quotes');
+  assert.equal(forwardMark(mixed),null);
+  assert.equal(reading(mixed).strike,row.atm);
+  for (const leg of mixed.chain) leg.pBookSource=null;
+  assert.equal(reading(mixed).forwardReason,'No valid call/put books');
+  n.pBookSource=n.cBookSource;
+  assert.equal(reading(mixed).forward.estimated,true);
+  n.cAskQty=10.5;
+  assert.equal(reading(mixed).forward,null);
+  n.cAskQty=10;n.snapshotId=at-100;
+  assert.equal(reading(mixed).forward,null);
+}
 for(const p of ['open','15','30','60','close','median']){
   const spot=smileView(row,p);
   assert.equal(spot.source,'Spot');
@@ -225,7 +243,7 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   assert.equal(el.atmIvHeading.textContent,'Fwd ATM IV');
   assert.equal(el.kpiAtmIv.textContent,'13.00%');
   assert.match(el.kpiForwardSub.textContent,/^Parity /);
-  assert.equal(el.kpiIvRankSub.textContent,'Spot ATM 10,000 · 16.00%');
+  assert.equal(el.kpiIvRankSub.textContent,'','Do not show a second strike when the forward is available');
   surface=asClose(0);
   render();
   assert.equal(el.kpiForwardStrike.textContent,'10,050');
@@ -233,7 +251,7 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   assert.equal(el.atmIvHeading.textContent,'Spot ATM IV');
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   assert.equal(el.kpiVrpSpread.textContent,'+4.00 pp');
-  assert.equal(el.kpiIvRankSub.textContent,'Strike 10,000');
+  assert.equal(el.kpiIvRankSub.textContent,'');
   assert.equal(el.kpiHvGarch.textContent,'12.00%');
   assert.equal(el.kpiHv10.textContent,'HV10 10.00%');
   surface=asClose(0,closeMs,r=>r.chain[6].cSmileIssue='Outside book');
@@ -250,7 +268,7 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   surface=asClose(-162,closeMs-1,r=>r.chain[5].pWide=true);
   render();
-  assert.equal(el.kpiIvRankSub.textContent,'Spot ATM 10,000 · ○ 16.00%');
+  assert.equal(el.kpiIvRankSub.textContent,'','A warning about a different spot pair must not label forward IV');
   assert.equal(el.kpiAtmIv.textContent,'13.00%');
   surface=asClose(0);
   surface={...surface,otherStrike:surface.strike,otherIv:surface.raw,indicative:true,interpolated:true,pcr:.94,oiCount:82};
@@ -272,7 +290,7 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   render();
   assert.equal(el.atmIvHeading.textContent,'Spot ATM IV');
   assert.equal(el.kpiForwardStrike.textContent,'—');
-  assert.equal(el.kpiForwardSub.textContent,'Forward unavailable');
+  assert.equal(el.kpiForwardSub.textContent,'Rate or expiry time missing');
   assert.equal(JSON.stringify(row),before);
 }
 const ratio=chain=>display({...row,chain},at+500).pcr;

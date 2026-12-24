@@ -6,33 +6,9 @@ const html=read('index.html');
 const ist=(time,day='2026-12-23')=>Date.parse(day+'T'+time+'+05:30');
 const iso=t=>new Date(t).toISOString();
 const wait=()=>new Promise(resolve=>setImmediate(resolve));
-const names={NIFTY:'NSE_INDEX|Nifty 50',BANKNIFTY:'NSE_INDEX|Nifty Bank',SENSEX:'BSE_INDEX|SENSEX',
-  FINNIFTY:'NSE_INDEX|Nifty Fin Service',MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
+const quoteSnapshot=require('./fixtures/quote-snapshot.cjs');
 let now;
-function report(pilot=false,expiring=null,close='15:45:00') {
-  const day=iso(now+19800000).slice(0,10),stamp=iso(now-1000),event=iso(now-2000);
-  const start=ist('09:15:00',day),end=ist(close,day),hours={start,end,windows:[{start,end}]};
-  const indices={},data={},records=[{label:'quotes',retrieved_at:stamp,data}];
-  const symbols=Object.keys(names);
-  for (const sym of pilot ? symbols.slice(2) : symbols.slice(0,2)) {
-    const key=names[sym],segment=sym==='SENSEX'?'BSE_FO|':'NSE_FO|';
-    data[key]={instrument_token:key,last_price:25000,timestamp:event};
-    const meta=indices[sym]={futures:[],option_expiries:['2026-12-29'],contracts:{},option_lot_sizes:{}};
-    if (sym===expiring) meta.option_expiries.unshift(day);
-    for (const expiry of meta.option_expiries) {
-      meta.contracts[expiry]={weekly:true,lot_size:10};
-      meta.option_lot_sizes[expiry]=10;
-      const leg=(k,side)=>({instrument_key:segment+sym+expiry+k+side,option_greeks:{iv:side==='C'?12:14},
-        market_data:{quote_timestamp:event,quote_source:'Upstox /v2/market-quote/quotes',ltp:20}});
-      records.push({label:sym+'|'+expiry,retrieved_at:stamp,chain_retrieved_at:event,
-        data:[24950,25000,25050].map(k=>({expiry,strike_price:k,underlying_key:key,underlying_spot_price:25000,
-          call_options:leg(k,'C'),put_options:leg(k,'P')}))});
-    }
-  }
-  return {day,schema:1,provider:'Upstox',status:'complete',mode:'snapshot',nfo_session_validated:true,
-    capture_integrity:{age_seconds:1},catalogue:{day,indices},records,retrieved_at:stamp,
-    exchange_session:{day,start,end,exchanges:{NFO:hours,BFO:hours}},feed:pilot?'index-pilot':undefined};
-}
+const report=(...args)=>quoteSnapshot(now,...args);
 function d1(report) {
   return Object.fromEntries(Object.entries(report.catalogue.indices).map(([symbol,meta])=>[symbol,{
     schema:1,via:'Cloudflare',day:report.day,slot:Math.floor(now/60000)*60000,symbol,session:report.exchange_session.exchanges.NFO,
@@ -49,7 +25,10 @@ async function boot(feed,storage=new Map()) {
     tHead:{addEventListener(){}},tBodies:[{replaceChildren(){}}],
     set innerHTML(value){this.options=Array.from(value.matchAll(/<option/g),()=>({removeAttribute(){}}));}};
   el('deskPublicState').textContent=html.match(/id="deskPublicState">(.*?)<\/script>/s)[1];
-  const document={getElementById:el,querySelector:el,querySelectorAll:()=>[],hidden:false,createElement:el,
+  const tabs=['regime','term','smile','zerodte'].map(tab=>
+    Object.assign(el(tab),{dataset:{tab},getAttribute:key=>key==='data-tab'?tab:null,
+      active:tab==='regime',classList:{toggle(key,on){if(key==='active') el(tab).active=on;}}}));
+  const document={getElementById:el,querySelector:el,querySelectorAll:s=>s==='.res-tab-btn'?tabs:[],hidden:false,createElement:el,
     createDocumentFragment:()=>el('fragment'),addEventListener(k,v){events[k]=v;}};
   const ctx=vm.createContext({Date:class extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}},
     document,console,matchMedia:()=>el('match'),setTimeout(f,t){alarms.set(f,now+t);return f;},clearTimeout(f){alarms.delete(f);},
@@ -68,6 +47,8 @@ async function boot(feed,storage=new Map()) {
   vm.runInContext(html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</script>')),ctx,{filename:'index.html'});
   await wait();
   return {ctx,events,ticks,alarms,requests,storage,text:id=>el(id).textContent,badge:()=>el('marketClockText').textContent,
+    activeTab:()=>tabs.filter(t=>t.active).map(t=>t.dataset.tab).join(),
+    selectTab:tab=>events[tab+'click'].call(el(tab)),
     change:sym=>events.symbolSegmentedclick({target:{closest:()=>({dataset:{sym}})}}),
     current:sym=>ctx.marketCatalog[sym][0],refresh:()=>ctx.syncLiveCloudSnapshot(true)};
 }
@@ -179,6 +160,22 @@ async function check() {
   plainDesk.change('SENSEX');
   await pending;
   assert.match(plainDesk.text('refreshStatus'),/^NIFTY .*Market data updated/);
+  // The 0DTE listing can arrive after the index switch, before any tab click.
+  const delayed={primary:report(),secondary:report(true)};
+  const navigation=await boot(delayed);
+  navigation.selectTab('smile');
+  navigation.change('SENSEX');
+  assert.equal(navigation.activeTab(),'regime');
+  assert.equal(navigation.text('expiryActivity'),'');
+  now+=60000;
+  delayed.secondary=report(true,'SENSEX');
+  await navigation.ctx.IndexPilot.refresh(true);
+  assert.match(navigation.text('expiryActivity'),/24 Dec/);
+  assert.equal(navigation.activeTab(),'regime');
+  navigation.change('NIFTY');
+  assert.equal(navigation.activeTab(),'smile');
+  navigation.change('SENSEX');
+  assert.equal(navigation.activeTab(),'regime');
   // EOD listings can reintroduce an expired contract without a chain after the feed rolls.
   now=ist('15:29:40','2026-12-24');
   const listed={secondary:report(true,'SENSEX'),'eod-chains.json':{schema:1,indices:{SENSEX:{
@@ -186,6 +183,7 @@ async function check() {
   }}}};
   const expired=await boot(listed);
   expired.change('SENSEX');
+  expired.selectTab('zerodte');
   assert.equal(expired.badge(),live);
   now+=52000;
   listed.secondary=report(true);
@@ -202,6 +200,7 @@ async function check() {
   now=ist('15:45:01','2026-12-24');
   expired.ticks[15000]();
   assert.notEqual(expired.badge(),'Contract expired');
+  assert.equal(expired.activeTab(),'regime','A new session clears the manual 0DTE choice');
   for (const [sym,day,end,trigger] of [
     ['NIFTY','2026-12-22','15:30:00','alarm'],['SENSEX','2026-12-24','15:30:00','wake'],
     ['SENSEX','2026-12-24','12:30:00','late'],['NIFTY','2026-12-22','15:30:00','stale']
@@ -211,7 +210,7 @@ async function check() {
     const pilot=sym==='SENSEX';
     const data={primary:report(false,sym),secondary:report(true,sym)};
     const desk=await boot(data);
-    if(pilot) { desk.change(sym); await wait(); }
+    if(pilot) { desk.change(sym); desk.selectTab('zerodte'); await wait(); }
     assert.equal(desk.badge(),live,sym+' '+trigger);
     assert(parseFloat(desk.text('remainingVolValue'))>0);
     if (trigger==='late') {
