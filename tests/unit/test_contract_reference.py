@@ -12,6 +12,25 @@ NEXT = '2027-01-07'
 NOW = DAY + 'T10:05:30+05:30'
 
 
+def test_browser_reloads_changed_option_directory(tmp_path):
+    folder = tmp_path/'scripts'
+    folder.mkdir()
+    page = tmp_path/'index.html'
+    page.write_text('<script src="scripts/expiry-chain.js?v=a"></script><script src="scripts/desk-surface.js?v=b"></script>')
+    expiry = folder/'expiry-chain.js'
+    expiry.write_text('one')
+    (folder/'desk-surface.js').write_text('fixed')
+    ref.bind_scripts(tmp_path)
+    first = page.read_text().split('</script>')
+    expiry.write_text('two')
+    ref.bind_scripts(tmp_path)
+    second = page.read_text().split('</script>')
+    assert first[0] != second[0] and first[1] == second[1]
+    page.write_text('')
+    with pytest.raises(ValueError):
+        ref.bind_scripts(tmp_path)
+
+
 def listed(ex):
     return [dict(underlying_key=k, instrument_type=side, segment=ex+'_FO', strike_price=100,
                  instrument_key=f'{ex}_FO|{i}{j}{n}',

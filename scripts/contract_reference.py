@@ -6,6 +6,7 @@ tokens, trading accounts or instrument details for unrelated securities.
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 import gzip
+from hashlib import sha256
 from io import BytesIO
 import json
 from math import isfinite
@@ -71,6 +72,19 @@ def seal(path, reference):
     path.write_text(source.replace(MARKER, "const contractReference = "+data+";"), encoding="utf-8")
 
 
+def bind_scripts(folder):
+    """The browser must fetch the matching code and contract list on each change."""
+    page = folder / "index.html"
+    html = page.read_text(encoding="utf-8")
+    for name in ("expiry-chain", "desk-surface"):
+        script = "scripts/" + name + ".js"
+        version = sha256((folder/script).read_bytes()).hexdigest()[:16]
+        html, count = re.subn(re.escape(script) + r'\?v=[\w-]+(?=")', script+"?v="+version, html)
+        if count != 1:
+            raise ValueError("Ambiguous browser script reference")
+    page.write_text(html, encoding="utf-8")
+
+
 def verify_leg(reference, day, token, symbol, expiry, strike, side):
     # An exchange can reuse tokens after expiry. Never apply today's
     # catalogue retroactively to an older archive.
@@ -82,4 +96,5 @@ def verify_leg(reference, day, token, symbol, expiry, strike, side):
 if __name__ == "__main__":
     reference = directory(datetime.now(IST).date().isoformat())
     seal(Path("docs/scripts/expiry-chain.js"), reference)
+    bind_scripts(Path("docs"))
     print("Published independent option identities", reference["day"], len(reference["ids"]))
