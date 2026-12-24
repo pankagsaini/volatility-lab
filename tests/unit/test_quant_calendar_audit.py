@@ -55,6 +55,28 @@ def test_muhurat_windows_and_provisional_year():
         refresh_forecasts.refresh(now=now)
 
 
+def test_calendar_is_point_in_time_even_in_direct_forecast_apis():
+    from volatility_lab.forecasting.expiry_forecast import expiry_forecast, forecast_restriction
+    import numpy as np
+
+    expiry = "2027-02-23"
+    before = session_window("2026-12-21")[1]
+    assert "provisional" in forecast_restriction(expiry, before)
+    assert not forecast_restriction(expiry, session_window("2026-12-23")[1])
+    with pytest.raises(ValueError, match="provisional"):
+        expiry_forecast(None, expiry, before)
+    term = TermStructureForecast(None, before)
+    with pytest.raises(ValueError, match="Provisional"):
+        term.for_expiry(expiry)
+    history = pd.DataFrame({"Close": np.arange(751) + 100.}, index=pd.bdate_range(end=before.date(), periods=751))
+    term.__dict__["_training"] = (history, history.tail(246), before)
+    term.__dict__["_models"] = (np.ones(100), "test", 750, 1.0)
+    est = term.for_expiry(expiry, estimate_calendar=True)
+    assert est["Trading sessions"] == 45
+    assert not est["Comparison ready"]
+    assert est["Forecast basis"] == "Estimated session count"
+
+
 def test_last_sourced_close_keeps_publication_available_without_guessing_roll_date():
     day = "2026-12-31"
     close = session_window(day)[1]

@@ -644,3 +644,109 @@ def test_invalidate_legacy_same_day_settlement_without_replaying_valid_bars(tmp_
     assert broker.call_count == 1
     assert "history-v3" in job.pass_name("2026-12-17", {}, True)
     assert "intraday-v4" in job.pass_name(day, {}, False)
+
+
+def historical_queue(tmp_path, monkeypatch, clock, cases):
+    """One pending option per date, with a previously verified index window."""
+    clock.instant = datetime.fromisoformat("2026-12-24T07:30:00+05:30")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    calls, receipts = [], {}
+    for day, (expiry, extra) in cases.items():
+        wanted = ["10:38"]
+        proof, instruments = recovery_fixture(day, "NIFTY", wanted)
+        instruments["NIFTY"]["bars"] = {"10:38": [1]}
+        instruments["NSE_FO|321"].update({"bars": {}, **extra})
+        for key in ("NSE_FO|321", "NSE_FO|322"):
+            instruments[key]["contract"]["expiry"] = expiry
+        proof["grid"] = job.grid_digest({(expiry, 100, side, key) for side, key in
+                                         (("CE", "NSE_FO|321"), ("PE", "NSE_FO|322"))}, {expiry})
+        receipts[day] = dict(files=1, digest="v", coverage={"NIFTY": {"missingNativeRanges": wanted}},
+                             recoveryProof={"NIFTY": proof})
+        job.save(tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz",
+                 dict(day=day, plan=signature(wanted, "v", proof), instruments=instruments, historyReady=True))
+    (tmp_path / "primary-imports.json").write_text(json.dumps(receipts))
+    (tmp_path / "secondary-imports.json").write_text("{}")
+
+    def download(key, item, day, today, wanted):
+        calls.append((day, key))
+        return {"10:38": [1]}
+    monkeypatch.setattr(job, "download", download)
+    return output, calls
+
+
+@pytest.mark.parametrize("older,newer,first", [
+    ("2026-12-25", "2027-01-28", "2026-12-22"),
+    ("2027-01-28", "2026-12-25", "2026-12-23"),
+    ("2027-01-28", "2027-01-28", "2026-12-22"),
+])
+def test_historical_expiry_priority_and_older_drain(tmp_path, monkeypatch, clock, older, newer, first):
+    output, calls = historical_queue(tmp_path, monkeypatch, clock, {
+        "2026-12-22": (older, {}), "2026-12-23": (newer, {})})
+    job.run(tmp_path, request_limit=1)
+    assert calls == [(first, "NSE_FO|321")]
+    assert ("backlog=pending" in output.read_text()) == (first == "2026-12-23")
+    output.write_text("")
+    job.run(tmp_path, request_limit=1)
+    assert sorted(calls) == [(d, "NSE_FO|321") for d in ("2026-12-22", "2026-12-23")]
+    assert "checked=" in output.read_text() and "backlog=clear" in output.read_text()
+
+
+@pytest.mark.parametrize("already_skipped", [True, False])
+def test_exhausted_and_expired_peers_do_not_spend_budget_or_claim_success(
+        tmp_path, monkeypatch, clock, capsys, already_skipped):
+    extra = {"retryEmptyAfter": "2026-12-23T18:00:00+05:30"}
+    if already_skipped:
+        extra["skippedExpired"] = ["10:38"]
+    output, calls = historical_queue(tmp_path, monkeypatch, clock, {
+        "2026-12-21": ("2026-12-24", extra),
+        "2026-12-22": ("2026-12-29", {"unverifiedMinutes": ["10:38"]}),
+        "2026-12-23": ("2026-12-29", {})})
+    job.run(tmp_path, request_limit=1)
+    assert calls == [("2026-12-23", "NSE_FO|321")]
+    assert "backlog=clear" in output.read_text()
+    assert "Older incomplete: 2." in capsys.readouterr().out
+    path = tmp_path / "gap-candles" / "NIFTY-2026-12-21.json.gz"
+    item = json.loads(gzip.decompress(path.read_bytes()))["instruments"]["NSE_FO|321"]
+    assert "retryEmptyAfter" not in item and item["skippedExpired"] == ["10:38"]
+    output.write_text("")
+    job.run(tmp_path, explicit_day="2026-12-21")
+    assert len(calls) == 1
+    assert "partial=" in output.read_text() and "checked=" not in output.read_text()
+
+
+def test_unassessed_older_work_retains_retry_signal(tmp_path, monkeypatch, clock, capsys):
+    output, calls = historical_queue(tmp_path, monkeypatch, clock, {
+        "2026-12-22": ("2026-12-29", {}), "2026-12-23": ("2026-12-29", {})})
+    job.run(tmp_path, request_limit=0)
+    assert not calls and output.read_text().strip() == "backlog=pending"
+    assert "Older unassessed: 1." in capsys.readouterr().out
+
+
+def test_overnight_backlog_cannot_issue_progress_for_deferred_date(tmp_path, monkeypatch, clock):
+    output, calls = historical_queue(tmp_path, monkeypatch, clock, {
+        "2026-12-22": ("2026-12-29", {}), "2026-12-23": ("2026-12-29", {})})
+    clock.instant = datetime.fromisoformat("2026-12-24T02:12:03+05:30")
+    job.run(tmp_path, request_limit=1)
+    assert calls == [("2026-12-22", "NSE_FO|321")]
+    assert output.read_text().strip() == "backlog=clear"
+
+
+def test_retry_maturing_after_index_phase_waits_for_fresh_index_check(tmp_path, monkeypatch, clock):
+    day = "2026-12-23"
+    output, calls = historical_queue(tmp_path, monkeypatch, clock, {
+        day: ("2026-12-29", {"retryEmptyAfter": "2026-12-24T07:31:00+05:30"})})
+    original = job.recover
+
+    def advance(*args, **kwargs):
+        result = original(*args, **kwargs)
+        clock.instant += timedelta(minutes=2)
+        return result
+
+    monkeypatch.setattr(job, "recover", advance)
+    job.run(tmp_path, request_limit=2)
+    assert not calls and "checked=" not in output.read_text()
+    job.run(tmp_path, request_limit=2)
+    assert calls == [(day, "NIFTY"), (day, "NSE_FO|321")]
+    assert "checked=" in output.read_text()

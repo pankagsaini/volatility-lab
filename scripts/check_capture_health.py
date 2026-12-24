@@ -287,6 +287,8 @@ def assess(documents, now, live, published, *, awaiting=None):
                         awaiting.append(sym)
                 else:
                     check_day("eod-chains.json", sym, observed, close, now, alerts)
+                    if observed == close.date().isoformat() and timestamp(entry.get("as_of")) != close:
+                        alerts.append(f"eod-chains.json {sym} has an unverified closing time")
                 if not entry.get("contracts"):
                     alerts.append(f"eod-chains.json {sym} has no contracts")
     return alerts
@@ -315,6 +317,33 @@ def read_document(name, url):
     return fetch(url)
 
 
+def delivery_checks(documents, now, live):
+    """One static read per index in the existing health job. Never poll the private reader."""
+    if not all(ex in live and live[ex].date() == now.date() for ex in EXCHANGES):
+        return []
+    listing = {}
+    for group, symbols in GROUPS.items():
+        latest = documents.get(group + " latest", {})
+        metadata = latest.get("catalogue", {}).get("indices", {})
+        for symbol in symbols:
+            listing[symbol] = metadata.get(symbol, {})
+            if group == "secondary":
+                published = documents.get("index-research.json", {}).get("indices", {}).get(symbol, {})
+                listing[symbol] = {**listing[symbol], "contracts": {
+                    **listing[symbol].get("contracts", {}), **published.get("contracts", {})}}
+    context = {"listing": listing,
+               "due": {k: int((v + LIVE_GRACE).timestamp() * 1000) for k, v in live.items()}}
+    result = subprocess.check_output(
+        ["node", str(ROOT / "scripts/check_static_feed.cjs")], input=json.dumps(context).encode(),
+        env={k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ},
+        timeout=20, stderr=subprocess.DEVNULL)
+    failed = json.loads(result)
+    if not isinstance(failed, list) or any(group not in GROUPS for group in failed):
+        raise ValueError("Invalid delivery check")
+    return [f"Cloudflare public feed is stale or invalid for {group}. Check Google fallback separately."
+            for group in failed]
+
+
 def run(*, errors=None, awaiting=None):
     now = datetime.now(IST)
     urls = endpoints()
@@ -337,8 +366,13 @@ def run(*, errors=None, awaiting=None):
                 documents[name] = job.result()
             except Exception as exc:
                 errors.append(f"{name} unreadable ({type(exc).__name__})")
+    try:
+        delivery = delivery_checks(documents, now, live)
+    except Exception as exc:
+        errors.append(f"Public feed validation could not run ({type(exc).__name__})")
+        delivery = []
     # A broker capture can finish while the requests are in flight.
-    return sorted(errors + assess(documents, datetime.now(IST), live, published, awaiting=awaiting))
+    return sorted(errors + delivery + assess(documents, datetime.now(IST), live, published, awaiting=awaiting))
 
 
 def main(argv=None):

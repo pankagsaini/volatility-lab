@@ -166,3 +166,35 @@ for (const symbol of ['NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY','SENSEX']) {
   assert.equal(eligible.rate,.06);
   assert.equal(eligible.dividend,div.model_yield);
 }
+
+// Pricing must never coerce an absent leg to zero or mix unsynchronized books.
+for (const bad of [null,undefined,0,NaN,-1,Infinity]) {
+  assert(Number.isNaN(web.computeBlack76ParityForward(25000,bad,200,4/365,.06)));
+  assert(Number.isNaN(web.computeBlack76ParityForward(25000,200,bad,4/365,.06)));
+}
+for (const skew of [5000,5001,60000]) {
+  const x={...item(),kind:'Weekly',spotQuoteAt:now-skew};
+  assert.equal(web.selectOptionPricing(x).source,skew<=5000?'synthetic_forward':'unavailable');
+}
+for (const change of [{cBidQty:1},{cBid:150,cAsk:250},{cQuoteAt:now-5001}]) {
+  const x={...item(),kind:'Weekly'};
+  x.chain.push({...x.chain[0],k:25100,...change});
+  web.enrichItemWithBlack76(x);
+  assert.equal(x.chain[1].modelCallIv,null);
+  assert.equal(x.chain[1].uCallIv,22);
+  assert(x.modelAtmIv>0);
+}
+const duplicate={...item(),kind:'Weekly'};
+duplicate.chain.push({...duplicate.chain[0]});
+assert.equal(web.selectOptionPricing(duplicate).model,null);
+const eodSource=fs.readFileSync(path.join(__dirname,'../../docs/scripts/eod-desk.js'),'utf8');
+vm.runInContext(eodSource,web);
+const desk=web.createEodDesk({clock:()=>({tCal:30/365}),black:web.black76Greeks,blackIv:web.black76IvDec});
+const exp='2026-12-08', close={spot:25000,day:'2026-11-10',as_of:'2026-11-10T15:40:00+05:30',rate:.06,dividend:.01,
+  contracts:{[exp]:{future:null,strikes:[[25000,210,1,190,1]]}}};
+const setClose=()=>desk.setChains({schema:1,indices:{NIFTY:close}});
+setClose();
+assert.equal(desk.closingRow('NIFTY',{expiry:exp}).modelForward,null);
+close.contracts['2026-12-29']={future:25100,strikes:[]};
+setClose();
+assert.equal(desk.closingRow('NIFTY',{expiry:exp}).forwardSource,'synthetic_forward');

@@ -118,6 +118,8 @@ jobs:
             /scripts/archive_watchdog.py
             /volatility_lab/cloud/apps_script/sync_config.json
             /docs/scripts/index-pilot.js
+            /docs/scripts/d1-feed.js
+            /scripts/check_static_feed.cjs
       # A completed check may find an incident. Both issue reconciliations must
       # still succeed for this run to count as an automated heartbeat.
       - name: Check live collectors and published data

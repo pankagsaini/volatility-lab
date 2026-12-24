@@ -39,6 +39,19 @@ const ExpiryChain = (() => {
     return {[side+'Note']:[flag,quote].filter(Boolean).join(' · '),
       [side+'Trade']:dated ? 'Last trade '+dayAt(trade)+' '+ist(trade)+' IST' : 'Trade time unverified'};
   }
+  // Both the archive reader and the live desk require unique keys on the right exchange.
+  function legCounts(rows) {
+    const counts = new Map();
+    for (const row of rows) for (const leg of [row.call_options,row.put_options]) {
+      const key = leg?.instrument_key;
+      if (typeof key === 'string') counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+  }
+  function validLegKey(token,symbol,counts) {
+    const segment = symbol === 'SENSEX' ? 'BSE_FO|' : 'NSE_FO|';
+    return counts.get(token) === 1 && token.startsWith(segment) && /^[^|\s]+$/.test(token.slice(segment.length));
+  }
   function capture(rec, symbol, day, asOf, displayQuality=false) {
     if (!keys[symbol] || rec?.label !== symbol + '|' + day || !Array.isArray(rec.data) || !rec.data.length) return null;
     const at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
@@ -59,9 +72,9 @@ const ExpiryChain = (() => {
       ...(displayQuality ? tradeInfo(r.put_options,'put',at) : {})
     }));
     const {call,put} = rows.find(r => r.k === atm);
-    const ids = [chain[center].call_options,chain[center].put_options].map(o =>
-      typeof o?.instrument_key === 'string' ? o.instrument_key.trim() : '');
-    const paired = ids[0] && ids[1] && ids[0] !== ids[1];
+    const counts = legCounts(chain);
+    const paired = [chain[center].call_options,chain[center].put_options]
+      .every(leg => validLegKey(leg?.instrument_key,symbol,counts));
     return {at,spot,atm,iv:paired && positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
   }
 
@@ -369,7 +382,7 @@ const ExpiryChain = (() => {
       }
     }
     function refresh(key, state, day) {
-      if (state.busy || now()-state.checked < 60000) return;
+      if (state.busy || now()-state.checked < 60000 || (now() >= range.end && state.checked !== -Infinity)) return;
       state.busy=true;
       state.checked=now();
       archiveFile(day,state.symbol).then(file => {
@@ -413,5 +426,5 @@ const ExpiryChain = (() => {
       }
     }};
   }
-  return {atmIndex,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
+  return {atmIndex,legCounts,validLegKey,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();

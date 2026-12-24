@@ -16,7 +16,7 @@ const element = id => {
   return elements.get(id);
 };
 const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'2026-12-05T12:00:00+05:30'}, document:{getElementById:element},
-  deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeRange:'1M', activeMetric:'levels',
+  expiryCaptures:new Map(),deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
   pricingInputs:null, regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/options-charts.js'), 'utf8');
@@ -29,7 +29,7 @@ for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','ob
   'forwardInterval','termNote','termForwardMark','black76Price','black76Greeks','black76IvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab3Smile',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
-  'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','deskExpirySession','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','deskExpirySession','expiryDeskRow','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);

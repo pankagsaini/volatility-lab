@@ -60,6 +60,14 @@ def book(quote, as_of, max_age=120):
     return {'mid': mid, 'depth': size, 'spread': 100*(ask-bid)/mid, 'timestamp': timestamp(stamp)}
 
 
+def option_book_valid(quote, *lot_sizes):
+    # Legacy normalized quotes may lack contract sizes. Never override a supplied size.
+    lots = [number(value) for value in lot_sizes if value is not None]
+    return bool(quote and quote['spread'] < 3 and
+                all(lot and lot > 0 and lot.is_integer() and quote['depth'] >= lot for lot in lots)
+                and len(set(lots)) <= 1)
+
+
 def recorded_inputs(payload, symbol, as_of):
     """Read only sourced inputs known at the time of an archived broker capture."""
     reference = timestamp(as_of)
@@ -93,7 +101,7 @@ def recorded_inputs(payload, symbol, as_of):
 
 
 def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate, dividend,
-                 future_quote=None, max_quote_age_seconds=120, weekly=False):
+                 future_quote=None, max_quote_age_seconds=120, weekly=False, lot_size=None):
     from volatility_lab.pricing.option_math import parity_implied_forward, forward_from_spot
     result = {'model': None, 'source': 'unavailable', 'forward': None, 'synthetic_forward': None,
               'basis': None, 'confidence': 'UNAVAILABLE', 'is_synthetic': False,
@@ -113,13 +121,17 @@ def select_model(chain_rows, *, spot, expiry, as_of, spot_timestamp, years, rate
         result['atm_strike'] = strike
         def side(name):
             leg = node.get(name) or {}
-            return book(leg.get('market_data', leg), as_of, max_quote_age_seconds)
-        call, put = side('call_options'), side('put_options')
+            market = leg.get('market_data', leg)
+            quote = book(market, as_of, max_quote_age_seconds)
+            return quote, (lot_size, node.get('lot_size'), leg.get('lot_size'), market.get('lot_size') if quote else None)
+        (call, call_sizes), (put, put_sizes) = side('call_options'), side('put_options')
         if call and put:
             spread = result['spread_percent'] = max(call['spread'], put['spread'])
             times = [timestamp(spot_timestamp), call['timestamp'], put['timestamp']]
             unique = sum(float(n.get('strike_price', n.get('strike'))) == strike for n in candidates) == 1
-            if spread < 3 and unique and (max(times)-min(times)).total_seconds() <= 5:
+            sizes = call_sizes + put_sizes
+            if (unique and option_book_valid(call, *sizes) and option_book_valid(put, *sizes)
+                    and (max(times)-min(times)).total_seconds() <= 5):
                 forward = parity_implied_forward(strike, call['mid'], put['mid'], years, result['rate'])
                 if math.isfinite(forward) and forward > 0:
                     result['synthetic_forward'] = forward

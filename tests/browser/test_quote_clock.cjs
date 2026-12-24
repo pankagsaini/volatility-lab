@@ -60,8 +60,9 @@ async function boot(feed,storage=new Map()) {
       requests.push(url);
       const value=url.includes('/v1/')?feed.d1?.[url.split('/').at(-1)]:url.includes('?_cb=')?feed.primary:
         url.includes('?since=')?feed.secondary:url==='expiry-volatility-models.json'?models:feed[url];
-      return {ok:!!value,json:async()=>structuredClone(value)};
+      return {ok:!!value,json:async()=>structuredClone(value),text:async()=>JSON.stringify(value)};
     }});
+  if(feed.noChart) delete ctx.Chart;
   ctx.window=ctx;
   for (const [,file] of html.matchAll(/<script src="(scripts\/[^?]+)\?/g)) vm.runInContext(read(file),ctx,{filename:file});
   vm.runInContext(html.slice(html.lastIndexOf('<script>')+8,html.lastIndexOf('</script>')),ctx,{filename:'index.html'});
@@ -161,6 +162,46 @@ async function check() {
   clocks.times['2026-12-29']=now+60000;
   ui.storage.set(key,JSON.stringify(clocks));
   assert.equal((await boot(feed,ui.storage)).badge(),live,'A future storage value cannot block a real quote');
+  // Refreshing the selected primary index must still update every non-chart reading.
+  const plain={primary:report(),noChart:true};
+  const plainDesk=await boot(plain);
+  plainDesk.change('NIFTY');
+  assert.equal(plainDesk.text('kpiAtmIv'),'13.00%');
+  now+=60000;
+  plain.primary=report();
+  plain.primary.records[1].data[1].call_options.option_greeks.iv=18;
+  assert.equal(await plainDesk.refresh(),true);
+  assert.equal(plainDesk.badge(),live);
+  assert.equal(plainDesk.text('kpiAtmIv'),'16.00%');
+  now+=60000;
+  plain.primary=report();
+  const pending=plainDesk.events.syncDeskclick();
+  plainDesk.change('SENSEX');
+  await pending;
+  assert.match(plainDesk.text('refreshStatus'),/^NIFTY .*Market data updated/);
+  // EOD listings can reintroduce an expired contract without a chain after the feed rolls.
+  now=ist('15:29:40','2026-12-24');
+  const listed={secondary:report(true,'SENSEX'),'eod-chains.json':{schema:1,indices:{SENSEX:{
+    day:'2026-12-23',as_of:'2026-12-23T15:45:00+05:30',spot:25000,contracts:{'2026-12-24':{}}
+  }}}};
+  const expired=await boot(listed);
+  expired.change('SENSEX');
+  assert.equal(expired.badge(),live);
+  now+=52000;
+  listed.secondary=report(true);
+  await expired.ctx.IndexPilot.refresh(true);
+  assert(expired.current('SENSEX').catalogueOnly);
+  assert.equal(expired.badge(),'Contract expired');
+  assert.match(expired.text('expiryChainTime'),/15:29:38 IST .*Last recorded capture/);
+  assert.match(expired.text('expiryIvCoverage'),/1 recorded minute/);
+  assert.equal(expired.text('remainingVolValue'),'0.00%');
+  expired.change('FINNIFTY');
+  assert.equal(expired.badge(),live);
+  expired.change('SENSEX');
+  assert.match(expired.text('snapshotAsOf'),/Snapshot .*15:29:38 IST/);
+  now=ist('15:45:01','2026-12-24');
+  expired.ticks[15000]();
+  assert.notEqual(expired.badge(),'Contract expired');
   for (const [sym,day,end,trigger] of [
     ['NIFTY','2026-12-22','15:30:00','alarm'],['SENSEX','2026-12-24','15:30:00','wake'],
     ['SENSEX','2026-12-24','12:30:00','late'],['NIFTY','2026-12-22','15:30:00','stale']

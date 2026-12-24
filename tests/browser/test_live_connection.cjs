@@ -46,6 +46,7 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
 }
 web.publishedLots=null;
 web.acceptedChainTimes=new Map();
+web.expiryCaptures=new Map();
 web.AbortSignal=AbortSignal;
 vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnapshot()'),
   html.indexOf('      function syncLiveCloudSnapshot(')),web);
@@ -58,8 +59,8 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
     setLiveCaptureIntegrity(message){elements.integrity=message;}});
   for (const file of ['trading-sessions.js','desk-surface.js'])
     vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts',file),'utf8'),clock);
-  Object.assign(clock,{expiryDeadline:undefined,expiryTimer:null,setTimeout(){},clearTimeout(){}});
-  for (const name of ['deskExpirySession','syncExpiryCutoff','updateMarketClock']) vm.runInContext(browserFunction(name),clock);
+  Object.assign(clock,{expiryCaptures:new Map(),expiryDeadline:undefined,expiryTimer:null,setTimeout(){},clearTimeout(){}});
+  for (const name of ['deskExpirySession','expiryDeskRow','syncExpiryCutoff','updateMarketClock']) vm.runInContext(browserFunction(name),clock);
   const synced={ivCapturedAt:stamp,greeksAt:stamp,spotQuoteAt:stamp,snapshotId:stamp,sessionDate:'2026-11-13',
     atmEvidence:true,spot:25000,atm:25000,expiry:'2026-11-17',
     chain:[{k:25000,cKey:'call',pKey:'put',uCallIv:20,uPutIv:21,cQuoteAt:stamp,pQuoteAt:stamp}]};
@@ -740,7 +741,7 @@ async function main() {
         ],BANKNIFTY:[[now,60000,88]]}};
         if (minute === 1) {
           const at=Date.parse(stamp), desk=vm.runInContext('ExpiryChain',web);
-          for (const fault of ['hole','key','duplicate']) {
+          for (const fault of ['hole','key','duplicate','otherStrike','wrongExchange']) {
             const copy=clone(moved);
             const record=copy.records.find(r=>r.label===expiryRec.label);
             record.data.forEach(r=>{r.underlying_spot_price=25001;});
@@ -748,6 +749,8 @@ async function main() {
             if (fault==='hole') record.data=record.data.filter(r=>r!==center);
             if (fault==='key') delete center.call_options.instrument_key;
             if (fault==='duplicate') center.put_options.instrument_key=center.call_options.instrument_key;
+            if (fault==='otherStrike') center.call_options.instrument_key=record.data.find(r=>r!==center).call_options.instrument_key;
+            if (fault==='wrongExchange') center.call_options.instrument_key='BSE_FO|123';
             const badTuple=[at,25050,17];
             copy.expiry_iv_history.series.NIFTY=[earlier,badTuple];
             const row=web.normalizeLiveSnapshot(copy).catalog.NIFTY[0];

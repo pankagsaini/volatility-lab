@@ -117,3 +117,26 @@ class TestPricingNumerics(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_atm_requires_unique_nearest_pair_and_valid_books():
+    from volatility_lab.pricing.synthetic_future import calculate
+    t, expiry = '2026-12-23T12:00:00+05:30', '2026-12-29'
+    base = dict(spot=25000, rate=.06, years=6/365, expiry=expiry, as_of=t, spot_timestamp=t,
+                dividend=.01, lot_size=65)
+    rows = [dict(expiry=expiry, strike=25000, option_type=k, bid=199, ask=201,
+                 timestamp=t, bid_qty=65, ask_qty=65) for k in ('CE', 'PE')]
+    future = dict(expiry=expiry, lot_size=65, timestamp=t, bid=25019, ask=25021, bid_qty=65, ask_qty=65)
+    assert calculate(rows, **base)['Model ATM IV'] > 0
+    for changes in [dict(ask=210), dict(bid_qty=64), dict(lot_size=80),
+                    dict(timestamp='2026-12-23T11:59:54+05:30')]:
+        changed = [dict(rows[0], **changes), rows[1]]
+        for f in (None, future):
+            result = calculate(changed, **base, future_quote=f)
+            assert result['Model ATM IV'] is None and result['Synthetic future'] is None
+        assert calculate(changed, **base, weekly=True)['Model ATM IV'] is None
+    adjacent = [dict(row, strike=25050) for row in rows]
+    for invalid in [rows + [rows[0]], [rows[0]] + adjacent]:
+        assert calculate(invalid, **base)['Model ATM IV'] is None
+    wide = calculate([dict(rows[0],ask=210),rows[1]], **base, future_quote=future)
+    assert wide['Month future LTP'] == 25020

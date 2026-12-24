@@ -306,6 +306,7 @@ class ExpiryMonitor(base.Monitor):
                     from quote_quality import assess_quote
                     synthetic_rows=[]
                     contract_symbols={str(item['instrument_key']):str(item['tradingsymbol']) for item in sub.to_dict('records')}
+                    option_lots = {str(item['instrument_key']):item.get('lot_size') for item in sub.to_dict('records')}
                     for chain_row in broker_raw:
                         if str(chain_row.get('expiry'))!=str(expiry) or float(chain_row['strike_price']) != atm:
                             continue
@@ -317,6 +318,7 @@ class ExpiryMonitor(base.Monitor):
                             if quality['accepted']:
                                 synthetic_rows.append({
                                     'expiry':str(expiry),'strike':chain_row['strike_price'],'option_type':kind,
+                                    'lot_size':option_lots.get(str(leg.get('instrument_key'))),
                                     'bid':quality['bid'],'ask':quality['ask'],'timestamp':quality['quote_timestamp'],
                                     'bid_qty':quality['bid_qty'],'ask_qty':quality['ask_qty'],
                                 })

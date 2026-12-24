@@ -9,6 +9,10 @@ const leg=(iv,delta)=>({instrument_key:delta>0?'NSE_FO|CE':'NSE_FO|PE',option_gr
 const rec={label:'NIFTY|'+day,chain_retrieved_at:iso(open+2000),retrieved_at:iso(open+5000),
   data:Array.from({length:31},(_,i)=>({strike_price:24500+50*i,underlying_spot_price:25275,
     underlying_key:'NSE_INDEX|Nifty 50',expiry:day,call_options:leg(15,.5),put_options:leg(17,-.5)})).reverse()};
+for (const row of rec.data) {
+  row.call_options.instrument_key+=row.strike_price;
+  row.put_options.instrument_key+=row.strike_price;
+}
 const get=r=>capture(r,'NIFTY',day,iso(open+8000));
 const snap=get(rec);
 assert.equal(snap.at,open+2000);
@@ -32,7 +36,7 @@ assert.equal(snap.iv,16);
   assert.equal(get(test).iv,snap.iv);
   assert(!Object.hasOwn(get(test).rows[10],'callNote'),'archive shape stays unchanged');
 }
-for (const key of [undefined, '', '  ', 'NSE_FO|PE']) {
+for (const key of [undefined, '', '  ', 'NSE_FO|PE25250', 'NSE_FO|CE25300', 'BSE_FO|CE25250','NSE_FO|CE 25250']) {
   const invalid=structuredClone(rec);
   invalid.data.find(r=>r.strike_price===25250).call_options.instrument_key=key;
   assert.equal(get(invalid).iv,null);

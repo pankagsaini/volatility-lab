@@ -204,11 +204,13 @@ def eligible_history(frame):
 
 
 def forecast_restriction(expiry, as_of):
+    from volatility_lab.core.market_calendar import sourced_year_at
+
     stamp = pd.Timestamp(as_of)
     if stamp.tzinfo is None:
         raise ValueError('Quote valuation requires an explicit timezone.')
     stamp = stamp.tz_convert(IST)
-    if pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR:
+    if pd.Timestamp(expiry).year > sourced_year_at(stamp.date()):
         return "Withheld: provisional NSE expiry calendar."
     if session_window(expiry) is None:
         return 'Expiry is not a verified trading session.'
@@ -254,8 +256,11 @@ class TermStructureForecast:
         return variances, status, observations, ewma_daily
 
     def for_expiry(self, expiry, *, estimate_calendar=False):
-        from volatility_lab.core.market_calendar import require_sourced
-        estimated = estimate_calendar and pd.Timestamp(expiry).year > LAST_SOURCED_HOLIDAY_YEAR
+        from volatility_lab.core.market_calendar import require_sourced, sourced_year_at
+        available = sourced_year_at(self.quote.date())
+        estimated = pd.Timestamp(expiry).year > available
+        if estimated and not estimate_calendar:
+            raise ValueError('Provisional expiry calendar at quote time.')
         if not estimated:
             require_sourced(expiry)
         if not estimated and session_window(expiry) is None:
@@ -264,7 +269,8 @@ class TermStructureForecast:
             raise ValueError(SAME_DAY_STATUS)
         history, year, anchor = self._training
         last = anchor.date()
-        count = estimated_session_count(last, expiry) if estimated else len(sessions(last + timedelta(days=1), expiry))
+        count = (estimated_session_count(last, expiry, sourced_year=available) if estimated
+                 else len(sessions(last + timedelta(days=1), expiry)))
         if not 0 < count <= HORIZON_CAP:
             raise ValueError('Unsupported expiry forecast horizon.')
         from volatility_lab.forecasting.egarch import SIMULATIONS, SEED
