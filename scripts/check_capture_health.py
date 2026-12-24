@@ -318,7 +318,7 @@ def read_document(name, url):
 
 
 def delivery_checks(documents, now, live):
-    """One static read per index in the existing health job. Never poll the private reader."""
+    """Check public files. Only a minute boundary may require a second group read."""
     if not all(ex in live and live[ex].date() == now.date() for ex in EXCHANGES):
         return []
     listing = {}
@@ -338,10 +338,17 @@ def delivery_checks(documents, now, live):
         env={k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ},
         timeout=20, stderr=subprocess.DEVNULL)
     failed = json.loads(result)
-    if not isinstance(failed, list) or any(group not in GROUPS for group in failed):
+    if not isinstance(failed, list) or len(failed) > len(GROUPS):
         raise ValueError("Invalid delivery check")
-    return [f"Cloudflare public feed is stale or invalid for {group}. Check Google fallback separately."
-            for group in failed]
+    messages = []
+    for entry in failed:
+        if not isinstance(entry, list) or len(entry) != 2 or entry[0] not in GROUPS or entry[1] not in (
+            "HTTP", "origin", "payload", "overdue", "mixed", "validation", "transport"
+        ):
+            raise ValueError("Invalid delivery check")
+        group, reason = entry
+        messages.append(f"Cloudflare public feed failed for {group} ({reason}). Check Google fallback separately.")
+    return messages
 
 
 def run(*, errors=None, awaiting=None):

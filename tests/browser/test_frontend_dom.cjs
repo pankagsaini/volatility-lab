@@ -152,6 +152,9 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#kpiExpMove').isVisible());
     assert(await page.locator('#phoneSymbol').isHidden());
     await page.waitForFunction(()=>Chart.getChart('regimeMainCanvas').scales.x.ticks.length > 4);
+    // A resized chart can settle before the compact media query event.
+    await page.waitForFunction(()=>document.querySelector('#activeExpirySelect option:checked')
+      ?.getAttribute('label') === null, null, {timeout:3000});
     assert.equal(await page.locator('#activeExpirySelect option:checked').getAttribute('label'),null);
     const captured=await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].brokerAtmIv);
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
@@ -373,11 +376,17 @@ const server = http.createServer((request,response) => {
     for (const [width,height] of [[1366,768],[390,844],[320,720],[844,390],[1440,1000]]) {
       await page.setViewportSize({width,height});
       await page.evaluate(()=>scrollTo(0,0));
-      await page.waitForFunction(()=>Math.abs(Chart.getChart('smileMainCanvas').width-
-        document.getElementById('smile2dPanel').clientWidth)<2);
-      const chart=await page.locator('#smileMainCanvas').boundingBox();
-      const table=await page.locator('#skewSummary').boundingBox();
-      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      // Chart.js resizes asynchronously. Wait for both dimensions and
+      // measure both elements in one frame so a relayout cannot split them.
+      await page.waitForFunction(()=>{
+        const panel=document.getElementById('smile2dPanel'), chart=Chart.getChart('smileMainCanvas');
+        return chart && Math.abs(chart.width-panel.clientWidth)<2 && Math.abs(chart.height-panel.clientHeight)<2;
+      },null,{timeout:3000});
+      const {chart,table,scrollWidth}=await page.evaluate(()=>{
+        const box=id=>document.getElementById(id).getBoundingClientRect().toJSON();
+        return {chart:box('smileMainCanvas'),table:box('skewSummary'),scrollWidth:document.documentElement.scrollWidth};
+      });
+      assert.equal(scrollWidth,width);
       assert(Math.abs(table.y-chart.y-chart.height)<12,'Changes sit directly under the smile');
       if(width===1366 || width===390) assert(chart.y+chart.height<height,'Full smile visible without scrolling');
       assert(await page.evaluate(()=>{
