@@ -77,9 +77,12 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 @media(min-width:1120px){
   .workspace-intro{width:auto;flex:1}
   .context-controls{justify-content:center}
+  /* Reserve space for the longest quote status so the index targets stay put. */
+  #marketClockPill{width:16.5em;justify-content:center}
   #symbolSegmented .seg-btn{font-size:13px;padding-inline:clamp(7px,.8vw,14px)}
 }
-@media(min-width:1120px) and (max-width:1279px) {
+@media(min-width:1360px){.refresh-button{width:8.25rem}}
+@media(min-width:1120px) and (max-width:1359px) {
   #refreshButtonLabel{display:none}
   .refresh-button{width:42px;padding:6px}
   .header-actions,.lab-header{gap:8px}

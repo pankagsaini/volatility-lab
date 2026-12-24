@@ -15,7 +15,7 @@ const DeskSurface = (() => {
   function book(node,p,lot,width) {
     const bid=node?.[p+'Bid'], ask=node?.[p+'Ask'];
     return Number.isInteger(lot) && lot>0 && positive(bid) && positive(ask) && ask>bid &&
-      200*(ask-bid)/(ask+bid)<width && [p+'BidQty',p+'AskQty'].every(k=>positive(node[k]) && node[k]>=lot);
+      200*(ask-bid)/(ask+bid)<width && [p+'BidQty',p+'AskQty'].every(k=>Number.isSafeInteger(node[k]) && node[k]>=lot);
   }
 
   const maxLag=r=>r.streamQuality?3000:5000;
@@ -25,34 +25,51 @@ const DeskSurface = (() => {
     return times;
   }
 
-  // Use the expiry-matched book for monthly contracts. For weekly parity,
-  // discount at the validated rate and intersect executable bid/ask bounds.
+  const fullQuote='Upstox /v2/market-quote/quotes';
+  function validPair(r,n) {
+    return n.cKey && n.pKey && n.cKey!==n.pKey &&
+      (n.snapshotId==null || ms(n.snapshotId)===ms(r.snapshotId)) &&
+      (r.streamQuality || (n.cBookSource===fullQuote && n.pBookSource===fullQuote)) &&
+      same([ms(n.cQuoteAt),ms(n.pQuoteAt)],ms(r.snapshotId),maxLag(r)) &&
+      book(n,'c',r.lotSize,3) && book(n,'p',r.lotSize,3);
+  }
+
+  // Price the selected expiry only. The normalizer validates the underlying,
+  // expiry, strike and unique leg IDs before assigning event times and depth.
   function forward(r,grid) {
     const stamp=ms(r.snapshotId), lag=maxLag(r);
     if (r.eod || r.closeLabel || r.catalogueOnly || !positive(r.spot) || !same(signalTimes(r),stamp,lag) ||
-        day(stamp)!==r.sessionDate || !(r.expiry>r.sessionDate || (r.expiry===r.sessionDate && positive(r.tCal)))) return null;
+        day(stamp)!==r.sessionDate) return {reason:'Missing or stale capture'};
+    if ((r.catalogueDay!=null && r.catalogueDay!==r.sessionDate) ||
+        !(r.expiry>r.sessionDate || (r.expiry===r.sessionDate && positive(r.tCal)))) return {reason:'Check expiry or catalogue'};
     const f=r.futureBook;
     if (r.kind==='Monthly') {
-      if (!f?.key || f.expiry!==r.expiry || !same([ms(f.fQuoteAt)],stamp,lag) ||
-          !book(f,'f',f.lotSize??r.lotSize,.1) || (r.streamQuality&&!r.streamQuality.usableFuture)) return null;
+      if (!f?.key || f.expiry!==r.expiry) return {reason:'No matching future'};
+      if (!same([ms(f.fQuoteAt)],stamp,lag) || !book(f,'f',f.lotSize??r.lotSize,.1) ||
+          (r.streamQuality&&!r.streamQuality.usableFuture)) return {reason:'Future book unverified'};
       return {value:(f.fBid+f.fAsk)/2,low:f.fBid,high:f.fAsk,source:'Future',oldest:ms(f.fQuoteAt)};
     }
-    if (!positive(r.tCal) || !Number.isFinite(r.rate) || r.kind!=='Weekly') return null;
+    if (r.kind!=='Weekly') return {reason:'Expiry type unknown'};
+    if (!positive(r.tCal) || !Number.isFinite(r.rate)) return {reason:'Rate or expiry time missing'};
+    if (!Number.isSafeInteger(r.lotSize) || r.lotSize<=0) return {reason:'Lot size unavailable'};
     const factor=Math.exp(r.rate*r.tCal);
     const pairs=[];
-    for (const n of grid.slice().sort((a,b)=>Math.abs(a.k-r.spot)-Math.abs(b.k-r.spot)).slice(0,7)) {
-      const times=[ms(n.cQuoteAt),ms(n.pQuoteAt)];
-      if (!n.cKey || !n.pKey || n.cKey===n.pKey || !same(times,stamp,lag) ||
-          !book(n,'c',r.lotSize,3) || !book(n,'p',r.lotSize,3)) continue;
+    const nearby=grid.slice().sort((a,b)=>Math.abs(a.k-r.spot)-Math.abs(b.k-r.spot) || a.k-b.k).slice(0,7);
+    for (const n of nearby) {
+      if (!validPair(r,n)) continue;
       const low=n.k+factor*(n.cBid-n.pAsk), high=n.k+factor*(n.cAsk-n.pBid);
-      if (positive(low) && positive(high)) pairs.push({low,high,mid:(low+high)/2,oldest:Math.min(...times)});
+      if (positive(low) && positive(high) && low<high)
+        pairs.push({low,high,mid:(low+high)/2,oldest:Math.min(ms(n.cQuoteAt),ms(n.pQuoteAt))});
     }
-    if (!pairs.length) return null;
+    if (!pairs.length) return {reason:'No valid call/put books'};
     const value=median(pairs.map(x=>x.mid)), low=Math.max(...pairs.map(x=>x.low)),
       high=Math.min(...pairs.map(x=>x.high));
-    if (low>high) return null;
-    return {value:Math.max(low,Math.min(high,value)), low,high,source:'Parity',pairs:pairs.length,
-      oldest:Math.min(...pairs.map(x=>x.oldest))};
+    const basis={source:'Parity',pairs:pairs.length,oldest:Math.min(...pairs.map(x=>x.oldest))};
+    if (low<=high) return {...basis,value:Math.max(low,Math.min(high,value)),low,high,
+      estimated:pairs.length===1};
+
+    // A majority cannot reconcile disjoint executable price ranges.
+    return {reason:'Conflicting parity quotes'};
   }
 
   // Two missing alternate strikes also produce equal adjacent gaps.
@@ -82,18 +99,17 @@ const DeskSurface = (() => {
     return true;
   }
 
-  function anchor(r,grid) {
-    const f=forward(r,grid);
+  function anchor(r,grid,f=forward(r,grid)) {
     const spot={node:grid.find(n=>n.k===r.atm),level:r.spot,source:'Spot',forward:null};
     // Only identify a unique nearest listed strike when the entire
     // admissible forward interval resolves to the same strike.
-    if (f && f.low>=grid[0].k && f.high<=grid.at(-1).k) {
-      if (!continuous(grid,f.low,f.high)) return {...spot,gridGap:true};
-      const i=grid.findIndex((n,j)=>(!j || f.low>(grid[j-1].k+n.k)/2) &&
-        (j===grid.length-1 || f.high<(n.k+grid[j+1].k)/2));
-      if (i>=0) return {node:grid[i],level:f.value,source:f.source,forward:f};
-    }
-    return spot;
+    if (f.reason) return {...spot,forwardReason:f.reason};
+    if (f.low<grid[0].k || f.high>grid.at(-1).k) return {...spot,forwardReason:'Outside strike grid'};
+    if (!continuous(grid,f.low,f.high)) return {...spot,gridGap:true,forwardReason:'Strike gap'};
+    const i=grid.findIndex((n,j)=>(!j || f.low>(grid[j-1].k+n.k)/2) &&
+      (j===grid.length-1 || f.high<(n.k+grid[j+1].k)/2));
+    if (i<0) return {...spot,forwardReason:'Ambiguous ATM strike'};
+    return {node:grid[i],level:f.value,source:f.source,forward:f};
   }
 
   // Older verified history embeds a paired broker average and per-leg
@@ -113,7 +129,8 @@ const DeskSurface = (() => {
       const t=ms(r.snapshotId), stamps=[ms(n.cStatsAt),ms(n.pStatsAt),ms(r.spotQuoteAt)];
       if (!same(stamps,t,3000) || stamps.some(s=>Math.floor(s/60000)!==Math.floor(t/60000))) return null;
     }
-    return {iv:(a+b)/2,strike:n.k,flag:!!(n.cSmileIssue || n.pSmileIssue || n.cWide || n.pWide)};
+    return {iv:(a+b)/2,strike:n.k,flag:!!(n.cSmileIssue || n.pSmileIssue || n.cWide || n.pWide ||
+      mark.forward && (mark.forward.estimated || !validPair(r,n)))};
   }
 
   function wing(row,grid,level,p,target,missing) {
@@ -148,10 +165,14 @@ const DeskSurface = (() => {
     return null;
   }
 
-  function reading(row,spotOnly=false) {
+  function strikeGrid(row) {
     const grid=(row.chain||[]).slice().sort((a,b)=>a.k-b.k);
+    return grid.some((n,i)=>!positive(n.k) || i && n.k===grid[i-1].k || n.expiry!=null && n.expiry!==row.expiry) ? [] : grid;
+  }
+
+  function reading(row,spotOnly=false,grid=strikeGrid(row)) {
     const invalid={source:'Spot',marks:Array(5).fill(null),forward:null,rr:null,bf:null,strike:null};
-    if (row.eod || row.catalogueOnly || !grid.length || grid.some((n,i)=>!positive(n.k) || i && n.k===grid[i-1].k)) return invalid;
+    if (row.eod || row.catalogueOnly || !grid.length) return invalid;
     const a=spotOnly ? {node:grid.find(n=>n.k===row.atm),level:row.spot,source:'Spot',forward:null} : anchor(row,grid);
     const atm=center(row,a);
     const missing=new Set();
@@ -159,8 +180,8 @@ const DeskSurface = (() => {
     const marks=[pick('p',-.10),pick('p',-.25),atm,pick('c',.25),pick('c',.10)];
     const put=marks[1],call=marks[3], pair=put && call;
     const rr=pair ? put.iv-call.iv : null, bf=pair && atm ? (put.iv+call.iv)/2-atm.iv : null;
-    return {marks,missing:[...missing],strike:a.node?.k,source:a.source,forward:a.forward,gridGap:!!a.gridGap,rr,bf,
-      indicative:!!(put?.flag || call?.flag || (bf!==null && atm?.flag)),interpolated:!!(put?.interpolated || call?.interpolated)};
+    return {marks,missing:[...missing],strike:a.node?.k,source:a.source,forward:a.forward,forwardReason:a.forwardReason,gridGap:!!a.gridGap,rr,bf,
+      indicative:!!(a.forward?.estimated || put?.flag || call?.flag || (bf!==null && atm?.flag)),interpolated:!!(put?.interpolated || call?.interpolated)};
   }
 
   // The reference clock is the exchange session, never the browser's local
@@ -196,7 +217,7 @@ const DeskSurface = (() => {
 
   // Broker IV remains an observation even if a book timestamp is missing.
   // Live status additionally requires every contributing event clock,
-  // including both strikes when the header compares forward and spot.
+  // including the recorded spot pair when a forward selects another strike.
   function aligned(row,grid,selected,forward,now) {
     const stamp=ms(row.snapshotId), times=signalTimes(row);
     if (!positive(row.spot) || row.atmEvidence!==true || !Number.isFinite(stamp) ||
@@ -213,8 +234,13 @@ const DeskSurface = (() => {
 
   function display(row,now=Date.now()) {
     const window=closeWindow(row,now);
-    const view=reading(row,!!window);
-    const grid=(row.chain||[]).slice().sort((a,b)=>a.k-b.k);
+    const grid=strikeGrid(row);
+    let view=reading(row,!!window,grid);
+    // An intraday forward ages out with its oldest input, even if a refresh
+    // fails. A dated close has its own eligibility window.
+    const deadline=!window && view.forward ? Math.min(...signalTimes(row),view.forward.oldest)+60000 : Infinity;
+    const expiredCapture=!window && (ms(row.snapshotId)>now || now>=deadline);
+    if (expiredCapture) view=reading(row,true,grid);
     const alternative=window && view.strike ? anchor(row,grid) : null;
     const forward=window ? alternative?.forward : view.forward;
     const other=window ? alternative : {node:grid.find(n=>n.k===row.atm)};
@@ -228,9 +254,13 @@ const DeskSurface = (() => {
     const oiCount=i<0 ? null : grid.slice(Math.max(0,i-20),i+21).reduce((count,n)=>
       count+[n.cOi,n.pOi].filter(x=>Number.isFinite(x)&&x>=0).length,0);
     const gridGap=!!(view.gridGap || alternative?.gridGap);
-    const meta={window,stale,note,raw,oiCount,verifiedForward:forward,otherStrike:other?.node?.k,
+    const meta={window,stale,note,raw,oiCount,expiredCapture,validUntil:expiredCapture ? Infinity : deadline,
+      verifiedForward:stale || forward?.estimated ? null : forward ?? null,
+      estimatedForward:!stale && forward?.estimated ? forward : null,
+      forwardReason:expiredCapture ? 'Stale capture' : (alternative || view).forwardReason,
+      otherStrike:other?.node?.k,
       otherIv:alternate?.iv??null,otherFlag:!!alternate?.flag,centerFlag:!!view.marks[2]?.flag,gridGap,
-      aligned:!stale && !gridGap && positive(raw) &&
+      aligned:!stale && !expiredCapture && !gridGap && positive(raw) &&
         aligned(row,grid,forward && window ? other?.node?.k : view.strike,forward,now)};
     if (stale) return {...view,...meta,marks:Array(5).fill(null),rr:null,bf:null,pcr:null};
     return {...view,...meta,indicative:!!window || view.indicative,
@@ -630,7 +660,15 @@ const DeskSurface = (() => {
     const referenceNote=result?.quoteNote || result?.caption || '';
     return {data:{labels,datasets},opts,baseline,caption,coverage,referenceNote,progress};
   }
-  const forwardMark = r => forward(r,r.chain || []);
+  function forwardMark(r) {
+    const grid=strikeGrid(r);
+    if (!grid.length) return null;
+    const f=forward(r,grid);
+    if (f.reason) return null;
+    // A quoted future still has a price across a grid gap. Only publish
+    // an estimated parity price when the strike itself is unambiguous.
+    return f.estimated ? anchor(r,grid,f).forward : f;
+  }
   return {reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,display,closeWindow,
     parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges,smileView};
 })();

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const quoteSnapshot = require('./fixtures/quote-snapshot.cjs');
 const root = path.resolve(__dirname,'../..');
 const html = fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
 assert(!/#(?:d4af37|eab308)/i.test(html));
@@ -569,6 +570,98 @@ const server = http.createServer((request,response) => {
       assert.equal(await daily.evaluate(()=>window.IndexPilot.research.indices.SENSEX.series.at(-1)[1]),ref.indices.SENSEX.series.at(-1)[1]);
       assert.deepEqual(errors,[]);
     } finally { await daily.close(); }
+    // Replay both feeds in isolation so published listings cannot change the session.
+    for (const day of ['2026-12-24','2026-12-23']) {
+      const expiring = day === '2026-12-24';
+      const nav = await browser.newPage({viewport:{width:1280,height:900}});
+      const errors = [];
+      nav.on('pageerror', error => errors.push(error.message));
+      try {
+        const now = Date.parse(day+'T10:00:34+05:30');
+        await nav.clock.setFixedTime(new Date(now));
+        const primary = quoteSnapshot(now);
+        const secondary = quoteSnapshot(now,true,expiring ? 'SENSEX' : null);
+        await nav.route('**/*', route => {
+          const request = route.request(), url = new URL(request.url());
+          if (url.hostname === 'script.google.com') {
+            return route.fulfill({json:url.searchParams.has('_cb') ? primary : secondary});
+          }
+          if (url.hostname !== '127.0.0.1' || request.resourceType() === 'fetch') return route.abort();
+          return route.continue();
+        });
+        const ready = () => nav.waitForFunction(()=>window.IndexPilot?.feed.verified &&
+          document.getElementById('marketClockText').textContent === 'Live quotes');
+        await nav.goto(page.url());
+        await ready();
+        await nav.evaluate(async ()=>{ await document.fonts.ready; });
+        const view = async (symbol,tab) => {
+          assert.equal(await nav.locator('.sym-btn.active').getAttribute('data-sym'),symbol);
+          assert.equal(await nav.locator('.res-tab-btn.active').getAttribute('data-tab'),tab);
+          assert(await nav.locator('#panel-'+tab).isVisible(),symbol+' '+tab+' on '+day);
+        };
+        const select = sym => nav.locator('[data-sym="'+sym+'"]').click();
+        await view('NIFTY','regime');
+        if (expiring) {
+          await select('SENSEX');
+          await view('SENSEX','regime');
+          assert.match(await nav.locator('#expiryActivity').innerText(),/24 Dec/);
+          assert.match(await nav.locator('#activeExpirySelect option:checked').textContent(),/2026-12-29/);
+          await select('NIFTY');
+          const positions = () => nav.locator('#symbolSegmented button').evaluateAll(buttons =>
+            buttons.map(button => {
+              const {x,y,width,height} = button.getBoundingClientRect();
+              return {symbol:button.dataset.sym,x,y,width,height};
+            }));
+          for (const width of [1440,1120,1280]) {
+            await nav.setViewportSize({width,height:900});
+            const live = await positions();
+            await nav.evaluate(time=>window.updateMarketClock(time),now+61000);
+            assert.match(await nav.locator('#marketClockText').innerText(),/quotes not live/);
+            const delayed = await positions();
+            assert.deepEqual(delayed,live,'Quote age moved index targets at '+width+'px');
+            await nav.evaluate(()=>window.updateMarketClock());
+            assert.equal(await nav.locator('#marketClockText').innerText(),'Live quotes');
+            assert.deepEqual(await positions(),live,'Quote recovery moved index targets at '+width+'px');
+            // Click the old point. A locator click would silently follow a moving target.
+            const target = delayed.find(b=>b.symbol==='SENSEX');
+            await nav.mouse.click(target.x+target.width/2,target.y+target.height/2);
+            await view('SENSEX','regime');
+            await select('NIFTY');
+          }
+          await select('SENSEX');
+          await nav.locator('[data-tab="zerodte"]').click();
+          await view('SENSEX','zerodte');
+          assert.equal(await nav.locator('#zerodteContractBadge').innerText(),'SENSEX · '+day);
+          await nav.evaluate(()=>window.IndexPilot.refresh(true));
+          assert.equal(await nav.evaluate(()=>window.IndexPilot.feed.kind),'updated');
+          await view('SENSEX','zerodte');
+          await select('NIFTY');
+          await view('NIFTY','regime');
+          await select('SENSEX');
+          await view('SENSEX','zerodte');
+          await nav.reload();
+          await ready();
+          await select('SENSEX');
+          await view('SENSEX','regime');
+          await nav.locator('[data-tab="zerodte"]').click();
+          await nav.locator('[data-tab="regime"]').click();
+          await select('NIFTY');
+          await select('SENSEX');
+        } else {
+          // Only NIFTY should remember Smile on the return trip.
+          await nav.locator('[data-tab="smile"]').click();
+          await nav.setViewportSize({width:390,height:844});
+          await nav.selectOption('#phoneSymbol','SENSEX');
+          await view('SENSEX','regime');
+          assert.equal(await nav.locator('#expiryActivity').textContent(),'');
+          await nav.selectOption('#phoneSymbol','NIFTY');
+          await view('NIFTY','smile');
+          await nav.selectOption('#phoneSymbol','SENSEX');
+        }
+        await view('SENSEX','regime');
+        assert.deepEqual(errors,[]);
+      } finally { await nav.close(); }
+    }
     // The private pilot and the primary collector can update and fail independently.
     const pilotPage = await browser.newPage({...devices['iPhone 14']});
     try {

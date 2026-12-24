@@ -91,8 +91,15 @@ assert.equal(display('NIFTY',{sessionDate:'2026-12-28',snapshotId:'2026-12-28T09
   assert.equal(display('NIFTY',item).h30,14.49);
   assert.equal(display('NIFTY',{...item,ivCapturedAt:new Date(end+35048).toISOString()}).h30,14.49);
   assert.equal(web.displayedClosingRisk('NIFTY',item,true).h30,15.82);
-  web.REAL_HISTORICAL_1Y.NIFTY.pop();
-  assert.deepEqual(display('NIFTY',item),{});
+  const current=web.REAL_HISTORICAL_1Y.NIFTY.pop();
+  const previous={asOf:'2026-12-17',h10:9.24,h30:15.82};
+  assert.deepEqual(display('NIFTY',item),previous);
+  const after={...item,snapshotId:new Date(end+35048).toISOString(),ivCapturedAt:new Date(end+35048).toISOString()};
+  assert.deepEqual(display('NIFTY',after),previous);
+  web.REAL_HISTORICAL_1Y.NIFTY=[close('2026-12-16',80,90)];
+  assert.deepEqual(display('NIFTY',after),{});
+  web.REAL_HISTORICAL_1Y.NIFTY.push(current);
+  assert.deepEqual(display('NIFTY',after),{asOf:'2026-12-18',h10:9.29,h30:14.49});
   web.REAL_HISTORICAL_1Y.NIFTY=old;
   web.Date=Original;
 }
