@@ -273,7 +273,15 @@ def observe(now, cron, reader, snapshot, usage, base=None):
             errors.append('Provider usage warning or overnight execution errors')
     if metrics.get('continuityErrors'):
         message = f"Continuity Worker reported {metrics['continuityErrors']} errors on {day} UTC"
-        (warnings if phase == 'before' else errors).append(message)
+        # A manual inventory concerns the session two IST dates ago.
+        # After 05:30 IST, complete UTC metrics describe a later date.
+        # Retain that incident without attributing it to a sealed inventory.
+        if (phase == 'inventory' and metrics.get('day') == day and day > target.isoformat()
+                and metrics.get('status') == 'available' and not errors
+                and all(report['outcomes'].get(s) == 'inventory' for s in SYMBOLS)):
+            warnings.append(f'{message}. Review separately from the {target} inventory.')
+        else:
+            (warnings if phase == 'before' else errors).append(message)
     report['warnings'] = warnings
     report['alerts'] = errors
     report['evidence'] = evidence(report)

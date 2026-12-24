@@ -101,6 +101,42 @@ def test_prior_day_usage_does_not_break_a_complete_evening_baseline(tmp_path):
     assert unsafe['alerts'] and unsafe['warnings']
 
 
+def test_manual_inventory_separates_only_verified_cross_day_continuity_errors():
+    # A 24 Dec evening inventory reads 22 Dec keys. The last complete
+    # provider day is 23 Dec UTC, which covers a different cleanup window.
+    now = datetime(2026, 12, 24, 18, 32, tzinfo=audit.IST)
+    db = SimpleNamespace(storage={'largestBytes': 196026368, 'allocatedBytes': 659996672},
+                         calls=55, reads=25661, writes=0, read=None, query=None)
+
+    def observe(at=now, snap=lambda *args: sealed(), **overrides):
+        def usage(q, day):
+            metrics = dict(day=day, status='available', continuityErrors=5, retentionErrors=0,
+                           retentionRequests=741, d1ReadWarning=False, d1WriteWarning=False, workerWarning=False)
+            return {**metrics, **overrides}
+        return audit.observe(at, 'manual', db, snap, usage)
+
+    report = observe()
+    assert report['target'] == '2026-12-22'
+    assert report['outcomes'] == dict.fromkeys(audit.SYMBOLS, 'inventory')
+    assert report['alerts'] == [] and len(report['warnings']) == 1
+    assert '5 errors on 2026-12-23 UTC' in report['warnings'][0]
+    assert '2026-12-22' in report['warnings'][0]
+    assert report['usage']['continuityErrors'] == 5
+    assert report['evidence'] == 'observation_only' and not report['removed']
+    assert not observe(continuityErrors=0)['warnings']
+    # At 05:29 IST the prior UTC day still coincides with the target.
+    assert observe(at=now.replace(hour=5, minute=29))['alerts']
+    assert not observe(at=now.replace(hour=5, minute=30))['alerts']
+    for change in (dict(day='2026-12-21'), dict(status='partial'), dict(retentionErrors=1),
+                   dict(d1ReadWarning=True), dict(d1WriteWarning=True), dict(workerWarning=True)):
+        assert observe(**change)['alerts']
+    assert observe(snap=lambda *args: dict(status='no_session'))['alerts']
+    broken = observe(snap=lambda _, s, d: {} if s == 'NIFTY' else sealed())
+    assert broken['alerts'] and broken['outcomes']['NIFTY'] == 'unverified'
+    db.storage['largestBytes'] = 400_000_000
+    assert observe()['alerts']
+
+
 def test_realistic_pair_and_denied_metrics():
     db = SimpleNamespace(storage={'largestBytes':204439552,'allocatedBytes':648404992},
                          calls=22, reads=13668, writes=0, read=None, query=None)
