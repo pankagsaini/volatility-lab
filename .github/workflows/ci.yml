@@ -163,6 +163,10 @@ jobs:
       - name: Require offline archive fixtures
         if: needs.broker-history.result != 'success'
         run: exit 1
+      - name: Exercise retention with isolated Cloudflare D1 and synthetic data
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tests/operations/d1-local
+          node tests/operations/d1-local/check.mjs
       - name: Check independent scheduler
         run: node tests/operations/scheduler.mjs
       - name: Simulate an Apps Script outage for all five independent IV backups

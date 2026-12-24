@@ -26,10 +26,10 @@ const objects=new Map();
 function db(i){
   const sql=new DatabaseSync(':memory:');sql.exec(schemas[i]);
   return {sql,prepare(query){const stmt=sql.prepare(query);return {bind(...args){
-    return {first:async()=>{stats.calls++;return stmt.get(...args)},all:async()=>{stats.calls++;const results=stmt.all(...args);return {success:true,results,meta:{size_after:100,rows_read:results.length,rows_written:0}}},run:async()=>{stats.calls++;if(failPut && args[0]==='continuity/status')throw Error('quota'); const info=stmt.run(...args);return {success:true,meta:{...info,rows_read:1,rows_written:info.changes}}}}
+    return {reading:query.startsWith("SELECT "),first:async()=>{stats.calls++;return stmt.get(...args)},all:async()=>{stats.calls++;const results=stmt.all(...args);return {success:true,results,meta:{size_after:100,rows_read:results.length,rows_written:0}}},run:async()=>{stats.calls++;if(failPut && args[0]==='continuity/status')throw Error('quota'); const info=stmt.run(...args);return {success:true,meta:{...info,rows_read:1,rows_written:info.changes}}}}
   }}},async batch(statements){
     sql.exec('BEGIN');
-    try{const entries=[];for(const stmt of statements)entries.push(await stmt.run());sql.exec('COMMIT');return entries;}
+    try{const entries=[];for(const stmt of statements)entries.push(await (stmt.reading?stmt.all():stmt.run()));sql.exec('COMMIT');return entries;}
     catch(e){sql.exec('ROLLBACK');throw e}
   }};
 }
