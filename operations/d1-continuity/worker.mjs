@@ -3,14 +3,25 @@ import { WorkerEntrypoint } from 'cloudflare:workers';
 import {clock,dailyRows,dateIST,get,minute,put,symbols} from './archive.mjs';
 import {checkPublication,publication} from './publication.mjs';
 import {archive,part,prefix,writeIndex} from './transfer.mjs';
-import {TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
+import {DriveFailure,TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
 import {captureStatus,heartbeat,inspect,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
 
 import {verifyClose} from './health.mjs';
 
 export class Task extends WorkerEntrypoint {
   async archive(symbol,day,hours,auth,now,limit) {
-    return writeIndex(this.env[symbol],symbol,day,hours,auth,now,limit,(...args)=>this.ctx.exports.Task.part(...args));
+    // RPC exceptions lose their native class. Return a label across each
+    // boundary but still reject the first bad part before any cursor update.
+    const send=async(...args)=>{
+      const value=await this.ctx.exports.Task.part(...args);
+      if(value?.archiveFailure)throw new DriveFailure(value.archiveFailure,'Archive part failed');
+      return value;
+    };
+    try{return await writeIndex(this.env[symbol],symbol,day,hours,auth,now,limit,send);}
+    catch(error){
+      if(error instanceof DriveFailure)return {archiveFailure:error.stage};
+      throw error;
+    }
   }
   async part(...args) {return part(this.env,...args);}
   async inspect(symbol,day,hours,now) {

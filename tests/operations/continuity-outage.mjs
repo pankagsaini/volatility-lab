@@ -193,6 +193,8 @@ const sample={};
     if(code && u.hostname==='www.googleapis.com' && !u.pathname.endsWith('fixture_folder_1') &&
         (init.method==='POST')===upload){
       if(challenge==='unknown')throw Error('Drive 503');
+      if(challenge==='response')return new Response('private response body');
+      if(challenge==='listing')return Response.json({files:[],incompleteSearch:true});
       if(challenge==='mixed' && u.searchParams.get('q')?.includes('-SENSEX-'))return new Response(null,{status:401});
       if(challenge==='receipt')return Response.json({...privateFile,id:'file',size:0,sha256Checksum:'wrong'});
       return new Response(null,{status:code});
@@ -210,6 +212,9 @@ const sample={};
     for(const error of [401,403,408,429,500,501,502,503,504]){
       await begin();code=error;
       const first=await tick(t),status=await get(env.NIFTY,'continuity/status');
+      const receipt=await get(env.NIFTY,'continuity/latest-error');
+      assert.deepEqual(receipt.failed,symbols);
+      assert.deepEqual(receipt.causes,Object.fromEntries(symbols.map(s=>[s,code===501?'http_other':'http_'+code])));
       assert.equal((await get(env.NIFTY,key)).next,2);
       assert.equal(status.archive,'failed');
       assert.deepEqual(status.findings,['archive pending']);
@@ -224,7 +229,7 @@ const sample={};
       assert.equal((await get(env.NIFTY,key)).next,4);
     }
   }
-  for(const mode of ['repeat','different','busy','unknown','mixed','receipt','auth','capture','database','gap','backlog']){
+  for(const mode of ['repeat','different','busy','unknown','response','listing','mixed','receipt','auth','capture','database','gap','backlog']){
     await begin();
     upload=mode==='receipt';code=503;challenge=mode;
     if(mode==='auth')failDrive=503;
@@ -233,6 +238,17 @@ const sample={};
     if(mode==='gap')await put(env.NIFTY,'continuity/status',{at:t-2*minute,archive:'current',findings:[]});
     if(mode==='backlog')await put(env.NIFTY,'continuity/backlog',{oldest:day});
     const result=await tick(t);
+    const error=await get(env.NIFTY,'continuity/latest-error');
+    if(mode==='auth')assert.equal(error,null);
+    if(['unknown','response','listing','receipt'].includes(mode)){
+      const stage=mode==='unknown'?'drive_unconfirmed':mode;
+      assert.deepEqual(error,{day,now:t,failed:symbols,causes:Object.fromEntries(symbols.map(s=>[s,stage]))});
+      assert.equal((await get(env.NIFTY,'continuity/status')).retryAt,undefined);
+    }
+    if(mode==='mixed'){
+      assert.deepEqual(error.causes,Object.fromEntries(symbols.map(s=>[s,s==='SENSEX'?'http_401':'http_503'])));
+      assert.deepEqual(error.temporary,[503,503,503,503]);
+    }
     if(['repeat','different','busy'].includes(mode)){
       assert.equal(result.pulse,null);
       if(mode==='different')code=429;
@@ -246,6 +262,32 @@ const sample={};
     }
     runner.inspect=inspect;
   }
+  // One source failure must not poison other indices, commit its part, or
+  // transmit the underlying exception. Untrusted RPC fields are discarded.
+  await begin();
+  const failing=env.EOD_BANKNIFTY;
+  const prepare=failing.prepare;
+  failing.prepare=q=>{
+    if(q.includes('hex(payload) AS body FROM chains'))throw Error('private detail');
+    return prepare(q);
+  };
+  const interrupted=await tick(t);
+  assert.equal(interrupted.pulse,'archive pending');
+  assert.deepEqual(await get(env.NIFTY,'continuity/latest-error'),
+    {day,now:t,failed:['BANKNIFTY'],causes:{BANKNIFTY:'source'}});
+  for(const s of symbols)assert.equal((await get(env[s],key)).next,s==='BANKNIFTY'?2:4);
+  failing.prepare=prepare;
+  assert.equal((await tick(t+minute)).pulse,'OK');
+  assert.equal((await get(env.BANKNIFTY,key)).next,4);
+  await begin();
+  runner.archive=async s=>{
+    if(s==='SENSEX')throw Error('private RPC details');
+    return {archiveFailure:'private RPC label'};
+  };
+  assert.equal((await tick(t)).pulse,'archive pending');
+  assert.deepEqual(await get(env.NIFTY,'continuity/latest-error'),
+    {day,now:t,failed:symbols,causes:Object.fromEntries(symbols.map(s=>[s,'index_or_rpc']))});
+  runner.archive=archive;
   reset();globalThis.fetch=providers;delete runner.desk;delete runner.inspect;delete runner.archive;
 }
 for(const n of [4,5,6]){

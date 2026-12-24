@@ -8,6 +8,10 @@ export const temporaryDriveStatus=code=>[429,500,502,503,504].includes(code);
 export class TemporaryDriveError extends Error {
   constructor(code){super('Drive '+code);this.code=code;}
 }
+// These labels describe the verified failure point. They never grant a retry.
+export class DriveFailure extends Error {
+  constructor(stage,message){super(message);this.stage=stage;}
+}
 export async function authorize(secret,request=(url,init)=>fetch(url,init)) {
   const {folder,client_id,client_secret,refresh_token}=JSON.parse(secret);
   check(/^[\w-]{12,128}$/.test(folder),'Bad folder');
@@ -29,14 +33,17 @@ async function drive(auth,path,init={},request=(url,init)=>fetch(url,init)) {
   const r=await request(host+path,{...init,headers:{...init.headers,Authorization:'Bearer '+auth.token},
     redirect:'manual',signal:AbortSignal.timeout(22000)});
   if(!r.ok && temporaryDriveStatus(r.status))throw new TemporaryDriveError(r.status);
-  check(r.ok,'Drive '+r.status);
-  return r.json();
+  if(!r.ok)throw new DriveFailure(
+    [401,403,404,408,409,413].includes(r.status)?'http_'+r.status:'http_other','Drive '+r.status);
+  try{return await r.json();}
+  catch{throw new DriveFailure('response','Invalid Drive response');}
 }
 export async function upload(auth,name,bytes,hash,request=(url,init)=>fetch(url,init)) {
   check(/^[A-Za-z0-9_.-]{1,160}$/.test(name)&&/^[\w-]{12,128}$/.test(auth.folder),'Invalid path');
   const q="'"+auth.folder+"' in parents and trashed = false and name = '"+name+"'";
   const listed=await drive(auth,'/drive/v3/files?'+new URLSearchParams({q,fields:'nextPageToken,incompleteSearch,files('+fields+')'}),{},request);
-  check(!listed.incompleteSearch&&!listed.nextPageToken&&Array.isArray(listed.files),'Incomplete listing');
+  if(!listed || listed.incompleteSearch || listed.nextPageToken || !Array.isArray(listed.files))
+    throw new DriveFailure('listing','Incomplete listing');
   const files=listed.files;
   if(!files.length) {
     const boundary=crypto.randomUUID();
@@ -52,9 +59,10 @@ export async function upload(auth,name,bytes,hash,request=(url,init)=>fetch(url,
   // independently match the original bytes and privacy requirements.
   const ids=new Set();
   for(const file of files){
-    check(typeof file.id==='string' && file.id && !ids.has(file.id) &&
-      file.ownedByMe===true && file.shared===false && file.trashed===false &&
-      String(file.size)===String(bytes.length) && file.sha256Checksum===hash,'Drive receipt mismatch');
+    if(typeof file?.id!=='string' || !file.id || ids.has(file.id) ||
+      file.ownedByMe!==true || file.shared!==false || file.trashed!==false ||
+      String(file.size)!==String(bytes.length) || file.sha256Checksum!==hash)
+      throw new DriveFailure('receipt','Drive receipt mismatch');
     ids.add(file.id);
   }
   return {name,hash,size:bytes.length};
