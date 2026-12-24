@@ -4,6 +4,14 @@ const {session,unpack,collect,plan,prepare,decode}=require('../../scripts/publis
 const day='2026-12-18',expiry='2026-12-22',symbol='NIFTY',now=Date.parse(day+'T15:00:00+05:30');
 const clock=session(now),start=clock.open, at=start+18000;
 const {due,overdue,reportAge}=require('../../scripts/publish_skew.cjs');
+const {readerForm}=require('../../scripts/publish_skew.cjs');
+const isolatedReader={VL_DRIVE_MODE:'isolated',VL_ARCHIVE_READER:JSON.stringify({
+  role:'reader',client_id:'fixture',client_secret:'dummy',refresh_token:'fake'
+})};
+assert.equal(readerForm(isolatedReader).form.get('scope'),'https://www.googleapis.com/auth/drive.readonly');
+for(const key of ['VL_ARCHIVE_WRITER','DHAN_DRIVE_CLIENT_ID','DHAN_DRIVE_CLIENT_SECRET','DHAN_DRIVE_REFRESH_TOKEN'])
+  assert.throws(()=>readerForm({...isolatedReader,[key]:'unexpected'}),/mixed reader mode/);
+assert.throws(()=>readerForm({...isolatedReader,VL_DRIVE_MODE:''}),/mixed reader mode/);
 const period=360000,first=start+120000;
 function job(id,time,event='schedule',conclusion=null){
   return {id,run_number:id,event,created_at:new Date(time).toISOString(),conclusion};

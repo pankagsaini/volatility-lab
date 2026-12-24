@@ -20,7 +20,7 @@ permissions: {}
 jobs:
   recover:
     if: >-
-      github.ref == 'refs/heads/master' &&
+      github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.head_repository.full_name == github.repository &&
         contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)))

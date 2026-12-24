@@ -1,0 +1,31 @@
+name: Verify archive permissions
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/drive_preflight.py
+      - name: Check temporary scopes and existing folder visibility without file contents
+        env:
+          VL_DRIVE_MODE: ${{ vars.VL_DRIVE_MODE }}
+          VL_ARCHIVE_READER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_READER || '' }}
+          VL_ARCHIVE_WRITER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_WRITER || '' }}
+          DHAN_DRIVE_CLIENT_ID: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
+          DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
+          SECONDARY_CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.SECONDARY_CAPTURE_DRIVE_FOLDER_ID }}
+          VL_D1_ARCHIVE_FOLDER: ${{ vars.VL_D1_ARCHIVE_FOLDER }}
+        run: python3 -I scripts/drive_preflight.py

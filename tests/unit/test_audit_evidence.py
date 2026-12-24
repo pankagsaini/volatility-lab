@@ -188,6 +188,9 @@ def test_archive_credentials_are_role_scoped_and_no_fallback(monkeypatch):
     monkeypatch.setenv('VL_ARCHIVE_WRITER', json.dumps(dict(fixture, role='writer')))
     with pytest.raises(ValueError, match='reused'):
         grant('writer')
+    with pytest.raises(ValueError, match='reused'):
+        grant('reader')
+    monkeypatch.setenv('VL_ARCHIVE_WRITER', json.dumps(dict(fixture, role='writer', refresh_token='other')))
     request = MagicMock()
     response = request.return_value.__enter__.return_value
     response.status_code = 200

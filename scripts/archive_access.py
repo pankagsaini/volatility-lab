@@ -22,8 +22,12 @@ def grant(role):
         fields = {name: raw[name].strip() for name in ("client_id", "client_secret", "refresh_token")}
         if not all(fields.values()) or raw["role"] != role:
             raise ValueError
-        if role == "writer" and os.environ.get("VL_ARCHIVE_READER"):
-            if fields["refresh_token"] == grant("reader")["refresh_token"]:
+        other = "reader" if role == "writer" else "writer"
+        peer = os.environ.get("VL_ARCHIVE_" + other.upper())
+        if peer:
+            partner = json.loads(peer)
+            if (partner["role"] != other or not partner["refresh_token"].strip()
+                    or fields["refresh_token"] == partner["refresh_token"].strip()):
                 raise ValueError
         return fields
     except (ValueError, TypeError, KeyError, AttributeError):
@@ -37,9 +41,15 @@ def backup_credentials():
         return drive_credentials()
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
-    credentials = Credentials(token=None, token_uri="https://oauth2.googleapis.com/token",
-                              scopes=[WRITE_SCOPE], **settings)
+    class Writer(Credentials):
+        def refresh(self, request):
+            # The recovery job can outlive the first access token.
+            super().refresh(request)
+            if set(self.granted_scopes or ()) != {WRITE_SCOPE}:
+                self.token = None
+                raise ValueError("Unexpected backup grant scope")
+
+    credentials = Writer(token=None, token_uri="https://oauth2.googleapis.com/token",
+                         scopes=[WRITE_SCOPE], **settings)
     credentials.refresh(Request())
-    if set(credentials.granted_scopes or ()) != {WRITE_SCOPE}:
-        raise ValueError("Unexpected backup grant scope")
     return credentials

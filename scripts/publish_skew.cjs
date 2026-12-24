@@ -113,12 +113,12 @@ async function collect(files,clock,prior,get) {
 }
 
 // Only Drive file metadata and media GETs are allowed after the OAuth exchange.
-async function drive(day) {
-  const env=process.env, folder=env.VL_D1_ARCHIVE_FOLDER;
-  check(typeof folder==='string'&&/^[\w-]+$/.test(folder),'archive folder');
+function readerForm(env) {
   const isolated=env.VL_DRIVE_MODE==='isolated';
   check(isolated||!env.VL_DRIVE_MODE||env.VL_DRIVE_MODE==='legacy','reader mode');
-  check(isolated||!(env.VL_ARCHIVE_READER||env.VL_ARCHIVE_WRITER),'mixed reader mode');
+  check(!env.VL_ARCHIVE_WRITER && (isolated
+    ? !(env.DHAN_DRIVE_CLIENT_ID||env.DHAN_DRIVE_CLIENT_SECRET||env.DHAN_DRIVE_REFRESH_TOKEN)
+    : !env.VL_ARCHIVE_READER),'mixed reader mode');
   const creds=isolated?JSON.parse(env.VL_ARCHIVE_READER):{
     client_id:env.DHAN_DRIVE_CLIENT_ID,client_secret:env.DHAN_DRIVE_CLIENT_SECRET,refresh_token:env.DHAN_DRIVE_REFRESH_TOKEN};
   check(!isolated||creds.role==='reader','reader role');
@@ -128,6 +128,12 @@ async function drive(day) {
   }
   const scope='https://www.googleapis.com/auth/drive.readonly';
   if(isolated)form.set('scope',scope);
+  return {isolated,scope,form};
+}
+async function drive(day) {
+  const env=process.env, folder=env.VL_D1_ARCHIVE_FOLDER;
+  check(typeof folder==='string'&&/^[\w-]+$/.test(folder),'archive folder');
+  const {isolated,scope,form}=readerForm(env);
   const auth=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(15000)});
   check(auth.ok,'reader authorization');
   const grant=await auth.json();
@@ -297,4 +303,4 @@ if(require.main===module)run(process.argv[2]).catch(error=>{
   console.error('Minute publication stopped at '+message);
   process.exitCode=1;
 });
-module.exports={due,overdue,session,unpack,collect,plan,prepare,decode,summarize,write,reportAge};
+module.exports={due,overdue,session,unpack,collect,plan,prepare,decode,summarize,write,reportAge,readerForm};

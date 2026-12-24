@@ -25,7 +25,7 @@ jobs:
       part2: ${{ steps.handoff.outputs.part2 }}
       part3: ${{ steps.handoff.outputs.part3 }}
     if: >-
-      github.ref == 'refs/heads/master' &&
+      github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.conclusion == 'success'))

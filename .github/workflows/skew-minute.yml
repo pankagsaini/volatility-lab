@@ -21,7 +21,7 @@ permissions: {}
 jobs:
   summarize:
     if: >-
-      github.ref == 'refs/heads/master' && github.repository == 'pankagsaini/volatility-lab' &&
+      github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'workflow_dispatch' &&
