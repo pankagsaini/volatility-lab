@@ -11,7 +11,7 @@ const id='d1-export/v1/'+day,control='retention/v2/'+day+'/0';
 const event=i=>({scheduledTime:night+i*minute,cron});
 const run=(env,i=0,lane=0)=>maintain(env,event(i),event(i).scheduledTime+20,lane);
 // An ambiguous final response must not advance the next scheduled visit.
-for (const fault of ['before','lost','missing-cost','excess-cost']) {
+for (const fault of ['before','lost','missing-cost','excess-cost','lost-and-offline','interrupted-confirm']) {
   const env={MODE:'cleanup'}, files=[];
   for (const name of ['NIFTY','BANKNIFTY','FINNIFTY']) {
     const f=await fixture(name,14,name==='NIFTY'?9:3,64);
@@ -20,15 +20,21 @@ for (const fault of ['before','lost','missing-cost','excess-cost']) {
     env['EOD_'+name]=database(f.stage,true);
   }
   const prepare=env.NIFTY.prepare.bind(env.NIFTY);
+  let offline=false;
   env.NIFTY.prepare=sql=>{
+    if(offline)throw Error('offline after commit');
     const stmt=prepare(sql);
     if (!sql.startsWith('UPDATE')) return stmt;
     return {bind(...args) {
       const bound=stmt.bind(...args);
-      if (JSON.parse(args[0]).locked) return bound;
+      const state=JSON.parse(args[0]);
+      if (state.locked===true) return bound;
+      if (fault==='interrupted-confirm' && state.confirmed) return {run(){throw Error('interrupted')}};
       return {run() {
         if (fault==='before') throw Error('before commit');
         const result=bound.run();
+        if(fault==='lost-and-offline'){offline=true;throw Error('lost and offline');}
+        if(fault==='interrupted-confirm')return result;
         if (fault==='lost') throw Error('reply lost');
         if (fault==='missing-cost') delete result.meta;
         else result.meta.rows_read=999;
@@ -37,7 +43,10 @@ for (const fault of ['before','lost','missing-cost','excess-cost']) {
     }};
   };
   await assert.rejects(run(env,0,1));
+  // Restart using the same durable files, without the fault injector.
+  env.NIFTY=database(files[0].meta);
   assert.equal(await run(env,1,1),'held');
+  assert.equal(await run(env,2,1),'held');
   assert.equal(env.EOD_FINNIFTY.writes,0);
   files.forEach(f=>f.close());
 }
@@ -77,7 +86,7 @@ for(const [n,skip] of [[391,0],[391,42],[480,0]]){
       assert(['checked','finished'].includes(status));
       const last=JSON.parse(env.NIFTY.sql.prepare('SELECT data FROM daily WHERE id=?').get(control.slice(0,-1)+lane).data);
       peak=Math.max(peak,last.reads+2);
-      assert(last.reads+2<=390 && last.writes+1<=78 && last.proofReads<=245);
+      assert(last.confirmed===true && last.reads+2<=390 && last.writes+1<=79 && last.proofReads<=245);
       if(i===0 && lane===0)assert.equal(env.EOD_SENSEX.writes,0);
       if(skip)assert.equal(await run(env,i,lane),'held');
     }
@@ -93,7 +102,7 @@ for(const [n,skip] of [[391,0],[391,42],[480,0]]){
     reads+=env[s].reads+env['EOD_'+s].reads;writes+=env[s].writes+env['EOD_'+s].writes;
     f.close();
   }
-  assert(reads<=192000 && writes<=(n===391?24029:29280));
+  assert(reads<=188425 && writes<=(n===391?24509:29760));
   console.log({n,skip,reads,writes,peak});
 }
 async function scenario(test,missing=false){
