@@ -15,11 +15,11 @@ const ExpiryChain = (() => {
         (leg.expiry!=null && leg.expiry!==expiry) ||
         (leg.strike_price!=null && leg.strike_price!==strike) ||
         (leg.underlying_key!=null && leg.underlying_key!==keys[symbol])) return false;
-    if (!contractReference || day<contractReference.day) return true;
+    if (!contractReference || (day<contractReference.day && expiry<contractReference.day)) return true;
     const match=contractReference.ids[leg.instrument_key];
-    // A delayed build must not assign a recycled ID to yesterday's expiry.
-    // On a new day keep checking still-listed IDs until the next directory.
-    if (day>contractReference.day && (!match || match[1]<day)) return true;
+    // A delayed directory can still verify continuing listings. A missing
+    // or recycled ID needs a new directory before it can support an IV.
+    if (!Array.isArray(match) || match[1]<day) return false;
     return !!match && match[0]===symbol && match[1]===expiry && match[2]===strike && match[3]===side;
   }
 

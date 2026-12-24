@@ -9,6 +9,22 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_credential_check_has_no_issue_or_dispatch_rights(tmp_path):
+    workflow = (ROOT / ".github/workflows/capture-health.yml").read_text(encoding="utf-8")
+    job, inspect = workflow.split("\n  credential-check:\n", 1)[1].split("\n  inspect:\n", 1)
+    assert "contents: read" in job and ": write" not in job and "GH_TOKEN" not in job
+    assert "UPSTOX_ANALYTICS_TOKEN" not in inspect and "needs.credential-check.outputs.status" in inspect
+    assert "/scripts/credential_status.py" in job and "persist-credentials: false" in job
+    from os import environ
+    output = tmp_path / "result"
+    for token, expected in [("", "missing"), ("not.a.token", "unknown")]:
+        env = dict(environ, GITHUB_OUTPUT=str(output), UPSTOX_ANALYTICS_TOKEN=token)
+        result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/credential_status.py")],
+                                env=env, check=True, capture_output=True)
+        assert not result.stdout and not result.stderr
+        assert output.read_text().splitlines()[-1] == "status=" + expected
+
+
 def test_sparse_health_jobs_import_in_isolation(tmp_path):
     workflow = (ROOT / ".github/workflows/capture-health.yml").read_text(encoding="utf-8")
     for job, modules in {
