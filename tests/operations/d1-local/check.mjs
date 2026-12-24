@@ -82,7 +82,10 @@ try{
       const state=JSON.parse(row.data);
       const {next,reads,writes,proofReads,locked}=state;
       console.log({i,lane,next,reads,writes,proofReads,locked});
-      assert(!locked && next===i+1 && reads+2<=390 && writes+1<=78);
+      // The result must have received an independent, durable confirmation.
+      // Reserve its fixed final write separately from the 78 measured writes.
+      assert(locked===false && state.confirmed===true && next===i+1);
+      assert(reads+2<=390 && writes<=78 && writes+1<=79);
       assert(i<(lane?3:2)?proofReads>=240 && proofReads<=245:proofReads===0);
     }
     assert.equal(text,'ok');

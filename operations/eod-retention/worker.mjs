@@ -33,7 +33,7 @@ function charge(meter,result,reads,writes=0) {
   meter.reads+=m.rows_read;
   meter.writes+=m.rows_written;
   check(m.rows_read<=reads && m.rows_written<=writes && meter.reads<=400 &&
-    meter.writes<=78,'Maintenance budget exceeded '+m.rows_read+'/'+reads+' '+m.rows_written+'/'+writes);
+    meter.writes<=79,'Maintenance budget exceeded '+m.rows_read+'/'+reads+' '+m.rows_written+'/'+writes);
   return result.results;
 }
 
@@ -161,7 +161,7 @@ async function expire(env,job,meter,now,proofs,rpc) {
   let attempted=false;
   for(const part of parts){
     const max=span===4?164:68;
-    check(now()<job.t+minute && meter.reads+max+2<=390 && meter.writes+(span===4?38:14)+1<=78);
+    check(now()<job.t+minute && meter.reads+max+4<=390 && meter.writes+(span===4?38:14)+2<=79);
     const cost=await rpc.compare({...job,...part,dates,expiryCutoff});
     check(Number.isSafeInteger(cost.reads) && cost.reads>=0 && cost.reads<=max &&
       Number.isSafeInteger(cost.writes) && cost.writes>=0 && cost.writes<=(span===4?38:14));
@@ -185,7 +185,7 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   const control=env.NIFTY,key='retention/v2/'+job.day+'/'+lane;
   const meter={reads:0,writes:0};
   const previous=await read(control,key,meter);
-  if(previous?.locked || previous?.tick>=job.t)return 'held';
+  if(previous?.locked || previous?.locked===null || previous?.tick>=job.t)return 'held';
   // Advance once per *completed* visit, never once per elapsed minute.
   // Spare ticks can absorb missed starts. Never change the target date,
   // issue a second visit or retry a locked, invalid or unsealed segment.
@@ -194,7 +194,10 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   if(previous!==null){
     // Do not guess progress for a pre-upgrade or malformed record.
     const elapsed=(previous.tick%dayMs)/minute-19*60;
-    check(previous.locked===false && Number.isSafeInteger(previous.tick) &&
+    check(previous.locked===false && previous.confirmed===true &&
+      Number.isSafeInteger(previous.reads) && previous.reads>=0 && previous.reads<=388 &&
+      Number.isSafeInteger(previous.writes) && previous.writes>=2 && previous.writes<=78 &&
+      Number.isSafeInteger(previous.tick) &&
       job.t-previous.tick===(offset-elapsed)*minute && Number.isInteger(elapsed) &&
       elapsed>=0 && elapsed<offset && Number.isSafeInteger(cursor) &&
       cursor>=1 && cursor<=elapsed+1,'Invalid maintenance cursor');
@@ -211,20 +214,22 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   check(proofs && typeof proofs==='object' && !Array.isArray(proofs) &&
     Object.keys(proofs).every(s=>lanes[lane].includes(s)),'Invalid proof cache');
   const status=await expire(env,visit,meter,wall,proofs,rpc);
-  const record=JSON.stringify({tick:job.t,locked:false,next:cursor+1,status,proofs,proofReads:meter.proof??0,
-    reads:meter.reads,writes:meter.writes});
+  // A pending result is never a permit. An ambiguous response must require
+  // no compensating write, even when the process dies or D1 goes offline.
+  const record={tick:job.t,locked:null,next:cursor+1,status,proofs,proofReads:meter.proof??0,
+    reads:meter.reads,writes:meter.writes};
+  const pending=JSON.stringify(record);
   const update='UPDATE daily SET data=? WHERE id=? AND data=?';
-  try {
-    const released=await control.prepare(update).bind(record,key,locked).run();
-    charge(meter,released,2,1);
-    check(released.meta.changes===1 && meter.reads<=390);
-  } catch (err) {
-    // A reply can fail *after* committing the cursor. Only re-latch our
-    // exact bytes. Never undo a later visit or retry a deletion. If D1
-    // stays unreachable, the scheduled failure still needs investigation.
-    const hold=JSON.stringify({tick:job.t,locked:true,reason:'release unconfirmed',next:cursor+1});
-    await control.prepare(update).bind(hold,key,record).run();
-    throw err;
-  }
+  const saved=await control.prepare(update).bind(pending,key,locked).run();
+  charge(meter,saved,2,1);
+  check(saved.meta.changes===1 && saved.meta.rows_written===1 &&
+    meter.reads+2<=390 && meter.writes+1<=79 && wall()<job.t+minute);
+  // Only acknowledged work reaches this point. Reserve the fixed indexed
+  // confirmation in advance. If its reply is lost, the next visit either
+  // sees this exact confirmed result or stops on the pending record.
+  const confirmed=JSON.stringify({...record,locked:false,confirmed:true,reads:meter.reads,writes:meter.writes});
+  const permit=await control.prepare(update).bind(confirmed,key,pending).run();
+  charge(meter,permit,2,1);
+  check(permit.meta.changes===1 && permit.meta.rows_written===1 && meter.reads<=390);
   return status;
 }
