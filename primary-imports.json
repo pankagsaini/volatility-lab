@@ -1682,5 +1682,87 @@
         ]
       }
     }
+  },
+  "2026-12-24": {
+    "coverage": {
+      "BANKNIFTY": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 390,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "09:48",
+          "12:06"
+        ],
+        "missingNativeRanges": [
+          "09:48",
+          "12:06"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389,
+        "nativePoints": 391,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "09:48",
+          "12:06"
+        ]
+      },
+      "NIFTY": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 390,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "09:48",
+          "12:06"
+        ],
+        "missingNativeRanges": [
+          "09:48",
+          "12:06"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389,
+        "nativePoints": 391,
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "09:48",
+          "12:06"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "3ff1f7e6efccb52d3b4555a3e76f70e2e659b5e94c0c7a665eba1eb7b431c37b",
+    "files": 391,
+    "missing": [],
+    "pendingDailyClose": [
+      "BANKNIFTY",
+      "NIFTY"
+    ],
+    "recoveryProof": {
+      "BANKNIFTY": {
+        "grid": "0939961ddbe22c21bac885a861e54fdb9822a0d73375511d63e0e843df9ff0d8",
+        "periods": [
+          [
+            "2026-12-24T09:15:00+05:30",
+            "2026-12-24T15:30:00+05:30"
+          ]
+        ]
+      },
+      "NIFTY": {
+        "grid": "cf075fd441f80c62ab901e9ba16a0973441d8b1c96bcae3b6a79ce30b34f7ebb",
+        "periods": [
+          [
+            "2026-12-24T09:15:00+05:30",
+            "2026-12-24T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
