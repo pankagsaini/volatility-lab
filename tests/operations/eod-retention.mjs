@@ -79,6 +79,10 @@ for(const next of [undefined,-1,0,2.5,2,900]){
 await scenario(async(env,f,get)=>{
   f.put(id,{...get(id),done:false});
   assert.equal(await run(env),'no sealed export');
+  f.put(id,{...get(id),done:true});
+  f.put(control,{...get(control),tick:night+minute,next:2});
+  assert.equal(await run(env,2),'no sealed export');
+  assert.equal(env.NIFTY.proofLoads,0);
   assert.equal(env.EOD_NIFTY.writes,0);
 });
 const broken=[

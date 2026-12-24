@@ -136,7 +136,13 @@ async function expire(env,job,meter,now,proofs,rpc) {
   const db=env[symbol],cache=env['EOD_'+symbol];
   check(db && cache && symbols.every(s=>cache!==env[s]));
   const state=await read(db,'d1-export/v1/'+day,meter);
-  if(!state?.done)return 'no sealed export';
+  if(!state?.done){
+    if(start===0)proofs[symbol]=null;
+    return 'no sealed export';
+  }
+  // A seal that arrives after the first visit cannot retroactively clear
+  // this symbol. Keep it protected without pausing the other lane members.
+  if(start>0 && proofs[symbol]===null)return 'no sealed export';
   const hours=await read(env.NIFTY,'hours/'+day,meter);
   const {slots,cutoff:expiryCutoff}=schedule(hours,day,symbol);
   check(slots.length<=480);

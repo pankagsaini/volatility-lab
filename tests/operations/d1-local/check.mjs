@@ -52,7 +52,7 @@ const total=async db=>(await db.prepare('SELECT (SELECT count(*) FROM chains)+(S
 try{
   for(const s of symbols){
     const wide=['NIFTY','SENSEX'].includes(s),width=wide?9:3,n=12;
-    const f=await fixture(s,480,width,wide?1024:300);
+    const f=await fixture(s,480,width,wide?8192:1600);
     const db=meta[s]=await mf.getD1Database(s),cache=stage[s]=await mf.getD1Database('EOD_'+s);
     await db.batch(ddl('schema').map(q=>db.prepare(q)));
     await cache.batch(ddl('buffer').map(q=>cache.prepare(q)));

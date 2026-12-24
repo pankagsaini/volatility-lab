@@ -26,7 +26,7 @@ export function database(sql,cache=false) {
     }};
   },plans:new Set(),async batch(items){
     assert(items.length>0 && items.length<=76);
-    if(items.length>2 || (cache && items.length===2 && env.calls)){
+    if(items.length>2){
       env.beforeBatch?.();
     }
     env.peak=Math.max(env.peak,items.length);

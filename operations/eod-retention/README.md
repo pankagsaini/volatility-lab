@@ -12,13 +12,15 @@ Activate between windows. A pre-upgrade or invalid cursor stops the lane for inv
 
 Each tick serves two independent groups. The first alternates NIFTY and SENSEX, four original minutes per visit. The second rotates BANKNIFTY, FINNIFTY and MIDCPNIFTY, six minutes per visit. Each symbol can cover up to 480 minutes in the same four hours. The target is the date six calendar days before the local run. A second check enforces strict age greater than five days. Dates before 17 December 2026 have no eligible sealed export.
 
-Require the complete receipt, original session clock, listed dates and exact SHA-256 and byte size of the reconstructed Drive manifest. Skip incomplete chain or book groups by block. A missing IV side never authorizes a synthetic price. Exclude same-day contracts from the expiry cutoff. Deletion uses a symbol and both primary-key columns on temporary buffers only. Each atomic minute has at most nine chains and ten book labels. No range deletes, unverified backfill, IV mutation or original file changes are permitted. The seal proves a previous verified upload. Keep independent restore checks for continuing Drive availability.
+Require the complete receipt, original session clock, listed dates and exact SHA-256 and byte size of the reconstructed Drive manifest. Skip incomplete chain or book groups by block. A missing IV side never authorizes a synthetic price. Exclude same-day contracts from the expiry cutoff. Deletion uses a symbol and both primary-key columns on temporary buffers only. Each minute has at most nine chains and ten book labels. No range deletes, unverified backfill, IV mutation or original file changes are permitted. The seal proves a previous verified upload. Keep independent restore checks for continuing Drive availability.
 
-Before each visit a conditional claim updates one isolated operational record in NIFTY daily under `retention/v2/<target>/<group>`. A repeated tick cannot claim twice. A crash, invalid proof or missing or excessive D1 cost leaves that group locked for the remaining window. Committed minutes stay committed. An interrupted minute rolls back as a unit. Do not retry blindly or erase a lock. Review the affected day against exported keys, IV hashes and daily headroom first. Unsupported legacy rows and skipped minutes remain retained and count toward the storage limits.
+Before each visit a conditional claim updates one isolated operational record in NIFTY daily under `retention/v2/<target>/<group>`. A repeated tick cannot claim twice. A crash, invalid proof or missing or excessive D1 cost leaves that group locked for the remaining window. Committed parts stay committed. An interrupted transaction rolls back as a unit. Do not retry blindly or erase a lock. Review the affected day against exported keys, IV hashes and daily headroom first. Unsupported legacy rows and skipped minutes remain retained and count toward the storage limits.
 
 ## Resource limits and observation
 
-Two loopback tasks per tick use independent Worker budgets. Each performs at most 13 D1 calls, including batched deletes. Each visit checks actual row counters and stops when a point statement reads more than two rows, when proof retrieval exceeds its cap or when the visit exceeds 400 reads or 78 writes. Checks occur after D1 returns, so the triggering statement or batch can still consume capacity. At 240 normal ticks with two visits, budget up to 192,000 reads, plus other account activity. Maximum planned writes are 29,280 including control records for a 480-minute session, or 24,029 for 391 minutes. Check actual CPU, errors, D1 storage, reads and writes after release.
+Two internal tasks run per tick. A visit can process two or three sealed parts in separate calls. Allow at most 390 reads and 78 writes per visit, including the claim and release. The first eligible visit for each symbol also requests one separate read-only pass over at most 240 file receipts (up to 245 charged reads). That first tick can therefore exceed the old 400-read visit allowance. Reuse the receipts in the existing daily cursor, verify their entire manifest against the current seal on every visit, re-read each selected part receipt, and discard cached receipts when the symbol finishes. A missing original seal holds that symbol for the window.
+
+The full window reserves 480 × 390 + 5 × 245 = 188,425 reads within the prior 192,000 allowance, plus other account activity. Maximum planned writes remain 29,280 including control records for a 480-minute session, or 24,029 for 391 minutes. The checks use D1 counters after each response. A failing statement or batch can consume capacity before the hold. Check actual CPU, errors, storage, reads and writes after release.
 
 The hosted health workflow independently monitors current UTC read and write usage through Analytics. It opens one owner issue, reports threshold changes at 50%, 70%, 85% and exhaustion and only closes on confirmed recovery. The safety latch uses actual maintenance costs even if GitHub is late. Recovery and retention audits defer optional SQL at 85% or on missing headroom.
 
@@ -32,11 +34,9 @@ indexed reads. They cannot block a scheduled Worker or detect a replacement
 that preserves the key. The archive importer separately checks the original
 VL1 group counts against the actual entries, including older receipts.
 
-`guarded.mjs` is an isolated transaction test, excluded from the deployed
-Worker. Rebuilding the file and guarding every row in the same transaction
-would exceed the 400-read visit limit on a four-minute block with eight
-expiries, 196 receipt parts and two IV rows per minute. Keep this variant
-offline until both the budget and provider transaction behavior are verified.
+The scheduled Worker uses `guarded.mjs` to rebuild each selected VL1 file from the IV snapshot and temporary rows. Any difference in the SHA-256 digest, size or statistics prevents that batch from running. For complete groups only, the same D1 transaction verifies every selected key, timestamp, quality field and payload again before exact-key deletes. A missing or changed row forces a SQL error and rolls back that batch. Other databases and Drive are outside the transaction. A receipt proves an earlier export, so independent Drive restore checks remain essential.
+
+CI checks rollback, metering, scheduled calls and reuse of file receipts with isolated D1 databases. It never connects to production. For a separate point-in-time restore check follow the procedure below.
 
 Use Node 24 with read-only, consistent SQLite snapshots of one index and the
 original Drive files. Supply the NIFTY metadata snapshot for exchange hours.

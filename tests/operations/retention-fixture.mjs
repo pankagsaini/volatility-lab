@@ -1,11 +1,10 @@
 // No provider, persistence, credentials, or mutation of the input evidence.
-import {strict as assert} from 'node:assert';
 import {DatabaseSync} from 'node:sqlite';
 import {gzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {verifyStaging} from '../../scripts/verify_staged_archive.mjs';
-import {clock,minute,symbols,schedule,digest,block} from '../../operations/d1-continuity/archive.mjs';
+import {clock,minute,schedule,digest,block} from '../../operations/d1-continuity/archive.mjs';
 const day='2026-12-17',id='d1-export/v1/'+day;
 const start=Date.parse(day+'T09:15:00+05:30');
 const all=['2026-12-22','2026-12-24','2026-12-29','2026-12-31','2027-01-05','2027-01-12','2027-01-19','2027-01-25','2027-02-02'];
