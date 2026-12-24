@@ -16,6 +16,9 @@ const digest = async bytes => Array.from(
 export async function project(reader,symbol,scheduled,seed=false) {
   requireThat(names.includes(symbol),'symbol');
   const res=await reader.fetch('https://reader.internal/v1/'+symbol,{redirect:'manual',signal:AbortSignal.timeout(12000)});
+  // The private reader returns an empty no-store 503 while a book is absent.
+  // Preserve its actual status across the loopback. Never parse exception text.
+  if(res.status===503)return {readerStatus:503};
   requireThat(res.status===200 && res.headers.get('content-type')?.startsWith('application/json'),'reader '+symbol);
   const bytes=await res.arrayBuffer();
   requireThat(bytes.byteLength>150 && bytes.byteLength<=8000000,'size');
@@ -94,9 +97,24 @@ export async function publish(env,files,scheduled,send=fetch,clock=Date.now,uplo
   return files[0].slot;
 }
 
-export async function refresh(env,scheduled,seed=false,commit=publish,read=project){
+export async function refresh(env,scheduled,seed=false,commit=publish,read=project,
+  clock=Date.now,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   const files=await Promise.all(names.map(s=>read(env.READER,s,scheduled,seed)));
   if(files.every(x=>!x))return null;
+  const i=files.findIndex(f=>f?.readerStatus===503);
+  if(i>=0){
+    const reason='reader '+names[i],start=clock();
+    // One miss, four current projections. Keep the first pass untouched and
+    // never retry a close carried into another minute or an upload operation.
+    requireThat(!seed && start>=scheduled+44000 && start<scheduled+51000 &&
+      files.every((f,j)=>j===i || (f?.symbol===names[j] && f.slot===scheduled)),reason);
+    await pause(Math.max(500,scheduled+49500-start));
+    requireThat(clock()>=scheduled+49500 && clock()<scheduled+52000,reason);
+    const result=await read(env.READER,names[i],scheduled,false);
+    requireThat(result?.symbol===names[i] && result.slot===scheduled &&
+      clock()>=scheduled+49500 && clock()<scheduled+55000,reason);
+    files[i]=result;
+  }
   return commit(env,files,scheduled);
 }
 

@@ -62,6 +62,47 @@ assert.equal(await refresh(env,slot,false,async(e,f,t)=>{
 }),slot);
 assert.equal(reads,5);
 assert.equal(commits,1);
+// One previously delayed book arrived at +48.224s after a +44.258s read.
+// The four good files and the original receipt clocks must survive the retry.
+{
+  const trial=async(mode,delayed='BANKNIFTY')=>{
+    let now=slot+(mode==='lateStart'?51000:44258),waits=0,committed=0;
+    const seen=[];
+    const source={fetch:async url=>{
+      const s=url.split('/').at(-1);
+      seen.push(s);
+      if(mode==='other' && s==='NIFTY')return new Response(null,{status:429});
+      if(mode==='transport' && s==='NIFTY')throw Error('reader 503');
+      if(mode==='double' && s==='NIFTY')return new Response(null,{status:503});
+      const again=seen.length===6;
+      if(s===delayed && (now<slot+48224||mode==='lateStart'||mode==='persistent'))
+        return new Response(null,{status:503});
+      if(again && mode==='lateFinish')now=slot+55000;
+      let data=make(s);
+      if(again && mode==='identity')data=make('NIFTY');
+      if(again && mode==='wrongSlot')data=make(s,slot-60000,slot-60000);
+      if(mode==='oldPeer' && s==='NIFTY')data=make(s,slot-60000,slot-60000);
+      if(mode==='stalePeer' && s==='NIFTY')data=make(s,slot-60000);
+      return new Response(data,{headers:{'content-type':'application/json'}});
+    }};
+    const commit=async(e,f,t)=>{
+      committed++;assert.equal(t,slot);assert.deepEqual(f,files);
+      if(mode==='upload')throw Error('upload 503');
+      return t;
+    };
+    const work=refresh({...env,READER:source},slot,mode==='seed',commit,project,
+      ()=>now,async ms=>{waits++;now+=ms;if(mode==='lateWake')now=slot+52000;});
+    if(mode==='success')assert.equal(await work,slot);
+    else await assert.rejects(work,mode==='upload'?/upload 503/:/reader|provenance/);
+    const repeated=['success','persistent','lateFinish','identity','wrongSlot','upload'].includes(mode);
+    assert.deepEqual(seen,repeated?[...names,delayed]:names);
+    assert.equal(waits,repeated||mode==='lateWake'?1:0);
+    assert.equal(committed,['success','upload'].includes(mode)?1:0);
+  };
+  for(const s of names)await trial('success',s);
+  for(const mode of ['lateStart','lateWake','lateFinish','seed','double','other','transport',
+    'oldPeer','stalePeer','persistent','identity','wrongSlot','upload'])await trial(mode);
+}
 // Exercise the scheduled path with real projection and mock private loopbacks.
 {
   const originalNow=Date.now,previousFetch=globalThis.fetch;
