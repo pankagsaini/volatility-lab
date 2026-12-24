@@ -16,6 +16,14 @@ FIELDS = ("client_id", "client_secret", "refresh_token")
 FOLDER = "application/vnd.google-apps.folder"
 
 
+class ScopeRefused(Exception):
+    """Google rejected the requested temporary scope."""
+
+
+class TokenRefused(Exception):
+    """The existing authorization did not issue a temporary credential."""
+
+
 def request(host, path, *, fields=None, access=None):
     if (fields is None) == (access is None):
         raise ValueError("Invalid request")
@@ -31,6 +39,11 @@ def request(host, path, *, fields=None, access=None):
     try:
         conn.request(method, path, body, headers)
         reply = conn.getresponse()
+        if fields is not None and reply.status in (400, 401, 403):
+            # Keep provider replies private. Report only a fixed category.
+            if json.loads(reply.read(8192)).get("error") == "invalid_scope":
+                raise ScopeRefused
+            raise TokenRefused
         if reply.status != 200:
             raise ValueError("Request rejected")
         data = reply.read(65537)
@@ -63,8 +76,15 @@ def settings(env):
 
 
 def check(scope, credentials, env):
-    grant = request("oauth2.googleapis.com", "/token", fields={
-        **credentials, "grant_type":"refresh_token", "scope":scope})
+    try:
+        grant = request("oauth2.googleapis.com", "/token", fields={
+            **credentials, "grant_type":"refresh_token", "scope":scope})
+    except ScopeRefused:
+        return "scope-refused"
+    except TokenRefused:
+        return "authorization-refused"
+    except Exception:
+        return "authorization-unavailable"
     if (grant.get("scope") != scope or grant.get("token_type") != "Bearer"
             or not isinstance(grant.get("access_token"), str) or not grant["access_token"]):
         return "scope-unconfirmed"
@@ -112,7 +132,7 @@ def main(env):
         try:
             outcome = check(DRIVE + suffix, grants[i], env)
         except Exception:
-            outcome = "authorization-or-folder-unavailable"
+            outcome = "folder-check-unavailable"
         print(("Reader", "Writer")[i], outcome)
         ok &= outcome == "scope-and-folders-verified"
     return int(not ok)

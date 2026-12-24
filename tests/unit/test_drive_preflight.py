@@ -54,7 +54,23 @@ def test_rejected_metadata_never_logs_details(monkeypatch, capsys):
     assert probe.main(ENV) != 0
     output = capsys.readouterr()
     assert output.err == "" and "mock" not in output.out and "only-memory" not in output.out
-    assert output.out.count("authorization-or-folder-unavailable") == 2
+    assert output.out.count("folder-check-unavailable") == 2
+
+
+@pytest.mark.parametrize("code,label", [("invalid_scope", "scope-refused"),
+                                        ("invalid_grant", "authorization-refused"),
+                                        ("internal", "authorization-unavailable")])
+def test_failure_stage_is_unambiguous_and_redacted(code, label, monkeypatch, capsys):
+    from unittest.mock import Mock
+    connection = Mock()
+    response = connection.getresponse.return_value
+    response.status = 500 if code == "internal" else 400
+    response.read.return_value = json.dumps(dict(error=code, error_description="mock-private")).encode()
+    monkeypatch.setattr(probe, "HTTPSConnection", Mock(return_value=connection))
+    assert probe.main(ENV) == 1
+    output = capsys.readouterr()
+    assert output.out.splitlines() == ["Reader " + label, "Writer " + label]
+    assert output.err == "" and connection.request.call_count == 2
 
 
 def test_writer_requires_limited_scope_on_each_refresh(monkeypatch):
