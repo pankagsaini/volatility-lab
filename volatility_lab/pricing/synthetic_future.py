@@ -54,6 +54,7 @@ def calculate(
     max_quote_age_seconds: float = 60.0,
     weekly: bool = False,
     dividend: float | None = None,
+    lot_size: int | None = None,
 ) -> dict[str, Any]:
     """Use fresh, exact-expiry two-sided quote books; LTP-only data is never used."""
     if isinstance(chain, list):
@@ -91,7 +92,7 @@ def calculate(
     expected_expiry = str(expiry)[:10] if expiry is not None else (
         next(iter(observed_expiries)) if len(observed_expiries) == 1 else None
     )
-    if not expected_expiry or observed_expiries != {expected_expiry}:
+    if not expected_expiry or df['expiry'].isna().any() or observed_expiries != {expected_expiry}:
         return {
             'ATM strike': None, 'ATM call LTP': None, 'ATM put LTP': None,
             'Synthetic future': None, 'Month future LTP': None, 'Basis': None,
@@ -142,9 +143,11 @@ def calculate(
             'Pricing model': MODEL_NAME,
         }
 
-    pairs = df.groupby(strike_col)[type_col].agg(set)
-    paired = [float(k) for k, kinds in pairs.items() if {'CE', 'PE'}.issubset({str(x).upper() for x in kinds})]
-    if not paired:
+    # A missing or duplicate ATM leg cannot move the mark to a different strike.
+    atm_k = min(df[strike_col].unique(), key=lambda k: (abs(k - spot_f), k))
+    atm = df[df[strike_col] == atm_k]
+    kinds = atm[type_col].astype(str).str.upper()
+    if (kinds == 'CE').sum() != 1 or (kinds == 'PE').sum() != 1:
         return {
             'ATM strike': None,
             'ATM call LTP': None,
@@ -153,13 +156,13 @@ def calculate(
             'Month future LTP': None,
             'Basis': None,
             'Black-76 ATM IV': None,
-            'Synthetic status': 'No paired ATM call/put quotes',
+            'Model ATM IV': None,
+            'Synthetic status': 'No unique paired ATM call/put quotes',
             'Pricing model': MODEL_NAME,
         }
 
-    atm_k = min(paired, key=lambda k: (abs(k - spot_f), k))
-    ce_row = df[(df[strike_col] == atm_k) & (df[type_col].astype(str).str.upper() == 'CE')].iloc[0]
-    pe_row = df[(df[strike_col] == atm_k) & (df[type_col].astype(str).str.upper() == 'PE')].iloc[0]
+    ce_row = atm[kinds == 'CE'].iloc[0]
+    pe_row = atm[kinds == 'PE'].iloc[0]
 
     def _px(row):
         validated = book(row.to_dict(), as_of, max_quote_age_seconds)
@@ -194,12 +197,16 @@ def calculate(
           'call_options': {'market_data': ce_row.to_dict()}, 'put_options': {'market_data': pe_row.to_dict()}}],
         spot=spot_f, expiry=expected_expiry, as_of=as_of, spot_timestamp=spot_timestamp,
         years=t_years, rate=r_val, dividend=dividend, future_quote=future_quote,
-        max_quote_age_seconds=max_quote_age_seconds, weekly=weekly,
+        max_quote_age_seconds=max_quote_age_seconds, weekly=weekly, lot_size=lot_size,
     )
-    c_iv = price_observed_option(c_px, atm_k, t_years, 'CE', selected, spot=spot_f)['iv']
-    p_iv = price_observed_option(p_px, atm_k, t_years, 'PE', selected, spot=spot_f)['iv']
-    model_iv = (c_iv+p_iv)*50 if c_iv is not None and p_iv is not None else None
+    # A listed future or carry can be valid without a priceable ATM option pair.
     syn_f = selected['synthetic_forward']
+    model_iv = None
+    if syn_f is not None:
+        c_iv = price_observed_option(c_px, atm_k, t_years, 'CE', selected, spot=spot_f)['iv']
+        p_iv = price_observed_option(p_px, atm_k, t_years, 'PE', selected, spot=spot_f)['iv']
+        if c_iv is not None and p_iv is not None:
+            model_iv = (c_iv+p_iv)*50
     fut_ltp = selected['forward'] if selected['source'] == 'listed_future' else None
     basis = syn_f-fut_ltp if syn_f is not None and fut_ltp is not None else None
     return {
@@ -239,6 +246,7 @@ def determine_forward(
     spot_timestamp: Any = None,
     max_quote_age_seconds: float = 60.0,
     weekly: bool = False,
+    lot_size: int | None = None,
 ) -> dict[str, Any]:
     """Select a matched future, tight same-expiry parity, or a verified carry forward."""
     from pricing_policy import select_model
@@ -246,5 +254,5 @@ def determine_forward(
         chain_rows, spot=spot, expiry=expiry, as_of=as_of, spot_timestamp=spot_timestamp,
         years=float(dte_days)/365 if dte_days is not None else years,
         rate=r if r is not None else rate, dividend=dividend, future_quote=future_quote,
-        max_quote_age_seconds=max_quote_age_seconds, weekly=weekly,
+        max_quote_age_seconds=max_quote_age_seconds, weekly=weekly, lot_size=lot_size,
     )

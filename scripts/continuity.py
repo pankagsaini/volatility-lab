@@ -155,15 +155,25 @@ def api_budget():
     return []
 
 
-def due(history, now, since, cooldown):
+def due(history, now, since, cooldown, *, verified=None):
     if any(r["status"] != "completed" for r in history):
         return False
-    for r in history:
-        if datetime.fromisoformat(r["created_at"]) >= since and r["conclusion"] == "success":
-            return False
-        if datetime.fromisoformat(r["updated_at"]) >= now - cooldown:
-            return False
-    return True
+    if any(datetime.fromisoformat(r["updated_at"]) >= now - cooldown for r in history):
+        return False
+    return not any(datetime.fromisoformat(r["created_at"]) >= since and r["conclusion"] == "success"
+                   and (verified is None or verified(r)) for r in history)
+
+
+def full_snapshot(run, day):
+    """Require a full report for this session, including successful issue reconciliation."""
+    if (run.get("event") not in ("schedule", "workflow_dispatch")
+            or run.get("display_title") not in ("Full snapshot", f"Full snapshot {day}")):
+        return False
+    # A delayed scheduled run may have found no closed session. Only a report
+    # covering all five indices sets RECOVERY_DAY and enables this step.
+    jobs = watch.api(f"actions/runs/{run['id']}/jobs")["jobs"]
+    return any(step["name"] == "Reconcile owner alert for missing data, collector outages or storage"
+               and step["conclusion"] == "success" for job in jobs for step in job["steps"])
 
 
 def snapshot_budget(history, since):
@@ -398,9 +408,9 @@ def main(*, report_only=False):
         except Exception as exc:
             errors.append(f"Unable to verify {name} ({type(exc).__name__}).")
 
-    def start(name, since, cooldown, *args):
+    def start(name, since, cooldown, *args, verified=None):
         if (repair and not (after_pages and name == PAGES)
-                and name in running and due(running[name], now, since, cooldown)):
+                and name in running and due(running[name], now, since, cooldown, verified=verified)):
             try:
                 command(name, "run", "--ref", "master", *args)
                 print("Dispatched", name)
@@ -442,10 +452,17 @@ def main(*, report_only=False):
     def eod_recovery():
         day = now.date() - timedelta(days=int(now.hour < 8))
         since = snapshot_cutoff(now, sessions(day))
-        if since and day == date(2026, 12, 21):
-            start(SNAPSHOTS, since, 35 * MINUTE, "-f", "day=2026-12-21", "-f", "reset_check=true")
-        elif since and snapshot_budget(running.get(SNAPSHOTS, []), since):
-            start(SNAPSHOTS, since, HOUR)
+        if since and SNAPSHOTS in running:
+            history = running[SNAPSHOTS]
+            if not snapshot_budget(history, since):
+                if due(history, now, since, HOUR, verified=lambda r: full_snapshot(r, day)):
+                    alerts.append(f"{day} full snapshot remains unverified after the dispatch limit. Review the EOD runs.")
+                return
+            if day == date(2026, 12, 21):
+                start(SNAPSHOTS, since, 35 * MINUTE, "-f", "day=2026-12-21", "-f", "reset_check=true",
+                      verified=lambda r: full_snapshot(r, day))
+            else:
+                start(SNAPSHOTS, since, HOUR, verified=lambda r: full_snapshot(r, day))
 
     def archive_backlog():
         history = running.get(watch.RECOVERY)

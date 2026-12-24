@@ -1,4 +1,5 @@
 name: Reconcile five-index EOD snapshots
+run-name: ${{ inputs.through && 'Partial snapshot' || inputs.day && format('Full snapshot {0}', inputs.day) || 'Full snapshot' }}
 
 on:
   schedule:
@@ -77,10 +78,10 @@ jobs:
           if [[ -n "$THROUGH" ]]; then args+=(--through "$THROUGH"); fi
           python -m scripts.reconcile_snapshots --report "$RUNNER_TEMP/alerts.json" "${args[@]}"
       - name: Reconcile owner alert for missing data, collector outages or storage
-        if: ${{ !cancelled() && !inputs.through && (!inputs.day || inputs.day == '2026-12-21' && inputs.reset_check) }}
+        if: ${{ !cancelled() && !inputs.through && (steps.audit.outcome != 'success' || env.RECOVERY_DAY != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_OUTCOME: ${{ steps.audit.outcome }}
+          REQUESTED_RECOVERY_DAY: ${{ inputs.day }}
         run: |
-          if [[ "$CHECK_OUTCOME" == success && ! -f "$RUNNER_TEMP/alerts.json" ]]; then exit 0; fi
           python scripts/capture_health_issue.py --recovery --report "$RUNNER_TEMP/alerts.json"

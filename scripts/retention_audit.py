@@ -39,13 +39,13 @@ def plan(now, cron):
     return 'inventory', today - 2*DAY
 
 
-def earlier(runs, target):
+def earlier(runs, target, *, conclusion='success'):
     candidates = []
     for run in runs:
         if not (run['path'] == FLOW and run['head_branch'] == 'master' and
                 run['head_repository']['full_name'] == REPO and (run['event'] == 'schedule' or (run['event'] == 'workflow_dispatch'
                     and run.get('display_title') == 'D1 observation before')) and
-                run['conclusion'] == 'success' and run['run_attempt'] == 1):
+                run['conclusion'] == conclusion and run['run_attempt'] == 1):
             continue
         start = datetime.fromisoformat(run['created_at']).astimezone(IST)
         if ((start.date() == target + 5*DAY and start.hour >= 22) or
@@ -81,13 +81,22 @@ def catchup(now, token, send=request):
             return
         if row['event'] == 'schedule' and (row['status'] != 'completed' or row['conclusion'] == 'success'):
             return
+        if row['event'] == 'schedule' and window == 'after':
+            # A completed morning report showing a real incident cannot be
+            # repaired by dispatching a no-op that would mask the failure.
+            name = 'd1-after-' + plan(now, cron)[1].isoformat()
+            url = f'https://api.github.com/repos/{REPO}/actions/artifacts?name={name}'
+            artifacts = send(url, token)['artifacts']
+            if any(not a['expired'] and a['name'] == name and a['workflow_run']['id'] == row['id']
+                   for a in artifacts):
+                return
     import subprocess
     subprocess.run(['gh', 'workflow', 'run', 'd1-retention.yml', '--ref', 'master', '-f', 'window='+window],
                    check=True, timeout=25)
     print('Requested one missed D1 observation', window)
 
 
-def artifact_run(phase, target):
+def artifact_run(phase, target, *, retry=False):
     url = f'https://api.github.com/repos/{REPO}/actions/artifacts?name=d1-{phase}-{target.isoformat()}'
     doc = request(url, os.environ['GH_TOKEN'])
     matches = [a for a in doc['artifacts'] if not a['expired']
@@ -95,6 +104,21 @@ def artifact_run(phase, target):
                and a['workflow_run']['head_branch'] == 'master']
     if not matches:
         return None
+    if phase == 'before':
+        # Retain failed reports but never let them compete with a valid baseline.
+        ids = {count(a['workflow_run']['id']) for a in matches}
+        check(len(ids) == len(matches))
+        url = f'https://api.github.com/repos/{REPO}/actions/workflows/d1-retention.yml/runs'
+        rows = request(url+'?branch=master&per_page=20', os.environ['GH_TOKEN'])['workflow_runs']
+        runs = [r for r in rows if r['id'] in ids]
+        check(len(runs) == len(ids))
+        if retry and len(runs) == 1:
+            failed = runs[0]
+            # Only one in-window fallback for a failed scheduled observation.
+            if failed['event'] == 'schedule' and failed['conclusion'] == 'failure':
+                earlier([failed], target, conclusion='failure')
+                return None
+        return earlier(runs, target)
     check(len(matches) == 1)
     return count(matches[0]['workflow_run']['id'])
 
@@ -107,18 +131,17 @@ def prepare(now, cron):
             raise
         print('::warning::Outside the intended observation window. No D1 query issued.')
         return
-    if phase != 'inventory' and (target < FIRST or artifact_run(phase, target) is not None):
+    retry = phase == 'before' and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+    if phase != 'inventory' and (target < FIRST or artifact_run(phase, target, retry=retry) is not None):
         print('No eligible or outstanding observation. No D1 query issued.')
         return
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('phase='+phase, file=out)
         print('target='+target.isoformat(), file=out)
         if phase == 'after' and target >= FIRST:
-            url = f'https://api.github.com/repos/{REPO}/actions/workflows/d1-retention.yml/runs'
             try:
-                matched = artifact_run('before', target)
-                doc = request(url+'?branch=master&per_page=20', os.environ['GH_TOKEN'])
-                prior = earlier([r for r in doc['workflow_runs'] if r['id'] == matched], target)
+                prior = artifact_run('before', target)
+                check(prior is not None)
             except Exception:
                 print('::warning::Missing unique evening observation. Morning inventory will remain unverified.')
             else:
@@ -248,6 +271,9 @@ def observe(now, cron, reader, snapshot, usage, base=None):
             warnings.append(f'Previous UTC day {day} had provider usage warnings or retention errors')
         else:
             errors.append('Provider usage warning or overnight execution errors')
+    if metrics.get('continuityErrors'):
+        message = f"Continuity Worker reported {metrics['continuityErrors']} errors on {day} UTC"
+        (warnings if phase == 'before' else errors).append(message)
     report['warnings'] = warnings
     report['alerts'] = errors
     report['evidence'] = evidence(report)

@@ -266,6 +266,9 @@ def skip_expired(state, today):
     for item in state["instruments"].values():
         if not expired(item["contract"].get("expiry"), today):
             continue
+        # A retry for a no-longer-eligible option must not trigger another
+        # dated index fetch. Older checkpoints may already carry the skip.
+        item.pop("retryEmptyAfter", None)
         unresolved = pending(item, False)
         if unresolved:
             item["skippedExpired"] = sorted(set(item.get("skippedExpired", ())) | unresolved)
@@ -274,13 +277,16 @@ def skip_expired(state, today):
     return skipped
 
 
-def recover(state, path, today, pool, budget, blocked, deadline, write=save, phase="all"):
+def recover(state, path, today, pool, budget, blocked, deadline, write=save, phase="all", *, retry_cutoff=None):
     day = state["day"]
     failures = set()
     queue = []
-    now = datetime.now(IST)
+    # A retry becoming due between the index and option phases must wait
+    # for the next index check, even if the intervening work is lengthy.
+    now = retry_cutoff or datetime.now(IST)
     if phase == "index" and day != today and any(
         item.get("retryEmptyAfter") and now >= datetime.fromisoformat(item["retryEmptyAfter"])
+        and not expired(item["contract"].get("expiry"), today) and pending(item, False)
         for item in state["instruments"].values()
     ):
         # A second empty response only counts while the underlying's dated
@@ -434,18 +440,21 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     sources = {sym: digest for day, _, sym, _, _, digest in tasks if day == latest}
     unfinished = {(day, sym) for day, _, sym, *_ in tasks}
     incomplete = set()
+    inspected = set()
+    latest_requested = False
     budget, blocked, problems = [request_limit], set(), []
     with ExitStack() as stack, ThreadPoolExecutor(max_workers=BATCH_SIZE) as pool:
         readers, inventories = {}, {}
-        # Save every affected index on the latest date before spending the
-        # window on its option chains. Reuse the prepared local checkpoint.
+        # Inspect the dated checkpoints before a long chain can consume the
+        # cap. This also removes exhausted older sessions from the retry queue.
         ordered = sorted(tasks, reverse=True)
-        # Give every index a turn at tomorrow's expiry before a long-dated
-        # chain can consume the shared cap. Never retry an instrument in both phases.
-        phases = ("index", "next_day", "later") if latest == today else ("index", "options")
-        passes = [(task, phase) for phase in phases for task in ordered if task[0] == latest]
-        passes.extend((task, phase) for task in ordered if task[0] != latest for phase in ("index", "options"))
-        prepared, urgent = set(), set()
+        passes = [(task, "index") for task in ordered]
+        # Protect tomorrow's contracts across *all* ready dates before any
+        # longer chain. Keep intraday priority, then drain oldest dates first
+        # so new imports cannot continually displace earlier historical work.
+        options = sorted(ordered, key=lambda task: (task[0] != today, task[0]))
+        passes.extend((task, phase) for phase in ("next_day", "later") for task in options)
+        prepared, urgent = {}, set()
         for (day, group, sym, wanted, count, digest), phase in passes:
             if phase != "index" and (day, sym) not in prepared:
                 continue
@@ -510,6 +519,8 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                         item["unverifiedEmpty"] = sorted(set(item.get("unverifiedEmpty", ())) | set(item["empty"]))
                         item["empty"] = []
                 state["historyVersion"] = 3
+            stale_retry = any(v.get("retryEmptyAfter") and expired(v["contract"].get("expiry"), today)
+                              for v in state["instruments"].values())
             skipped = skip_expired(state, today)
             if state.get("truncatedIndex"):
                 incomplete.add((day, sym))
@@ -519,11 +530,14 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 print(f"{sym} {day}: skipped {skipped} expired contracts", flush=True)
             values = state["instruments"].values()
             before = budget[0]
-            failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase)
+            cutoff = datetime.now(IST) if phase == "index" else prepared[day, sym]
+            failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase,
+                               retry_cutoff=cutoff)
+            inspected.add((day, sym))
             unknown = sum(len(set(v["wanted"]).intersection(v.get("unverifiedMinutes", ()))) for v in values)
             unmapped = len(state.get("minutesWithoutContractMap", ()))
             excluded = sum(len(set(v["wanted"]).intersection(v.get("skippedExpired", ()))) for v in values)
-            if skipped or recheck or budget[0] != before or unmapped_before != state["minutesWithoutContractMap"]:
+            if skipped or stale_retry or recheck or budget[0] != before or unmapped_before != state["minutesWithoutContractMap"]:
                 state["counts"] = {
                     "requestedInstrumentMinutes": sum(len(v["wanted"]) for v in values),
                     "brokerCandles": sum(len(set(v["wanted"]) & v["bars"].keys()) for v in values),
@@ -551,9 +565,9 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     print(f"{sym} {day}: waiting for dated index history. Options deferred.")
                     continue
                 if any(pending(v, today == day) for v in values):
-                    prepared.add((day, sym))
-                    if day == today and any(v["contract"].get("expiry") == next_expiry(today)
-                                            and pending(v, True) for v in values):
+                    prepared[day, sym] = cutoff
+                    if any(v["contract"].get("expiry") == next_expiry(today)
+                           and pending(v, day == today) for v in values):
                         urgent.add((day, sym))
             if not any(pending(v, today == day) for v in values):
                 if unmapped or unknown or excluded or any(set(v["wanted"]).intersection(v["empty"]) for v in values):
@@ -564,8 +578,9 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                     # Intraday responses alone cannot prove next-day history availability.
                     store.finish(path, settlement)
                 unfinished.discard((day, sym))
-                prepared.discard((day, sym))
+                prepared.pop((day, sym), None)
             if budget[0] != before:
+                latest_requested |= day == latest
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
     remaining = {sym for day, sym in unfinished if day == latest}
@@ -577,8 +592,8 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
         # Progress is distinct from a completion or exhausted-retries receipt.
         # It never suppresses the next eligible watchdog attempt.
         if (latest and latest != today and output and not problems and not incomplete
-                and request_limit > budget[0] and (budget[0] <= 0 or "window" in blocked
-                                                    or time.monotonic() >= deadline)):
+                and latest_requested and (budget[0] <= 0 or "window" in blocked
+                                          or time.monotonic() >= deadline)):
             with open(output, "a", encoding="utf8") as out:
                 print("progress=" + pass_name(latest, sources, True) + "-progress", file=out)
     elif latest and any(day == latest for day, _ in incomplete):
@@ -593,8 +608,12 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     # A dated request cannot certify the rest of the archive. Keep the daily
     # receipt independent so completed latest sessions never need re-fetching.
     if not explicit_day:
-        older = sum(day != latest_archive for day, _ in unfinished)
-        report += f" Older symbol sessions pending: {older}."
+        older = {key for key in unfinished if key[0] != latest_archive}
+        # A cutoff or deferral leaves the remaining checkpoints unknown.
+        # Keep the retry signal until all have been examined or settled.
+        report += (f" Older symbol sessions pending: {len(older & inspected)}."
+                   f" Older unassessed: {len(older - inspected)}."
+                   f" Older incomplete: {sum(day != latest_archive for day, _ in incomplete)}.")
         if output:
             with open(output, "a", encoding="utf8") as out:
                 print("backlog=" + ("pending" if older else "clear"), file=out)

@@ -205,7 +205,14 @@ jobs:
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
           test -s index-pilot-history.json
           for f in expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json; do test -s "$f"; done
-          sha256sum index.html *.json favicon-192.png sitemap.xml scripts/*.js scripts/*.css vendor/* > release.sha256
+          # Check every regular file served by Pages. robots.txt is checked
+          # semantically below because the CDN may add directives to it.
+          sha256sum index.html *.json CNAME *.png favicon.ico favicon.svg sitemap.xml \
+            google*.html drive-downloader/*.html drive-downloader/app.css \
+            scripts/*.js scripts/*.css vendor/* > release.sha256
+          test -z "$(find . -type l -print -quit)"
+          find . -type f ! -path ./robots.txt ! -path ./release.sha256 -printf '%P\n' | LC_ALL=C sort > "$RUNNER_TEMP/site-files"
+          cut -c67- release.sha256 | LC_ALL=C sort | cmp - "$RUNNER_TEMP/site-files"
           echo "sha256=$(sha256sum release.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Measure the uncompressed site before deployment
         id: site_size

@@ -15,7 +15,7 @@ let nextTrigger = 0;
 const files = [];
 const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
 let stale = false, staleCash = false, lockedBooks = false, failedSymbol = null, expiryToday = null, shorterBfo = false;
-let staleOptionTrades = false, monthlyTest = false;
+let staleOptionTrades = false, monthlyTest = false, missingSensexExpiry = null;
 const queried = [];
 let timingExchanges = ['BFO','NFO'], timingReads = 0;
 const expiry = '2026-12-29';
@@ -32,11 +32,12 @@ function reply(url) {
   }
   if (p.pathname.endsWith('/instruments/search')) return [];
   if (p.pathname.endsWith('/option/chain')) {
-    if (key===failedSymbol) return [];
+    if (key===failedSymbol || (key===keys.SENSEX && p.searchParams.get('expiry_date')===missingSensexExpiry)) return [];
     queried.push([key,p.searchParams.get('expiry_date')]);
     const strike = monthlyTest && key===keys.MIDCPNIFTY ? 200 : 100;
+    const segment=key===keys.SENSEX?'BSE_FO|':'NSE_FO|';
     return [{expiry:p.searchParams.get('expiry_date'),underlying_key:key,strike_price:strike,underlying_spot_price:strike,
-      call_options:{instrument_key:'call-'+key,market_data:{ltp:97,oi:42},option_greeks:{iv:monthlyTest && key===keys.FINNIFTY ? 18 : 14}},put_options:{instrument_key:'put-'+key,market_data:{},option_greeks:{iv:16}}}];
+      call_options:{instrument_key:segment+'call'+strike,market_data:{ltp:97,oi:42},option_greeks:{iv:monthlyTest && key===keys.FINNIFTY ? 18 : 14}},put_options:{instrument_key:segment+'put'+strike,market_data:{},option_greeks:{iv:16}}}];
   }
   assert(p.pathname.endsWith('/market-quote/quotes'));
   return Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,

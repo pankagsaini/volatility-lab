@@ -1,6 +1,12 @@
 // Exercise the shipped calendar and both sides of the forecast receipt boundary.
 const fs=require('node:fs'), path=require('node:path'), assert=require('node:assert/strict');
 const script=name=>fs.readFileSync(path.join(__dirname,'../../docs/scripts',name+'.js'),'utf8');
+{
+  const calendar=new Function(script('trading-sessions')+';return TradingSessions')();
+  assert.equal(calendar.forecastSessions('2027-10-28','2027-11-02'),3);
+  // The date alone does not supply a settlement time.
+  if (!calendar.session('2027-10-29')) assert(Number.isNaN(calendar.expiryMillis('2027-10-29')));
+}
 // Freeze the known calendar boundary used for these December 2026 releases.
 const clock=script('trading-sessions').replace(/const annual = .*?; \/\/ verified annual schedules/,'const annual = {};');
 const {api,archive}=new Function(clock+script('options-charts')+script('eod-desk')+

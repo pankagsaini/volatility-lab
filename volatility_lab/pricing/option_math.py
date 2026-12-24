@@ -673,7 +673,7 @@ def black76_chain_greeks(
     df = chain.copy()
     strike_col = 'strike' if 'strike' in df.columns else ('Strike' if 'Strike' in df.columns else 'strike_price')
     type_col = 'option_type' if 'option_type' in df.columns else ('Type' if 'Type' in df.columns else 'Kind')
-    from volatility_lab.pricing.pricing_policy import book, number
+    from volatility_lab.pricing.pricing_policy import book, number, option_book_valid
     expiry_col = next((c for c in ('expiry', 'expiration') if c in df), None)
     expires = df[expiry_col].astype(str).str[:10] if expiry_col else pd.Series('', index=df.index)
     listed = set(expires) - {'', 'nan', 'NaT', 'None'}
@@ -693,7 +693,7 @@ def black76_chain_greeks(
             if dest not in record:
                 record[dest] = next((record[col] for col in aliases if col in record), None)
         current = book(record, as_of, max_quote_age_seconds)
-        if current is not None:
+        if option_book_valid(current, record.get("lot_size")):
             books[i] = current
             prices[i] = current['mid']
     if forward is None:
@@ -709,8 +709,13 @@ def black76_chain_greeks(
         if len(calls) == len(puts) == 1:
             call, put = books.get(calls[0]), books.get(puts[0])
             if call and put and max(call['spread'], put['spread']) < 3:
-                if abs((call['timestamp'] - put['timestamp']).total_seconds()) <= 5:
+                stamps = (call['timestamp'], put['timestamp'])
+                if (max(stamps) - min(stamps)).total_seconds() <= 5:
                     forward = parity_implied_forward(atm, call['mid'], put['mid'], years, rate)
+                    for index, quote in books.items():
+                        times = (*stamps, quote['timestamp'])
+                        if (max(times) - min(times)).total_seconds() > 5:
+                            prices[index] = np.nan
     forward = number(forward)
     forward = forward if forward is not None and forward > 0 else np.nan
     ivs = solve_black76_iv_vec(prices, forward=forward, strike=strikes, years=years, rate=rate, kind=kinds)

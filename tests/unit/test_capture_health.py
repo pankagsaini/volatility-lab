@@ -59,11 +59,27 @@ def documents(now, published):
                 result["live_state.json"]["forecasts"][symbol] = forecast
             else:
                 result["index-research.json"]["indices"][symbol] = {"forecast": forecast}
-            result["eod-chains.json"]["indices"][symbol] = {"day": day, "contracts": {"expiry": {}}}
+            result["eod-chains.json"]["indices"][symbol] = {
+                "day": day, "as_of": published.isoformat(), "contracts": {"expiry": {}}}
     return result
 
 
 class TestTargets(unittest.TestCase):
+    def test_static_delivery_is_independent_of_fallback(self):
+        now = at("2026-12-07", "10:01")
+        live, due = health.targets(now, regular)
+        docs = documents(now, due["NFO"])
+        with patch.object(health.subprocess, 'check_output', return_value=b'["primary"]') as probe:
+            issues = health.delivery_checks(docs, now, live)
+            self.assertEqual(len(issues), 1)
+            self.assertIn("primary", issues[0])
+            self.assertNotIn('GH_TOKEN', probe.call_args.kwargs['env'])
+            self.assertEqual(health.delivery_checks(docs, now, due), [])
+            self.assertEqual(probe.call_count, 1)
+        docs["eod-chains.json"]["indices"]["NIFTY"]["as_of"] = "2026-12-04T09:15:00+05:30"
+        self.assertIn("eod-chains.json NIFTY has an unverified closing time",
+                      health.assess(docs, now, live, due))
+
     def test_open_warmup_and_publication_grace(self):
         for hour, live, publish in (("08:00", "2026-12-04T15:37", "2026-12-04"),
                                     ("09:19", "2026-12-04T15:37", "2026-12-04"),

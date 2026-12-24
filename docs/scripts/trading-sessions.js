@@ -164,7 +164,10 @@ const TradingSessions = (() => {
     let count = 0;
     for (let t = start + 86400000; t <= end; t += 86400000) {
       const date = new Date(t), day = date.toISOString().slice(0,10);
-      if (annualSourced(day) ? session(day) : ![0,6].includes(date.getUTCDay())) count++;
+      // The annual notice establishes a trading date even before the
+      // exchange publishes the special session hours and settlement clock.
+      const specialDay = annual[day.slice(0,4)]?.muhurat === day;
+      if (annualSourced(day) ? session(day) || specialDay : ![0,6].includes(date.getUTCDay())) count++;
       if (count > 265) return null;
     }
     return count || null;

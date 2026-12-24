@@ -62,7 +62,11 @@ function createEodDesk(math) {
           Date.parse(close.as_of) !== cutoff || !(Date.parse(close.available_at) <= now) ||
           !(Date.parse(close.as_of) <= Date.parse(close.available_at))) continue;
       const [expiry] = Object.keys(close.contracts).sort();
-      const row = closingRow(sym, {expiry}, close);
+      // Legacy front-only receipts predate the cycle flag. The archived
+      // December 2026 chain identifies the monthly futures on 29 and 31 Dec.
+      const weekly = sym === 'NIFTY' ? ['2026-12-01','2026-12-08','2026-12-15','2026-12-22']
+        : sym === 'SENSEX' ? ['2026-12-10','2026-12-17','2026-12-24'] : [];
+      const row = closingRow(sym, {expiry,kind:weekly.includes(expiry) ? 'Weekly' : undefined}, close);
       if (row?.eodAtmIv > 0) dates.set(close.day,[close.day,row.eodAtmIv,close.exchange+' closing prices ('+row.pricingModel+')',expiry,close.as_of]);
     }
     return Array.from(dates.values()).sort((a,b)=>a[0].localeCompare(b[0]));
@@ -75,14 +79,18 @@ function createEodDesk(math) {
     return !!session && t >= start && t < start+60000 && spot >= start && spot < start+60000 &&
       t <= Date.now() && spot <= Date.now() && row?.brokerAtmIv > 0;
   }
-  function closingForward(sym, e, spec, t, kind) {
+  function closingForward(sym, e, spec, t, kind, expiry) {
     const missing = {forward:null, source:null};
     if (!(t > 0 && Number.isFinite(e.rate))) return missing;
     const listed = Number.isFinite(spec.future) && spec.future > 0;
-    // Older dated closes have no cycle flag. Use their own ATM pair when no
-    // listed future was recorded for a weekly-capable index.
-    const weekly = spec.weekly ?? (kind === 'Weekly' ||
-      (kind !== 'Monthly' && !listed && ['NIFTY','SENSEX'].includes(sym)));
+    // A missing future price alone does not identify a weekly contract.
+    const hasWeeklies = ['NIFTY','SENSEX'].includes(sym);
+    const laterMonthly = hasWeeklies && Object.entries(e.contracts).some(([date,contract]) =>
+      date > expiry && date.slice(0,7) === expiry.slice(0,7) &&
+      (contract.weekly === false || (Number.isFinite(contract.future) && contract.future > 0)));
+    const weekly = spec.weekly ?? (kind === 'Weekly' || (!listed && kind !== 'Monthly' && laterMonthly)
+      ? true : listed || kind === 'Monthly' || !hasWeeklies ? false : null);
+    if (typeof weekly !== 'boolean') return missing;
     if (!weekly && listed) return {forward:spec.future, source:'listed_future'};
     if (weekly) {
       const [atm, other] = [...spec.strikes].sort((a,b)=>Math.abs(a[0]-e.spot)-Math.abs(b[0]-e.spot));
@@ -107,7 +115,7 @@ function createEodDesk(math) {
     const cacheKey = key+'|'+(item.kind || '');
     if (cache.has(cacheKey)) return cache.get(cacheKey);
     const t = math.clock(item.expiry,e.as_of)?.tCal;
-    const {forward, source} = closingForward(sym,e,spec,t,item.kind);
+    const {forward, source} = closingForward(sym,e,spec,t,item.kind,item.expiry);
     const future = source === 'listed_future' ? forward : null;
     const model = forward ? 'Black-76' : null;
     const chain = [], sums = [0,0];
@@ -139,7 +147,7 @@ function createEodDesk(math) {
     const e = files[sym], spec = e?.contracts[expiry];
     if (!spec || expiry <= e.day) return '';
     const t = math.clock(expiry,e.as_of)?.tCal;
-    const {forward} = closingForward(sym,e,spec,t,kind);
+    const {forward} = closingForward(sym,e,spec,t,kind,expiry);
     const future = Number.isFinite(spec.future) && spec.future > 0 ? spec.future : null;
     const eligible = forward !== null;
     const discount = Math.exp(-e.rate*t);

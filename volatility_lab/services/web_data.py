@@ -338,10 +338,17 @@ def get_option_chain_table(symbol: str, expiry: Optional[str] = None) -> Dict[st
     # Legacy weekly captures may carry a different month's future as context.
     kind = content.get('expiry_kind')
     weekly = (kind == 'Weekly' or (not kind and symbol in ('NIFTY', 'SENSEX') and not matching_futures))
+    # Use only lot evidence belonging to this option expiry, never the future's size.
+    option_lots = [number(c['lot_size']) for c in content.get('contracts', [])
+                   if isinstance(c, dict) and c.get('instrument_type') in ('CE', 'PE')
+                   and same_expiry(c.get('expiry'), expiry) and c.get('lot_size') is not None]
+    option_lot = None
+    if option_lots:
+        option_lot = option_lots[0] if len(set(option_lots)) == 1 and option_lots[0] else 0
     fwd_res = determine_forward(
         raw_chain, spot, future_quote=future_quote, dte_days=dte_for_pricing, years=None,
         expiry=expiry, as_of=valuation, spot_timestamp=spot_timestamp,
-        rate=rate, dividend=dividend, weekly=weekly,
+        rate=rate, dividend=dividend, weekly=weekly, lot_size=option_lot,
     )
     forward_value = fwd_res.get('forward')
     forward_source = fwd_res.get('source')

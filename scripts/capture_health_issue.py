@@ -19,7 +19,8 @@ def gh(method, endpoint, data=None, paginate=False):
     return json.loads(result.stdout)
 
 
-def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False, day=None):
+def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False, day=None,
+              targeted=False):
     owner = repo.split("/")[0]
     marker = "<!-- volatility-lab-capture-health" + ("-test" if test else "") + " -->"
     title = "Capture health notification test" if test else "Capture or published market data needs attention"
@@ -33,7 +34,13 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplet
     pages = api("GET", collection + "?state=open&creator=github-actions%5Bbot%5D&per_page=100", paginate=True)
     existing = next((issue for page in pages for issue in page if "pull_request" not in issue
                      and marker in (issue.get("body") or "")), None)
-    if recovery and day and existing and not incomplete:
+    if recovery and day and existing and not incomplete and targeted:
+        # A historical recheck can settle its own date only. Keep any other
+        # current operational warning, including those without a date.
+        prior = [line[2:] for line in existing["body"].splitlines()
+                 if line.startswith("- ") and not line.startswith(f"- {day} ")]
+        findings = list(dict.fromkeys([*findings, *prior]))
+    elif recovery and day and existing and not incomplete:
         # A healthy later session cannot resolve an earlier missing observation.
         # Keep a bounded per-date pointer until that same date is rechecked.
         previous = {m for m in re.findall(r"(?m)^- (\d{4}-\d\d-\d\d) ", existing["body"]) if m != day}
@@ -87,9 +94,14 @@ def main(argv=None, *, api=gh):
             issues = ["The capture health workflow did not produce a readable report."]
             incomplete = True
     day = os.environ.get("RECOVERY_DAY") if args.recovery else None
+    requested = os.environ.get("REQUESTED_RECOVERY_DAY") if args.recovery else None
+    if requested and day != requested:
+        incomplete = True
+        issues.append("No matching dated snapshot report was verified.")
     gaps = args.recovery and any(" incomplete evidence. Front IV " in issue for issue in issues)
     reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification,
-              continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery, day=day)
+              continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery, day=day,
+              targeted=bool(requested))
     if gaps:
         print("::error::Archive processing finished with incomplete market evidence.")
     return int(incomplete or gaps)
