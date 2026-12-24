@@ -6,7 +6,7 @@ The private `vl-eod-retention` Worker is the only writer that expires staging ro
 
 Each lane advances one segment per successful visit. Delayed, skipped or duplicate invocations cannot jump over unvisited work. In a 391-minute session the two lanes have 44 and 42 spare starts respectively. Each invocation still spends at most one original visit per lane. The cursor is held in the existing daily record, with no extra query. The record advances even on an unsealed or unverified segment, which remains protected.
 
-Activate between windows. A pre-upgrade or invalid cursor stops the lane for investigation. A crash leaves the lock closed. The worker never crosses into a different target date to retry. An outage beyond the spare capacity requires the independent read-only report and a separately reviewed recovery.
+Activate between windows. A pre-upgrade or invalid cursor stops the lane for investigation. A crash before release leaves the lock closed. The worker never crosses into a different target date to retry. An outage beyond the spare capacity requires the independent read-only report and a separately reviewed recovery.
 
 ## Safety rules
 
@@ -14,7 +14,7 @@ Each tick serves two independent groups. The first alternates NIFTY and SENSEX, 
 
 Require the complete receipt, original session clock, listed dates and exact SHA-256 and byte size of the reconstructed Drive manifest. Skip incomplete chain or book groups by block. A missing IV side never authorizes a synthetic price. Exclude same-day contracts from the expiry cutoff. Deletion uses a symbol and both primary-key columns on temporary buffers only. Each minute has at most nine chains and ten book labels. No range deletes, unverified backfill, IV mutation or original file changes are permitted. The seal proves a previous verified upload. Keep independent restore checks for continuing Drive availability.
 
-Before each visit a conditional claim updates one isolated operational record in NIFTY daily under `retention/v2/<target>/<group>`. A repeated tick cannot claim twice. A crash, invalid proof or missing or excessive D1 cost leaves that group locked for the remaining window. Committed parts stay committed. An interrupted transaction rolls back as a unit. Do not retry blindly or erase a lock. Review the affected day against exported keys, IV hashes and daily headroom first. Unsupported legacy rows and skipped minutes remain retained and count toward the storage limits.
+Before each visit a conditional claim updates one isolated operational record in NIFTY daily under `retention/v2/<target>/<group>`. A repeated tick cannot claim twice. An invalid proof or excessive cost before release holds that group for the window. If the final acknowledgement fails after commit, the handler makes one conditional attempt to hold only its own cursor. This costs at most two additional indexed reads and one control write per affected lane if D1 responds normally. A process crash or persistent D1 outage can prevent that confirmation. Report the incident and reconcile the committed cursor before any intervention. Never retry deletions blindly or erase a lock. Unsupported legacy rows and skipped minutes remain retained.
 
 ## Resource limits and observation
 

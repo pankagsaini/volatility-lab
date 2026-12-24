@@ -148,9 +148,16 @@ def test_realistic_pair_and_denied_metrics():
     assert result['usage'] == {'day':'2026-12-22','status':'unavailable'} and result['alerts'] == []
     assert result['evidence'] == 'usage_unverified'
     metrics = dict(day='2026-12-22', status='available', retentionRequests=240, retentionErrors=0,
+                   d1RowsWritten=29855, workerRequests=40000,
                    d1ReadWarning=False, d1WriteWarning=False, workerWarning=False, continuityErrors=0)
     full = dict(result, usage=metrics)
     assert audit.evidence(full) == 'removal_and_usage_verified'
+    impossible = dict(full, removed=dict(result['removed'], NIFTY=20699),
+                      usage=dict(metrics, retentionRequests=1))
+    assert audit.evidence(impossible) == 'execution_unverified'
+    assert audit.evidence(dict(full, usage=dict(metrics, d1RowsWritten=29))) == 'usage_unverified'
+    assert audit.evidence(dict(full, usage=dict(metrics, retentionRequests=2))) == 'execution_unverified'
+    assert audit.evidence(dict(full, usage=dict(metrics, retentionRequests=3))) == 'removal_and_usage_verified'
     for changes in (dict(day='2026-12-21'), dict(status='partial'), dict(retentionRequests=0),
                     dict(retentionErrors=1), dict(d1WriteWarning=True), dict(continuityErrors=1)):
         assert audit.evidence(dict(full, usage=dict(metrics, **changes))) != 'removal_and_usage_verified'

@@ -457,6 +457,11 @@ def test_recovery_requires_same_day_evidence(tmp_path, monkeypatch):
     path.write_text('["2026-12-21 NIFTY incomplete evidence. Front IV 315/391, complete 305/391."]')
     assert notify(args, api=api) == 1
     assert issue["state"] == "open"
+    monkeypatch.setenv("RECHECKED_GAP_DAY", "2026-12-22")
+    assert notify(args, api=api) == 1
+    monkeypatch.setenv("RECHECKED_GAP_DAY", "2026-12-21")
+    assert notify(args, api=api) == 0 and issue["state"] == "open"
+    monkeypatch.delenv("RECHECKED_GAP_DAY")
     path.write_text("[]")
     monkeypatch.setenv("RECOVERY_DAY", "2026-12-22")
     assert notify(args, api=api) == 0

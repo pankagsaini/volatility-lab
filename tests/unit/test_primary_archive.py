@@ -15,6 +15,37 @@ START = datetime.fromisoformat(DAY+"T15:44:00+05:30")
 T = p.a.minute(START)
 
 
+@pytest.mark.parametrize("offset, accepted", [(505, False), (11999, False), (12000, True),
+                                               (50999, True), (51000, False)])
+def test_retry_after_unpriced_full_chain(tmp_path, monkeypatch, offset, accepted):
+    times = [T, T + 60000]
+    head, payload = block("NIFTY", [EXP], times).split(b"\n", 1)
+    header = json.loads(head)
+    first = header["entries"][0]
+    rows = json.loads(gzip.decompress(payload[:first["size"]]))
+    rows[0]["call_options"]["option_greeks"]["iv"] = 0
+    body = gzip.compress(json.dumps(rows).encode())
+    payload = body + payload[first["size"]:]
+    first["size"] = header["entries"][1]["offset"] = len(body)
+    first["received_ms"] = T + 504
+    header["iv"] = [dict(minute=T, requested_ms=T+offset, received_ms=T+offset+1,
+                         symbol="NIFTY", expiry=EXP, spot=100, atm=100, call_key="NSE_FO|0",
+                         put_key="NSE_FO|1", call_iv=12, put_iv=13, strikes=[[100,12,13]])]
+
+    def supply(day, sym, db, folder):
+        name = day + "-NIFTY-1544-test.vl1"
+        (folder / name).write_bytes(json.dumps(header).encode() + b"\n" + payload)
+        return {"hash": "fixture"}, dict(slots=times, files=[dict(name=name, stats=header["stats"])])
+
+    monkeypatch.setattr(p, "download", supply)
+    db = SimpleNamespace(catalogue=lambda *_: [EXP], read=lambda *_: [])
+    info, _ = p.build("NIFTY", DAY, [(START, START+timedelta(minutes=1))], T+120000,
+                      p.books.Original(), db, SimpleNamespace(store=lambda name, val: name), tmp_path)
+    sources = info["atmByExpiry"][EXP]["pairSources"]
+    assert sources == ({"D1Receipt": 1, "D1": 1} if accepted else {"D1": 1})
+    assert info["missingFrontIV"] == ([] if accepted else ["15:44"])
+
+
 def test_precedence_and_rollback(monkeypatch):
     good, bad = ((100, "ce", "pe"), True), ((125, "c", "p"), False)
     assert p.choose(good, good) == "D1"

@@ -7,6 +7,21 @@ const ExpiryChain = (() => {
   const dayAt = t => new Date(t + 19800000).toISOString().slice(0,10);
   const ist = t => new Date(t + 19800000).toISOString().slice(11,19);
   const field = n => Number.isFinite(n) ? n : null;
+  // Filled once per Pages build from independent Upstox instrument files.
+  // This never uses a chain to certify its own expiry.
+  const contractReference = null;
+  function matchesContract(leg,symbol,expiry,strike,side,day) {
+    if (!leg || (leg.instrument_type!=null && leg.instrument_type!==side) ||
+        (leg.expiry!=null && leg.expiry!==expiry) ||
+        (leg.strike_price!=null && leg.strike_price!==strike) ||
+        (leg.underlying_key!=null && leg.underlying_key!==keys[symbol])) return false;
+    if (!contractReference || day<contractReference.day) return true;
+    const match=contractReference.ids[leg.instrument_key];
+    // A delayed build must not assign a recycled ID to yesterday's expiry.
+    // On a new day keep checking still-listed IDs until the next directory.
+    if (day>contractReference.day && (!match || match[1]<day)) return true;
+    return !!match && match[0]===symbol && match[1]===expiry && match[2]===strike && match[3]===side;
+  }
 
   function legValues(option) {
     const g = option?.option_greeks || {}, md = option?.chain_market_data || option?.market_data || {};
@@ -66,7 +81,11 @@ const ExpiryChain = (() => {
     const center = atmIndex(chain.map(r => r.strike_price), spot);
     if (center < 0) return null;
     const atm = chain[center].strike_price;
-    const rows = chain.slice(Math.max(0,center-10),center+11).map(r => ({
+    const checked = chain.slice(Math.max(0,center-10),center+11).map(r => ({...r,
+      call_options:matchesContract(r.call_options,symbol,day,r.strike_price,'CE',day)?r.call_options:null,
+      put_options:matchesContract(r.put_options,symbol,day,r.strike_price,'PE',day)?r.put_options:null
+    }));
+    const rows = checked.map(r => ({
       k:r.strike_price, call:legValues(r.call_options), put:legValues(r.put_options),
       ...(displayQuality ? tradeInfo(r.call_options,'call',at) : {}),
       ...(displayQuality ? tradeInfo(r.put_options,'put',at) : {})
@@ -125,6 +144,7 @@ const ExpiryChain = (() => {
             (d===Math.abs(atm.strike_price-spot.last_price) && r.strike_price<atm.strike_price)) atm=r;
       }
       const sides = [atm.call_options,atm.put_options];
+      if (!sides.every((leg,i)=>matchesContract(leg,symbol,day,atm.strike_price,i?'PE':'CE',day))) return null;
       if (sides.some(o=>typeof o?.instrument_key!=='string' || !o.instrument_key.startsWith(prefix)) ||
           sides[0].instrument_key===sides[1].instrument_key) return null;
       const books = sides.map(o=>o.market_data);
@@ -426,5 +446,5 @@ const ExpiryChain = (() => {
       }
     }};
   }
-  return {atmIndex,legCounts,validLegKey,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
+  return {atmIndex,legCounts,validLegKey,matchesContract,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();

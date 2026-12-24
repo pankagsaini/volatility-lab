@@ -627,7 +627,8 @@ async function main() {
   assert.deepEqual(clone(web.REAL_HISTORICAL_1Y.NIFTY[0]), oldHistory);
   const previous = web.marketCatalog.NIFTY[0];
   assert.equal(previous.snapshotId, report.retrieved_at);
-  assert(previous.b76AtmIv > 19 && previous.b76AtmIv < 21);
+  assert.equal(previous.lotSize,null);
+  assert.equal(previous.b76AtmIv,null,'No pricing from a book with unknown executable lot size');
   assert.equal(previous.brokerAtmIv, 20);
   assert.equal(web.REAL_HISTORICAL_1Y.NIFTY.at(-1).iv, 20);
   assert.equal(web.REAL_HISTORICAL_1Y.NIFTY.at(-1).ivSource, 'Upstox option_greeks.iv');
@@ -660,6 +661,7 @@ async function main() {
       const older={...publication,retrieved_at:new Date(Date.parse(stamp)-1000).toISOString()};
       await load(older);
       assert.equal(row().lotSize,65);
+      assert(row().b76AtmIv > 19 && row().b76AtmIv < 21);
       assert.equal(row().snapshotId,stamp);
       assert.equal(row().ivCapturedAt,chainTime);
       assert.equal(row().brokerAtmIv,originalPrice);
@@ -791,9 +793,36 @@ async function main() {
   for (const row of far.data) row.expiry = farExpiry;
   nextYear.catalogue.indices.NIFTY.option_expiries.push(farExpiry);
   nextYear.records.push(far);
+  const duplicated = web.normalizeLiveSnapshot(nextYear).catalog.NIFTY;
+  assert(duplicated.every(r=>r.brokerAtmIv===null),'An ID shared across expiries cannot certify either pair');
+  for (const row of far.data) for (const side of ['call_options','put_options'])
+    row[side].instrument_key += '-next';
   const farRow = web.normalizeLiveSnapshot(nextYear).catalog.NIFTY.find(row => row.expiry === farExpiry);
   assert.equal(farRow.brokerAtmIv,20,'A future calendar must not hide observed broker IV');
   assert.equal(farRow.b76AtmIv,null,'A missing expiry clock withholds reconstructed IV');
+  // Independent directory, as embedded in the release. Swap two unique IDs
+  // rather than copying one. Both must be withheld without losing other IV.
+  {
+    const copy=clone(nextYear), ids={};
+    for (const rec of copy.records) if (Array.isArray(rec.data)) {
+      const symbol=rec.label.split('|')[0];
+      for (const r of rec.data) for (const [side,k] of [['CE','call_options'],['PE','put_options']])
+        ids[r[k].instrument_key]=[symbol,r.expiry,r.strike_price,side];
+    }
+    const source=fs.readFileSync(path.join(root,'docs/scripts/expiry-chain.js'),'utf8');
+    const sealed=source.replace('const contractReference = null;',
+      'const contractReference = '+JSON.stringify({day:previous.sessionDate,ids})+';');
+    assert.notEqual(source,sealed);
+    const bound=vm.runInContext('(()=>{'+sealed+';return ExpiryChain;})()',web);
+    const normal=vm.runInContext('((ExpiryChain)=>('+browserFunction('normalizeLiveSnapshot')+'))',web)(bound);
+    assert.equal(normal(copy).catalog.NIFTY[0].brokerAtmIv,20);
+    const [near,later]=copy.records.filter(x=>x.label.startsWith('NIFTY|')).map(rec=>
+      rec.data.find(r=>r.strike_price===previous.atm));
+    [near.call_options,later.call_options]=[later.call_options,near.call_options];
+    const checked=normal(copy).catalog;
+    assert(checked.NIFTY.every(r=>r.brokerAtmIv===null));
+    assert.equal(checked.BANKNIFTY[0].brokerAtmIv,20);
+  }
   const missingIv = clone(report);
   for (const rec of missingIv.records) if (Array.isArray(rec.data)) {
     for (const row of rec.data) for (const side of ['call_options','put_options']) row[side].option_greeks.iv = null;

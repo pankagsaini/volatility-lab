@@ -69,6 +69,22 @@ def test_no_cross_index_or_partial_clearance():
     assert recovery.isolated_gap(dict(snapshot(), through="14:30"), WINDOWS) is None
 
 
+def test_repeat_does_not_clear_two_gaps_or_hide_changed_evidence(monkeypatch):
+    report = snapshot()
+    row = report["indices"]["NIFTY"]
+    row.update(frontAvailable=389, completeSnapshotMinutes=389, missingFrontIV=["15:12", "15:23"])
+    previous = deepcopy(report)
+    monkeypatch.setattr(archive_capacity, "latest_report", lambda *args, **kwargs: previous)
+    assert not recovery.review_gap(report, None, WINDOWS)
+    assert report.pop("repeatedFrontGaps") == {"NIFTY": ["15:12","15:23"]}
+    assert "recordedGaps" not in report
+    for clocks in (["15:12", "15:14"], ["15:12", "15:13"], ["15:12", "15:15"], ["15:12", "15:12"]):
+        row["missingFrontIV"] = clocks
+        assert not recovery.review_gap(report, None, WINDOWS)
+        assert "repeatedFrontGaps" not in report
+    assert recovery.isolated_gap(report, WINDOWS, repeat=True) is None
+
+
 def test_dispatch_limit_resets_per_session():
     since = END + timedelta(minutes=32)
     def run(when, event="workflow_dispatch"):

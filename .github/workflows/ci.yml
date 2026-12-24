@@ -79,6 +79,10 @@ jobs:
           python -m unittest discover -s tests/cli -t tests -p 'test_dhan*.py'
           python -m pytest -ra -W error --cov=volatility_lab --cov-branch --cov-report=term:skip-covered --cov-report=xml --cov-fail-under=50
 
+      - name: Stress five-index health checks and incident deduplication offline
+        if: matrix.python-version == '3.12'
+        run: python tests/operations/health_stress.py
+
       - name: Audit installed dependencies
         run: python -m pip_audit --requirement "$RUNNER_TEMP/volatility-lock.txt" --require-hashes --disable-pip
 
@@ -166,6 +170,7 @@ jobs:
       - name: Exercise retention with isolated Cloudflare D1 and synthetic data
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --prefix tests/operations/d1-local
+          npm audit --package-lock-only --ignore-scripts --audit-level=high --prefix tests/operations/d1-local
           node tests/operations/d1-local/check.mjs
       - name: Check independent scheduler
         run: node tests/operations/scheduler.mjs

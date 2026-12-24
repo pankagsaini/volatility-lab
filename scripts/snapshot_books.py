@@ -12,6 +12,21 @@ import zlib
 
 VIX = 'NSE_INDEX|India VIX'
 MINUTE = 60_000
+
+
+def front_retry(row, first_received):
+    """The D1 writer retries only a front leg after its original full chain.
+
+    Never apply this clock to an independent Google capture or to the
+    original compact observation. See operations/iv-backup/capture.mjs.
+    """
+    slot, start, end = row['minute'], row['requested_ms'], row['received_ms']
+    return (all(type(x) is int for x in (slot, first_received, start, end))
+            and slot % MINUTE == 0 and slot <= first_received
+            and max(slot + 12_000, first_received + 1_200) <= start <= end < slot + MINUTE
+            and start + 9_000 < slot + MINUTE)
+
+
 SOURCE = 'Upstox /v2/market-quote/quotes'
 ERRORS = (KeyError, IndexError, ValueError, AttributeError, TypeError, OSError, EOFError, zlib.error, OverflowError)
 

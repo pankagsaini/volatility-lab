@@ -60,16 +60,17 @@ def read_json(path, default=None):
     """Safely read JSON file, returning {} (or explicit default) on missing or corrupt files."""
     fallback = {} if default is None else default
     target = Path(path)
-    if not target.exists():
-        return fallback
+    # A preliminary stat can itself fail while another writer replaces
+    # the file on Windows. Open once, inside the bounded retry instead.
     for attempt in range(4):
         try:
             return json.loads(target.read_text(encoding='utf-8'))
-        except PermissionError:
-            if attempt == 3:
+        except OSError as exc:
+            transient = isinstance(exc, PermissionError) or getattr(exc, 'winerror', None) in (32, 33)
+            if not transient or attempt == 3:
                 return fallback
             time.sleep(0.03 * (attempt + 1))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return fallback
     return fallback
 

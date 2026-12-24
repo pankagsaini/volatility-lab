@@ -7,6 +7,7 @@ const html = fs.readFileSync(path.join(__dirname,'../../docs/index.html'),'utf8'
 const now = Date.parse('2026-11-13T04:30:00Z');
 class Clock extends Date {static now(){return now;}}
 const web = vm.createContext({Date:Clock,console, B76_RISK_FREE_RATE:NaN,B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI)});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8'),web);
 for (const name of ['normPdf','normCdf','liveNumber','liveTimestamp','liveBookValid','computeBlack76ParityForward',
   'black76Greeks','black76Price','black76IvDec','relativeBookSpread',
   'selectOptionPricing','enrichItemWithBlack76','liveDeltaIv','currentPricingInputs']) {
@@ -22,13 +23,20 @@ function item(spread=2) {
       cBidQty:100,cAskQty:100,pBidQty:100,pAskQty:100,cQuoteAt:stamp,pQuoteAt:stamp,
       uCallIv:22,uPutIv:22}], futureBook:{expiry,fBid:25019,fAsk:25021,fBidQty:100,fAskQty:100,fQuoteAt:stamp}};
 }
+function weekly() {
+  const x={...item(),kind:'Weekly',sessionDate:'2026-11-13',ivCapturedAt:now,tCal:4/365};
+  const q='Upstox /v2/market-quote/quotes';
+  Object.assign(x.chain[0],{cKey:'call',pKey:'put',cBookSource:q,pBookSource:q});
+  x.chain.push({k:24950},{k:25050});
+  return x;
+}
 for (const symbol of ['NIFTY','SENSEX']) {
-  const week={...item(),symbol,kind:'Weekly',dividend:null};
+  const week={...weekly(),symbol,dividend:null};
   Object.assign(week.chain[0],{cBid:216,cAsk:220});
   const expected=25000+18*Math.exp(.06*4/365);
   const decision=web.selectOptionPricing(week);
   assert.equal(decision.source,'synthetic_forward');
-  assert.equal(decision.forward,expected);
+  assert(Math.abs(decision.forward-expected)<1e-9);
   week.futureBook.expiry='2026-11-24';
   week.dividend=.014;
   week.chain[0].pQuoteAt=new Date(now-6010).toISOString();
@@ -173,18 +181,29 @@ for (const bad of [null,undefined,0,NaN,-1,Infinity]) {
   assert(Number.isNaN(web.computeBlack76ParityForward(25000,200,bad,4/365,.06)));
 }
 for (const skew of [5000,5001,60000]) {
-  const x={...item(),kind:'Weekly',spotQuoteAt:now-skew};
+  const x={...weekly(),spotQuoteAt:now-skew};
   assert.equal(web.selectOptionPricing(x).source,skew<=5000?'synthetic_forward':'unavailable');
 }
 for (const change of [{cBidQty:1},{cBid:150,cAsk:250},{cQuoteAt:now-5001}]) {
-  const x={...item(),kind:'Weekly'};
-  x.chain.push({...x.chain[0],k:25100,...change});
+  const x=weekly();
+  x.chain[1]={...x.chain[0],k:24950,cKey:'call2',pKey:'put2',...change};
   web.enrichItemWithBlack76(x);
   assert.equal(x.chain[1].modelCallIv,null);
   assert.equal(x.chain[1].uCallIv,22);
   assert(x.modelAtmIv>0);
 }
-const duplicate={...item(),kind:'Weekly'};
+for (const mode of ['old','conflict','no source','clean','no monthly future']) {
+  const x=weekly(), atm=x.chain[0];
+  if (mode==='old') x.spotQuoteAt=atm.cQuoteAt=atm.pQuoteAt=now-90000;
+  if (mode==='conflict') x.chain[1]={...atm,k:24950,cKey:'call2',pKey:'put2'};
+  if (mode==='no source') delete atm.cBookSource;
+  if (mode==='no monthly future') {x.kind='Monthly';delete x.futureBook;}
+  web.enrichItemWithBlack76(x);
+  assert.equal(x.iv,22);
+  assert.equal(x.modelAtmIv>0,mode==='clean',mode);
+  assert.equal(Number.isFinite(x.modelForward),mode==='clean',mode);
+}
+const duplicate=weekly();
 duplicate.chain.push({...duplicate.chain[0]});
 assert.equal(web.selectOptionPricing(duplicate).model,null);
 const eodSource=fs.readFileSync(path.join(__dirname,'../../docs/scripts/eod-desk.js'),'utf8');

@@ -10,6 +10,37 @@ const dates=[day,'2026-12-24','2026-12-31','2027-01-07','2027-01-14','2027-01-21
 const id='d1-export/v1/'+day,control='retention/v2/'+day+'/0';
 const event=i=>({scheduledTime:night+i*minute,cron});
 const run=(env,i=0,lane=0)=>maintain(env,event(i),event(i).scheduledTime+20,lane);
+// An ambiguous final response must not advance the next scheduled visit.
+for (const fault of ['before','lost','missing-cost','excess-cost']) {
+  const env={MODE:'cleanup'}, files=[];
+  for (const name of ['NIFTY','BANKNIFTY','FINNIFTY']) {
+    const f=await fixture(name,14,name==='NIFTY'?9:3,64);
+    files.push(f);
+    env[name]=database(f.meta);
+    env['EOD_'+name]=database(f.stage,true);
+  }
+  const prepare=env.NIFTY.prepare.bind(env.NIFTY);
+  env.NIFTY.prepare=sql=>{
+    const stmt=prepare(sql);
+    if (!sql.startsWith('UPDATE')) return stmt;
+    return {bind(...args) {
+      const bound=stmt.bind(...args);
+      if (JSON.parse(args[0]).locked) return bound;
+      return {run() {
+        if (fault==='before') throw Error('before commit');
+        const result=bound.run();
+        if (fault==='lost') throw Error('reply lost');
+        if (fault==='missing-cost') delete result.meta;
+        else result.meta.rows_read=999;
+        return result;
+      }};
+    }};
+  };
+  await assert.rejects(run(env,0,1));
+  assert.equal(await run(env,1,1),'held');
+  assert.equal(env.EOD_FINNIFTY.writes,0);
+  files.forEach(f=>f.close());
+}
 const script=readFileSync(new URL('../../operations/iv-backup/capture.mjs',import.meta.url),'utf8');
 assert.doesNotMatch(script,/\bDELETE\s+FROM\b/i);
 assert.equal(await maintain({},event(0),night),'disabled');

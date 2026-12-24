@@ -102,6 +102,9 @@ def main(argv=None, *, api=gh):
     reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification,
               continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery, day=day,
               targeted=bool(requested))
+    if gaps and not incomplete and day and day == os.environ.get("RECHECKED_GAP_DAY"):
+        print("::warning::Repeated gaps confirmed against identical archives. Owner incident remains open.")
+        return 0
     if gaps:
         print("::error::Archive processing finished with incomplete market evidence.")
     return int(incomplete or gaps)
