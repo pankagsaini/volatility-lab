@@ -750,3 +750,54 @@ def test_retry_maturing_after_index_phase_waits_for_fresh_index_check(tmp_path, 
     job.run(tmp_path, request_limit=2)
     assert calls == [(day, "NIFTY"), (day, "NSE_FO|321")]
     assert "checked=" in output.read_text()
+
+
+@pytest.mark.parametrize("other_day", ["2026-12-22", "2026-12-23"])
+def test_capped_history_progress_survives_exhausted_peer(
+        tmp_path, monkeypatch, clock, capsys, other_day):
+    day = "2026-12-23"
+    clock.instant = datetime.fromisoformat("2026-12-24T18:07:00+05:30")
+    output, broker, store = complete_fixture(tmp_path, day, ["NIFTY", "BANKNIFTY"], monkeypatch)
+    manifest = tmp_path / "primary-imports.json"
+    receipts = json.loads(manifest.read_text())
+    row = receipts[day]
+    if other_day != day:
+        receipts[other_day] = {
+            "files": 1, "digest": "other",
+            "coverage": {"NIFTY": row["coverage"].pop("NIFTY")},
+            "recoveryProof": {"NIFTY": recovery_fixture(other_day, "NIFTY", ["09:15"])[0]},
+        }
+        row["recoveryProof"].pop("NIFTY")
+        manifest.write_text(json.dumps(receipts))
+    for symbol, date_key in (("NIFTY", other_day), ("BANKNIFTY", day)):
+        path = tmp_path / "gap-candles" / f"{symbol}-{date_key}.json.gz"
+        entry = receipts[date_key]
+        proof = entry["recoveryProof"][symbol]
+        _, items = recovery_fixture(date_key, symbol, ["09:15"])
+        items[symbol]["bars"] = {"09:15": [1]}
+        for key in ("NSE_FO|321", "NSE_FO|322"):
+            items[key]["bars"] = {}
+            if symbol == "NIFTY":
+                items[key]["unverifiedMinutes"] = ["09:15"]
+        job.save(path, dict(day=date_key, symbol=symbol, historyReady=True, instruments=items,
+                            plan=signature(["09:15"], entry["digest"], proof)))
+
+    job.run(tmp_path, request_limit=1, store=store)
+    expected = job.pass_name(day, dict.fromkeys(row["coverage"], "verified"), True)
+    assert broker.call_count == 1
+    assert output.read_text().splitlines() == [f"progress={expected}-progress", "backlog=clear"]
+    log = capsys.readouterr().out
+    assert "Pending for 2026-12-23: BANKNIFTY." in log
+    if other_day == day:
+        assert "Incomplete for 2026-12-23: NIFTY. No history certification." in log
+    else:
+        assert "Older incomplete: 1." in log
+
+    # The progress receipt must not suppress further work or certify gaps.
+    output.write_text("")
+    job.run(tmp_path, request_limit=1, store=store)
+    assert broker.call_count == 2
+    if other_day == day:
+        assert output.read_text().splitlines() == [f"partial={expected}-incomplete", "backlog=clear"]
+    else:
+        assert output.read_text().splitlines() == [f"checked={expected}", "backlog=clear"]

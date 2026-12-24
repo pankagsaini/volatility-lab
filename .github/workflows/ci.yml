@@ -171,6 +171,8 @@ jobs:
         run: node tests/operations/d1-continuity.mjs
       - name: Verify overnight D1 retention safety and quota bounds
         run: node tests/operations/eod-retention.mjs
+      - name: Compare sealed archives with isolated SQLite snapshots
+        run: node tests/operations/retention-preflight.mjs
       - name: Check the read-only Cloudflare desk and Google fallback
         run: node tests/operations/desk-reader.mjs
       - name: Check the private publisher and atomic static feed

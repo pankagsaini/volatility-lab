@@ -24,6 +24,22 @@ The hosted health workflow independently monitors current UTC read and write usa
 
 The [observer](../../.github/workflows/d1-retention.yml) checks all five symbols at 22:19 and 06:13 IST. The existing health dispatcher can request one missing run inside the correct window. Each pass is read only and capped at 80 queries and 50,000 rows. Compare the same target date and unique evening artifact. A late run cannot invent a baseline. Permanent IV and all protected keys must retain their fingerprints. Investigate any remaining eligible rows or missed sessions. An empty baseline does not prove deletion.
 
+## Offline archive comparison
+
+Use Node 24 with read-only, consistent SQLite snapshots of one index and the
+original Drive files. Supply the NIFTY metadata snapshot for exchange hours.
+Keep these sensitive files outside the repository.
+
+```sh
+node scripts/verify_staged_archive.mjs YYYY-MM-DD SYMBOL meta.sqlite stage.sqlite archive-dir nifty-meta.sqlite
+```
+
+The check rebuilds each VL1 part and its sealed manifest and compares the bytes,
+including compressed payloads and broker timestamps. Treat a mismatch or missing
+evidence as a hold. A match only describes those snapshots. It cannot certify IV
+coverage, rule out later changes, or authorize deletion. This command never
+connects to production. CI exercises it against generated fixtures.
+
 ## Release procedure
 
 1. Verify the approved merge, CI and clean build. Run the IV backup, continuity outage and retention tests on Node 24. Check all five sealed receipts against an isolated restore and inspect the query plans.
