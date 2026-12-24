@@ -33,7 +33,7 @@ function charge(meter,result,reads,writes=0) {
   meter.reads+=m.rows_read;
   meter.writes+=m.rows_written;
   check(m.rows_read<=reads && m.rows_written<=writes && meter.reads<=400 &&
-    meter.writes<=78,'Maintenance budget exceeded');
+    meter.writes<=78,'Maintenance budget exceeded '+m.rows_read+'/'+reads+' '+m.rows_written+'/'+writes);
   return result.results;
 }
 

@@ -9,7 +9,20 @@ import {guardRow} from '../../../operations/eod-retention/guarded.mjs';
 
 const bundle=await build({stdin:{contents:`
   import entry from './operations/eod-retention/entry.mjs';
-  export {Maintenance,ArchiveProof} from './operations/eod-retention/entry.mjs';
+  import {Maintenance as Lane,ArchiveProof as Proof} from './operations/eod-retention/entry.mjs';
+  export class Maintenance extends Lane {
+    async run(...args){
+      try{return await super.run(...args);}
+      catch(e){console.error('Lane refused',e.message,e.stack);throw e;}
+    }
+  }
+  export class ArchiveProof extends Proof {
+    async load(...args){return super.load(...args);}
+    async compare(...args){
+      try{return await super.compare(...args);}
+      catch(e){console.error('Part refused',e.message,e.stack);throw e;}
+    }
+  }
   export default {async fetch(req,env,ctx){
     const scheduledTime=Number(new URL(req.url).pathname.slice(1));
     Date.now=()=>scheduledTime+200;
@@ -63,6 +76,7 @@ try{
     const at=night+i*minute;
     const response=await mf.dispatchFetch('https://local.invalid/'+at);
     const text=await response.text();
+    if(text!=='ok')console.log('Schedule result',response.status,text.slice(0,300));
     for(const lane of [0,1]){
       const row=await meta.NIFTY.prepare('SELECT data FROM daily WHERE id=?').bind('retention/v2/'+day+'/'+lane).first();
       const state=JSON.parse(row.data);
