@@ -286,7 +286,7 @@ function api_(path, params) {
       }
       return body.data;
     }
-    if (attempt === 0 && (statusCode === 429 || statusCode >= 500)) {
+    if (attempt === 0 && statusCode >= 500) {
       Utilities.sleep(1000);
       continue;
     }
@@ -319,6 +319,8 @@ function apiAll_(requests) {
       };
     });
     const responses = UrlFetchApp.fetchAll(payloads);
+    // One receipt for the whole batch, before JSON parsing or any individual retry.
+    const receivedAt = new Date().toISOString();
     return responses.map((response, i) => {
       const req = requests[i];
       const statusCode = response.getResponseCode();
@@ -326,7 +328,7 @@ function apiAll_(requests) {
         try {
           const body = JSON.parse(response.getContentText());
           if (body.status === 'success' && body.data) {
-            return { label: req.label, path: req.path, params: req.params, data: body.data };
+            return { label: req.label, path: req.path, params: req.params, data: body.data, receivedAt };
           }
         } catch (err) {
           return { label: req.label, path: req.path, params: req.params, error: 'Invalid broker JSON' };
@@ -336,14 +338,17 @@ function apiAll_(requests) {
     });
   }
   const fallbackStarted = Date.now();
+  let throttled = false;
   return requests.map(req => {
+    if (throttled) return {label:req.label, error:'Broker HTTP 429'};
     if (Date.now() - fallbackStarted >= 60000) {
       return { label: req.label, path: req.path, params: req.params, error: 'API fallback time budget exhausted' };
     }
     try {
       const data = api_(req.path, req.params);
-      return { label: req.label, path: req.path, params: req.params, data: data };
+      return { label: req.label, path: req.path, params: req.params, data: data, receivedAt:new Date().toISOString() };
     } catch (err) {
+      if (err.message === 'Broker HTTP 429') throttled = true;
       return { label: req.label, path: req.path, params: req.params, error: safeError_(err) };
     }
   });
@@ -618,7 +623,7 @@ function marketWindow_(dateObj) {
   }
 
   const dated = datedNfoWindow_(properties, targetDay);
-  if (dated?.windows) return dated;
+  if (dated?.windows || dated?.special) return dated;
   if (!NSE_FO_HOLIDAYS[year]) {
     if (dated) return dated;
     if (!annual) return { closed: true, special: false, label: 'Market calendar unavailable' };
@@ -777,7 +782,8 @@ function enrichSnapshotInputs_(report, started, fullDepth) {
     }
     if (Date.now() - started > CAPTURE_SAFE_DEADLINE_MS - 15000) throw new Error('Snapshot enrichment time budget exhausted');
     previousGroupStarted = Date.now();
-    apiAll_(requests.slice(offset, offset + 40)).forEach(res => {
+    const results = apiAll_(requests.slice(offset, offset + 40));
+    results.forEach(res => {
       try {
         if (res.error) throw new Error(res.error);
         Object.values(res.data || {}).forEach(q => { if (q && q.instrument_token) quotes.set(q.instrument_token, q); });
@@ -785,6 +791,7 @@ function enrichSnapshotInputs_(report, started, fullDepth) {
         report.input_diagnostics.push({ item: res.label, reason: safeError_(err) });
       }
     });
+    if (results.some(r => r.error === 'Broker HTTP 429')) break;
   }
   options.forEach(option => {
     // Keep the original response for archive consumers, including prev_oi and close_price.
@@ -877,7 +884,11 @@ function capture_(mode, deferReceipt = false) {
     }
     stage = 'catalogue';
     const catalogue = catalogue_(now);
-    if (today >= '2026-12-07' && started >= indexExpiryMillis_(today) && !marketWindow_(now).special) {
+    const dated = report.nfo_window;
+    const cutoff = dated ? Date.parse(today+'T00:00:00+05:30') +
+      (dated.startMins === CONFIG.regularStartMins ? Math.min(930,dated.endMins) : dated.endMins) * 60000
+      : indexExpiryMillis_(today);
+    if (today >= '2026-12-07' && started >= cutoff && (dated || !marketWindow_(now).special)) {
       for (const idx of Object.values(catalogue.indices)) {
         idx.option_expiries = idx.option_expiries.filter(expiry => expiry > today);
         idx.futures = idx.futures.filter(f => f.expiry > today);
@@ -910,6 +921,9 @@ function capture_(mode, deferReceipt = false) {
 
     stage = 'quotes and chains';
     const responses = mode === 'snapshot' ? snapshotBatch_(requests, started) : apiAll_(requests);
+    const batchReceivedAt = new Date().toISOString();
+    // Apply a rate-limit signal to this whole invocation, even if a 5xx was listed first.
+    let throttled = responses.some(res => res.error === 'Broker HTTP 429');
     for (const res of responses) {
       if (Date.now() - started > CAPTURE_SAFE_DEADLINE_MS) {
         report.errors.push({ item: res.label, reason: 'Runtime budget exhausted' });
@@ -917,8 +931,9 @@ function capture_(mode, deferReceipt = false) {
       }
 
       let data = res.data;
+      let receivedAt = res.receivedAt || batchReceivedAt;
       if (res.error) {
-        if (res.error === 'Broker HTTP 401' || res.error === 'Broker HTTP 403' || res.error === 'API fallback time budget exhausted') {
+        if (throttled || res.error === 'Broker HTTP 401' || res.error === 'Broker HTTP 403' || res.error === 'API fallback time budget exhausted') {
           report.errors.push({ item: res.label, reason: res.error });
           continue;
         }
@@ -930,7 +945,9 @@ function capture_(mode, deferReceipt = false) {
         }
         try {
           data = api_(res.path, res.params);
+          receivedAt = new Date().toISOString();
         } catch (retryErr) {
+          if (retryErr.message === 'Broker HTTP 429') throttled = true;
           report.errors.push({ item: res.label, reason: safeError_(retryErr) });
           continue;
         }
@@ -960,7 +977,7 @@ function capture_(mode, deferReceipt = false) {
 
         report.records.push({
           label: res.label,
-          retrieved_at: new Date().toISOString(),
+          retrieved_at: receivedAt,
           data: data
         });
 
@@ -972,7 +989,8 @@ function capture_(mode, deferReceipt = false) {
     if (mode === 'snapshot') {
       try {
         attachStraddleAnchors_(report, properties);
-        enrichSnapshotInputs_(report, started, properties.getProperty('OPTION_QUOTE_DEPTH') === 'full');
+        if (throttled) report.input_diagnostics = [{item:'enrichment',reason:'Broker HTTP 429'}];
+        else enrichSnapshotInputs_(report, started, properties.getProperty('OPTION_QUOTE_DEPTH') === 'full');
         report.enrichment_status = report.input_diagnostics.length ? 'partial' : 'complete';
       } catch (err) {
         report.enrichment_status = 'failed';
@@ -1028,7 +1046,7 @@ function expiryMinuteUpdates_(properties, report) {
     if (!(at <= end && end-at <= 120000) || day_(new Date(at)) !== report.day || !Array.isArray(rec.data)) continue;
     // Match ExpiryChain.atmIndex. Use the actual listing grid for this expiry.
     const spot = rec.data[0]?.underlying_spot_price;
-    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => !r)) continue;
+    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => r?.underlying_spot_price !== spot)) continue;
     const chain = rec.data.slice().sort((a,b) => a.strike_price-b.strike_price);
     if (chain.some((r,i) => r.expiry !== report.day || r.underlying_key !== key ||
         !Number.isFinite(r.strike_price) || r.strike_price <= 0 || (i && r.strike_price === chain[i-1].strike_price))) continue;
@@ -1279,12 +1297,13 @@ function captureWorker_(properties, started) {
   const datedTiming = readJsonProperty_(properties,'DATED_NFO_TIMING',null);
   let sp = customSpecial[today] || SPECIAL_SESSIONS[today] ||
     (calendar?.checked <= today ? calendarSpecial_(calendar, today) : null) ||
-    (datedTiming?.day === today && datedTiming.window?.windows ? datedTiming.window : null);
+    (datedTiming?.day === today && (datedTiming.window?.windows || datedTiming.window?.special) ? datedTiming.window : null);
   const weekend = weekday > 5;
   // Refresh before selecting a window, including after a failed premarket lookup.
   // Unknown weekends can still discover an announced afternoon session.
   if (!sp && mins >= 420 && mins < CONFIG.eodEndMins &&
-    (calendar?.checked !== today || !calendar.special || !NSE_FO_HOLIDAYS[today.slice(0,4)])) {
+    (calendar?.checked !== today || !calendar.special || !NSE_FO_HOLIDAYS[today.slice(0,4)] ||
+     datedTiming?.day !== today || (!datedTiming.window && Date.now() >= datedTiming.retryAt))) {
     const session = marketWindow_(now);
     if (session.special || session.dated) sp = session;
     else if (weekend && session.label === 'Market calendar unavailable' && mins >= 540) {

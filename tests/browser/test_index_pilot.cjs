@@ -140,7 +140,12 @@ for (const [id,time] of [...triggers]) {
   else capture();
   capture(); // Redelivery never duplicates the observation or private archive.
 }
-assert.equal(files.length,4);
+assert.equal(files.length,5,'Stale quotes keep the private raw chains without a successful observation');
+const excluded=JSON.parse(files[2]);
+assert.equal(excluded.status,'partial');
+assert.equal(excluded.archive_only.records.length,4);
+assert.deepEqual(excluded.records.map(r=>r.label),['quotes']);
+assert.equal(excluded.archive_only.records[0].data[0].call_options.option_greeks.iv,14);
 assert.deepEqual(stored('PILOT_RUN').observations.map(o=>o.status),['complete','complete','failed','complete','complete']);
 const latest = context.doGet({});
 assert.deepEqual(Object.keys(latest.catalogue.indices).sort(),Object.keys(keys).sort());
@@ -169,9 +174,9 @@ for (const time of ['15:15:03','15:40:03']) {
   now=Date.parse('2026-12-04T'+time+'+05:30');
   context.captureSessionMinute(); context.captureSessionMinute();
 }
-assert.equal(files.length,6);
+assert.equal(files.length,7);
 assert.deepEqual(Object.keys(context.doGet({parameter:{action:'marks'}}).marks),['2026-12-04_1515','2026-12-04_close']);
-now+=120000; context.captureSessionMinute(); assert.equal(files.length,6);
+now+=120000; context.captureSessionMinute(); assert.equal(files.length,7);
 const nextDay='2026-12-07';
 props.set('RESEARCH_MARK_2026-06-01_close','old');
 now=Date.parse(nextDay+'T15:22:08+05:30');
@@ -190,17 +195,45 @@ for (let m=23;m<=40;m++) {
   if (staleCash) {
     assert.deepEqual(Object.keys(archived.catalogue.indices),[]);
     assert.equal(archived.option_only.records.length,4);
+    const raw=JSON.parse(files.at(-1)).archive_only.records;
+    assert.equal(raw.length,4);
+    assert(raw.every(r=>r.reason==='stale_or_missing_index' && r.data[0].put_options.option_greeks.iv===16));
+    assert(!Object.hasOwn(archived,'archive_only'));
     assert(archived.option_only.records.every(r=>r.data.every(row=>row.underlying_spot_price===undefined
       && row.call_options.market_data.ltp===100 && row.call_options.market_data.quote_timestamp===archived.retrieved_at)));
   }
 }
-assert.equal(files.length,24);
+assert.equal(files.length,25);
 assert.equal(status().last_success.at,new Date(now).toISOString());
 assert.deepEqual(stored('LAST_PILOT_SUCCESS').option_only.sort(),Object.keys(keys).sort());
 assert.equal(Object.hasOwn(status().last_success,'option_only'),false);
 assert.equal(context.doGet({parameter:{action:'marks'}}).marks[nextDay+'_close'],new Date(now).toISOString());
 staleCash=false;
-failedSymbol=keys.FINNIFTY; expiryToday='2026-12-10'; shorterBfo=true;
+expiryToday='2026-12-10'; shorterBfo=true;
+{
+  // Missing only the back contract must retain the observed front chain, privately.
+  now=Date.parse(expiryToday+'T15:15:03+05:30');
+  const before=props.get('LATEST_SENSEX');
+  missingSensexExpiry=expiry;
+  context.captureSessionMinute();
+  missingSensexExpiry=null;
+  const file=JSON.parse(files.at(-1)), kept=file.archive_only.records;
+  assert.equal(file.status,'partial');
+  assert.deepEqual(kept.map(r=>r.label),['SENSEX|'+expiryToday]);
+  assert.equal(kept[0].reason,'incomplete_expiries');
+  assert.equal(kept[0].chain_retrieved_at,new Date(now).toISOString());
+  assert.deepEqual(kept[0].data.map(r=>[r.call_options.option_greeks.iv,r.put_options.option_greeks.iv]),[[14,16]]);
+  assert.deepEqual(file.archive_only.indices.SENSEX.option_expiries,[expiryToday,expiry]);
+  assert.deepEqual(file.records.map(r=>r.label),['FINNIFTY|'+expiry,'MIDCPNIFTY|'+expiry,'quotes']);
+  assert.equal(props.get('LATEST_SENSEX'),before);
+  for(const parameter of [{},{action:'last',symbol:'FINNIFTY'},{action:'mark',key:expiryToday+'_1515'}]){
+    const visible=context.doGet({parameter});
+    assert.equal(visible.retrieved_at,file.retrieved_at);
+    assert(!visible.archive_only && !visible.catalogue.indices.SENSEX);
+    assert(!visible.expiry_iv_history?.series?.SENSEX);
+  }
+}
+failedSymbol=keys.FINNIFTY;
 now=Date.parse(expiryToday+'T15:28:03+05:30'); context.captureSessionMinute();
 const expiring = 'SENSEX|'+expiryToday;
 const goodCapture = context.doGet({});
@@ -269,7 +302,10 @@ const quoteOnly=context.doGet({}).option_only.records[0].data[0].call_options.ma
 assert.equal(quoteOnly.ltp,null,'A current book cannot give yesterday or an earlier trade a new timestamp');
 assert.deepEqual([quoteOnly.bid_price,quoteOnly.ask_price],[10,12]);
 now+=60000; lockedBooks=true;
+const previousPointer=props.get('LATEST_PILOT');
 assert.throws(()=>context.captureSessionMinute(),/fresh index quote or option quote/);
+assert.equal(props.get('LATEST_PILOT'),previousPointer);
+assert.equal(JSON.parse(files.at(-1)).archive_only.records.length,3);
 assert.equal(stored('LAST_PILOT_ERROR').reason,'stale_quotes');
 for (const [id,type] of triggers) if (type==='recurring') triggers.delete(id);
 assert.equal(status().minute_schedule,'missing_trigger');
@@ -285,7 +321,7 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   const state = {getProperty:k=>data.get(k), setProperties:items=>Object.entries(items).forEach(([k,v])=>data.set(k,v))};
   const savedFetch = context.UrlFetchApp.fetchAll;
   const minute = 60000;
-  let at = Date.parse('2026-12-14T10:00:00+05:30'), outage = true, holiday = false;
+  let at = Date.parse('2026-12-14T10:00:00+05:30'), outage = true, holiday = false, healthStatus = 200;
   context.UrlFetchApp.fetchAll=reqs=>{
     const stamp = new Date(at).toISOString();
     const receipt = {actor:{login:'volatility-lab-scheduler[bot]'}, run_attempt:1,event:'workflow_dispatch',
@@ -299,7 +335,7 @@ console.log('Pilot passed: five market-session slots, all three indices, private
     assert(!reqs.some(req=>req.url.includes("rolling-drive.yml")));
     return reqs.map((req,i)=>{
       assert.equal(req.headers,undefined);
-      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(replies[i])};
+      return {getResponseCode:()=>i===3?healthStatus:200,getContentText:()=>JSON.stringify(replies[i])};
     });
   };
   const check = () => context.checkPilotContinuity_(state,at);
@@ -316,11 +352,81 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   data.set('LAST_ARCHIVE_WRITER',JSON.stringify({at:new Date(at).toISOString(),writer:'primary'}));
   check();
   assert.equal(data.get('CONTINUITY_WATCH'),'{}');
+  holiday=true;
+  for(const code of [403,429,503]){
+    healthStatus=code;
+    check();
+    at+=30*minute;
+    assert.throws(check,/Check GitHub health status unavailable\.$/);
+    healthStatus=200;
+    check();
+    assert.equal(data.get('CONTINUITY_WATCH'),'{}');
+  }
   context.UrlFetchApp.fetchAll=()=>{throw new Error('private response details');};
   check();
   at+=30*minute;
   assert.throws(check,/Check external heartbeat unavailable\.$/);
   context.UrlFetchApp.fetchAll=savedFetch;
+}
+
+// Charge watchdog failures, successes and early returns exactly once through the shared lock.
+{
+  const check=context.checkPilotContinuity_, dayAt=context.pilotDay_;
+  now=Date.parse('2026-12-15T06:00:00+05:30');
+  props.delete('MINUTE_RUNTIME');
+  context.checkPilotContinuity_=()=>{assert(!stateLocked);now+=4500;};
+  context.recoverPilotSchedule();
+  assert.equal(status().runtime_used_ms,4500);
+  context.checkPilotContinuity_=()=>{now+=1750;throw Error('watchdog failed');};
+  assert.throws(()=>context.recoverPilotSchedule(),/watchdog failed/);
+  assert.equal(status().runtime_used_ms,6250);
+  context.checkPilotContinuity_=check;
+  context.pilotDay_=at=>{now+=100;return dayAt(at);};
+  context.captureSessionMinute();
+  context.pilotDay_=dayAt;
+  assert.equal(status().runtime_used_ms,6350);
+  assert(!stateLocked);
+}
+
+// Preserve the full rolling charge through every minute, without double-billing
+// the elapsed part of the oldest quarter-hour when detail can be verified.
+{
+  const savedTime=now, day=86400000, origin=Date.parse('2026-12-22T09:15:00+05:30');
+  let value=null, reads=0, writes=0;
+  const p={getProperty(k){assert.equal(k,'MINUTE_RUNTIME');reads++;return value;},
+    setProperty(k,v){assert.equal(k,'MINUTE_RUNTIME');writes++;assert(Buffer.byteLength(v)<9000);value=v;}};
+  const bill=ms=>{
+    const r=reads,w=writes;
+    context.chargeRuntime_(p,now-ms);
+    assert.equal(reads,r+1);
+    assert.equal(writes,w+1);
+  };
+  const usage=()=>context.runtimeWindow_(p,now).ms;
+  now=origin+55000;bill(5500);
+  now=origin+65000;bill(14000);
+  now=origin+day+59999;assert.equal(usage(),19500);
+  now++;assert.equal(usage(),14000);
+  // A legacy writer can append to the aggregate without updating detail.
+  const coarse=JSON.parse(value);
+  coarse.buckets[0][1]+=125;
+  value=JSON.stringify(coarse);
+  assert.equal(usage(),19625);
+  now=origin+day+900000;assert.equal(usage(),0);
+  value=null;
+  let paid=0,first=0;
+  const finished=[];
+  for (let i=0;i<2880;i++) {
+    const minute=i%1440, active=minute>=555 && minute<=945;
+    now=origin-555*60000+i*60000+3000;
+    while (finished[first] && finished[first][0]<now-day) paid-=finished[first++][1];
+    const current=usage();
+    assert(current>=paid,'A completed trigger inside the last 24 hours is missing');
+    if (active) assert(current<82*60000,'An expired charge blocked admission');
+    for (const ms of [active?10410:600,...(minute%30===0?[4500]:[])]) {
+      now+=ms;bill(ms);paid+=ms;finished.push([now,ms]);
+    }
+  }
+  now=savedTime;
 }
 
 // Simulate simultaneous monthly expiries and open the desk after the UTC hour changes.
