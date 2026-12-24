@@ -1,9 +1,18 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
-import {maintain,target} from './worker.mjs';
+import {maintain,target,loadProof,comparePart} from './worker.mjs';
 
 export class Maintenance extends WorkerEntrypoint {
   async run(event,lane) {
-    return maintain(this.env,event,Date.now(),lane,Date.now);
+    return maintain(this.env,event,Date.now(),lane,Date.now,this.ctx.exports.ArchiveProof);
+  }
+}
+
+export class ArchiveProof extends WorkerEntrypoint {
+  async load(symbol,day) {
+    return loadProof(this.env,symbol,day);
+  }
+  async compare(info) {
+    return comparePart(this.env,info);
   }
 }
 

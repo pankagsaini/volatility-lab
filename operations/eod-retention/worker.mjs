@@ -1,6 +1,8 @@
 // Private overnight maintenance only. No HTTP, broker or Drive credentials.
 import {check,clock,dateIST,digest,minute,schedule,symbols} from '../d1-continuity/archive.mjs';
 
+import {sealedBatch} from './guarded.mjs';
+
 const dayMs=86400000;
 const firstExport='2026-12-17';
 export const cron='* 19-22 * * *';
@@ -41,51 +43,91 @@ async function read(db,key,meter) {
   return rows.length?JSON.parse(rows[0].data):null;
 }
 
-async function verifiedFiles(db,state,symbol,day,slots,meter) {
+// Only the first eligible visit of each symbol can request this read-only
+// pass. The ordinary visit always verifies the bytes against the live seal.
+export async function loadProof(env,symbol,day) {
+  check(env.MODE==='cleanup' && symbols.includes(symbol) && /^\d{4}-\d\d-\d\d$/.test(day));
   const id='d1-export/v1/'+day;
+  const result=await env[symbol].prepare('SELECT data FROM daily WHERE id>=? AND id<? ORDER BY id LIMIT 241')
+    .bind(id+'/',id+'0').all();
+  const meter={reads:0,writes:0};
+  const rows=charge(meter,result,245);
+  check(rows.length>0 && rows.length<=240);
+  const raw=JSON.stringify(rows.map(r=>JSON.parse(r.data)));
+  check(raw.length<120000);
+  return {raw,reads:meter.reads};
+}
+
+async function selected(state,raw,job,slots){
+  const {symbol,day,start,span}=job;
   const {receipt}=state;
   check(state.done===true && state.next===slots.length && state.expected===slots.length &&
     sha.test(receipt?.hash) && receipt.name===day+'-'+symbol+'-manifest-'+receipt.hash+'.json');
-  const result=await db.prepare('SELECT data FROM daily WHERE id>=? AND id<? ORDER BY id LIMIT 241')
-    .bind(id+'/',id+'0').all();
-  const rows=charge(meter,result,245);
-  check(rows.length>0 && rows.length<=240);
-  const files=rows.map(r=>JSON.parse(r.data));
+  check(typeof raw==='string' && raw.length<120000);
+  const files=JSON.parse(raw);
+  check(Array.isArray(files) && files.length===Math.ceil(slots.length/2) && files.length<=240);
   const body=new TextEncoder().encode(JSON.stringify({day,symbol,source:'Upstox via Cloudflare',slots,files}));
   check(body.length===receipt.size && await digest(body)===receipt.hash);
-  return files;
-}
-
-function provenMinutes(files,symbol,day,slots,start,span,cutoff) {
-  const allow=new Map();
-  let pos=0;
-  for(const f of files){
-    const stats=f.stats,n=stats?.expected;
-    check(Number.isInteger(n) && n>=1 && n<=4 && pos+n<=slots.length &&
-      sha.test(f.hash) && Number.isSafeInteger(f.size) && f.size>0 &&
-      f.name===day+'-'+symbol+'-'+clock(slots[pos])+'-'+f.hash+'.vl1');
-    if(pos<start+span && pos+n>start) {
-      const missing=stats.missing;
-      check(Array.isArray(missing) && missing.length<=n &&
-        missing.every(m=>Array.isArray(m)&&m.length===4&&m.slice(1).every(x=>typeof x==='boolean')&&
-          m.slice(1).some(Boolean)&&slots.slice(pos,pos+n).some(t=>clock(t)===m[0]))&&
-        new Set(missing.map(m=>m[0])).size===missing.length);
-      for(const [key,k] of [['chains',2],['books',3]])check(stats[key]===n-missing.filter(m=>m[k]).length);
-      for(let j=Math.max(pos,start);j<Math.min(pos+n,start+span);j++){
-        const at=slots[j];
-        check(at<cutoff && dateIST(at)===day);
-        // A partial block cannot authorize a later arrival for that group.
-        allow.set(at,{chains:stats.chains===n,books:stats.books===n});
-      }
-    }
-    pos+=n;
+  const parts=[];
+  for(let i=start;i<Math.min(slots.length,start+span);i+=2){
+    const file=files[i/2],times=slots.slice(i,i+2);
+    check(file.stats.expected===times.length && sha.test(file.hash) &&
+      file.name===day+'-'+symbol+'-'+clock(times[0])+'-'+file.hash+'.vl1' &&
+      Number.isSafeInteger(file.size) && file.size>0 && file.size<4900000);
+    parts.push({times,file});
   }
-  check(pos===slots.length);
-  return allow;
+  return parts;
 }
 
-async function expire(env,job,meter,now) {
-  const {symbol,day,start,span,cutoff}=job;
+// Execute a single sealed part with its own CPU budget. The parent has
+// checked the entire manifest, schedule and cursor. No HTTP entry point.
+export async function comparePart(env,info,now=Date.now){
+  const {symbol,day,times,file,t,cutoff}=info;
+  check(env.MODE==='cleanup' && symbols.includes(symbol) && t<=now() && now()<t+minute &&
+    cutoff===t-5*dayMs && day===dateIST(t-6*dayMs) && day>=firstExport);
+  const db=env[symbol],cache=env['EOD_'+symbol],meter={reads:0,writes:0};
+  check(cache && symbols.every(s=>cache!==env[s]));
+  const n=times.length,wide=lanes[0].includes(symbol),width=wide?9:3;
+  check(n===1 || n===2);
+  // Limit even a corrupt minute. IN avoids scanning the gap of a split session.
+  const query=(base,columns,table,key,limit)=>base.prepare('SELECT '+columns+' FROM '+table+
+    ' WHERE minute IN ('+times.map(()=>'?').join(',')+') ORDER BY minute,'+key+' LIMIT '+(limit+1)).bind(...times);
+  const meta=await db.batch([
+    db.prepare('SELECT data FROM daily WHERE id=?').bind('d1-export/v1/'+day+'/'+clock(times[0])),
+    query(db,'*','iv','expiry',2*n)
+  ]);
+  const saved=charge(meter,meta[0],2);
+  check(saved.length===1 && JSON.stringify(JSON.parse(saved[0].data))===JSON.stringify(file),'Part receipt changed');
+  const iv=charge(meter,meta[1],2*n+2);
+  check(iv.length<=2*n);
+  const group=await cache.batch([
+    query(cache,'minute,expiry,symbol,requested_ms,received_ms,hex(payload) AS body','chains','expiry',width*n),
+    query(cache,'minute,label,symbol,requested_ms,received_ms,expected,received,fresh,usable,hex(payload) AS body',
+      'books','label',(width+1)*n)
+  ]);
+  const chains=charge(meter,group[0],width*n+2),books=charge(meter,group[1],(width+1)*n+2);
+  check(chains.length<=width*n && books.length<=(width+1)*n);
+  const plan=await sealedBatch(cache,info,iv,chains,books);
+  const count=plan.length/2;
+  // Each guard and delete is a primary-key lookup. Reserve the entire
+  // transaction before issuing it. Any changed or missing key aborts it.
+  check(count<=(2*width+1)*n && now()<t+minute);
+  if(count){
+    const result=await cache.batch(plan);
+    check(result.length===plan.length);
+    for(let i=0;i<count;i++){
+      const guard=charge(meter,result[i],1);
+      check(guard.length===1 && guard[0].verified===1);
+      charge(meter,result[i+count],2,1);
+      check(result[i+count].meta.changes===1 && result[i+count].meta.rows_written===1);
+    }
+  }
+  check(meter.reads<=(wide?164:68) && meter.writes===count);
+  return meter;
+}
+
+async function expire(env,job,meter,now,proofs,rpc) {
+  const {symbol,day,start,span}=job;
   const db=env[symbol],cache=env['EOD_'+symbol];
   check(db && cache && symbols.every(s=>cache!==env[s]));
   const state=await read(db,'d1-export/v1/'+day,meter);
@@ -97,33 +139,35 @@ async function expire(env,job,meter,now) {
   const dates=await read(db,'listed/'+day,meter);
   check(Array.isArray(dates) && dates.length>0 && dates.length<=(span===4?9:3) &&
     dates.every((d,i)=>typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) && d>=day && (!i||dates[i-1]<d)));
-  const files=await verifiedFiles(db,state,symbol,day,slots,meter);
-  const allowed=provenMinutes(files,symbol,day,slots,start,span,cutoff);
-  let attempted=false;
-  // The sealed inventory already identifies every eligible primary key.
-  // One atomic minute at a time, at most nine chains and ten books.
-  for(const [at,groups] of allowed){
-    const active=dates.filter(d=>d>day||at<expiryCutoff);
-    check(active.length>0);
-    const batch=[];
-    if(groups.chains)for(const expiry of active)batch.push(cache.prepare(
-      'DELETE FROM chains WHERE minute=? AND expiry=? AND symbol=? AND minute<?').bind(at,expiry,symbol,cutoff));
-    if(groups.books)for(const label of [...active,'reference'])batch.push(cache.prepare(
-      'DELETE FROM books WHERE minute=? AND label=? AND symbol=? AND minute<?').bind(at,label,symbol,cutoff));
-    if(!batch.length)continue;
-    check(batch.length<=19 && now()<job.t+minute);
-    const result=await cache.batch(batch);
-    check(result.length===batch.length);
-    for(const row of result)charge(meter,row,2,1);
-    attempted=true;
+  if(start===0){
+    check(!Object.hasOwn(proofs,symbol));
+    const proof=await rpc.load(symbol,day);
+    check(Number.isSafeInteger(proof.reads) && proof.reads>=0 && proof.reads<=245);
+    meter.proof=proof.reads;
+    proofs[symbol]=proof.raw;
   }
+  const parts=await selected(state,proofs[symbol],job,slots);
+  let attempted=false;
+  for(const part of parts){
+    const max=span===4?164:68;
+    check(now()<job.t+minute && meter.reads+max+2<=390 && meter.writes+(span===4?38:14)+1<=78);
+    const cost=await rpc.compare({...job,...part,dates,expiryCutoff});
+    check(Number.isSafeInteger(cost.reads) && cost.reads>=0 && cost.reads<=max &&
+      Number.isSafeInteger(cost.writes) && cost.writes>=0 && cost.writes<=(span===4?38:14));
+    meter.reads+=cost.reads;
+    meter.writes+=cost.writes;
+    attempted ||= cost.writes>0;
+  }
+  if(start+span>=slots.length)delete proofs[symbol];
   return attempted?'checked':'unverified block';
 }
 
 // A durable, fail-closed latch. One control record per lane and UTC window.
 // A crash or anomalous read leaves the latch closed for the rest of that window.
 // Never mutate IV, receipts or broker records in this control path.
-export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now) {
+export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc={
+  load:(symbol,day)=>loadProof(env,symbol,day),compare:info=>comparePart(env,info,wall)
+}) {
   if(env.MODE!=='cleanup')return 'disabled';
   const job=target(event,now,lane);
   if(!job)return 'outside';
@@ -152,11 +196,14 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now) {
   const result=await claim.run();
   charge(meter,result,2,1);
   if(result.meta.changes!==1)return 'held';
-  const status=await expire(env,visit,meter,wall);
-  const record=JSON.stringify({tick:job.t,locked:false,next:cursor+1,status,
+  const proofs=previous===null?{}:previous.proofs;
+  check(proofs && typeof proofs==='object' && !Array.isArray(proofs) &&
+    Object.keys(proofs).every(s=>lanes[lane].includes(s)),'Invalid proof cache');
+  const status=await expire(env,visit,meter,wall,proofs,rpc);
+  const record=JSON.stringify({tick:job.t,locked:false,next:cursor+1,status,proofs,proofReads:meter.proof??0,
     reads:meter.reads,writes:meter.writes});
   const released=await control.prepare('UPDATE daily SET data=? WHERE id=? AND data=?').bind(record,key,locked).run();
   charge(meter,released,2,1);
-  check(released.meta.changes===1);
+  check(released.meta.changes===1 && meter.reads<=390);
   return status;
 }

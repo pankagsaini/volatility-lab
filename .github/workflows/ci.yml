@@ -173,6 +173,10 @@ jobs:
         run: node tests/operations/eod-retention.mjs
       - name: Compare sealed archives with isolated SQLite snapshots
         run: node tests/operations/retention-preflight.mjs
+      - name: Exercise retention with isolated Cloudflare D1 and synthetic data
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tests/operations/d1-local
+          node tests/operations/d1-local/check.mjs
       - name: Check the read-only Cloudflare desk and Google fallback
         run: node tests/operations/desk-reader.mjs
       - name: Check the private publisher and atomic static feed

@@ -1,6 +1,5 @@
 // Byte comparison for a sealed two-minute part. The caller must first verify
 // the complete manifest, day, segment, expiry catalogue, age and visit limits.
-import {Buffer} from 'node:buffer';
 import {check,clock,dateIST,frame,minute,symbols} from '../d1-continuity/archive.mjs';
 
 const fields={
@@ -9,14 +8,15 @@ const fields={
 };
 export function guardRow(db,table,row,cutoff){
   check(Object.hasOwn(fields,table) && Number.isSafeInteger(row.minute) && row.minute<cutoff);
-  const columns=fields[table], key=columns[1], payload=Buffer.from(row.body,'hex');
-  check(payload.length>0 && payload.length*2===row.body.length && payload.length<=500000);
+  const columns=fields[table], key=columns[1];
+  check(typeof row.body==='string' && row.body.length>0 && row.body.length%2===0 && row.body.length<=1000000);
   // Evaluated even for a disappeared key. Invalid JSON aborts the whole D1
-  // batch on any mismatch. Use a bound blob, never a payload in SQL text.
+  // batch on any mismatch. Keep hex as a bound string so D1 does not have
+  // to serialize payloads as arrays of individual decimal bytes.
   const where=columns.map(k=>k+'=?').join(' AND ');
   const guard=db.prepare('SELECT CASE WHEN EXISTS(SELECT 1 FROM '+table+
-    ' WHERE '+where+' AND payload=?) THEN 1 ELSE json(?) END AS verified')
-    .bind(...columns.map(k=>row[k]),Uint8Array.from(payload).buffer,'changed archive row');
+    ' WHERE '+where+' AND hex(payload)=?) THEN 1 ELSE json(?) END AS verified')
+    .bind(...columns.map(k=>row[k]),row.body.toUpperCase(),'changed archive row');
   const del=db.prepare('DELETE FROM '+table+' WHERE minute=? AND '+key+'=? AND symbol=? AND minute<?')
     .bind(row.minute,row[key],row.symbol,cutoff);
   return [guard,del];
