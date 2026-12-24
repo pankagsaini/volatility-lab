@@ -1585,14 +1585,10 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "ddc4d63476e06f20ae90ecc4144b873bf04e5e8533ff26afaca8734f4830c199",
+    "digest": "089f2f4e83cfe1d8d2c3a12f958066007cd85e522d9f62e0b6cc27331c4730cb",
     "files": 391,
     "missing": [],
-    "pendingDailyClose": [
-      "FINNIFTY",
-      "MIDCPNIFTY",
-      "SENSEX"
-    ],
+    "pendingDailyClose": [],
     "recoveryProof": {
       "FINNIFTY": {
         "grid": "70346a695d3951e331e0437b04bb950fe715d9af9ffaae0275c9addbda445b05",
