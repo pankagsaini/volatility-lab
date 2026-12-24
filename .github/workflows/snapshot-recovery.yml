@@ -31,7 +31,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      issues: write
+    outputs:
+      day: ${{ steps.handoff.outputs.day }}
+      repeated: ${{ steps.handoff.outputs.repeated }}
+      findings: ${{ steps.handoff.outputs.findings }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -77,11 +80,38 @@ jobs:
           if [[ -n "$REPLAY_DAY" ]]; then args+=(--day "$REPLAY_DAY"); fi
           if [[ -n "$THROUGH" ]]; then args+=(--through "$THROUGH"); fi
           python -m scripts.reconcile_snapshots --report "$RUNNER_TEMP/alerts.json" "${args[@]}"
+      - name: Hand off only the dated findings
+        id: handoff
+        if: ${{ success() && !inputs.through && env.RECOVERY_DAY != '' }}
+        run: python3 -I scripts/recovery_handoff.py
+
+  notify:
+    needs: recover
+    if: >-
+      !cancelled() && !inputs.through && github.ref == 'refs/heads/master' && github.ref_protected &&
+      github.repository == 'pankagsaini/volatility-lab' &&
+      (needs.recover.result == 'failure' || needs.recover.outputs.day != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/capture_health_issue.py
       - name: Reconcile owner alert for missing data, collector outages or storage
-        if: ${{ !cancelled() && !inputs.through && (steps.audit.outcome != 'success' || env.RECOVERY_DAY != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECK_OUTCOME: ${{ steps.audit.outcome }}
+          CHECK_OUTCOME: ${{ needs.recover.result }}
+          RECOVERY_DAY: ${{ needs.recover.outputs.day }}
+          RECHECKED_GAP_DAY: ${{ needs.recover.outputs.repeated }}
+          RECOVERY_FINDINGS: ${{ needs.recover.outputs.findings }}
           REQUESTED_RECOVERY_DAY: ${{ inputs.day }}
         run: |
+          printf '%s' "$RECOVERY_FINDINGS" > "$RUNNER_TEMP/alerts.json"
           python scripts/capture_health_issue.py --recovery --report "$RUNNER_TEMP/alerts.json"
