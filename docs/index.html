@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Y7FKQ2ceWoqcU1UeFq2AvVskLbB5MSzWezyCzmDLAx4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-05oPvJuvy+FwwdJL6R2DywBwZxzndvIpmVxrffnqhmU='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -3248,6 +3248,14 @@
         }
       }
       let lastMarketPoll = -Infinity, lastClosingPoll = -Infinity;
+      function pollPublicationWindow() {
+        // The publisher starts at :44. Aim for :54 and one fallback at :24.
+        // Keep the fallback window shorter so jitter there cannot crowd out
+        // the next publication. Both groups retain their 30 s minimum and
+        // in-flight guards. Never queue missed polls after backgrounding.
+        const ms = Date.now() % 60000;
+        if (ms >= 54000 || (ms >= 24000 && ms < 26000)) pollMarketDesk();
+      }
       function visibleOptions() {
         return !document.hidden && !document.getElementById('workspaceOptions').classList.contains('hidden');
       }
@@ -3379,7 +3387,11 @@
           pollMarketDesk(true);
           refreshPublications();
         }
-        setInterval(() => { if (visibleOptions()) { pollMarketDesk(true); refreshPublications(); } }, 300000);
+        setInterval(() => {
+          if (!visibleOptions()) return;
+          if (!getMarketSessionState().isOpen) pollMarketDesk(true);
+          refreshPublications();
+        }, 300000);
         pollMarketDesk(true);
         document.addEventListener('visibilitychange',refreshVisibleDesk);
         window.addEventListener('hashchange',refreshVisibleDesk);
@@ -3398,7 +3410,7 @@
             window.remainingVolDesk.tick();
           }
         }, 15000);
-        setInterval(pollMarketDesk, 30000);
+        setInterval(pollPublicationWindow, 2000);
         renderActiveOptionsTab();
         if (typeof Chart === 'undefined') setLiveCaptureIntegrity('Chart library unavailable · verify the current broker book');
       }

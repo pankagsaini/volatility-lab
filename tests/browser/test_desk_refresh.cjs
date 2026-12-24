@@ -69,5 +69,35 @@ async function verify(kind,forecastKind,expected) {
  hiddenPanel=false;poll.pollMarketDesk(true);poll.pollMarketDesk();assert.equal(closingCalls,1);
  now+=30000;poll.pollMarketDesk(true);assert.equal(marketCalls,3,'Returning after close fetches the final capture even after an intraday capture was loaded');
  now+=120000;poll.document.hidden=true;poll.pollMarketDesk();assert.equal(closingCalls,1);
+ // Replay a visible tab opened at arbitrary seconds. The publisher becomes
+ // readable around :52, before a :35 quote reaches its 60-second age limit.
+ assert(html.includes('setInterval(pollPublicationWindow, 2000)'));
+ poll.document.hidden=false;
+ poll.getMarketSessionState=()=>({isOpen:true,day:'2026-11-19',mins:560});
+ let seed=1;
+ for(let phase=0;phase<60000;phase+=500){
+   const primary=[],secondary=[];
+   let last=-Infinity;
+   poll.IndexPilot={refresh(){if(now-last>=30000){last=now;secondary.push(now);}}};
+   poll.syncLiveCloudSnapshot=()=>primary.push(now);
+   const base=(Math.ceil(now/60000)+1)*60000;
+   now=base+phase;poll.pollMarketDesk(true);
+   for(let i=1;i<1800;i++){
+     seed=seed*16807%2147483647;
+     now=base+phase+2000*i+(seed%301);
+     poll.pollPublicationWindow();
+   }
+   for(const stamps of [primary,secondary]){
+     assert(stamps.every((t,i)=>!i||t-stamps[i-1]>=30000),'Respect the existing throttle');
+     for(let i=2;i<=59;i++){
+       const minute=base+i*60000;
+       assert(stamps.some(t=>t>=minute+52000&&t<minute+60000),'Read the new minute after publication');
+     }
+   }
+   poll.document.hidden=true;now=base+61*60000+55000;
+   const before=primary.length+secondary.length;poll.pollPublicationWindow();
+   assert.equal(primary.length+secondary.length,before);
+   poll.document.hidden=false;
+ }
  console.log('Refresh UI passed: updated, unchanged, failure, timeout, forecast status and concurrent clicks.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
