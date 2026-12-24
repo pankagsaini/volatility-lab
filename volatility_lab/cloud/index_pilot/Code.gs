@@ -228,7 +228,7 @@ function expiryMinuteUpdates_(props, report) {
     if (!(at <= through && through-at <= 120000) || pilotDay_(at) !== report.day || !Array.isArray(rec.data)) continue;
     // Match ExpiryChain.atmIndex. Use the actual listing grid for this expiry.
     const spot = rec.data[0]?.underlying_spot_price;
-    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => !r)) continue;
+    if (!Number.isFinite(spot) || spot <= 0 || rec.data.some(r => r?.underlying_spot_price !== spot)) continue;
     const chain = rec.data.slice().sort((a,b) => a.strike_price-b.strike_price);
     if (chain.some((r,i) => r.expiry !== report.day || r.underlying_key !== PILOT_INDEX[sym] ||
         !Number.isFinite(r.strike_price) || r.strike_price <= 0 || (i && r.strike_price === chain[i-1].strike_price))) continue;
@@ -297,8 +297,9 @@ function saveSessionCapture_(props, session, started) {
   const closes = Object.entries(session.exchanges || {}).filter(([,w]) => started >= w.end && captured < w.end+60000);
   const close = started >= session.end;
   if (captured >= session.end + (close ? 60000 : 0) || captured - started > 55000) throw new Error('Capture exceeded observation window');
-  const timed = reportsAt => report.records.concat(report.option_only?.records || []).filter(r => r.label !== 'quotes')
-    .every(r => Math.floor(Date.parse(r.chain_retrieved_at)/60000) === Math.floor(reportsAt/60000));
+  const observed = report.records.concat(report.option_only?.records || []).filter(r => r.label !== 'quotes');
+  const timed = reportsAt => observed.length > 0 && observed.every(r =>
+    Math.floor(Date.parse(r.chain_retrieved_at)/60000) === Math.floor(reportsAt/60000));
   const anchor = Date.parse(session.day+'T15:15:00+05:30');
   const marks = timed(anchor) ? ['1515'] : [];
   if (closes.length === 2 && closes[0][1].end === closes[1][1].end && timed(closes[0][1].end)) marks.push('close');
@@ -318,6 +319,8 @@ function saveSessionCapture_(props, session, started) {
   const spotSymbols = Object.keys(report.catalogue.indices);
   const optionOnly = Object.keys(report.option_only?.indices || {});
   const symbols = spotSymbols.concat(optionOnly);
+  // An archive with only raw evidence cannot advance a public pointer or a research mark.
+  if (!symbols.length) throw new Error('No complete index with a fresh index quote or option quote');
   const slot = Math.floor(started/60000);
   const pointer = JSON.stringify({id:receipt.id, stamp:report.retrieved_at, slot, symbols});
   const missing = Object.keys(PILOT_INDEX).filter(sym => {
@@ -368,7 +371,15 @@ function enableMinuteCapture_() {
 }
 
 function recoverPilotSchedule() {
-  const props = PropertiesService.getScriptProperties();
+  const started = Date.now(), props = PropertiesService.getScriptProperties();
+  try {
+    recoverPilotScheduleWorker_(props);
+  } finally {
+    pilotState_(props, () => chargeRuntime_(props, started));
+  }
+}
+
+function recoverPilotScheduleWorker_(props) {
   if (props.getProperty('MINUTE_SCHEDULE') !== 'enabled') return;
   const lock = LockService.getUserLock();
   if (lock.tryLock(100)) {
@@ -423,12 +434,19 @@ function checkPilotContinuity_(props, now) {
         if (!fresh(Date.parse(writer?.at), 8) || writer?.writer !== 'primary') issues.push('secondary capture or archive');
       }
     }
-    const runs = Array.isArray(health.workflow_runs) ? health.workflow_runs : [];
+    // A failed public status read is not evidence that either producer stopped.
+    // Keep the same threshold and the same four dependency reads.
+    const runs = Array.isArray(health.workflow_runs) && health.workflow_runs.every(r =>
+      r && typeof r.event === 'string' && Number.isFinite(Date.parse(r.created_at)))
+      ? health.workflow_runs : null;
     const backup = r => r.event === 'workflow_dispatch' && r.display_title === 'Cloudflare backup' &&
       r.actor?.login === 'volatility-lab-scheduler[bot]' && r.run_attempt === 1;
-    if (!runs.some(r=>backup(r) && fresh(Date.parse(r.created_at), 240))) issues.push('Cloudflare schedule');
-    if (!runs.some(r=>(r.event === 'schedule' || backup(r)) && r.conclusion === 'success' &&
-        fresh(Date.parse(r.created_at), 180))) issues.push('automated health check');
+    if (!runs) issues.push('GitHub health status unavailable');
+    else {
+      if (!runs.some(r=>backup(r) && fresh(Date.parse(r.created_at), 240))) issues.push('Cloudflare schedule');
+      if (!runs.some(r=>(r.event === 'schedule' || backup(r)) && r.conclusion === 'success' &&
+          fresh(Date.parse(r.created_at), 180))) issues.push('automated health check');
+    }
   }
   const key = 'CONTINUITY_WATCH';
   const previous = JSON.parse(props.getProperty(key) || '{}');
@@ -446,34 +464,76 @@ function checkPilotContinuity_(props, now) {
   if (due.length) throw new Error('Volatility Lab requires attention. Check ' + due.join(', ') + '.');
 }
 
+// Keep [bucket, total] compatible with the previous reader. The optional
+// third field is 15 four-digit base-36 millisecond totals (60 ASCII bytes).
+// A missing or inconsistent breakdown, e.g. after rollback, cannot earn credit.
+function pilotRuntimeParts_(row) {
+  const packed = row[2];
+  if (typeof packed !== 'string' || !/^[0-9a-z]{60}$/.test(packed)) return null;
+  const parts = packed.match(/.{4}/g).map(value => parseInt(value,36));
+  return parts.reduce((sum, ms)=>sum+ms,0) === row[1] ? parts : null;
+}
+
 function runtimeWindow_(props, now) {
   const prior = JSON.parse(props.getProperty('MINUTE_RUNTIME') || '{}');
   const bucket = Math.floor(now/900000)*900000;
-  // Retain the entire oldest 15-minute bucket, so a rolling 24h total cannot undercount.
-  const buckets = (prior.buckets || []).filter(([at])=>at >= bucket-86400000 && at <= bucket);
+  const buckets = (prior.buckets || []).filter(([at])=>at >= bucket-86400000);
   if (!prior.buckets && prior.ms > 0 && now < prior.start+86400000) buckets.push([bucket,prior.ms]);
-  return {buckets, ms:buckets.reduce((sum, row)=>sum+row[1],0)};
+  let ms = buckets.reduce((sum, row)=>sum+row[1],0);
+  const oldest = buckets[0];
+  if (oldest && oldest[0] === bucket-86400000) {
+    const parts = pilotRuntimeParts_(oldest);
+    // A run belongs to the minute when it finished. Retain everything in
+    // the boundary minute until that entire minute is older than 24 hours.
+    if (parts) ms -= parts.slice(0,Math.floor((now-bucket)/60000)).reduce((sum,n)=>sum+n,0);
+  }
+  return {buckets, ms};
 }
 
 function chargeRuntime_(props, started) {
+  const {buckets} = runtimeWindow_(props, Date.now());
   const now = Date.now(), bucket = Math.floor(now/900000)*900000;
-  const {buckets} = runtimeWindow_(props, now);
-  const last = buckets[buckets.length-1], elapsed = Math.max(0,now-started);
-  if (last && last[0] === bucket) last[1] += elapsed;
-  else buckets.push([bucket,elapsed]);
-  props.setProperty('MINUTE_RUNTIME', JSON.stringify({buckets}));
+  const elapsed = Math.ceil(Math.max(0,now-started));
+  // Reading the property may straddle the boundary while the script lock is held.
+  while (buckets.length && buckets[0][0] < bucket-86400000) buckets.shift();
+  let last = buckets[buckets.length-1];
+  if (!last || last[0] !== bucket) {
+    last = [bucket,0];
+    buckets.push(last);
+  }
+  const minute = Math.floor((now-bucket)/60000);
+  const parts = last[1] === 0 ? Array(15).fill(0) : pilotRuntimeParts_(last);
+  last[1] += elapsed;
+  if (parts && parts[minute]+elapsed < 36**4) {
+    parts[minute] += elapsed;
+    last[2] = parts.map(ms=>ms.toString(36).padStart(4,'0')).join('');
+  } else last.length = 2;
+  const packed = JSON.stringify({buckets});
+  // Normal case at most 97 rows. Keep the old conservative representation
+  // for exceptional data rather than exceeding the 9 KB per-property limit.
+  props.setProperty('MINUTE_RUNTIME', packed.length <= 8800 ? packed :
+    JSON.stringify({buckets:buckets.map(([at,n])=>[at,n])}));
 }
 
 function captureSessionMinute() {
-  const started = Date.now(), day = pilotDay_(started);
+  const started = Date.now(), props = PropertiesService.getScriptProperties();
+  // Include timing, paused and off-session invocations in the same rolling budget.
+  try {
+    captureSessionWorker_(props, started);
+  } finally {
+    pilotState_(props, () => chargeRuntime_(props, started));
+  }
+}
+
+function captureSessionWorker_(props, started) {
+  const day = pilotDay_(started);
   const midnight = Date.parse(day+'T00:00:00+05:30');
   const minute = Math.floor((started-midnight)/60000);
   if (minute < 420 || minute > 22*60) return;
-  const props = PropertiesService.getScriptProperties();
   const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
   if (run && started < run.first + PILOT_SAMPLES*60000) return;
   const slot = Math.floor(started/60000);
-  let charged = false, claimed = false;
+  let claimed = false;
   try {
     if (props.getProperty('MINUTE_SCHEDULE') === 'enabled' && props.getProperty('PILOT_TRIGGER_CHECK_DAY') !== day) {
       const setup = LockService.getUserLock();
@@ -489,7 +549,6 @@ function captureSessionMinute() {
     // Preopen or incomplete timing responses can gain a segment later in the day.
     const incomplete = Object.keys(timing?.session?.exchanges || {}).length < 2;
     if (timing?.day !== day || (incomplete && started >= (timing.retry_at || 0))) {
-      charged = true;
       const sameDay = timing?.day === day;
       const session = sameDay ? timing.session : null;
       if (!sameDay) prunePilotMarks_(props,day);
@@ -541,7 +600,6 @@ function captureSessionMinute() {
       return true;
     });
     if (!claimed) return;
-    charged = true;
     saveSessionCapture_(props,session,started);
   } catch (err) {
     const reason = String(err.message || '');
@@ -561,8 +619,6 @@ function captureSessionMinute() {
       if (claimed && props.getProperty('PILOT_CLAIM_MINUTE') === String(slot)) props.deleteProperty('PILOT_CLAIM_MINUTE');
     });
     throw err;
-  } finally {
-    if (charged) pilotState_(props, () => chargeRuntime_(props,started));
   }
 }
 
@@ -613,13 +669,15 @@ function pilotSnapshot_(session) {
       previous[sym+'|'+expiry] = {unavailable:true};
     }
   }
-  const invalid = new Set();
+  const invalid = new Map();
   for (const scope of Object.values(indices)) scope.futures.forEach(f => keys.add(f.instrument_key));
   let records = chains.map(({sym,expiry},i) => {
     const data = rows[i];
-    if (!Array.isArray(data) || !data.length || data.some(r => r.underlying_key !== PILOT_INDEX[sym] || r.expiry !== expiry
-      || !(r.strike_price > 0) || !(r.underlying_spot_price > 0)) || new Set(data.map(r=>r.strike_price)).size !== data.length) {
-      invalid.add(sym);
+    if (!Array.isArray(data) || !data.length || data.some(r => !r || r.underlying_key !== PILOT_INDEX[sym] || r.expiry !== expiry
+      || !Number.isFinite(r.strike_price) || r.strike_price <= 0 ||
+      !Number.isFinite(r.underlying_spot_price) || r.underlying_spot_price <= 0 ||
+      r.underlying_spot_price !== data[0].underlying_spot_price) || new Set(data.map(r=>r.strike_price)).size !== data.length) {
+      invalid.set(sym,'incomplete_expiries');
       return null;
     }
     const spot = data[0].underlying_spot_price;
@@ -674,7 +732,7 @@ function pilotSnapshot_(session) {
     const q = byKey.get(PILOT_INDEX[sym]);
     const age = now - timestampMillis_(q?.timestamp);
     const end = pilotPeriod_(session.exchanges?.[sym==='SENSEX'?'BFO':'NFO'] ?? session,started).end;
-    if ((started < end && now >= end) || now >= end+60000) invalid.add(sym);
+    if ((started < end && now >= end) || now >= end+60000) invalid.set(sym,'session_boundary');
     if (invalid.has(sym) || (q?.last_price > 0 && age >= 0 && age <= 120000)) continue;
     // The cash index can stop ticking while its options are still trading.
     // Keep independently timestamped option prices out of spot-based signals.
@@ -706,10 +764,22 @@ function pilotSnapshot_(session) {
       optionOnly.indices[sym] = {option_expiries:dates, contracts:Object.fromEntries(dates.map(d=>[d,indices[sym].contracts[d]]))};
       optionOnly.records.push(...usable);
     }
-    invalid.add(sym);
+    invalid.set(sym,'stale_or_missing_index');
   }
-  for (const sym of invalid) delete indices[sym];
-  if (!Object.keys(indices).length && !optionOnly.records.length) throw new Error('No complete index with a fresh index quote or option quote');
+  // Keep the broker chain and its receipt even when that symbol cannot be published.
+  // Existing replay and health readers only consume records and option_only.
+  const archiveOnly = {indices:{}, records:[]};
+  for (const [sym, reason] of invalid) {
+    for (const rec of records) {
+      if (!rec?.label.startsWith(sym+'|')) continue;
+      archiveOnly.indices[sym] = indices[sym];
+      archiveOnly.records.push({label:rec.label, chain_retrieved_at:rec.chain_retrieved_at,
+        retrieved_at:stamp, reason, data:rec.data});
+    }
+    delete indices[sym];
+  }
+  if (!Object.keys(indices).length && !optionOnly.records.length && !archiveOnly.records.length)
+    throw new Error('No complete index with a fresh index quote or option quote');
   records = records.filter(r => r && indices[r.label.split('|')[0]]);
   const catalogue = {day:session.day, indices};
   for (const rec of records) {
@@ -742,7 +812,8 @@ function pilotSnapshot_(session) {
   }
   records.push({label:'quotes', retrieved_at:stamp, data:quotes});
   return {schema:1, provider:'Upstox', feed:'index-pilot', mode:'snapshot', status:Object.keys(indices).length === 3 ? 'complete' : 'partial', day:session.day,
-    retrieved_at:stamp, exchange_session:session, catalogue, records, ...(optionOnly.records.length ? {option_only:optionOnly} : {})};
+    retrieved_at:stamp, exchange_session:session, catalogue, records, ...(optionOnly.records.length ? {option_only:optionOnly} : {}),
+    ...(archiveOnly.records.length ? {archive_only:archiveOnly} : {})};
 }
 
 // Called only on a decoded web response. Never touch the stored archive.

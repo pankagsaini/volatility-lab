@@ -85,6 +85,8 @@ assert(!source.includes('recorded_replay'), 'Public Backtest proxy has been reti
     assert.equal(cache(25001,[24900,24950]),null,symbol+' below spot only');
     assert.equal(cache(25001,[25050,25100]),null,symbol+' above spot only');
     assert.equal(cache(25000,[25000,25000]),null,symbol+' duplicate');
+    assert.equal(cache(25000,[25000,25050],rows=>{rows[1].underlying_spot_price=25050;}),null,
+      symbol+' raw and cached IV both reject conflicting chain spots');
     assert.deepEqual(cache(25000,[25000]),[at,25000,17],symbol+' exact strike');
     assert.deepEqual(cache(25050,[25100,25000,24900]),[at,25000,17],symbol+' use the listing grid and lower tie');
     for (const id of [undefined,'   ',' P25000 ']) {
@@ -338,6 +340,64 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   }
 }
 
+// Every response in a successful batch keeps its receipt even when an earlier
+// slot needs a serial retry. A broker throttle applies to the entire invocation.
+{
+  const day='2026-12-29', ms=t=>Date.parse(day+'T'+t+'+05:30');
+  let now, codes, singles, batches, retryCode, scheduled;
+  class Clock extends Date {
+    constructor(...args) {super(...(args.length ? args : [now]));}
+    static now() {return now;}
+  }
+  const values=new Map([['UPSTOX_TOKEN','fixture']]);
+  const props={getProperty:k=>values.get(k),setProperty:(k,v)=>values.set(k,v)};
+  const ctx=vm.createContext({Date:Clock,console:{log(){}},PropertiesService:{getScriptProperties:()=>props},
+    Utilities:{sleep:n=>now+=n,formatDate:()=>day},UrlFetchApp:{
+      fetchAll(requests){
+        batches++;
+        now+=1000;
+        return requests.map(({url},i)=>response(url,batches===1 ? codes[i] : 200));
+      },
+      fetch(url){singles++;now+=8000;return response(url,retryCode);}
+    }});
+  vm.runInContext(source,ctx);
+  function response(url,code) {
+    const key=new URL(url).searchParams.get('instrument_key');
+    const data=url.includes('/option/chain') ? [{underlying_key:key,expiry:day,strike_price:100,underlying_spot_price:100,
+      call_options:{instrument_key:'NSE_FO|1',option_greeks:{iv:14}},put_options:{instrument_key:'NSE_FO|2',option_greeks:{iv:16}}}]
+      : Object.fromEntries(key.split(',').map(k=>[k,{instrument_token:k,timestamp:now}]));
+    return {getResponseCode:()=>code,getContentText:()=>{now+=100;return JSON.stringify({status:'success',data});}};
+  }
+  ctx.save_=()=>'fixture';
+  ctx.minute_=()=>620;
+  ctx.marketWindow_=()=>scheduled || {closed:false};
+  ctx.catalogue_=()=>({day,indices:{NIFTY:{option_expiries:[day],futures:[]},BANKNIFTY:{option_expiries:[day],futures:[]}}});
+  function run(time,statuses,retry=200){
+    now=ms(time); codes=statuses; retryCode=retry; singles=batches=0;
+    return ctx.capture_('snapshot',true);
+  }
+  for(const [start,received] of [['10:14:54','10:14:55'],['15:29:54','15:29:55']]) {
+    const result=run(start,[503,200,200]);
+    assert.equal(result.status,'complete');
+    assert.equal(singles,1);
+    assert(Date.parse(result.records[0].retrieved_at)>=ms(received)+8000);
+    for(const rec of result.records.slice(1)) assert.equal(Date.parse(rec.chain_retrieved_at),ms(received));
+    const rows=Object.values(ctx.expiryMinuteUpdates_(props,result));
+    assert.equal(rows.length,2);
+    for(const value of rows) assert.deepEqual(JSON.parse(value).rows.find(Boolean),[ms(received),100,15]);
+  }
+  for(const [responses,expectedRetries] of [[[429,429,429],0],[[503,429,200],0],[[503,503,200],1]]){
+    const result=run('10:14:54',responses,429);
+    assert.equal(result.status,'partial');
+    assert.deepEqual([singles,batches],[expectedRetries,1]);
+    assert.equal(result.records.length,responses.filter(c=>c===200).length);
+  }
+  scheduled={dated:true,special:true,startMins:555,endMins:960};
+  assert.equal(run('15:30:00',[200]).records.length,1,'extended dated trading keeps the regular expiry cutoff');
+  scheduled.endMins=840;
+  assert.equal(run('14:00:00',[200]).records.length,1,'an early close also shortens the expiry');
+}
+
 // Reinstallation preserves the existing collector, removes legacy and duplicate
 // jobs, and a surviving watchdog restores a lost minute worker exactly once.
 {
@@ -438,6 +498,36 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
   const split=context.marketWindow_(new Date(ms('11:30')));
   assert.equal(split.windows.length,2);
   assert.deepEqual([555,600,601,689,690,750,751].map(min=>context.nfoSlot_(split,min)),[0,45,-1,-1,46,106,-1]);
+}
+
+// An annual holiday calendar cannot override a verified one-window early close.
+{
+  const day='2026-12-24', ms=t=>Date.parse(day+'T'+t+':00+05:30');
+  let now=ms('13:59'), queries=0;
+  class Clock extends Date {
+    constructor(...args) {super(...(args.length ? args : [now]));}
+    static now() {return now;}
+  }
+  const state=new Map([['MARKET_CALENDAR',JSON.stringify({year:'2026',closed:[],checked:day,special:{}})],
+    ['SCHEDULE_MODE','intraday'],['TRIGGER_CHECK_DAY',day]]);
+  const props={getProperty:k=>state.get(k),setProperty:(k,v)=>state.set(k,v),deleteProperty:k=>state.delete(k),
+    setProperties:obj=>Object.entries(obj).forEach(([k,v])=>state.set(k,v))};
+  const attempts=[],lock={waitLock(){},tryLock:()=>true,releaseLock(){}};
+  const ctx=vm.createContext({Date:Clock,PropertiesService:{getScriptProperties:()=>props},
+    LockService:{getScriptLock:()=>lock,getUserLock:()=>lock},
+    Utilities:{formatDate:(d,z,f)=>({u:'4',H:new Date(+d+19800000).getUTCHours(),m:new Date(+d+19800000).getUTCMinutes()})[f]??day},
+    UrlFetchApp:{fetch:url=>{
+      queries++;
+      assert(url.endsWith('/market/timings/'+day));
+      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'success',data:[
+        {exchange:'NFO',start_time:ms('09:15'),end_time:ms('14:00')}]})};
+    }}});
+  vm.runInContext(source,ctx);
+  ctx.capture_=()=>{attempts.push(now);return {status:'complete'};};
+  for(const time of ['13:59','14:00','14:01','15:45']){now=ms(time);ctx.scheduledCapture();}
+  assert.equal(queries,1);
+  assert.equal(ctx.marketWindow_(new Date(now)).endMins,840);
+  assert.deepEqual(attempts,[ms('13:59'),ms('14:00')]);
 }
 
 // Retry an interrupted batch once inside its minute. Do not multiply successful,
