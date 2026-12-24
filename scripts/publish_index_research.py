@@ -22,7 +22,7 @@ from scripts.public_artifact import fetch_json
 from scripts.publish_chart_history import daily_chart_history
 from scripts.publish_index_pilot_history import KEYS
 from scripts.publish_live_state import build_catalog, verify_forecast_availability, withhold_provisional_forecasts
-from scripts.refresh_forecasts import attach_surface_references, fetch
+from scripts.refresh_forecasts import attach_surface_references, fetch, restore_completed_close
 from scripts.surface_publication import publication
 from volatility_lab.core.market_calendar import (
     CALENDAR_REVISION, IST, LAST_SOURCED_HOLIDAY_YEAR, CalendarHorizonError,
@@ -30,6 +30,7 @@ from volatility_lab.core.market_calendar import (
 )
 from volatility_lab.forecasting.expiry_forecast import TERM_VERSION
 from volatility_lab.core.market_data import candles_to_frame
+from volatility_lab.core.vol_lib import validate_ohlc
 from volatility_lab.ingestion.snapshot_risk import closing_risk_history
 from volatility_lab.storage.unified_history import capture_surface
 
@@ -75,7 +76,7 @@ def exchange_listings(exchange, day):
     return result
 
 
-def daily_frame(symbol, through, archive, earliest_close=None):
+def daily_frame(symbol, through, archive, earliest_close=None, saved=None, digest=None):
     key = KEYS[symbol]
     if archive:
         manifest = json.loads((archive/"coverage.json").read_bytes())
@@ -99,6 +100,8 @@ def daily_frame(symbol, through, archive, earliest_close=None):
             bars = fetch(f"{base}intraday/{instrument}/days/1", {})["data"]["candles"]
             candles.extend(r for r in bars if r[0][:10] == str(through))
     frame = candles_to_frame(candles, through)
+    if not archive and frame.Date.iloc[-1].date() < through and saved is not None:
+        frame = restore_completed_close(validate_ohlc(frame), symbol, through, saved, digest).reset_index()
     frame.Date = pd.to_datetime(frame.Date).dt.strftime("%Y-%m-%d")
     if frame.Date.iloc[-1] != str(through) or len(frame) < 501:
         raise ValueError(f"Incomplete {symbol} closing history")
@@ -166,8 +169,14 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
     # This versioned baseline carries the verified Dhan backfill across Pages rebuilds.
     historical = {sym: [[day, iv] for day, iv, source in entry.get("atm_iv_history", [])
                         if source == "dhan_historical"] for sym, entry in baseline["indices"].items()}
+    # Keep one real completed bar per index in the existing private checkpoint.
+    # The previously published training digest must match before reuse.
+    forecast_closes = {}
     if checkpoint and checkpoint.is_file():
         cached = json.loads(checkpoint.read_bytes())
+        saved = cached.pop("forecast_closes", {})
+        if isinstance(saved, dict):
+            forecast_closes = {s: saved[s] for s in KEYS if s in saved}
         if cached.get("schema") == 1 and set(cached["indices"]) == set(KEYS) and cached["published_at"] > baseline.get("published_at", ""):
             baseline = cached
     try:
@@ -184,7 +193,7 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                 for entry in baseline["indices"].values()):
             raise ValueError("No dated secondary research publication to retain")
         baseline["calendar_status"] = f"Awaiting sourced {now.year} calendar"
-        return write_research(output, checkpoint, baseline, historical)
+        return write_research(output, checkpoint, baseline, historical, forecast_closes)
     try:
         refresh_marks(baseline, through)
     except (ValueError, KeyError, OSError, RuntimeError) as exc:
@@ -196,7 +205,10 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
         frames = {}
         for s in KEYS:
             dated = [date.fromisoformat(k[:10]) for k, v in baseline["marks"].items() if "_close" in k and s in v["rows"]]
-            frames[s] = pool.submit(daily_frame, s, through, archive, min(dated, default=through))
+            previous = baseline["indices"].get(s, {})
+            current = previous.get("forecast", {}).get("training_through") == str(through)
+            frames[s] = pool.submit(daily_frame, s, through, archive, min(dated, default=through),
+                                    forecast_closes.get(s) if current else None, previous.get("training_digest"))
         yields = {s: pool.submit(dividend, s, now) for s in KEYS}
         markets = {e: pool.submit(exchange_listings, e, now.date().isoformat()) for e in ("NSE", "BSE")}
         for sym, key in KEYS.items():
@@ -245,6 +257,7 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                         surface["close_history"] = fitted[sym]
                 entry["surface"] = surface
                 attach_surface_references({"forecasts": {sym: entry["forecast"]}}, {sym: surface} if surfaces else {})
+                forecast_closes[sym] = list(next(frame.tail(1).itertuples(index=False, name=None)))
                 baseline["indices"][sym] = entry
                 print(sym, through, len(frame)-1, "returns;", len(contracts), "listed expiries;", len(surfaces), "15:15 marks")
             except Exception as exc:
@@ -253,10 +266,10 @@ def build(output=OUTPUT, archive=None, checkpoint=None):
                     raise
     baseline["published_at"] = datetime.now(IST).isoformat()
     baseline.pop("calendar_status", None)
-    write_research(output, checkpoint, baseline, historical)
+    write_research(output, checkpoint, baseline, historical, forecast_closes)
 
 
-def write_research(output, checkpoint, baseline, historical):
+def write_research(output, checkpoint, baseline, historical, closes=None):
     captures = [(sym, row) for key, mark in baseline["marks"].items() if key.endswith("_1515")
                 for sym, row in mark["rows"].items() if sym in KEYS]
     for sym, rows in daily_chart_history(historical, captures, KEYS).items():
@@ -264,12 +277,14 @@ def write_research(output, checkpoint, baseline, historical):
     # Retained publications may predate the sourced-calendar requirement.
     for entry in baseline["indices"].values():
         withhold_provisional_forecasts(entry.get("forecast", {}).get("expiries", []))
+    baseline.pop("forecast_closes", None)
     text = json.dumps(baseline, separators=(",", ":"), allow_nan=False)
     output.with_suffix(".tmp").write_text(text, encoding="utf-8")
     output.with_suffix(".tmp").replace(output)
     if checkpoint:
         checkpoint.parent.mkdir(parents=True, exist_ok=True)
-        checkpoint.write_bytes(output.read_bytes())
+        private = dict(baseline, forecast_closes=closes or {})
+        checkpoint.write_text(json.dumps(private, separators=(",", ":"), allow_nan=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

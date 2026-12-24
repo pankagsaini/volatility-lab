@@ -1,11 +1,14 @@
 """Refresh completed broker candles and publish the daily EGARCH artifact."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from functools import cache
+from io import StringIO
 import json
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+from threading import Lock
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
@@ -27,7 +30,48 @@ from volatility_lab.forecasting.egarch import TRAINING_RETURNS  # noqa: E402
 KEYS = {'NIFTY': 'NSE_INDEX|Nifty 50', 'BANKNIFTY': 'NSE_INDEX|Nifty Bank'}
 
 
-def merge_candles(existing, candles, expected):
+def restore_completed_close(frame, symbol, expected, row, digest, *, full_history=False):
+    """Accept one previously published Upstox bar only if it reproduces the training input."""
+    if (not isinstance(row, list) or len(row) != 5 or row[0] != str(expected)
+            or any(type(price) not in (float, int) for price in row[1:])
+            or len(frame) < TRAINING_RETURNS or frame.index[-1].date() >= expected):
+        raise ValueError(f'{symbol} missing a completed session on {expected}. No matching saved close.')
+    last = pd.DataFrame([row], columns=['Date', 'Open', 'High', 'Low', 'Close'])
+    last['Date'] = pd.to_datetime(last.Date)
+    restored = validate_ohlc(pd.concat([frame.reset_index(), last], ignore_index=True))
+    training = restored.tail(TRAINING_RETURNS + 1)
+    if list(training.index.date) != sessions(training.index[0].date(), expected):
+        raise ValueError(f'{symbol} has a gap or unexpected session before {expected}.')
+    source = restored if full_history else training
+    raw = source.to_csv(date_format='%Y-%m-%d', lineterminator='\n').encode()
+    if text_digest(raw) != digest:
+        raise ValueError(f'{symbol} saved close does not reproduce the verified training data for {expected}.')
+    print(f'{symbol} {expected} verified the saved Upstox close against the prior training checksum.')
+    return restored
+
+
+def published_closes(expected, now):
+    """Read both existing publications once, only during a gap at the daily handover."""
+    from scripts.daily_candle_history import fetch_bundle
+    from scripts.retain_published_forecasts import forecast_fields
+    rank, forecasts, _, sources = forecast_fields(fetch_json('live_state.json', 4_000_000), now)
+    if rank[0] != expected:
+        raise ValueError(f'No verified publication for completed session {expected}.')
+    bundle = fetch_bundle()
+    if bundle['through'] != str(expected):
+        raise ValueError('Daily history and forecast dates differ.')
+    result = {}
+    for symbol in KEYS:
+        name = symbol.lower() + '_one_year.csv'
+        item = bundle['files'][name]
+        row = list(next(pd.read_csv(StringIO(item['csv'])).tail(1).itertuples(index=False, name=None)))
+        if item['sha256'] != sources[name] or row[-1] != forecasts[symbol]['closing_risk']['close']:
+            raise ValueError(f'{symbol} daily history differs from the published forecast.')
+        result[symbol] = row, sources[name]
+    return result
+
+
+def merge_candles(existing, candles, expected, *, symbol='Broker', previous=None):
     existing = validate_ohlc(existing)
     incoming = candles_to_frame(candles, expected)
     merged = pd.concat([existing.reset_index(), incoming]).drop_duplicates('Date', keep='last')
@@ -39,8 +83,11 @@ def merge_candles(existing, candles, expected):
     unexpected = set(merged.loc[str(first):].index.date) - set(required)
     if unexpected:
         raise ValueError(f'Unexpected daily bar on closed session {min(unexpected)}')
-    if merged.index[-1].date() != expected or any(pd.Timestamp(day) not in merged.index for day in required):
-        raise ValueError('Broker history is missing a completed session; retaining dated forecasts.')
+    missing = [day for day in required if pd.Timestamp(day) not in merged.index]
+    if missing == [expected] and previous is not None:
+        merged = restore_completed_close(merged, symbol, expected, *previous(symbol), full_history=True)
+    elif missing or merged.index[-1].date() != expected:
+        raise ValueError(f'{symbol} history is missing a completed session on {missing[0] if missing else expected}.')
     return merged.reset_index()
 
 
@@ -56,18 +103,29 @@ def fetch(url, params):
     return payload
 
 
-def refresh_daily_candles(data, expected, now=None):
+def refresh_daily_candles(data, expected, now=None, allow_published=False):
     completed = completed_session(now or datetime.now(IST))
     if expected > completed:
         raise ValueError('Cannot publish an unfinished exchange session.')
+    lock = Lock()
+
+    @cache
+    def prior():
+        return published_closes(expected, now or datetime.now(IST))
+
+    def previous(symbol):
+        with lock:
+            return prior()[symbol]
+
     with ThreadPoolExecutor(max_workers=len(KEYS)) as pool:
-        futures = [pool.submit(_refresh_index_candles, data, symbol, key, expected, completed)
+        futures = [pool.submit(_refresh_index_candles, data, symbol, key, expected, completed,
+                               previous if allow_published and expected == completed else None)
                    for symbol, key in KEYS.items()]
         for future in futures:
             future.result()
 
 
-def _refresh_index_candles(data, symbol, key, expected, completed):
+def _refresh_index_candles(data, symbol, key, expected, completed, previous=None):
     name = symbol.lower() + '_one_year.csv'
     existing = pd.read_csv(ROOT / 'volatility_lab/data' / name)
     start = pd.Timestamp(existing.Date.max()).date() - timedelta(days=7)
@@ -88,7 +146,7 @@ def _refresh_index_candles(data, symbol, key, expected, completed):
                 stamp = pd.Timestamp(bars[0][0])
                 if stamp.tzinfo is not None and stamp.tz_convert(IST).date() == expected:
                     candles.append(bars[0])
-    frame = merge_candles(existing, candles, expected)
+    frame = merge_candles(existing, candles, expected, symbol=symbol, previous=previous)
     frame.to_csv(data / name, index=False, date_format='%Y-%m-%d')
 
 
@@ -148,7 +206,7 @@ def refresh(now=None, candle_history=None):
         # Chart history can consume the same verified daily candles when the
         # independent live catalogue or forecast step is unavailable.
         def stage_candles():
-            refresh_daily_candles(data, expected, now)
+            refresh_daily_candles(data, expected, now, candle_history is not None)
             if candle_history is not None:
                 from scripts.daily_candle_history import write_bundle
                 write_bundle(data, candle_history)
