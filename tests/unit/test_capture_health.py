@@ -69,13 +69,17 @@ class TestTargets(unittest.TestCase):
         now = at("2026-12-07", "10:01")
         live, due = health.targets(now, regular)
         docs = documents(now, due["NFO"])
-        with patch.object(health.subprocess, 'check_output', return_value=b'["primary"]') as probe:
+        with patch.object(health.subprocess, 'check_output', return_value=b'[["primary","mixed"]]') as probe:
             issues = health.delivery_checks(docs, now, live)
             self.assertEqual(len(issues), 1)
             self.assertIn("primary", issues[0])
+            self.assertIn("mixed", issues[0])
             self.assertNotIn('GH_TOKEN', probe.call_args.kwargs['env'])
             self.assertEqual(health.delivery_checks(docs, now, due), [])
             self.assertEqual(probe.call_count, 1)
+        with patch.object(health.subprocess, 'check_output', return_value=b'[["primary","unknown detail"]]'):
+            with self.assertRaisesRegex(ValueError, "Invalid delivery check"):
+                health.delivery_checks(docs, now, live)
         docs["eod-chains.json"]["indices"]["NIFTY"]["as_of"] = "2026-12-04T09:15:00+05:30"
         self.assertIn("eod-chains.json NIFTY has an unverified closing time",
                       health.assess(docs, now, live, due))

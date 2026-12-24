@@ -152,6 +152,9 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#kpiExpMove').isVisible());
     assert(await page.locator('#phoneSymbol').isHidden());
     await page.waitForFunction(()=>Chart.getChart('regimeMainCanvas').scales.x.ticks.length > 4);
+    // A resized chart can settle before the compact media query event.
+    await page.waitForFunction(()=>document.querySelector('#activeExpirySelect option:checked')
+      ?.getAttribute('label') === null, null, {timeout:3000});
     assert.equal(await page.locator('#activeExpirySelect option:checked').getAttribute('label'),null);
     const captured=await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].brokerAtmIv);
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');

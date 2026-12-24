@@ -29,6 +29,27 @@ const slot=Date.parse('2026-12-18T09:20:00+05:30');
       serve(r=>{r.slot-=180000}),serve(r=>{r.symbol='wrong'}),serve(r=>{r.records=[]}),
       serve(r=>{r.records[0].chain_retrieved_at=view(slot-1000)})])await assert.rejects(validate(bad));
     await assert.rejects(checkGroup(group,context,serve(),()=>slot+180000));
+    for(const mode of ['recovered','repeated','rollback','invalid','far','aborted','tooSlow']){
+      let calls=0,waits=0,now=slot+55000;
+      const count=group==='primary'?2:3;
+      const get=serve(row=>{
+        const attempt=Math.floor(calls/count);
+        if(mode==='tooSlow' && !calls)now+=8000;
+        if(mode==='aborted' && !calls)throw Error('transport');
+        const first=(calls++%count)===0;
+        if((first && (!attempt||mode==='repeated')) || (attempt && mode==='rollback'))
+          row.slot-=mode==='far'?120000:60000;
+        if(attempt && mode==='invalid')row.records=[];
+      });
+      const work=checkGroup(group,context,get,()=>now,async delay=>{
+        assert.equal(delay,5100);waits++;now+=delay;
+      });
+      if(mode==='recovered')assert.equal(await work,'ok');
+      else await assert.rejects(work);
+      const retry=!['aborted','far','tooSlow'].includes(mode);
+      assert.equal(waits,Number(retry));
+      if(mode!=='aborted')assert.equal(calls,count*(1+Number(retry)));
+    }
   }
 }
 const make=(symbol,t=slot,end=slot+60000)=>JSON.stringify({
