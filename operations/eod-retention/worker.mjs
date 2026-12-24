@@ -89,9 +89,14 @@ export async function comparePart(env,info,now=Date.now){
   check(cache && symbols.every(s=>cache!==env[s]));
   const n=times.length,wide=lanes[0].includes(symbol),width=wide?9:3;
   check(n===1 || n===2);
-  // Limit even a corrupt minute. IN avoids scanning the gap of a split session.
-  const query=(base,columns,table,key,limit)=>base.prepare('SELECT '+columns+' FROM '+table+
-    ' WHERE minute IN ('+times.map(()=>'?').join(',')+') ORDER BY minute,'+key+' LIMIT '+(limit+1)).bind(...times);
+  // Use one contiguous primary-key range. Split sessions use two point
+  // lookups. IN can build a temporary index and charge extra D1 reads.
+  const query=(base,columns,table,key,limit)=>{
+    const select='SELECT '+columns+' FROM '+table+' WHERE minute';
+    const sql=n===1?select+'=?':times[1]===times[0]+minute?select+' BETWEEN ? AND ?':
+      select+'=? UNION ALL '+select+'=?';
+    return base.prepare(sql+' ORDER BY minute,'+key+' LIMIT '+(limit+1)).bind(...times);
+  };
   const meta=await db.batch([
     db.prepare('SELECT data FROM daily WHERE id=?').bind('d1-export/v1/'+day+'/'+clock(times[0])),
     query(db,'*','iv','expiry',2*n)
