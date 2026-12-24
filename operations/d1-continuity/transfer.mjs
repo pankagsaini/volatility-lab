@@ -1,8 +1,10 @@
 import {block,check,clock,get,minute,put,schedule,symbols} from './archive.mjs';
-import {authorize,manifest,upload,TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
+import {authorize,manifest,upload,DriveFailure,TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
 
 export const prefix='d1-export/v1/';
 const chunkSize=2;
+const stages=new Set(['source','drive_unconfirmed','response','listing','receipt',
+  'http_401','http_403','http_404','http_408','http_409','http_413','http_other']);
 
 export function readyParts(slots,index,now,limit) {
   check(Number.isSafeInteger(index)&&index>=0&&index<=slots.length,'Invalid cursor');
@@ -16,13 +18,15 @@ export function readyParts(slots,index,now,limit) {
 }
 
 export async function part(env,symbol,day,dates,times,cutoff,auth){
-  const {bytes,hash,stats}=await block(env,symbol,day,dates,times,cutoff);
+  const data=await block(env,symbol,day,dates,times,cutoff).catch(()=>null);
+  if(!data)return {archiveFailure:'source'};
+  const {bytes,hash,stats}=data;
   const name=day+'-'+symbol+'-'+clock(times[0])+'-'+hash+'.vl1';
   try{return {...await upload(auth,name,bytes,hash),stats};}
   catch(error){
     // Carry only a verified status across RPC. Never classify exception text.
     if(error instanceof TemporaryDriveError)return {driveRetry:error.code};
-    throw error;
+    return {archiveFailure:error instanceof DriveFailure?error.stage:'drive_unconfirmed'};
   }
 }
 
@@ -93,6 +97,7 @@ export async function writeIndex(db,symbol,day,hours,auth,now,limit,writePart,se
 
 export async function archive(env,runner,day,hours,now,catchUp=false,cursors) {
   const ready=[],failed=[],temporary=[];
+  const causes={};
   const clocks={};
   for(const symbol of symbols) {
     try {
@@ -104,7 +109,7 @@ export async function archive(env,runner,day,hours,now,catchUp=false,cursors) {
       const {slots}=clocks[segment]??=schedule(hours,day,symbol);
       const index=state?.next??0;
       if(index===slots.length||readyParts(slots,index,now,1).length)ready.push(symbol);
-    }catch{failed.push(symbol);}
+    }catch{failed.push(symbol);causes[symbol]='selection';}
   }
   if(ready.length){
     check(env.DRIVE,'Drive absent');
@@ -122,20 +127,24 @@ export async function archive(env,runner,day,hours,now,catchUp=false,cursors) {
     for(const [i,r] of work.entries()){
       if(r.status==='fulfilled' && temporaryDriveStatus(r.value?.driveRetry)){
         temporary.push(r.value.driveRetry);
+        causes[ready[i]]='http_'+r.value.driveRetry;
       }else if(r.status==='fulfilled' && (Number.isSafeInteger(r.value) && r.value>0 ||
         r.value==='verified'||r.value==='sealed'))continue;
       else if(r.status==='fulfilled' && (r.value==='busy'||r.value==='waiting')){
         contested=true;
         continue;
       }
+      // The private row accepts fixed categories only, even after an RPC error.
+      const stage=r.value?.archiveFailure;
       failed.push(ready[i]);
+      causes[ready[i]]??=stages.has(stage)?stage:'index_or_rpc';
     }
     // A competing writer is not evidence that a pending retry succeeded.
     if(contested && (temporary.length || (await get(env.NIFTY,'continuity/status'))?.retryAt))
       throw Error('Drive archive failed');
   }
   if(failed.length){
-    await put(env.NIFTY,'continuity/latest-error',{day,now,failed,...(temporary.length?{temporary}:{})});
+    await put(env.NIFTY,'continuity/latest-error',{day,now,failed,causes,...(temporary.length?{temporary}:{})});
     if(!catchUp && failed.length===temporary.length)throw new TemporaryDriveError(temporary[0]);
     throw Error('Drive archive failed');
   }
