@@ -371,7 +371,7 @@ console.log('Pilot passed: five market-session slots, all three indices, private
 
 // Charge watchdog failures, successes and early returns exactly once through the shared lock.
 {
-  const check=context.checkPilotContinuity_, dayAt=context.pilotDay_;
+  const check=context.checkPilotContinuity_, worker=context.captureSessionWorker_;
   now=Date.parse('2026-12-15T06:00:00+05:30');
   props.delete('MINUTE_RUNTIME');
   context.checkPilotContinuity_=()=>{assert(!stateLocked);now+=4500;};
@@ -381,11 +381,50 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   assert.throws(()=>context.recoverPilotSchedule(),/watchdog failed/);
   assert.equal(status().runtime_used_ms,6250);
   context.checkPilotContinuity_=check;
-  context.pilotDay_=at=>{now+=100;return dayAt(at);};
+  context.captureSessionWorker_=(p,t)=>{now+=100;return worker(p,t);};
   context.captureSessionMinute();
-  context.pilotDay_=dayAt;
+  context.captureSessionWorker_=worker;
   assert.equal(status().runtime_used_ms,6350);
   assert(!stateLocked);
+}
+
+// Avoid a redundant schedule property read after the daily trigger check.
+// Split weekend hours and the shared runtime ledger remain in force.
+{
+  const savedTime=now, day='2026-12-19', at=t=>Date.parse(day+'T'+t+'+05:30');
+  const windows=[{start:at('07:00:00'),end:at('07:01:00')},{start:at('19:30:00'),end:at('19:33:00')}];
+  const bfo={start:windows[0].start,end:windows[1].end,windows};
+  const nfo={start:at('21:59:00'),end:at('22:00:00')};
+  const session={day,start:bfo.start,end:nfo.end,exchanges:{BFO:bfo,NFO:nfo}};
+  const values=new Map([['PILOT_TRIGGER_CHECK_DAY',day],['MINUTE_TIMING',JSON.stringify({day,session})]]);
+  const calls=[], captured=[], p={
+    getProperty:k=>{calls.push(k);return values.get(k);},
+    setProperty:(k,v)=>values.set(k,v)
+  };
+  const save=context.saveSessionCapture_;
+  context.saveSessionCapture_=(q,s,started)=>captured.push(started);
+  try {
+    for(const t of ['00:00:00','06:59:59','22:01:00','23:59:59']) {
+      calls.length=0;
+      context.captureSessionWorker_(p,now=at(t));
+      assert.equal(calls.length,0);
+    }
+    for(const t of ['07:02:00','09:15:00','19:34:00','21:58:59']) {
+      calls.length=0;
+      context.captureSessionWorker_(p,now=at(t));
+      assert.deepEqual(calls,['PILOT_RUN','PILOT_TRIGGER_CHECK_DAY','MINUTE_TIMING']);
+    }
+    assert.equal(captured.length,0);
+    const regular=['07:00:00','07:01:59','19:30:00','19:33:59','21:59:00','22:00:59'];
+    for(const t of regular) context.captureSessionWorker_(p,now=at(t));
+    assert.deepEqual(captured,regular.map(at));
+    values.set('PILOT_RUN',JSON.stringify({first:at('19:31:00')}));
+    context.captureSessionWorker_(p,now=at('19:31:20'));
+    assert.equal(captured.length,regular.length);
+  } finally {
+    context.saveSessionCapture_=save;
+    now=savedTime;
+  }
 }
 
 // Preserve the full rolling charge through every minute, without double-billing

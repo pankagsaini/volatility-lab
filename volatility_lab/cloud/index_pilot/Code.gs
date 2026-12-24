@@ -12,8 +12,8 @@ function pilotDay_(millis) {
   return Utilities.formatDate(new Date(millis), 'Asia/Kolkata', 'yyyy-MM-dd');
 }
 
-function brokerBatch_(requests, allowMissing = false) {
-  const token = PropertiesService.getScriptProperties().getProperty('UPSTOX_TOKEN')?.trim();
+function brokerBatch_(requests, allowMissing = false, props = PropertiesService.getScriptProperties()) {
+  const token = props.getProperty('UPSTOX_TOKEN')?.trim();
   if (!token) throw new Error('Set UPSTOX_TOKEN in this project');
   const responses = UrlFetchApp.fetchAll(requests.map(({path, params}) => {
     const query = Object.entries(params || {}).map(([k,v]) => k + '=' + encodeURIComponent(v)).join('&');
@@ -62,8 +62,7 @@ function commonSession_(rows, day) {
   return windows.length ? {day, exchanges, start:Math.min(...windows.map(w=>w.start)), end:Math.max(...windows.map(w=>w.end))} : null;
 }
 
-function pilotCatalogue_(day) {
-  const props = PropertiesService.getScriptProperties();
+function pilotCatalogue_(day, props = PropertiesService.getScriptProperties()) {
   const previous = JSON.parse(props.getProperty('PILOT_CATALOGUE') || 'null');
   if (previous && previous.day === day && Object.keys(previous.indices).length === Object.keys(PILOT_INDEX).length) return previous;
   const indices = {};
@@ -96,8 +95,8 @@ function pilotCatalogue_(day) {
   return result;
 }
 
-function pilotFolder_() {
-  const id = PropertiesService.getScriptProperties().getProperty('CAPTURE_FOLDER_ID') ||
+function pilotFolder_(props = PropertiesService.getScriptProperties()) {
+  const id = props.getProperty('CAPTURE_FOLDER_ID') ||
     (typeof DEPLOYED_CAPTURE_FOLDER !== 'undefined' ? DEPLOYED_CAPTURE_FOLDER : null);
   const folder = DriveApp.getFolderById(id);
   const email = user => String(user?.getEmail() || '').trim().toLowerCase();
@@ -291,8 +290,8 @@ function pilotState_(props, action) {
 
 function saveSessionCapture_(props, session, started) {
   let folder;
-  try { folder = pilotFolder_(); } catch (_) { throw new Error('Capture folder unavailable or sharing mismatch'); }
-  const report = pilotSnapshot_(session);
+  try { folder = pilotFolder_(props); } catch (_) { throw new Error('Capture folder unavailable or sharing mismatch'); }
+  const report = pilotSnapshot_(session,props);
   const captured = Date.parse(report.retrieved_at);
   const closes = Object.entries(session.exchanges || {}).filter(([,w]) => started >= w.end && captured < w.end+60000);
   const close = started >= session.end;
@@ -526,16 +525,20 @@ function captureSessionMinute() {
 }
 
 function captureSessionWorker_(props, started) {
-  const day = pilotDay_(started);
-  const midnight = Date.parse(day+'T00:00:00+05:30');
-  const minute = Math.floor((started-midnight)/60000);
+  // Reuse the existing outer window only. Compute India Standard Time without
+  // a service call and keep the locked runtime charge on every return.
+  const slot = Math.floor(started/60000);
+  const minute = (slot+330)%1440;
   if (minute < 420 || minute > 22*60) return;
+  const day = new Date(started+330*60000).toISOString().slice(0,10);
+  const midnight = (slot-minute)*60000;
   const run = JSON.parse(props.getProperty('PILOT_RUN') || 'null');
   if (run && started < run.first + PILOT_SAMPLES*60000) return;
-  const slot = Math.floor(started/60000);
   let claimed = false;
   try {
-    if (props.getProperty('MINUTE_SCHEDULE') === 'enabled' && props.getProperty('PILOT_TRIGGER_CHECK_DAY') !== day) {
+    // After the daily check succeeds, the scheduler setting is irrelevant
+    // to this branch. Continue to read the current exchange timetable.
+    if (props.getProperty('PILOT_TRIGGER_CHECK_DAY') !== day && props.getProperty('MINUTE_SCHEDULE') === 'enabled') {
       const setup = LockService.getUserLock();
       if (setup.tryLock(100)) {
         try {
@@ -631,9 +634,9 @@ function pilotTrade_(quote, stamp) {
   return {ltp:quote.last_price, last_trade_time:quote.last_trade_time};
 }
 
-function pilotSnapshot_(session) {
+function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()) {
   const indices = {}, chains = [], started = Date.now();
-  for (const [sym, scope] of Object.entries(pilotCatalogue_(session.day).indices)) {
+  for (const [sym, scope] of Object.entries(pilotCatalogue_(session.day,props).indices)) {
     const window = session.exchanges?.[sym === 'SENSEX' ? 'BFO' : 'NFO'] || (!session.exchanges && session);
     if (!pilotPeriod_(window,started)) continue;
     // BSE 20261125-25 and NSE/FAOP/77356: expiring contracts stop before the segment closes.
@@ -647,14 +650,13 @@ function pilotSnapshot_(session) {
   }
   if (!chains.length) throw new Error('No trading index contracts');
   const rows = brokerBatch_(chains.map(({sym,expiry}) => ({path:'option/chain',
-    params:{instrument_key:PILOT_INDEX[sym],expiry_date:expiry}})), true);
+    params:{instrument_key:PILOT_INDEX[sym],expiry_date:expiry}})), true, props);
   const chainStamp = new Date().toISOString();
   const keys = new Set([...Object.values(PILOT_INDEX), 'NSE_INDEX|India VIX']);
   const previous = {};
   const archives = new Map();
   for (const {sym, expiry} of chains) {
     if (expiry !== session.day) continue;
-    const props = PropertiesService.getScriptProperties();
     try {
       const latest = JSON.parse(props.getProperty('LATEST_'+sym) || props.getProperty('LATEST_PILOT') || 'null');
       if (!latest || pilotDay_(Date.parse(latest.stamp)) !== session.day) continue;
@@ -718,7 +720,7 @@ function pilotSnapshot_(session) {
     batch.push(key);
   }
   if (batch.length) batches.push(batch);
-  const blocks = brokerBatch_(batches.map(group => ({path:'market-quote/quotes', params:{instrument_key:group.join(',')}})), true);
+  const blocks = brokerBatch_(batches.map(group => ({path:'market-quote/quotes', params:{instrument_key:group.join(',')}})), true, props);
   const quotes = Object.assign({}, ...blocks);
   const byKey = new Map();
   for (const q of Object.values(quotes)) {

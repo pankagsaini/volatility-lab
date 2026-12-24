@@ -591,7 +591,12 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
         report += f" Pending for {latest}: {', '.join(sorted(remaining))}."
         # Progress is distinct from a completion or exhausted-retries receipt.
         # It never suppresses the next eligible watchdog attempt.
-        if (latest and latest != today and output and not problems and not incomplete
+        # Exhausted peers cannot certify history, but do not invalidate
+        # a capped checkpoint saved for other instruments on this date.
+        exhausted = sorted(sym for day, sym in incomplete if day == latest)
+        if exhausted:
+            report += f" Incomplete for {latest}: {', '.join(exhausted)}. No history certification."
+        if (latest and latest != today and output and not problems
                 and latest_requested and (budget[0] <= 0 or "window" in blocked
                                           or time.monotonic() >= deadline)):
             with open(output, "a", encoding="utf8") as out:
