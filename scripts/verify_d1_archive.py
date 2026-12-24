@@ -10,8 +10,10 @@ import re
 
 if __package__:
     from . import snapshot_books as books
+    from .retention_proof import key_proof
 else:
     import snapshot_books as books
+    from retention_proof import key_proof
 
 IST = timezone(timedelta(hours=5, minutes=30))
 KEYS = {"NIFTY": "NSE_INDEX|Nifty 50", "BANKNIFTY": "NSE_INDEX|Nifty Bank",
@@ -219,6 +221,8 @@ def _verify(path, expected_sha256):
         times.extend(chunk["times"])
         require(times == slots[:len(times)])
         stats = inspect_chunk(chunk, payload, depth, evidence)
+        if "k2" in receipt:
+            require(receipt["k2"] == key_proof(chunk["times"], cutoff, catalogue, stats))
         count += len(chunk["entries"])
         paired += stats["front"]
         full += stats["full"]

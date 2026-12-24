@@ -30,6 +30,8 @@ const dates=[day,'2026-12-22','2026-12-29'];
   db.prepare('INSERT INTO daily VALUES(?,?)').run('listed/2026-12-14',JSON.stringify(dates));
   assert.deepEqual(await omittedDates(env.NIFTY,dates.slice(1),listed,cutoff-1),[day]);
   assert.deepEqual(await omittedDates(env.NIFTY,dates.slice(1),listed,cutoff),[]);
+  assert.deepEqual(await omittedDates(env.NIFTY,dates.slice(0,2),listed,cutoff-1),[dates[2]]);
+  assert.deepEqual(await omittedDates(env.NIFTY,[day,'2026-12-21',dates[1]],listed,cutoff-1),[]);
   assert.deepEqual(await omittedDates(env.NIFTY,[...dates,'2027-01-26'],listed,cutoff-1),[]);
   assert.deepEqual(await omittedDates(env.NIFTY,[day,'2026-12-21',dates[2]],listed,cutoff-1),[dates[1]]);
   db.prepare('DELETE FROM daily WHERE id=?').run('listed/2026-12-14');
@@ -110,7 +112,8 @@ try {
   assert.throws(()=>validate({...rows('SENSEX')[0],atm:9999},'SENSEX',day),/ATM mismatch/);
   assert.throws(()=>recover(day,'10:35','10:04',read),/Invalid range/);
   now+=5000;
-  await run();
+  // A replay cannot attest to the original receipt without reading it.
+  await assert.rejects(run(),/incomplete/);
   assert.equal(seen.length,26,'reuse the same dated exchange hours and contract listings');
   assert.equal(rows('SENSEX').length,2,'a duplicate event cannot overwrite an existing receipt');
   now+=60000; outage=true; invalidIV=true;
@@ -146,7 +149,7 @@ try {
   assert.equal(market(special,time('18:01:00')).cutoff,special[0][1]);
   assert.equal(market([[time('09:15:00'),time('11:00:00')],[time('12:00:00'),time('13:00:00')]],time('11:15:00')),null);
   assert.deepEqual(hours([],day),{NFO:[],BFO:[]});
-  now=time('11:00:00');
+  now=time('11:00:01'); // Fixture quote timestamps are 300 ms before receipt.
   const session=market(hours(periods,day).NFO,now);
   const check=(d,received=now)=>observation(d,'NIFTY',day,now,received,session);
   const data=quotes(indices.NIFTY,day);
@@ -202,6 +205,37 @@ try {
     assert.equal(await saveOnce(stmt),42);
     assert.equal(commits,2);
     await assert.rejects(saveOnce({run(){throw Error('bad schema');}}),/bad schema/);
+    // An empty or stale index must remain in the raw response but fail
+    // the capture check. Stale futures alone must not discard the index.
+    const sampleSession=market(hours(periods,day).NFO,now);
+    for(const [clock,mode] of [['11:04:02','empty'],['11:05:02','stale'],['11:06:02','future']]){
+      now=time(clock);
+      const s='BANKNIFTY', slot=minuteOf(now);
+      globalThis.fetch=async(url,opts)=>{
+        const res=await getStub(url,opts);
+        if(!url.includes('market-quote/quotes'))return res;
+        const {data}=await res.json();
+        if(data[0].instrument_token!==indices[s])return Response.json({status:'success',data});
+        if(mode==='empty')return Response.json({status:'success',data:{}});
+        data[mode==='stale'?0:2].timestamp=String(slot-1);
+        return Response.json({status:'success',data});
+      };
+      assert.equal(await captureIndex(env,s,slot,sampleSession,(...args)=>captureChain(env,...args)),mode==='future');
+      assert.equal(rows(s,"SELECT * FROM books WHERE label='reference' AND minute="+slot).length,1);
+      assert.equal(rows(s,'SELECT * FROM iv WHERE minute='+slot).length,2);
+    }
+    globalThis.fetch=getStub;
+    now=time('11:07:02');
+    missingBack=true;
+    const s='MIDCPNIFTY', back=dates[1], t=minuteOf(now);
+    dbs[s].exec("CREATE TRIGGER reject_iv BEFORE INSERT ON iv WHEN NEW.expiry='"+back+"' BEGIN SELECT RAISE(FAIL,'write failed'); END");
+    assert.equal(await captureChain(env,s,back,t,sampleSession,true,false),false);
+    dbs[s].exec('DROP TRIGGER reject_iv');
+    now+=60000;
+    assert.equal(await captureChain(env,s,back,minuteOf(now),sampleSession,true,false),'unpriced');
+    missingBack=false;
+    assert.equal(await captureChain(env,s,back,minuteOf(now),sampleSession,true,false),false);
+    assert.equal(rows(s,'SELECT call_iv FROM iv WHERE minute='+minuteOf(now))[0].call_iv,null);
     // Protect the initial raw chain. A second timed receipt may supply
     // missing IV only at the same ATM with both original instrument keys.
     for (const [clock,change,success,attempts] of [

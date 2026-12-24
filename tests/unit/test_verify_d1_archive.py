@@ -96,6 +96,22 @@ def test_private_d1_archive_verification(tmp_path):
         verify(manifest)
 
 
+def test_keyed_receipt_matches_restored_header(tmp_path):
+    manifest, _ = fixture(tmp_path)
+    doc = json.loads(manifest.read_bytes())
+    for mask in (3, 1):
+        doc["files"][0]["k2"] = f"0915/0915/2026-12-22/{mask}"
+        raw = json.dumps(doc).encode()
+        digest = sha256(raw).hexdigest()
+        path = tmp_path / f"2026-12-17-NIFTY-manifest-{digest}.json"
+        path.write_bytes(raw)
+        if mask == 3:
+            assert verify(path, digest)["full"] == 1
+        else:
+            with pytest.raises(ValueError):
+                verify(path, digest)
+
+
 def test_missing_side_is_an_honest_gap(tmp_path):
     manifest, _ = fixture(tmp_path, 'honest_gap')
     result = verify(manifest)

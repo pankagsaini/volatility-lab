@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {route,cleanChain,reference} from '../../operations/desk-reader/latest.mjs';
+import {route,cleanChain,reference,latest} from '../../operations/desk-reader/latest.mjs';
+import {gzipSync} from 'node:zlib';
 import {indices} from '../../operations/iv-backup/capture.mjs';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
@@ -67,6 +68,28 @@ for(const [group,names] of Object.entries(reader.groups)){
   assert.equal(fallback.google,true);
 }
 console.log('All five indices passed source, age, session, allowlist, redaction and Google fallback tests.');
+
+// Futures discovery can return fewer than three confirmed contracts,
+// leaving no cached catalogue. Never project an unverified future.
+{
+  const s='BANKNIFTY', id=indices[s], at=slot+100;
+  let previous=[expiry,'2027-01-25'];
+  const daily={['hours/'+day]:{NFO:[[slot,slot+60000]]},['listed/'+day]:[expiry]};
+  const book={contracts:[[id,'INDEX',null,null]],batches:[[slot,at,1,at]],
+    quotes:{[id]:{instrument_token:id,last_price:100,timestamp:at}}};
+  const db={prepare(sql){return {first:async()=>slot,bind:key=>({first:async()=>{
+    if(sql.includes('FROM books'))return {symbol:s,received_ms:at,body:gzipSync(JSON.stringify(book)).toString('hex')};
+    if(sql.includes('id>=?'))return JSON.stringify(previous);
+    return daily[key]?{data:JSON.stringify(daily[key])}:null;
+  }})};}};
+  const read=()=>latest({NIFTY:db,BANKNIFTY:db,EOD_BANKNIFTY:db},s,async()=>'{}',at);
+  const result=JSON.parse(await read());
+  assert.deepEqual(result.futures,[]);
+  assert.deepEqual(result.expiries,[expiry]);
+  assert.equal(result.quotes.data[id].last_price,100);
+  previous=[day,expiry];
+  await assert.rejects(read(),/Invalid evidence/);
+}
 
 for(const size of [250,251,252]){
   const data=[],contracts=[],quotes={};

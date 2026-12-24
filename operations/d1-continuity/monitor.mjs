@@ -1,6 +1,23 @@
 import {check,minute,dateIST,get,put,schedule} from './archive.mjs';
 import {streamTest} from './health.mjs';
 import {omittedDates} from '../iv-backup/capture.mjs';
+import {reference} from '../desk-reader/latest.mjs';
+import {gunzipSync} from 'node:zlib';
+import {Buffer} from 'node:buffer';
+
+function referenceReady(row,symbol,slot){
+  if(!(row?.fresh>0 && row.fresh<=row.received && row.received<=row.expected))return false;
+  if(row.fresh===row.expected)return true;
+  // A fresh future cannot stand in for the cash index. Only a partial
+  // batch needs its small payload decoded, using the desk's clock checks.
+  try{
+    const book=JSON.parse(gunzipSync(Buffer.from(row.partial,'hex'),{maxOutputLength:1000000}).toString());
+    const last=book.batches.at(-1);
+    book.at=last[3]??last[1];
+    reference(book,symbol,[],slot);
+    return true;
+  }catch{return false;}
+}
 export async function inspect(env,symbol,day,hours,now,catalogue){
   const {slots,cutoff}=schedule(hours,day,symbol);
   const last=now-2*minute;
@@ -12,7 +29,7 @@ export async function inspect(env,symbol,day,hours,now,catalogue){
   const index=env['EOD_'+symbol];
   const rows=await index.prepare("SELECT minute,expiry FROM chains WHERE minute BETWEEN ? AND ?")
     .bind(times[0],last).all();
-  const books=await index.prepare("SELECT minute,label,expected,received,fresh,usable FROM books WHERE minute BETWEEN ? AND ?")
+  const books=await index.prepare("SELECT minute,label,expected,received,fresh,usable,CASE WHEN label='reference' AND fresh>0 AND fresh<expected THEN hex(payload) END AS partial FROM books WHERE minute BETWEEN ? AND ?")
     .bind(times[0],last).all();
   const depth=[],empty=[],missing=[];
   for(const t of times){
@@ -20,7 +37,9 @@ export async function inspect(env,symbol,day,hours,now,catalogue){
     const chains=new Set(rows.results.filter(r=>r.minute===t).map(r=>r.expiry));
     const groups=new Map(books.results.filter(r=>r.minute===t).map(r=>[r.label,r]));
     const paired=result.results.some(r=>r.minute===t && r.expiry===listed[0] && r.call_iv>0 && r.put_iv>0);
-    if(!listed.length||!paired||!groups.has('reference')||!listed.every(d=>chains.has(d)&&groups.has(d)))missing.push(t);
+    const back=listed.length<2 || result.results.some(r=>r.minute===t && r.expiry===listed[1]);
+    if(!listed.length||!paired||!back||!referenceReady(groups.get('reference'),symbol,t)||
+      !listed.every(d=>chains.has(d)&&groups.has(d)))missing.push(t);
     // A liquid reference or later expiry cannot mask an empty front book.
     // Distant unpriced groups are reported separately and do not page the owner.
     const front=groups.get(listed[0]);

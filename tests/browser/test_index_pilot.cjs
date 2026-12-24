@@ -80,6 +80,36 @@ for (const file of fs.readdirSync(project).filter(name=>name.endsWith('.gs')).so
   assert.doesNotMatch(source, /(?:\|\||&&|\?\?)=/, 'Apps Script rejects logical assignment');
   vm.runInContext(source,context,{filename:file});
 }
+// New-format archives can outlive the writer during a rollback. Every reader
+// must suppress the private envelope and books from the discarded symbol.
+{
+  const day='2026-12-04', stamp=day+'T15:15:03+05:30';
+  const cash=keys.FINNIFTY, spot='NSE_FO|accepted', raw='BSE_FO|discarded', future='NSE_FO|future';
+  const chain={label:'FINNIFTY|'+expiry,data:[{call_options:{instrument_key:spot}}]};
+  const packet={day,status:'partial',retrieved_at:stamp,
+    catalogue:{indices:{FINNIFTY:{option_expiries:[expiry],futures:[{instrument_key:future}]}}},
+    archive_only:{records:[{label:'SENSEX|'+day,data:[{call_options:{instrument_key:raw}}]}]},
+    records:[chain,{label:'quotes',data:Object.fromEntries(
+      [cash,spot,future,keys.SENSEX,raw].map((k,i)=>['quote'+i,{instrument_token:k}]))}]};
+  const start=files.length, pointer=JSON.stringify({id:''+(start+1),stamp});
+  const saved=new Map(props);
+  try {
+    files.push(JSON.stringify(packet));
+    for(const key of ['LATEST_PILOT','LATEST_FINNIFTY','RESEARCH_MARK_'+day+'_1515']) props.set(key,pointer);
+    for(const parameter of [{},{action:'latest'},{action:'last',symbol:'FINNIFTY'},{action:'mark',key:day+'_1515'},{action:'other'}]){
+      const row=context.doGet({parameter});
+      assert(!Object.hasOwn(row,'archive_only'));
+      assert.deepEqual(row.records[0],chain);
+      assert.deepEqual(Object.values(row.records[1].data).map(q=>q.instrument_token),[cash,spot,future]);
+    }
+    assert.deepEqual(JSON.parse(files.at(-1)),packet);
+  } finally {
+    props.clear();
+    for(const [k,v] of saved) props.set(k,v);
+    files.length=start;
+  }
+}
+
 const status = ()=>context.doGet({parameter:{action:'status'}});
 const editor = {getEmail:()=> 'Named.Editor@Example.Invalid'};
 folder.getEditors=()=>[editor];

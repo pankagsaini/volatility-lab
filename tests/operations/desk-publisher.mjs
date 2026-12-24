@@ -1,7 +1,36 @@
 import {strict as assert} from 'node:assert';
+import {checkGroup} from '../../scripts/check_static_feed.cjs';
 import worker,{target,project,publish,refresh,names} from '../../operations/desk-reader/publisher.mjs';
 
 const slot=Date.parse('2026-12-18T09:20:00+05:30');
+// Exercise the same public read path the health job uses, entirely offline.
+{
+  const context={due:{NFO:slot,BFO:slot},listing:{}};
+  const view=t=>new Date(t).toISOString();
+  const keys={NIFTY:'NSE_INDEX|Nifty 50',BANKNIFTY:'NSE_INDEX|Nifty Bank',
+    SENSEX:'BSE_INDEX|SENSEX',FINNIFTY:'NSE_INDEX|Nifty Fin Service',MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
+  const expiry='2026-12-29';
+  for(const s of Object.keys(keys))context.listing[s]={contracts:{[expiry]:{lot_size:10,weekly:false}}};
+  const serve=(corrupt=()=>{},cors='https://volatilitylab.in',status=200)=>async (url,opts)=>{
+    const symbol=url.split('/').at(-1),k=keys[symbol],t=view(slot+30000);
+    assert.equal(opts.headers.Origin,'https://volatilitylab.in');
+    assert.equal(opts.credentials,'omit');
+    const start=slot-300000,end=slot+60000;
+    const row={schema:1,via:'Cloudflare',symbol,day:'2026-12-18',slot,session:{start,end,windows:[{start,end}]},
+      expiries:[expiry],futures:[],quotes:{retrieved_at:t,data:{[k]:{instrument_token:k,timestamp:t,last_price:100}}},
+      records:[{label:symbol+'|'+expiry,retrieved_at:t,chain_retrieved_at:t,data:[{expiry,underlying_key:k}]}]};
+    corrupt(row);
+    return new Response(JSON.stringify(row),{status,headers:{'Access-Control-Allow-Origin':cors}});
+  };
+  for(const group of ['primary','secondary']){
+    const validate=get=>checkGroup(group,context,get,()=>slot+55000);
+    assert.equal(await validate(serve()),'ok');
+    for(const bad of [serve(undefined,'https://example.invalid'),serve(undefined,'*',503),
+      serve(r=>{r.slot-=180000}),serve(r=>{r.symbol='wrong'}),serve(r=>{r.records=[]}),
+      serve(r=>{r.records[0].chain_retrieved_at=view(slot-1000)})])await assert.rejects(validate(bad));
+    await assert.rejects(checkGroup(group,context,serve(),()=>slot+180000));
+  }
+}
 const make=(symbol,t=slot,end=slot+60000)=>JSON.stringify({
   schema:1,via:'Cloudflare',symbol,day:'2026-12-18',slot:t,
   session:{start:slot-300000,end,windows:[]},records:[{chain_retrieved_at:'original',data:[{iv:null}]}]});

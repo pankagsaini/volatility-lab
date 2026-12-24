@@ -2,6 +2,7 @@
 import gzip
 import json
 from datetime import datetime, timedelta
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -65,6 +66,51 @@ def test_session_without_google_keeps_book_gaps(s, tmp_path, monkeypatch):
     assert info["completeSnapshotMinutes"] == 0
     assert info["missingReferenceMinutes"] and info["missingOptionBookMinutes"]
     assert saved[info["verifiedArchive"]]["minutes"][0][1][EXP]["chain"] == "D1"
+
+
+@pytest.mark.parametrize("change", [{}, {"shared": True}, {"ownedByMe": False}, {"trashed": True},
+                                    {"sha256Checksum": "0"*64}, {"size": "1"}])
+def test_identical_private_copies_across_pages_only(tmp_path, monkeypatch, change):
+    monkeypatch.setenv("VL_D1_ARCHIVE_FOLDER", "fixture")
+    monkeypatch.setattr(p, "existing_archive_token", lambda: "offline")
+    raw = json.dumps(dict(day=DAY, symbol="NIFTY", source="Upstox via Cloudflare", files=[])).encode()
+    digest = sha256(raw).hexdigest()
+    name = f"{DAY}-NIFTY-manifest-{digest}.json"
+    item = dict(id="b", name=name, size=str(len(raw)), sha256Checksum=digest, ownedByMe=True,
+                shared=False, trashed=False)
+    receipt = dict(hash=digest, size=len(raw), name=name)
+    state = dict(done=True, receipt=receipt)
+    db = SimpleNamespace(read=lambda *_: [{"data": json.dumps(state)}])
+
+    def get(url, params, **kwargs):
+        if params.get("alt") == "media":
+            assert url.endswith("/a")
+            return SimpleNamespace(status_code=200, content=raw)
+        page = dict(files=[dict(item, id="a", **change)]) if params["pageToken"] else dict(files=[item], nextPageToken="2")
+        return SimpleNamespace(status_code=200, json=lambda: page)
+
+    monkeypatch.setattr(p.requests, "get", get)
+    if change:
+        with pytest.raises(ValueError):
+            p.download(DAY, "NIFTY", db, tmp_path)
+    else:
+        assert p.download(DAY, "NIFTY", db, tmp_path)[0] == receipt
+
+
+def test_unpack_verifies_keyed_receipt_and_real_entry_groups():
+    times = [T, T+p.a.MIN]
+    header, payload = block("NIFTY", [EXP], times).split(b"\n", 1)
+    doc = json.loads(header)
+    for books in (0, 2):
+        stats = doc["stats"] = dict(expected=2, chains=2, books=books)
+        raw = json.dumps(doc).encode() + b"\n" + payload
+        receipt = dict(k2=p.key_proof(times, times[-1], [EXP], stats), stats=stats)
+        args = (raw, "NIFTY", DAY, [EXP], times[-1], times, receipt)
+        if books:
+            with pytest.raises(ValueError):
+                p.unpack(*args)
+        else:
+            assert len(p.unpack(*args)) == 2
 
 
 def test_wrong_day_or_times_rejected():

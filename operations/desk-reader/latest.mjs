@@ -138,8 +138,13 @@ export async function latest(env,symbol,read,now=Date.now()){
   const eligible=d=>d>day || (d===day && slot<cutoff);
   const expiries=dates.filter(eligible);
   check(expiries.length && expiries.length<=9);
-  check(!(await omittedDates(meta,expiries,{day,cutoff},slot)).length);
-  const futures=catalogue.filter(([,type,d])=>type==='FUT'&&eligible(d))
+  // The monitor reports a shorter tail. Only a gap before the last
+  // published expiry could promote or skip a known nearer contract.
+  const omitted=await omittedDates(meta,expiries,{day,cutoff},slot);
+  check(!omitted.some(d=>d<expiries.at(-1)));
+  // A partial futures discovery has no durable catalogue. Keep verified
+  // options and the cash index, without projecting any unverified futures.
+  const futures=(catalogue??[]).filter(([,type,d])=>type==='FUT'&&eligible(d))
     .map(([instrument_key,,expiry])=>({instrument_key,expiry}));
   const quotes=reference(book,symbol,futures,slot);
   const records=await Promise.all(expiries.map(d=>read(symbol,d,slot,cutoff)));
