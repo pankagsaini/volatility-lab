@@ -26,6 +26,18 @@ The [observer](../../.github/workflows/d1-retention.yml) checks all five symbols
 
 ## Offline archive comparison
 
+The read-only inventory and evening report also check that every key from
+each complete exported group is still present. The reports use the existing
+indexed reads. They cannot block a scheduled Worker or detect a replacement
+that preserves the key. The archive importer separately checks the original
+VL1 group counts against the actual entries, including older receipts.
+
+`guarded.mjs` is an isolated transaction test, excluded from the deployed
+Worker. Rebuilding the file and guarding every row in the same transaction
+would exceed the 400-read visit limit on a four-minute block with eight
+expiries, 196 receipt parts and two IV rows per minute. Keep this variant
+offline until both the budget and provider transaction behavior are verified.
+
 Use Node 24 with read-only, consistent SQLite snapshots of one index and the
 original Drive files. Supply the NIFTY metadata snapshot for exchange hours.
 Keep these sensitive files outside the repository.

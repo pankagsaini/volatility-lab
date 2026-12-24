@@ -140,16 +140,23 @@ def unpack(raw, sym, day, dates, cutoff, slots, receipt=None):
         result[t][key] = row
         offset += size
     a.check(offset == len(data))
-    if receipt is not None and "k2" in receipt:
+    if receipt is not None:
+        # Original sealed VL1 files predate k2. Check the contents of those
+        # files against both copies of the group counts as well.
         stats = receipt["stats"]
-        a.check(doc["stats"] == stats and receipt["k2"] == key_proof(slots, cutoff, dates, stats))
+        a.check(doc.get("stats") == stats and stats["expected"] == len(slots))
+        if "k2" in receipt:
+            a.check(receipt["k2"] == key_proof(slots, cutoff, dates, stats))
         complete = {"chain": 0, "book": 0}
         for t in slots:
             active = {d for d in dates if d > day or t < cutoff}
             for kind, expected in (("chain", active), ("book", active | {"reference"})):
                 found = {label for category, label in result[t] if category == kind}
-                a.check(found <= expected)
-                complete[kind] += found == expected
+                # Older exports may retain a same-day row after expiry.
+                # Preserve it without counting it toward active coverage.
+                extra = {day} if "k2" not in receipt and day in dates and t >= cutoff else set()
+                a.check(found <= expected | extra)
+                complete[kind] += expected <= found
         a.check(stats["chains"] == complete["chain"] and stats["books"] == complete["book"])
     for row in doc["iv"]:
         t, key = row["minute"], ("iv", row["expiry"])

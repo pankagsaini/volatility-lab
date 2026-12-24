@@ -41,7 +41,8 @@ def block(s, dates, times):
                          offset=len(data), size=len(payload)))
         data += payload
     return json.dumps(dict(schema=1, symbol=s, day=DAY, broker="Upstox", via="Cloudflare", times=times,
-                           dates=dates, cutoff=times[-1], entries=rows, iv=[])).encode()+b"\n"+data
+                           dates=dates, cutoff=times[-1], entries=rows, iv=[],
+                           stats=dict(expected=len(times), chains=len(times), books=0))).encode()+b"\n"+data
 
 
 @pytest.mark.parametrize("s", list(p.a.KEYS))
@@ -50,7 +51,7 @@ def test_session_without_google_keeps_book_gaps(s, tmp_path, monkeypatch):
     file = DAY+"-"+s+"-1544-test.vl1"
     def download(day, sym, db, folder):
         (folder/file).write_bytes(block(s, [EXP], times))
-        return {"hash": "h"}, dict(slots=times, files=[dict(name=file, stats=dict(expected=2))])
+        return {"hash": "h"}, dict(slots=times, files=[dict(name=file, stats=dict(expected=2, chains=2, books=0))])
     monkeypatch.setattr(p, "download", download)
     db = SimpleNamespace(catalogue=lambda *_: [EXP], read=lambda *_: [])
     saved = {}
@@ -97,20 +98,30 @@ def test_identical_private_copies_across_pages_only(tmp_path, monkeypatch, chang
         assert p.download(DAY, "NIFTY", db, tmp_path)[0] == receipt
 
 
-def test_unpack_verifies_keyed_receipt_and_real_entry_groups():
+@pytest.mark.parametrize("keyed", [True, False])
+def test_unpack_verifies_keyed_receipt_and_real_entry_groups(keyed):
     times = [T, T+p.a.MIN]
     header, payload = block("NIFTY", [EXP], times).split(b"\n", 1)
     doc = json.loads(header)
     for books in (0, 2):
         stats = doc["stats"] = dict(expected=2, chains=2, books=books)
         raw = json.dumps(doc).encode() + b"\n" + payload
-        receipt = dict(k2=p.key_proof(times, times[-1], [EXP], stats), stats=stats)
+        receipt = dict(stats=stats)
+        if keyed:
+            receipt["k2"] = p.key_proof(times, times[-1], [EXP], stats)
         args = (raw, "NIFTY", DAY, [EXP], times[-1], times, receipt)
         if books:
             with pytest.raises(ValueError):
                 p.unpack(*args)
         else:
             assert len(p.unpack(*args)) == 2
+
+
+def test_legacy_receipt_must_match_header_even_if_keys_are_present():
+    raw = block("NIFTY", [EXP], [T])
+    args = (raw, "NIFTY", DAY, [EXP], T, [T])
+    with pytest.raises(ValueError):
+        p.unpack(*args, {"stats": dict(expected=1, chains=1, books=0, full=1)})
 
 
 def test_wrong_day_or_times_rejected():
@@ -128,7 +139,7 @@ def test_missing_front_is_counted_without_rewriting_export(tmp_path, monkeypatch
     name = DAY+"-NIFTY-1544-test.vl1"
     def download(day, sym, db, folder):
         (folder/name).write_bytes(block(sym, [EXP], times))
-        return {"size": 3}, dict(slots=times, files=[dict(name=name, size=123, stats=dict(expected=2))])
+        return {"size": 3}, dict(slots=times, files=[dict(name=name, size=123, stats=dict(expected=2, chains=2, books=0))])
     monkeypatch.setattr(p, "download", download)
     db = SimpleNamespace(catalogue=lambda *_: [EXP], read=lambda *_: [])
     native = p.books.Original()

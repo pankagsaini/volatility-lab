@@ -111,16 +111,26 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
                                  for periods in calendar(now.date()).values() for start, end in periods):
         return None
     action = session_action(now, day, expected, read_receipt, list_runs, checked)
-    # A capped morning history pass must not be forgotten when the current
-    # session takes over. Give today's import and intraday pass first refusal.
-    yesterday = now.date() - timedelta(days=1)
-    if action or day != now.date() or yesterday < PROOF_FROM:
+    # A holiday or a midnight rollover must not strand the previous trading
+    # session. Prefer the latest session and consider only one earlier receipt.
+    # Reuse the two cached imports. No new poller or open-ended calendar scan.
+    if action or day <= PROOF_FROM or time(8, 30) <= now.time() < time(16, 30):
         return action
-    hours = calendar(yesterday)
+    lower = max(PROOF_FROM, day - timedelta(days=SCAN_DAYS))
+    candidates = {key for group in GROUPS for key, row in read_receipt(group).items()
+                  if lower.isoformat() <= key < day.isoformat() and row.get("digest")}
+    if not candidates:
+        return None
+    previous = date.fromisoformat(max(candidates))
+    if history_deferred(previous, now) or not any(
+            record.get("missingNativeRanges") for group in GROUPS
+            for record in read_receipt(group).get(previous.isoformat(), {}).get("coverage", {}).values()):
+        return None
+    hours = calendar(previous)
     prior = {s for symbols in GROUPS.values() for s in symbols
              if hours["BFO" if s == "SENSEX" else "NFO"]}
     if prior:
-        return session_action(now, yesterday, prior, read_receipt, list_runs, checked, prior=True)
+        return session_action(now, previous, prior, read_receipt, list_runs, checked, prior=True)
     return None
 
 
