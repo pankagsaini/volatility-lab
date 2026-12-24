@@ -296,7 +296,12 @@ def run():
     folder = Path(os.environ['RUNNER_TEMP'])
     prior = os.environ.get('PRIOR')
     base = predecessor(folder/'prior'/'report.json', target, int(prior)) if prior else None
-    result = observe(now, cron, Reader(), snapshot, usage, base)
+
+    def inspect(read, symbol, day):
+        # Both the day-two inventory and the evening baseline predate cleanup.
+        return snapshot(read, symbol, day, before=phase in ("inventory", "before"))
+
+    result = observe(now, cron, Reader(), inspect, usage, base)
     end = datetime.now(IST)
     check(plan(end, cron) == (phase, target))
     result.update(finished=end.isoformat(), run=int(os.environ['GITHUB_RUN_ID']))

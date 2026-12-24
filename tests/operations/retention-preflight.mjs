@@ -122,3 +122,54 @@ const incomplete=await fixture('NIFTY',4,3,160,true);
 await assert.rejects(incomplete.run(),/incomplete archive groups/);
 incomplete.close();
 console.log('PASS source, extra rows, substitutions, tampered catalogue, missing receipt, private bytes, partial groups, races and atomic rollback');
+
+// Run the exact two-minute conditional batch inside a local transaction.
+// Original IV remains in a separate database. No statement can target it.
+{
+  const {sealedBatch}=await import('../../operations/eod-retention/guarded.mjs');
+  for(const symbol of symbols){
+    const width=['NIFTY','SENSEX'].includes(symbol)?9:3;
+    const fixtureDay=await fixture(symbol,2,width);
+    const {meta,stage,parts}=fixtureDay;
+    const db={prepare:sql=>({bind:(...args)=>({sql,args:args.map(x=>x instanceof ArrayBuffer?Buffer.from(x):x)})})};
+    const info={symbol,day,dates:all.slice(0,width),times:[start,start+minute],expiryCutoff:start+minute,
+      cutoff:start+24*60*minute,file:parts[0]};
+    const read=(table,label,count='')=>stage.prepare('SELECT minute,'+label+',symbol,requested_ms,received_ms,'+
+      count+'hex(payload) AS body FROM '+table+' ORDER BY minute,'+label).all();
+    const iv=meta.prepare('SELECT * FROM iv ORDER BY minute,expiry').all();
+    const chains=read('chains','expiry'), books=read('books','label','expected,received,fresh,usable,');
+    const plan=await sealedBatch(db,info,iv,chains,books);
+    assert.equal(plan.length,4*(width*2+1));
+    const execute=()=>{
+      stage.exec('BEGIN');
+      try{
+        for(const {sql,args} of plan){
+          const q=stage.prepare('EXPLAIN QUERY PLAN '+sql).all(...args);
+          assert(q.some(r=>r.detail.includes('USING PRIMARY KEY')));
+          assert(!q.some(r=>/SCAN (chains|books)/.test(r.detail)));
+          const stmt=stage.prepare(sql);
+          if(sql.startsWith('SELECT'))assert.equal(stmt.get(...args).verified,1);
+          else assert.equal(stmt.run(...args).changes,1);
+        }
+        stage.exec('COMMIT');
+      }catch(e){stage.exec('ROLLBACK');throw e;}
+    };
+    const last=books.at(-1);
+    const where=' WHERE minute=? AND label=?',params=[last.minute,last.label];
+    const body=Buffer.from(last.body,'hex');body[body.length-1]^=1;
+    stage.prepare('UPDATE books SET payload=?'+where).run(body,...params);
+    assert.throws(execute,/malformed JSON/);
+    assert.equal(read('chains','expiry').length,chains.length);
+    await assert.rejects(sealedBatch(db,info,iv,chains,read('books','label','expected,received,fresh,usable,')),/differ/);
+    stage.prepare('UPDATE books SET payload=?'+where).run(Buffer.from(last.body,'hex'),...params);
+    stage.prepare('UPDATE books SET usable=0'+where).run(...params);
+    assert.throws(execute,/malformed JSON/);
+    stage.prepare('UPDATE books SET usable=?'+where).run(last.usable,...params);
+    execute();
+    assert.equal(read('chains','expiry').length,0);
+    assert.equal(read('books','label').length,0);
+    assert.deepEqual(meta.prepare('SELECT * FROM iv ORDER BY minute,expiry').all(),iv);
+    assert.throws(execute,/malformed JSON/);
+    fixtureDay.close();
+  }
+}

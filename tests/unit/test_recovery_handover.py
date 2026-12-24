@@ -156,6 +156,49 @@ def test_current_session_first_and_no_duplicate_or_incomplete_loops():
         assert decide(rows, "18:00", checked={today, result}) is None
 
 
+def test_previous_trading_day_resumes_across_midnight_and_weekend():
+    rows = inventories()
+    prove(rows)
+    def run(now, recent=False, finished=False):
+        history = [completed()]
+        if recent:
+            history[0]["updated_at"] = (now - watch.timedelta(minutes=29)).isoformat()
+        return watch.decide(now, rows.__getitem__, lambda w: history if w == watch.RECOVERY else [],
+                            hours, lambda key, _: finished)
+    for when in (at("00:50", "2026-12-19"), at("19:05", "2026-12-20")):
+        assert run(when) == (watch.RECOVERY, DAY)
+        assert run(when, recent=True) is None
+        assert run(when, finished=True) is None
+    assert run(at("09:15", "2026-12-19")) is None
+    # Missing receipts never manufacture a previous session or a historic import.
+    del rows["secondary"][DAY]
+    assert run(at("18:05", "2026-12-19")) is None
+
+
+def test_no_extra_calendar_lookup_for_an_intact_session():
+    rows = inventories()
+    for entries in rows.values():
+        for item in entries[DAY]["coverage"].values():
+            item["missingNativeRanges"] = []
+    calendar = Mock(side_effect=hours)
+    assert watch.decide(at("18:05"), rows.__getitem__, lambda _: [], calendar) is None
+    calendar.assert_called_once_with(date.fromisoformat(NEXT))
+
+
+def test_monday_uses_fridays_actual_receipt():
+    rows = inventories()
+    for group, entries in rows.items():
+        entries["2026-12-21"] = entries.pop(NEXT)
+        entries[NEXT] = entries.pop(DAY)
+    prove(rows, NEXT)
+    def calendar(day):
+        if str(day) == "2026-12-21":
+            block = [(at("09:15", day), at("15:45", day))]
+            return {"BFO":block, "NFO":block}
+        return hours(day)
+    assert watch.decide(at("18:05", "2026-12-21"), rows.__getitem__, lambda w: [], calendar) == (watch.RECOVERY, NEXT)
+
+
 @pytest.mark.parametrize("phase", ["legacy", "capped", "partial", "done", "progress"])
 def test_report_keeps_pause_visible_and_requires_matching_receipt(monkeypatch, phase):
     rows = inventories()

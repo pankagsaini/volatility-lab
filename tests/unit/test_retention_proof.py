@@ -70,6 +70,24 @@ class TestRetentionProof(unittest.TestCase):
     def proof(self):
         return snapshot(self.read, "SENSEX", DAY)
 
+    def test_evening_requires_all_verified_keys_without_more_reads(self):
+        self.seed()
+        self.assertRaises(ValueError, snapshot, self.read, "SENSEX", DAY, before=True)
+        for t in SLOTS:
+            for expiry in ([DAY, LATER] if t < SLOTS[2] else [LATER]):
+                self.tmp.execute("INSERT OR IGNORE INTO chains VALUES (?,?,'SENSEX',?,?,X'FF')", (t, expiry, t, t))
+                self.tmp.execute("INSERT OR IGNORE INTO books VALUES (?,?,'SENSEX',?,?,1,1,1,1,X'FF')", (t, expiry, t, t))
+        self.reads = 0
+        prior = self.proof()
+        calls = self.reads
+        self.assertEqual(snapshot(self.read, "SENSEX", DAY, before=True), prior)
+        self.assertEqual(self.reads, 2*calls)
+        self.tmp.execute("DELETE FROM chains WHERE minute=?", (SLOTS[2],))
+        snapshot(self.read, "SENSEX", DAY, before=True)  # partial block stays protected
+        self.tmp.execute("DELETE FROM books WHERE label='reference' AND minute=?", (SLOTS[0],))
+        self.assertRaises(ValueError, snapshot, self.read, "SENSEX", DAY, before=True)
+        self.proof()  # after cleanup a smaller inventory is expected
+
     def test_only_indexed_target_reads_and_safe_comparison_after_cleanup(self):
         self.seed()
         before = self.proof()

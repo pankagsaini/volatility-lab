@@ -100,7 +100,7 @@ def _verified(files, state, prefix, day, symbol, slots):
     return digest, allowed, front
 
 
-def _snapshot(read, symbol, day):
+def _snapshot(read, symbol, day, before=False):
     _check(symbol in ("NIFTY", "SENSEX", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY") and date.fromisoformat(day).isoformat() == day and day >= "2026-12-17")
     start = int(datetime.fromisoformat(day).replace(tzinfo=IST).timestamp()) * 1000
     bounds = (start, start + DAY)
@@ -153,15 +153,25 @@ def _snapshot(read, symbol, day):
     for table, label in (("chains", "expiry"), ("books", "label")):
         rows = read(tmp, f"SELECT minute,{label},symbol FROM {table} WHERE minute>=? AND minute<? "
                          f"ORDER BY minute,{label} LIMIT 4801", bounds)
-        protected = [(t, k) for t, k in keys(rows, label)
+        inventory = keys(rows, label)
+        if before:
+            # A sealed complete group implies every active key must still exist
+            # before cleanup. Never infer a deletion from a smaller baseline.
+            present = set(inventory)
+            for t in allowed[table]:
+                required = [d for d in dates if d > day or t < cutoff]
+                if table == "books":
+                    required.append("reference")
+                _check(all((t, k) in present for k in required))
+        protected = [(t, k) for t, k in inventory
                      if t not in allowed[table] or (k == day and t >= cutoff)]
         proof[table] = dict(eligible=len(rows)-len(protected), protected=len(protected), protectedHash=_hash(protected))
     return proof
 
 
-def snapshot(read, symbol: str, day: str) -> dict:
+def snapshot(read, symbol: str, day: str, *, before=False) -> dict:
     """Summarize one IST target day with indexed reads only. No raw keys leave this function."""
     try:
-        return _snapshot(read, symbol, day)
+        return _snapshot(read, symbol, day, before)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, OSError):
         raise ValueError("Incomplete or inconsistent D1 retention evidence") from None
