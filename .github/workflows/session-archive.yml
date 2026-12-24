@@ -28,7 +28,7 @@ jobs:
       part1: ${{ steps.handoff.outputs.part1 }}
       part2: ${{ steps.handoff.outputs.part2 }}
       part3: ${{ steps.handoff.outputs.part3 }}
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:

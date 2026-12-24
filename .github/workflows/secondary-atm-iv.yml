@@ -11,7 +11,10 @@ concurrency:
 
 jobs:
   download:
-    if: github.ref == 'refs/heads/master' && vars.VL_ALLOW_HISTORICAL_DOWNLOADS == 'true' && vars.DHAN_SEED_FROZEN == 'false'
+    if: >-
+      github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab' &&
+      (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') &&
+      vars.VL_ALLOW_HISTORICAL_DOWNLOADS == 'true' && vars.DHAN_SEED_FROZEN == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:

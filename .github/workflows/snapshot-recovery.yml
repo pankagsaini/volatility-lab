@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   recover:
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab'
     timeout-minutes: 65
     runs-on: ubuntu-latest
     permissions:

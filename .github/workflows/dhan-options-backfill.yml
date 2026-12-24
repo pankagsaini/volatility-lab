@@ -43,7 +43,8 @@ jobs:
       contents: read
       actions: read
     if: >-
-      github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab' &&
+      (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && github.event_name == 'workflow_dispatch' &&
       vars.DHAN_SEED_FROZEN == 'false' && vars.VL_ALLOW_HISTORICAL_DOWNLOADS == 'true' &&
       (!inputs.secondary_five_year || vars.DHAN_SECONDARY_FIVE_YEAR == 'true')
     runs-on: ubuntu-latest
