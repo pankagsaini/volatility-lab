@@ -36,19 +36,27 @@ export async function upload(auth,name,bytes,hash,request=(url,init)=>fetch(url,
   check(/^[A-Za-z0-9_.-]{1,160}$/.test(name)&&/^[\w-]{12,128}$/.test(auth.folder),'Invalid path');
   const q="'"+auth.folder+"' in parents and trashed = false and name = '"+name+"'";
   const listed=await drive(auth,'/drive/v3/files?'+new URLSearchParams({q,fields:'nextPageToken,incompleteSearch,files('+fields+')'}),{},request);
-  check(!listed.incompleteSearch&&!listed.nextPageToken&&listed.files.length<=1,'Duplicate or incomplete listing');
-  let file=listed.files[0];
-  if(!file) {
+  check(!listed.incompleteSearch&&!listed.nextPageToken&&Array.isArray(listed.files),'Incomplete listing');
+  const files=listed.files;
+  if(!files.length) {
     const boundary=crypto.randomUUID();
     const meta={name,parents:[auth.folder],appProperties:{sha256:hash}};
     const type=name.endsWith('.json')?'application/json':'application/octet-stream';
     const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(meta)+
       '\r\n--'+boundary+'\r\nContent-Type: '+type+'\r\n\r\n',bytes,'\r\n--'+boundary+'--\r\n']);
-    file=await drive(auth,'/upload/drive/v3/files?uploadType=multipart&fields='+fields,
+    const file=await drive(auth,'/upload/drive/v3/files?uploadType=multipart&fields='+fields,
       {method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body},request);
+    files.push(file);
   }
-  check(file.id && file.ownedByMe===true && file.shared===false && !file.trashed &&
-    Number(file.size)===bytes.length && file.sha256Checksum===hash,'Drive receipt mismatch');
+  // Overlapping creates can both win after an empty listing. Every copy must
+  // independently match the original bytes and privacy requirements.
+  const ids=new Set();
+  for(const file of files){
+    check(typeof file.id==='string' && file.id && !ids.has(file.id) &&
+      file.ownedByMe===true && file.shared===false && file.trashed===false &&
+      String(file.size)===String(bytes.length) && file.sha256Checksum===hash,'Drive receipt mismatch');
+    ids.add(file.id);
+  }
   return {name,hash,size:bytes.length};
 }
 export async function manifest(auth,summary) {

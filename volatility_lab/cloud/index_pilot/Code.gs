@@ -745,6 +745,33 @@ function pilotSnapshot_(session) {
     retrieved_at:stamp, exchange_session:session, catalogue, records, ...(optionOnly.records.length ? {option_only:optionOnly} : {})};
 }
 
+// Called only on a decoded web response. Never touch the stored archive.
+function publicPilotArchive_(result, only) {
+  if (!Object.hasOwn(result, 'archive_only')) return result;
+  const visible = result.catalogue?.indices || {};
+  const keep = new Set(['NSE_INDEX|India VIX']);
+  for (const [sym, data] of Object.entries(visible)) {
+    if (!Object.hasOwn(PILOT_INDEX, sym)) continue;
+    keep.add(PILOT_INDEX[sym]);
+    for (const future of data.futures || []) if (future?.instrument_key) keep.add(future.instrument_key);
+  }
+  // A retained stale or incomplete symbol can have its books inside the
+  // shared quotes record too. Preserve only instruments of accepted chains.
+  for (const rec of result.records || []) {
+    if (rec.label === 'quotes') continue;
+    for (const row of rec.data || []) {
+      for (const opt of [row.call_options, row.put_options]) if (opt?.instrument_key) keep.add(opt.instrument_key);
+    }
+  }
+  for (const rec of result.records || []) {
+    if (rec.label === 'quotes') rec.data = Object.fromEntries(
+      Object.entries(rec.data || {}).filter(([, q]) => keep.has(q?.instrument_token)));
+  }
+  if (only) delete result.option_only;
+  delete result.archive_only;
+  return result;
+}
+
 function doGet(e) {
   const props = PropertiesService.getScriptProperties();
   const latest = JSON.parse(props.getProperty('LATEST_PILOT') || 'null');
@@ -812,6 +839,7 @@ function doGet(e) {
   } else if (latest) {
     result = JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString());
   }
+  result = publicPilotArchive_(result, action === 'last');
   if ((!action || action === 'latest' || action === 'last') && result.catalogue?.indices) {
     const expiring = Object.values(result.catalogue.indices).some(scope => scope.option_expiries.includes(result.day));
     if (expiring) {

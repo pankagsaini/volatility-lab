@@ -119,17 +119,21 @@ export async function storeQuotes(db,get,symbol,slot,label,contracts,cutoff) {
     batches.push([start,received,group.length,checked]);
   }
   const end=batches.at(-1)[1], count=Object.keys(quotes).length;
-  let recent=0, books=0;
+  let recent=0, books=0, indexReady=false;
   for(let i=0;i<contracts.length;i++) {
     const [id]=contracts[i], q=quotes[id], [,arrived,,at]=batches[Math.floor(i/250)];
     if(quoteMs(q)>arrived+350 || quoteMs(q)<slot || !fresh(q,at)) continue;
     recent++;
+    if(contracts[i][1]==='INDEX' && pos(q.last_price))indexReady=true;
     if(usable(q,at)) books++;
   }
   const stream=new Response(JSON.stringify({contracts,quotes,batches})).body.pipeThrough(new CompressionStream('gzip'));
   const body=await new Response(stream).arrayBuffer();
   await saveOnce(db.prepare('INSERT INTO books VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(minute,label) DO NOTHING')
     .bind(slot,label,symbol,requested,end,keys.size,count,recent,books,body));
+  // Keep the raw response, but never attest to a missing or stale index
+  // just because other members of the reference batch were fresh.
+  if(label==='reference' && !indexReady)throw Error('invalid spot');
   return count===keys.size && recent===count;
 }
 

@@ -13,6 +13,7 @@ import requests
 
 from scripts import reconcile_snapshots as a, snapshot_books as books
 from scripts.replay_capture_source import existing_archive_token
+from scripts.retention_proof import key_proof
 
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 START = "2026-12-17"
@@ -73,12 +74,23 @@ def download(day, sym, db, folder):
     token = None
     while True:
         page = get(q=f"'{root}' in parents and trashed=false and name contains '{day}-{sym}-'",
-                   fields="files(id,name,size,sha256Checksum,shared,ownedByMe),nextPageToken,incompleteSearch",
+                   fields="files(id,name,size,sha256Checksum,shared,ownedByMe,trashed),nextPageToken,incompleteSearch",
                    pageSize=1000, pageToken=token).json()
         a.check(not page.get("incompleteSearch"))
         for item in page.get("files", []):
-            a.check(item["name"] not in index and item.get("ownedByMe") and item.get("shared") is False)
-            index[item["name"]] = item
+            # Same-name concurrent creates may leave private byte-identical copies.
+            # Reject any conflict across pages, then fetch one stable ID by hash.
+            name = item["name"]
+            a.check(item.get("ownedByMe") is True and item.get("shared") is False and item.get("trashed") is False
+                    and re.fullmatch(r"[\w-]+", item["id"]) and re.fullmatch(r"[a-f0-9]{64}", item["sha256Checksum"])
+                    and re.fullmatch(r"[1-9][0-9]*", str(item["size"])))
+            if name in index:
+                previous = index[name]
+                a.check(previous["sha256Checksum"] == item["sha256Checksum"]
+                        and str(previous["size"]) == str(item["size"]))
+                if previous["id"] <= item["id"]:
+                    continue
+            index[name] = item
         token = page.get("nextPageToken")
         if not token:
             break
@@ -109,7 +121,7 @@ def download(day, sym, db, folder):
     return receipt, manifest
 
 
-def unpack(raw, sym, day, dates, cutoff, slots):
+def unpack(raw, sym, day, dates, cutoff, slots, receipt=None):
     header, sep, data = raw.partition(b"\n")
     doc = json.loads(header)
     a.check(sep and doc["schema"] == 1 and doc["symbol"] == sym and doc["day"] == day
@@ -128,6 +140,17 @@ def unpack(raw, sym, day, dates, cutoff, slots):
         result[t][key] = row
         offset += size
     a.check(offset == len(data))
+    if receipt is not None and "k2" in receipt:
+        stats = receipt["stats"]
+        a.check(doc["stats"] == stats and receipt["k2"] == key_proof(slots, cutoff, dates, stats))
+        complete = {"chain": 0, "book": 0}
+        for t in slots:
+            active = {d for d in dates if d > day or t < cutoff}
+            for kind, expected in (("chain", active), ("book", active | {"reference"})):
+                found = {label for category, label in result[t] if category == kind}
+                a.check(found <= expected)
+                complete[kind] += found == expected
+        a.check(stats["chains"] == complete["chain"] and stats["books"] == complete["book"])
     for row in doc["iv"]:
         t, key = row["minute"], ("iv", row["expiry"])
         a.check(t in slots and key not in result[t])
@@ -275,7 +298,7 @@ def build(sym, day, periods, until, native, db, archive, root):
         times = slots[offset:offset+file["stats"]["expected"]]
         a.check(times and file["name"].startswith(day+"-"+sym+"-"+a.as_time(times[0]).strftime("%H%M")+"-"))
         offset += len(times)
-        chunk = unpack((folder/file["name"]).read_bytes(), sym, day, exported, cutoff, times)
+        chunk = unpack((folder/file["name"]).read_bytes(), sym, day, exported, cutoff, times, file)
         for t in times:
             active = [d for d in dates if d > day or t < cutoff]
             a.check(active)

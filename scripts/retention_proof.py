@@ -53,6 +53,14 @@ def _schedule(hours, symbol, start):
     return slots, cutoff
 
 
+def key_proof(times, cutoff, dates, stats):
+    """Match archive.mjs. The manifest seals this and the corresponding VL1 hash."""
+    def clock(t):
+        return datetime.fromtimestamp(t // 1000, IST).strftime("%H%M")
+    mask = int(stats["chains"] == len(times)) + 2 * int(stats["books"] == len(times))
+    return "/".join((",".join(map(clock, times)), clock(cutoff), ",".join(dates), str(mask)))
+
+
 def _verified(files, state, prefix, day, symbol, slots):
     _check(state["done"] is True and type(state["next"]) is type(state["expected"]) is int
            and state["next"] == state["expected"] == len(slots) and 0 < len(files) <= 240)

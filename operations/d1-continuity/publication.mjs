@@ -5,14 +5,21 @@ const snapshots=['latest-snapshot.json','secondary-latest-snapshot.json'];
 const closing='eod-chains.json';
 const host='https://volatilitylab.in/';
 
-export function closingValid(row,symbol,day,now) {
-  const at=Date.parse(row?.as_of);
-  if(row?.day!==day || !(at<=now) || dateIST(at)!==day ||
+// Both publishers use ISO timestamps with an explicit zone. Do not let
+// Date.parse silently interpret an unzoned exchange clock as UTC.
+const stamp=value=>typeof value==='string' &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+
+export function closingValid(row,symbol,day,now,end) {
+  const at=stamp(row?.as_of);
+  if(row?.day!==day || at!==end || !(at<=now) || dateIST(at)!==day || /\.\d*[1-9]/.test(row.as_of) ||
       row.exchange!==(symbol==='SENSEX'?'BSE':'NSE') || !Number.isFinite(row.spot) || row.spot<=0) return false;
-  const entries=Object.entries(row.contracts||{}).sort(([a],[b])=>a.localeCompare(b));
+  const entries=Object.entries(row.contracts||{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
   return entries.length>0 && entries.every(([expiry,contract],i)=>{
     const strikes=contract?.strikes;
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry)||expiry<day||!Array.isArray(strikes)||!strikes.length)return false;
+    // The EOD publisher excludes contracts expiring on the session day.
+    const date=Date.parse(expiry);
+    if(!Number.isFinite(date)||dateIST(date)!==expiry||expiry<=day||!Array.isArray(strikes)||!strikes.length)return false;
     if(!strikes.every((r,j)=>Array.isArray(r)&&r.length===5&&Number.isFinite(r[0])&&r[0]>0&&
       (!j||r[0]>strikes[j-1][0])&&r.slice(1).every(v=>v===null||(Number.isFinite(v)&&v>=0))))return false;
     // Distant illiquid strikes may be unpriced. Require actual paired evidence on the front.
@@ -23,29 +30,47 @@ export function closingValid(row,symbol,day,now) {
 export async function publication(file,day,hours,now,request=(url,init)=>fetch(url,init)) {
   if(![...forecasts,...snapshots,closing].includes(file))return false;
   const response=await request(host+file,{redirect:'manual',signal:AbortSignal.timeout(12000)});
-  if(!response.ok)return false;
+  if(response.status!==200 || !response.body)return false;
   const index=snapshots.indexOf(file);
   if(index>=0) {
-    // Large chains follow the metadata. Read just the dated header, never archive it here.
+    // Both publishers put the metadata before records. Parse the bounded
+    // prefix as an object so nested fields cannot stand in for the envelope.
+    // GitHub independently validates the full multi-megabyte chain bodies.
     const reader=response.body.getReader();
     const decoder=new TextDecoder();
-    let header='';
+    let header='',remaining=8192;
     try {
-      while(header.length<8192) {
+      while(remaining) {
         const {done,value}=await reader.read();
         if(done)break;
-        header+=decoder.decode(value.subarray(0,8192-header.length),{stream:true});
-        if(/"retrieved_at"\s*:\s*"[^"]+"/.test(header))break;
+        const part=value.subarray(0,remaining);
+        header+=decoder.decode(part,{stream:true});
+        remaining-=part.length;
       }
     }finally{await reader.cancel();}
-    const field=k=>new RegExp('"'+k+'"\\s*:\\s*"([^"]+)"').exec(header)?.[1];
-    const at=Date.parse(field('retrieved_at'));
+    let meta;
+    try {
+      if(remaining){
+        meta=JSON.parse(header);
+        const group=index===0?symbols.slice(0,2):symbols.slice(2);
+        if(!Array.isArray(meta?.records)||!meta.records.some(r=>r?.label==='quotes'&&r.data)||
+          !group.every(s=>meta.records.some(r=>r?.label?.startsWith(s+'|')&&Array.isArray(r.data)&&r.data.length)))return false;
+      }else{
+        const records=header.search(/,\s*"records"\s*:\s*\[\s*\{\s*"/);
+        if(records<0)return false;
+        meta=JSON.parse(header.slice(0,records)+'}');
+      }
+    }catch{return false;}
+    const at=stamp(meta.retrieved_at);
     const end=index===0?hours.NFO.at(-1)[1]:Math.min(hours.NFO.at(-1)[1],hours.BFO.at(-1)[1]);
-    return field('provider')==='Upstox' && field('mode')==='snapshot' && field('status')==='complete' &&
-      field('day')===day && at>=end-30*minute && at<=now && dateIST(at)===day;
+    return meta.schema===1 && meta.provider==='Upstox' && meta.mode==='snapshot' && meta.status==='complete' &&
+      (index===0?meta.nfo_session_validated===true:meta.feed==='index-pilot') &&
+      meta.day===day && at>=end-30*minute && at<end+minute && at<=now && dateIST(at)===day;
   }
   const data=await response.json();
-  if(file===closing)return symbols.every(s=>closingValid(data.indices?.[s],s,day,now));
+  if(data?.schema!==1)return false;
+  if(file===closing)return symbols.every(s=>closingValid(data.indices?.[s],s,day,now,
+    hours[s==='SENSEX'?'BFO':'NFO'].at(-1)[1]));
   if(file===forecasts[0])return symbols.slice(0,2).every(s=>data.forecasts?.[s]?.training_through===day);
   return symbols.slice(2).every(s=>data.indices?.[s]?.forecast?.training_through===day);
 }

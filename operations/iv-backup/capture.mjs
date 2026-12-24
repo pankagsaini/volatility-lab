@@ -72,9 +72,13 @@ export async function omittedDates(db,dates,session,at) {
   const raw=await db.prepare('SELECT data FROM daily WHERE id>=? AND id<? ORDER BY id DESC LIMIT 1')
     .bind('listed/'+from,'listed/'+session.day).first('data');
   if(!raw)return [];
-  const previous=JSON.parse(raw.data??raw);
-  return previous.filter(d=>(d>session.day || (d===session.day && at<session.cutoff)) &&
-    d<dates.at(-1) && !dates.includes(d));
+  const eligible=d=>d>session.day || (d===session.day && at<session.cutoff);
+  const previous=JSON.parse(raw.data??raw).filter(eligible);
+  const current=dates.filter(eligible);
+  // A shorter active inventory can omit the last monthly too. A new earlier
+  // listing can legitimately displace a tail date at the selection cap.
+  return previous.filter(d=>!current.includes(d) &&
+    (d<current.at(-1) || current.length<previous.length));
 }
 
 function iv(o) {
@@ -213,9 +217,15 @@ export async function captureChain(env,symbol,expiry,slot,session,near=true,fron
     // The raw chain keeps its original timestamp. Only a missing front IV
     // may use a second, independent receipt. Never mix legs or cross a minute.
     const retryIV=near && front && staging && (record[9]===null || record[10]===null);
-    let failed=false;
+    let failed=false,conflict=false;
     const persist=async value=>{
-      try { await saveOnce(db.prepare(INSERT).bind(...value)); }
+      try {
+        const saved=await saveOnce(db.prepare(INSERT).bind(...value));
+        // DO NOTHING confirms no new receipt. We cannot infer the stored
+        // pair from this replay, even if both incoming legs were priced.
+        conflict=(saved.meta?.changes??saved.changes)!==1;
+        if(conflict)console.warn('Unverified IV duplicate',symbol,slot,expiry);
+      }
       catch (err) { failed=true; await incident(db,slot,'iv/'+expiry,err); }
     };
     if (near && !retryIV) await persist(record);
@@ -260,12 +270,13 @@ export async function captureChain(env,symbol,expiry,slot,session,near=true,fron
         }
       }
       await persist(best);
-      if (best!==record) return !failed;
+      if (best!==record) return !failed && !conflict;
     }
+    if (conflict) return false;
     if (record[9]===null || record[10]===null) {
-      // The receipt is durable. This is missing broker data, never a zero IV.
+      // Only a durable receipt may count as an unpriced back month.
       await incident(db,slot,expiry,new Error('missing IV'));
-      return 'unpriced';
+      return failed ? false : 'unpriced';
     }
     return !failed;
   } catch (e) {
@@ -292,10 +303,14 @@ export async function captureIndex(env,symbol,slot,session,chain) {
     const chosen=activeDates(dates,session,Date.now());
     requireValid(chosen.length,'missing expiry');
     // Outages in futures discovery or full quotes never suppress the option chain.
+    let invalidSpot=false;
     const reference=staging && storeFutures(staging,(path,params)=>get(env,path,params),symbol,slot,
       session,indices[symbol],dates,(id,load)=>dated(db,id,load)).then(ok=>{
         if(!ok) throw Error('missing expiry');
-      }).catch(err=>incident(db,slot,'reference',err));
+      }).catch(err=>{
+        invalidSpot=err?.message==='invalid spot';
+        return incident(db,slot,'reference',err);
+      });
     const results=await Promise.allSettled(chosen.map((d,i)=>chain(symbol,d,slot,session,true,i===0)));
     // Missing front IV fails the run. A saved but unpriced back month
     // remains visible in incidents and recovery without masking real outages.
@@ -313,7 +328,7 @@ export async function captureIndex(env,symbol,slot,session,chain) {
       await reference;
       // Only the separate overnight Worker may expire verified staging keys.
     }
-    const healthy=extrasOK && results.every((r,i)=>r.status==='fulfilled' &&
+    const healthy=extrasOK && !invalidSpot && results.every((r,i)=>r.status==='fulfilled' &&
       (r.value===true || (i>0 && r.value==='unpriced')));
     if (results.some(r=>r.status==='rejected')) throw new Error('worker');
     requireValid(chosen.length===2,'missing expiry');

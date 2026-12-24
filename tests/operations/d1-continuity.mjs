@@ -125,22 +125,60 @@ await heartbeat({HEARTBEAT:'https://hc-ping.com/'+crypto.randomUUID()},{findings
 console.log('Drive outage, lease, full-session catch-up, sealing, clocks, both collectors and recovery ping passed.');
 import {checkPublication,publication} from '../../operations/d1-continuity/publication.mjs';
 const due=Date.parse(day+'T19:30:00+05:30'),final=due+180*minute;
-const snapshot={provider:'Upstox',status:'complete',day,mode:'snapshot',retrieved_at:new Date(end).toISOString()};
 for(const file of ['latest-snapshot.json','secondary-latest-snapshot.json']){
+  const primary=file==='latest-snapshot.json',group=primary?symbols.slice(0,2):symbols.slice(2);
+  const snapshot={schema:1,provider:'Upstox',status:'complete',day,mode:'snapshot',retrieved_at:new Date(end).toISOString(),
+    ...(primary?{nfo_session_validated:true}:{feed:'index-pilot'}),
+    records:[{label:'quotes',data:{}},...group.map(s=>({label:s+'|2026-12-24',data:[{}]}))]};
   assert.equal(await publication(file,day,hours,due,reply(snapshot)),true);
-  assert.equal(await publication(file,day,hours,due,reply({...snapshot,retrieved_at:new Date(start).toISOString()})),false);
+  for(const invalid of [{schema:0},{retrieved_at:new Date(start).toISOString()},
+    {retrieved_at:new Date(end+minute).toISOString()},{retrieved_at:new Date(end).toISOString().slice(0,-1)},
+    {records:[]},{records:snapshot.records.slice(1)},{records:snapshot.records.slice(0,-1)},
+    {provider:undefined,nested:{provider:'Upstox'}},{nfo_session_validated:false,feed:'other'}]){
+    assert.equal(await publication(file,day,hours,due,reply({...snapshot,...invalid})),false);
+  }
+  const partial=JSON.stringify(snapshot).split('"records":')[0]+'"records":[';
+  assert.equal(await publication(file,day,hours,due,()=>new Response(partial)),false);
+  assert.equal(await publication(file,day,hours,due,()=>Response.json(snapshot,{status:206})),false);
+  // A normal large release has a short header. Its chain tail must never be read.
+  const large=structuredClone(snapshot);
+  large.retrieved_at=new Date(end+minute-1).toISOString();
+  large.records[0].data={value:'x'.repeat(9000)};
+  const bytes=new TextEncoder().encode(JSON.stringify(large));
+  let cancelled=false;
+  const body=new ReadableStream({start(c){
+    c.enqueue(bytes.slice(0,100));c.enqueue(bytes.slice(100,8192));
+  },pull(){throw Error('Exceeded snapshot byte budget');},cancel(){cancelled=true;}},{highWaterMark:0});
+  assert.equal(await publication(file,day,hours,due,()=>new Response(body)),true);
+  assert.equal(cancelled,true);
 }
 const valid=Object.fromEntries(symbols.map(s=>[s,{day,as_of:new Date(end).toISOString(),exchange:s==='SENSEX'?'BSE':'NSE',
   spot:100,contracts:{'2026-12-24':{strikes:[[100,15,1,16,2]]}},forecast:{training_through:day}}]));
-assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:valid})),true);
+const checkClose=(indices,window=hours)=>publication('eod-chains.json',day,window,final,reply({schema:1,indices}));
+assert.equal(await checkClose(valid),true);
+assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:valid})),false);
+for(const symbol of symbols){
+  assert.equal(await checkClose({...valid,[symbol]:undefined}),false);
+  for(const as_of of [null,undefined,'invalid',new Date(start).toISOString(),new Date(end+1).toISOString(),
+    day+'T10:15:00',day+'T15:45:00.000001+05:30']){
+    assert.equal(await checkClose({...valid,[symbol]:{...valid[symbol],as_of}}),false);
+  }
+}
+const split={...hours,BFO:[[start,end-minute]]};
+assert.equal(await checkClose(valid,split),false);
+assert.equal(await checkClose({...valid,SENSEX:{...valid.SENSEX,as_of:day+'T15:44:00+05:30'}},split),true);
+for(const expiry of [day,'2027-02-29']){
+  const contracts={[expiry]:valid.NIFTY.contracts['2026-12-24']};
+  assert.equal(await checkClose({...valid,NIFTY:{...valid.NIFTY,contracts}}),false);
+}
 for(const strikes of [[],[[100,null,1,null,1]],[[100,15,1,16,2],[100,10,3,14,2]]]){
   const copy=structuredClone(valid);
   copy.NIFTY.contracts['2026-12-24'].strikes=strikes;
-  assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:copy})),false);
+  assert.equal(await checkClose(copy),false);
 }
 valid.NIFTY.day='2026-12-16';
-assert.equal(await publication('eod-chains.json',day,hours,final,reply({indices:valid})),false);
-assert.equal(await publication('index-research.json',day,hours,final,reply({indices:valid})),true);
+assert.equal(await checkClose(valid),false);
+assert.equal(await publication('index-research.json',day,hours,final,reply({schema:1,indices:valid})),true);
 let calls=0;
 const runner={async publication(file){calls++;return file!=='eod-chains.json';}};
 assert.deepEqual(await checkPublication(db,day,hours,due-1,runner),[]);
@@ -238,7 +276,12 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   const session=await approved();
   const bytes=Buffer.from('immutable'),hash=await digest(bytes);
   const file={...details,size:bytes.length,sha256Checksum:hash};
-  for(const listing of [{files:[file,file]},{files:[file],incompleteSearch:true},{files:[file],nextPageToken:'next'},
+  const duplicate={...file,id:'second'};
+  const accepted=await upload(session,'day.vl1',bytes,hash,()=>Response.json({files:[file,duplicate]}));
+  assert.deepEqual(accepted,{name:'day.vl1',hash,size:bytes.length});
+  for(const listing of [{files:[file,file]},
+    ...[{ownedByMe:false},{shared:true},{trashed:true},{size:1},{sha256Checksum:'0'.repeat(64)}]
+      .map(bad=>({files:[file,{...duplicate,...bad}]})),{files:[file],incompleteSearch:true},{files:[file],nextPageToken:'next'},
     ...[{ownedByMe:false},{trashed:true},{size:0}].map(bad=>({files:[{...file,...bad}]}))])
     await assert.rejects(upload(session,'day.vl1',bytes,hash,()=>Response.json(listing)));
   let stored=null,writes=0;
