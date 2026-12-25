@@ -7,7 +7,8 @@ import json
 import os
 import subprocess
 
-from scripts.check_capture_health import GROUPS, IST, sessions
+from scripts.check_capture_health import GROUPS, IST, fetch, sessions
+from volatility_lab.core.market_calendar import HOLIDAYS, LAST_SOURCED_HOLIDAY_YEAR, SPECIAL_SESSIONS, session_window
 
 ARCHIVE = "session-archive.yml"
 RECOVERY = "recover-archive-candles.yml"
@@ -39,6 +40,31 @@ def history_start(day):
 def history_deferred(day, now):
     """Keep the same-day intraday route and reserve the live session for IV."""
     return day != now.date() and (now < history_start(day) or time(8, 30) <= now.time() < time(16, 30))
+
+
+def holiday_candidate(target, now):
+    """The only daytime exception is a dated, recent historical request on a sourced holiday."""
+    today = now.date()
+    return (time(8, 30) <= now.time() < time(16, 30)
+            and today - timedelta(days=SCAN_DAYS) <= target < today
+            and today.year <= LAST_SOURCED_HOLIDAY_YEAR and today in HOLIDAYS
+            and today not in SPECIAL_SESSIONS and session_window(today) is None)
+
+
+def confirmed_holiday(target, now, calendar=sessions):
+    """Never infer closure from empty timings or an unavailable calendar alone."""
+    today = now.date()
+    try:
+        if not holiday_candidate(target, now) or calendar(today) != {"NFO": [], "BFO": []}:
+            return False
+        response = fetch("https://api.upstox.com/v2/market/holidays/" + today.isoformat())
+        record, = response["data"]
+        closed = record["closed_exchanges"]
+        return (response["status"] == "success" and record["date"] == today.isoformat()
+                and record["holiday_type"] == "TRADING_HOLIDAY" and record["open_exchanges"] == []
+                and isinstance(closed, list) and {"NSE", "NFO", "BSE", "BFO"} <= set(closed))
+    except Exception:
+        return False
 
 
 def import_backlog(receipts, today):
@@ -110,7 +136,7 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
     if day != now.date() and any(start - timedelta(minutes=30) <= now < end + timedelta(minutes=30)
                                  for periods in calendar(now.date()).values() for start, end in periods):
         return None
-    action = session_action(now, day, expected, read_receipt, list_runs, checked)
+    action = session_action(now, day, expected, read_receipt, list_runs, checked, calendar=calendar)
     # A holiday or a midnight rollover must not strand the previous trading
     # session. Prefer the latest session and consider only one earlier receipt.
     # Reuse the two cached imports. No new poller or open-ended calendar scan.
@@ -134,7 +160,7 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
     return None
 
 
-def session_action(now, day, expected, read_receipt, list_runs, checked, *, prior=False):
+def session_action(now, day, expected, read_receipt, list_runs, checked, *, prior=False, calendar=None):
     key = day.isoformat()
     gaps = {}
     refresh = False
@@ -156,7 +182,10 @@ def session_action(now, day, expected, read_receipt, list_runs, checked, *, prio
             if coverage[symbol]["missingNativeRanges"]:
                 gaps[symbol] = row["digest"]
 
-    if not gaps or history_deferred(day, now) or recent(list_runs(ARCHIVE), now - timedelta(minutes=20)):
+    paused = history_deferred(day, now)
+    if paused and (prior or refresh or calendar is None or not holiday_candidate(day, now)):
+        return None
+    if not gaps or recent(list_runs(ARCHIVE), now - timedelta(minutes=20)):
         return None
     recovery = list_runs(RECOVERY)
     # A green run may have hit the instrument cap. Only a matching receipt
@@ -176,6 +205,8 @@ def session_action(now, day, expected, read_receipt, list_runs, checked, *, prio
             return None
         if day == now.date() and checked(pass_name(key, gaps, False), recovery):
             return None
+    if paused and not confirmed_holiday(day, now, calendar):
+        return None
     return RECOVERY, key
 
 

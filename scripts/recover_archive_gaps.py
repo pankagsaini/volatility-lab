@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import date, datetime, timedelta
 import gzip
+from functools import partial
 import hashlib
 import json
 import math
@@ -18,7 +19,7 @@ from urllib.parse import quote
 
 import requests
 
-from scripts.archive_watchdog import dated_marker, history_deferred, pass_name
+from scripts.archive_watchdog import confirmed_holiday, dated_marker, history_deferred, pass_name
 from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, grid_digest, stamp, trading_periods
 from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
 from scripts.recover_session_candles import REQUEST_TIMES, WINDOW_LIMIT, WINDOW_SECONDS, throttle
@@ -207,24 +208,24 @@ def select_bars(rows, day, wanted):
     return selected
 
 
-def recovery_open(day, today):
-    """A queued request must retain both its original IST date and its post-close window."""
+def recovery_open(day, today, holiday=None):
+    """A queued request must retain its original date and verified window after throttling."""
     current = datetime.now(IST)
     if current.date().isoformat() != today:
         return False
     if day == today:
         return (current.hour, current.minute) >= (16, 30)
-    return not history_deferred(date.fromisoformat(day), current)
+    return not history_deferred(date.fromisoformat(day), current) or holiday == (day, today)
 
 
 class WindowClosed(Exception):
     """Pause pending work without representing an unsent request as a broker failure."""
 
 
-def download(key, item, day, today, wanted):
+def download(key, item, day, today, wanted, *, holiday=None):
     throttle()
     # Waiting for a rolling limit can take longer than the remaining safe window.
-    if not recovery_open(day, today):
+    if not recovery_open(day, today, holiday):
         raise WindowClosed
     token = os.getenv("UPSTOX_ANALYTICS_TOKEN")
     headers = {"Authorization": "Bearer " + token} if token else {}
@@ -295,7 +296,8 @@ def skip_expired(state, today):
     return skipped
 
 
-def recover(state, path, today, pool, budget, blocked, deadline, write=save, phase="all", *, retry_cutoff=None):
+def recover(state, path, today, pool, budget, blocked, deadline, write=save, phase="all", *,
+            retry_cutoff=None, holiday=None):
     day = state["day"]
     failures = set()
     queue = []
@@ -325,12 +327,13 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
         if wanted or (is_index and day != today and phase == "index" and not state.get("historyReady")):
             queue.append((key, item, wanted))
     queue.sort(key=lambda row: row[1]["contract"].get("expiry", ""))
+    request = partial(download, holiday=holiday) if holiday else download
     for i in range(0, len(queue), BATCH_SIZE):
         if budget[0] <= 0 or time.monotonic() >= deadline or "all" in blocked:
             break
         batch = queue[i:i + min(BATCH_SIZE, budget[0])]
         unavailable = 0
-        jobs = [(pool.submit(download, k, v, day, today, w), v, w) for k, v, w in batch]
+        jobs = [(pool.submit(request, k, v, day, today, w), v, w) for k, v, w in batch]
         budget[0] -= len(jobs)
         for job, item, wanted in jobs:
             try:
@@ -440,9 +443,17 @@ class DriveCandles:
         self.upload(self.index, "application/json")
 
 
-def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
+def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *, check_holiday=False):
     now = datetime.now(IST)
     today = now.date().isoformat()
+    holiday = None
+    if check_holiday and explicit_day and request_limit > 4:
+        # Recheck independently in the actual runner, including for a manual
+        # dispatch. Both public calendar reads allow at most two attempts.
+        if confirmed_holiday(date.fromisoformat(explicit_day), now):
+            holiday = (explicit_day, today)
+            request_limit -= 4
+            print("Verified trading holiday on both exchanges. Dated recovery only. Four requests reserved.")
     deadline = time.monotonic() + (45 if REQUEST_TIMES else 20) * 60
     tasks = []
     proofs = {}
@@ -508,7 +519,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             # Even at the cap, count already settled peers using the local receipt index.
             if budget[0] <= 0:
                 continue
-            if not recovery_open(day, today):
+            if not recovery_open(day, today, holiday):
                 print(f"{sym} {day}: recovery deferred outside the recovery window.")
                 continue
             if store and phase == "index":
@@ -562,7 +573,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
             before = budget[0]
             cutoff = datetime.now(IST) if phase == "index" else prepared[day, sym]
             failures = recover(state, path, today, pool, budget, blocked, deadline, write, phase,
-                               retry_cutoff=cutoff)
+                               retry_cutoff=cutoff, holiday=holiday)
             inspected.add((day, sym))
             first = checkpoints.get((day, sym), (prior_count,))[0]
             checkpoints[day, sym] = first, checkpoint_counts(values)
@@ -692,4 +703,4 @@ if __name__ == "__main__":
         completed = json.loads(args.prior_runs.read_bytes())
         REQUEST_TIMES.extend(previous_usage(completed, datetime.now(IST), time.monotonic()))
         print(f"Reserved {len(REQUEST_TIMES)} requests from previous runs.", flush=True)
-    run(args.data, args.day and args.day.isoformat(), store=DriveCandles(args.data))
+    run(args.data, args.day and args.day.isoformat(), store=DriveCandles(args.data), check_holiday=True)
