@@ -507,7 +507,7 @@
             <details id="termDetails">
               <summary aria-controls="expiryComparisonTable">Details</summary>
               <p id="termHorizons" class="research-caption">EGARCH runs from the training close to expiry (245 sessions/year).
-                Forward IV and EGARCH cover the interval between expiries. Forward IV uses calendar days. Broker IV annualization is unverified.</p>
+                Forward IV and forward EGARCH cover the interval between expiries. Forward IV uses calendar days. Broker IV annualization is unverified.</p>
             </details>
             <div class="overflow-x-auto rounded-xl border border-[#24344d] bg-[#080d16]" tabindex="0"
                  role="region" aria-labelledby="expiryComparisonHeading">
@@ -516,7 +516,7 @@
                   <th class="py-3 px-3 text-left" scope="col">Expiry / DTE</th>
                   <th class="py-3 px-3 text-sky-300" scope="col">ATM IV</th>
                   <th class="py-3 px-3 text-violet-300" scope="col" title="Cumulative EGARCH forecast from the training close to expiry">EGARCH</th>
-                  <th class="py-3 px-3 text-purple-300" scope="col" title="Forward IV and EGARCH between consecutive expiries">Fwd IV<span class="term-pair"><span class="term-divider"> / </span>EGARCH</span></th>
+                  <th class="py-3 px-3 text-purple-300" scope="col" aria-label="Fwd IV / Fwd EGARCH" title="Forward IV and forward EGARCH between consecutive expiries">Fwd IV<span class="term-pair"><span class="term-divider"> / </span>Fwd EGARCH</span></th>
                   <th class="py-3 px-3 text-emerald-300" scope="col" title="ATM IV minus HV30">VRP(30)</th>
                   <th class="py-3 px-3" id="termStrikeHeading" scope="col" title="ATM strike at capture">ATM strike</th>
                   <th class="py-3 px-3" scope="col">Forward mark</th>

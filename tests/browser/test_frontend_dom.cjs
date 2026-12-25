@@ -344,7 +344,7 @@ const server = http.createServer((request,response) => {
     const termHeaders = await page.locator('#expiryComparisonTable thead th').allTextContents();
     assert.match(termHeaders[5],/^(Spot ATM|ATM strike)$/);
     assert.deepEqual(termHeaders,
-      ['Expiry / DTE','ATM IV','EGARCH','Fwd IV / EGARCH','VRP(30)',termHeaders[5],'Forward mark']);
+      ['Expiry / DTE','ATM IV','EGARCH','Fwd IV / Fwd EGARCH','VRP(30)',termHeaders[5],'Forward mark']);
     const checkTermDetails = async () => {
       const toggle = page.locator('#termDetails summary');
       const extra = page.locator('#expiryComparisonBody .term-extra');
@@ -462,6 +462,9 @@ const server = http.createServer((request,response) => {
     await page.setViewportSize({width:390,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'Expiry comparison must scroll inside its panel on mobile');
     await checkPhoneTable(page.locator('#expiryComparisonTable'),3);
+    const forwardHeading = page.getByRole('columnheader',{name:'Fwd IV / Fwd EGARCH',exact:true});
+    assert.equal((await forwardHeading.innerText()).replace(/\s+/g,' '),'Fwd IV Fwd EGARCH');
+    assert(await forwardHeading.evaluate(el=>el.scrollWidth <= el.clientWidth + 1));
     await checkTermDetails();
     await page.waitForFunction(()=>Chart.getChart('termMainCanvas').width < innerWidth);
     assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets[0].data.length),7,
