@@ -40,6 +40,9 @@ const expire=()=>{assert.equal(timers.size,1);[...timers.keys()][0]();assert.equ
  const published = {surface_history:original,surface_published_at:'2026-11-12T18:00:00+05:30'};
  const live = vm.createContext({window:{VL_PUBLIC_STATE:published},document:{hidden:false},Date,AbortSignal,
    renderActiveOptionsTab:()=>{},fetch:async()=>({ok:true,json:async()=>incoming})});
+ for(const name of ['trading-sessions','options-charts']) {
+   vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts',name+'.js'),'utf8'),live);
+ }
  const fn=html.indexOf('      async function refreshPublishedForecasts() {');
  vm.runInContext(html.slice(fn,html.indexOf('\n      }',fn)+8),live);
  let incoming={};
@@ -55,7 +58,7 @@ const expire=()=>{assert.equal(timers.size,1);[...timers.keys()][0]();assert.equ
  assert.equal(published.surface_history.NIFTY.through,'2026-11-13');
  // Retain the known release, including its observation time, on an invalid response.
  const series={training_through:'2026-11-12',expiries:[{expiry:'2026-11-17',
-   training_through:'2026-11-12',as_of:'2026-11-12T15:45:00+05:30',egarch:13}]};
+   training_through:'2026-11-12',as_of:'2026-11-12T15:40:00+05:30',sessions:3,status:'Ready',egarch:13}]};
  const at='2026-11-12T16:00:00+05:30',nextAt='2026-11-12T17:00:00+05:30';
  const releaseAt=t=>({forecast_update:{generated_at:t},forecasts:{NIFTY:structuredClone(series),BANKNIFTY:structuredClone(series)}});
  Object.assign(published,releaseAt(at),{forecastObservedAt:123});
@@ -66,6 +69,11 @@ const expire=()=>{assert.equal(timers.size,1);[...timers.keys()][0]();assert.equ
    f=>f.forecast_update.generated_at='2026-11-12T17:00:00',
    f=>f.forecasts.BANKNIFTY.expiries[0].as_of='2026-11-12T19:00:00+05:30',
    f=>f.forecasts.BANKNIFTY.expiries=[],
+   f=>f.forecasts.NIFTY.expiries[0].egarch=null,
+   f=>f.forecasts.BANKNIFTY.expiries[0].egarch=-1,
+   f=>f.forecasts.NIFTY.expiries[0].egarch=0,
+   f=>f.forecasts.NIFTY.expiries[0].sessions++,
+   f=>f.forecasts.NIFTY.expiries[0].as_of='2026-11-12T15:39:00+05:30',
    f=>f.forecasts.BANKNIFTY.expiries.push(f.forecasts.BANKNIFTY.expiries[0])
  ]){
    incoming=releaseAt(nextAt);incoming.forecasts.NIFTY.expiries[0].egarch=99;mutate(incoming);
@@ -75,9 +83,53 @@ const expire=()=>{assert.equal(timers.size,1);[...timers.keys()][0]();assert.equ
    assert.equal(published.forecastObservedAt,123);
  }
  incoming=releaseAt(nextAt);incoming.forecasts.NIFTY.expiries[0].egarch=14;
- assert.equal((await live.refreshPublishedForecasts()).kind,'updated');
+ const repaired=await live.refreshPublishedForecasts();
+ assert.equal(repaired.kind,'updated');
+ assert.deepEqual([...repaired.changed],['NIFTY']);
  assert.equal(published.forecast_update.generated_at,nextAt);
  assert.equal(published.forecasts.NIFTY.expiries[0].egarch,14);
+ incoming=structuredClone(incoming);
+ incoming.forecast_update.generated_at='2026-11-12T17:10:00+05:30';
+ assert.equal((await live.refreshPublishedForecasts()).kind,'unchanged','A later file time alone is not research');
+ context.activeSymbol='BANKNIFTY';
+ context.refreshPublications=async()=>[repaired,ok,ok,ok];
+ await context.refreshDesk();assert.equal(status(),'Checked','A change for NIFTY must not be announced for BANKNIFTY');expire();
+ // Apply the real secondary reader, including its per-index receipts and the same-time repair path.
+ vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/index-pilot.js'),'utf8'),live);
+ const reader=live.window.IndexPilot, symbols=Object.keys(reader.keys);
+ const entry=()=>({series:[['2026-11-12',25000,10,11,12,13]],contracts:{'2026-11-17':{weekly:false,lot_size:25}},
+   forecast:{...structuredClone(series),generated_at:at},atm_iv_history:[],surface:{}});
+ const releaseAtPilot=t=>({schema:1,published_at:t,indices:Object.fromEntries(symbols.map(s=>[s,entry()]))});
+ const applied=[];
+ reader.setHandlers({applyResearch:(_,keys)=>applied.push(Object.keys(keys))});
+ incoming=releaseAtPilot(at);
+ assert.equal((await reader.loadResearch()).kind,'updated');
+ context.IndexPilot={keys:reader.keys,refresh:async()=>false};
+ context.activeSymbol='FINNIFTY';scope='FINNIFTY/term';
+ context.refreshPublications=async()=>[ok,await reader.loadResearch(),ok,ok];
+ incoming=releaseAtPilot(nextAt);
+ delete incoming.indices.FINNIFTY;
+ for(let i=0;i<2;i++){
+   await context.refreshDesk();assert.equal(status(),'Forecast refresh unavailable');
+   assert.equal(reader.research.indices.FINNIFTY.forecast.expiries[0].egarch,13);
+ }
+ assert.equal(applied.length,2);
+ assert(!applied[1].includes('FINNIFTY'));
+ incoming.indices.FINNIFTY=entry();
+ const point=incoming.indices.FINNIFTY.forecast.expiries[0];
+ for(const invalid of [null,0,-1]){
+   point.egarch=invalid;await context.refreshDesk();
+   assert.equal(status(),'Forecast refresh unavailable');
+   assert.equal(reader.research.indices.FINNIFTY.forecast.expiries[0].egarch,13);
+ }
+ point.egarch=17.55;
+ await context.refreshDesk();assert.equal(status(),'Research updated');expire();
+ assert.deepEqual(applied[2],['FINNIFTY']);
+ assert.equal(reader.research.indices.FINNIFTY.forecast.expiries[0].egarch,17.55);
+ incoming=structuredClone(incoming);
+ incoming.published_at='2026-11-12T17:15:00+05:30';
+ await context.refreshDesk();assert.equal(status(),'Checked');expire();
+ context.activeSymbol='NIFTY';scope='term';context.refreshPublications=async()=>[ok,ok,ok,ok];
  let release,calls=0;
  context.syncLiveCloudSnapshot=()=>{calls++;return new Promise(resolve=>{release=resolve;});};
  const first=context.refreshDesk();

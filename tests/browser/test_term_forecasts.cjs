@@ -62,6 +62,14 @@ function inline(name) {
   assert(i>0,name);
   return html.slice(i,html.indexOf('\n      }',i)+8);
 }
+// Holiday weekend, with a catalogue-only contract between two captured rows.
+const days=new Function('rows',inline('comparisonDay')+inline('displayExpiryDays')+
+  "const deskSessionDay='2026-12-28', basis=comparisonDay(rows);return rows.map(row=>displayExpiryDays(row,basis));");
+const dates=[{expiry:'2027-02-04',sessionDate:'2026-12-24'}, {expiry:'2027-02-11'},
+  {expiry:'2027-02-25',sessionDate:'2026-12-24'}];
+assert.deepEqual(days(dates),[42,49,63]);
+assert.deepEqual(days(dates.slice().reverse()),[63,49,42]);
+assert.deepEqual(days([dates[1]]),[45],'Without any quotes the desk uses its research session');
 const asOf='2026-12-23', captured=asOf+'T15:45:37+05:30', releaseAt=asOf+'T23:49:48+05:30';
 const currentTime=Date.parse('2026-12-24T02:30:00+05:30');
 const expires=['2026-12-29','2027-01-05','2027-01-12'];
@@ -69,6 +77,13 @@ const expiries=expires.map((expiry,i)=>({expiry,training_through:asOf,as_of:asOf
   sessions:[3,8,13][i],egarch:[11.2151219,12.2044319,12.7485087][i]}));
 const state={forecasts:{NIFTY:{training_through:asOf,generated_at:releaseAt,expiries}}};
 const charts=new Function(script('trading-sessions')+script('options-charts')+';return OptionsCharts')();
+const release=state.forecasts.NIFTY;
+assert(charts.validPublication(release,currentTime));
+assert(!charts.validPublication({...release,expiries:expiries.slice(1)},currentTime,release));
+const withdrawn=structuredClone(release);
+Object.assign(withdrawn.expiries[0],{status:'Calendar revised; forecast refresh required',egarch:null,sessions:null});
+assert(charts.validPublication(withdrawn,currentTime,release),'Explicit withdrawal must not be replaced by a prior value');
+assert.equal(charts.forecast({forecasts:{NIFTY:withdrawn}},'NIFTY',expiries[0]),null);
 const [,near,far]=expiries.map(item=>charts.latestForecast(state,'NIFTY',item,currentTime));
 const matched=charts.intervalForecast(near,far);
 assert.equal(matched.sessions,5);
@@ -112,12 +127,12 @@ assert.match(quality({pSmileIssue:'Outside book',pTradeAt:null}),/LTP time unver
 const elements={};
 const display=new Function('OptionsCharts','state','elements','Date',
   ['escapeHtml','shortDeskDate','formatLiveNumber','chartNumber','formatIv','fmtIstClockMin','istDayAndMinute',
-    'liveTimestamp','forwardInterval','termNote','termForwardMark','renderTab2Term'].map(inline).join('\n')+`
+    'liveTimestamp','comparisonDay','displayExpiryDays','forwardInterval','termNote','termForwardMark','renderTab2Term'].map(inline).join('\n')+`
   const window={innerWidth:390,VL_PUBLIC_STATE:state},activeSymbol='NIFTY',eod=null;
   const document={getElementById:id=>elements[id]??={}};
   const DeskSurface={display:r=>({strike:r.atm,raw:r.brokerAtmIv,forward:r.forward}),forwardMark:r=>r.verified};
   const currentRow=()=>rows[0],researchExpiries=()=>rows,snapshotRow=r=>r;
-  const displayedClosingRisk=()=>({}), observedSpread=()=>null, displayExpiryDays=r=>Math.round(r.dte);
+  const displayedClosingRisk=()=>({}), observedSpread=()=>null;
   const chartOpts=()=>({scales:{x:{ticks:{}},y:{}},plugins:{tooltip:{}}}),updateOrCreateChart=()=>null;
   const missingAtmIv=()=>'IV pair unavailable';
   let termChart,rows;

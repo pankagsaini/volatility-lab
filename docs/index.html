@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-oDBdtokQ+lcIh60fAuthK4A3IJToLCQj8rACVe2xfYI='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-X4cR7B9Z3VldwM1Uyybua8dQbhbzqAwGfE5Dww05hA8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,11 +46,11 @@
 
 
   <script src="scripts/d1-feed.js?v=3"></script>
-  <script src="scripts/index-pilot.js?v=refresh-2"></script>
+  <script src="scripts/index-pilot.js?v=refresh-3"></script>
   <script src="scripts/expiry-chain.js?v=decision-2"></script>
   <script src="scripts/desk-surface.js?v=close-3"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
-  <script src="scripts/options-charts.js?v=decision-1"></script>
+  <script src="scripts/options-charts.js?v=forecast-2"></script>
   <script src="scripts/eod-desk.js?v=decision-2"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
   <script src="vendor/chart.umd.js?v=4.4.1"></script>
@@ -1528,10 +1528,13 @@
       window.computeBlack76ParityForward = computeBlack76ParityForward;
       window.enrichItemWithBlack76 = enrichItemWithBlack76;
       window.expiryClock = expiryClock;
-      function displayExpiryDays(row) {
-        // Use one observation date even on weekends and beyond the calendar
-        // horizon. Pricing still uses the verified fractional expiry clock.
-        const day = row.sessionDate || deskSessionDay || istDayAndMinute(Date.now())?.day;
+      function comparisonDay(rows) {
+        // A forecast-only listing shares the quote date of its neighbours, including over holidays.
+        const observed = rows.reduce((day, row) => row.sessionDate > day ? row.sessionDate : day, '');
+        return observed || deskSessionDay || istDayAndMinute(Date.now())?.day;
+      }
+
+      function displayExpiryDays(row, day) {
         return Math.round((Date.parse(row.expiry) - Date.parse(day)) / 86400000);
       }
 
@@ -1549,10 +1552,11 @@
         expiryTab.title = expiring ? activeSymbol + ' · ' + deskSessionDay : 'No listed expiry for ' + deskSessionDay;
         document.getElementById('workspaceOptions').classList.toggle('no-research-expiry', activeExpiryIdx < 0);
         sel.disabled = activeExpiryIdx < 0;
+        const basis = comparisonDay(researchExpiries(activeSymbol).map(item => snapshotRow(item)));
         sel.innerHTML = list.map(function(item, idx) {
           if (!selectableExpiry(item.expiry,deskSessionDay)) return '';
           const shown = snapshotRow(item);
-          const days = displayExpiryDays(shown);
+          const days = displayExpiryDays(shown, basis);
           const dteLabel = days === 0 ? '0DTE · expiry day' : days + ' DTE';
           const cycle = {Weekly: 'W', Monthly: 'M'}[item.kind];
           const compact = shortDeskDate(item.expiry) + " ’" + item.expiry.slice(2,4) + ' · ' +
@@ -2201,7 +2205,8 @@
           estimated ? '▲ ' + estimated + ' with estimated sessions' : '',
           ...Array.from(reasons, ([reason, count]) => reason + ' (' + count + ')')
         ].filter(Boolean).join(' · ');
-        const axisDays = list.map(displayExpiryDays);
+        const basis = comparisonDay(list);
+        const axisDays = list.map(row => displayExpiryDays(row, basis));
         // Only share a date or time when it applies to every expiry.
         const captures = list.map(item => istDayAndMinute(item.ivCapturedAt));
         const sharedDay = captures.length > 1 && captures[0]?.day &&
@@ -3285,26 +3290,24 @@
           const current = releaseTime(target.forecast_update?.generated_at);
           if (!Number.isFinite(newer) || newer > now) return {kind:'unavailable', surfaceUpdated};
           if (current <= now && newer <= current) return {kind:'unchanged', surfaceUpdated};
-          const next = {};
+          const next = {}, changed = [];
           for (const symbol of ['NIFTY','BANKNIFTY']) {
             const series = state.forecasts?.[symbol], prior = target.forecasts?.[symbol];
             const generated = releaseTime(series?.generated_at ?? state.forecast_update.generated_at);
             const previous = releaseTime(prior?.generated_at ?? target.forecast_update?.generated_at);
             const training = series?.training_through;
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(training) || !(generated <= newer) ||
+            if (!(generated <= newer) ||
                 (previous <= now && (generated < previous || training < prior?.training_through)) ||
-                !Array.isArray(series.expiries) || !series.expiries.length ||
-                !series.expiries.every(row => row?.training_through === training &&
-                  releaseTime(row.as_of) <= generated && row.expiry > training) ||
-                new Set(series.expiries.map(row => row.expiry)).size !== series.expiries.length)
+                !OptionsCharts.validPublication(series, generated, prior))
               return {kind:'unavailable', surfaceUpdated};
+            if (OptionsCharts.forecastChanged(prior, series)) changed.push(symbol);
             next[symbol] = series;
           }
           Object.assign(target.forecasts, next);
           window.VL_PUBLIC_STATE.forecast_update = state.forecast_update;
           window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
           renderActiveOptionsTab();
-          return {kind:'updated', surfaceUpdated};
+          return {kind:changed.length ? 'updated' : 'unchanged', changed, surfaceUpdated};
         } catch (_) { return {kind:'unavailable'}; }
       }
 
@@ -3381,7 +3384,8 @@
           else if (!blocked && !issue) {
             const forecast = results[globalThis.IndexPilot?.keys[activeSymbol] ? 1 : 0];
             const newer = stamp && (!ticket.stamp || Date.parse(stamp) > Date.parse(ticket.stamp));
-            note = newer ? 'Quote updated' : forecast.kind === 'updated' ? 'Research updated' :
+            const revised = forecast.kind === 'updated' && (!forecast.changed || forecast.changed.includes(activeSymbol));
+            note = newer ? 'Quote updated' : revised ? 'Research updated' :
               live ? 'No new quote' : 'Checked';
             timer = setTimeout(() => { clearNote(); draw(); }, 3000);
           }
