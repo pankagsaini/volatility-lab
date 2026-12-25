@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from scripts import archive_watchdog as watch, continuity, update_session_archive as archive
+from scripts import archive_watchdog as watch, capture_health_issue as issue, continuity, update_session_archive as archive
 
 
 DAY = "2026-12-17"
@@ -34,6 +34,63 @@ def prove(rows, day=DAY):
     for group, entries in rows.items():
         entries[day]["recoveryProof"] = {s: {"periods": [["09:15", "15:30"]], "grid": "a"*64}
                                         for s in watch.GROUPS[group]}
+
+
+def test_last_verified_session_is_carried_across_holiday_and_weekend():
+    source, next_day = "2026-12-24", "2026-12-28"
+    rows = inventories()
+    for records in rows.values():
+        records[source] = records.pop(DAY)
+        records[next_day] = records.pop(NEXT)
+        for day in ("25", "26", "27"):
+            records["2026-12-"+day] = {"exchangeClosed": True}
+    prove(rows, source)
+    prior, today = at("15:45", source), at("15:45", next_day)
+    gaps = {}
+    continuity.include_previous(gaps, rows, {"NFO": prior}, today.date())
+    assert not gaps
+    continuity.include_previous(gaps, rows, {"NFO": today}, today.date())
+    assert gaps == {source: {sym: DAY+group for group, syms in watch.GROUPS.items() for sym in syms}}
+
+
+@pytest.mark.parametrize("change", ["exact","previous","failed","progress","expired","unknown","different","no_proof"])
+def test_exhausted_incident_requires_the_same_day_and_inventory(tmp_path, monkeypatch, change):
+    rows = inventories()
+    prove(rows)
+    history = [dict(completed(), id=12), dict(completed(), id=13, conclusion="failure")]
+    marker = watch.pass_name(DAY, continuity.history_sources(rows, DAY), True)
+    if change == "different":
+        rows["primary"][DAY]["digest"] = "new inventory"
+    if change == "no_proof":
+        del rows["primary"][DAY]["recoveryProof"]
+    receipt = dict(name=marker, expired=change=="expired",
+                   workflow_run=dict(id={"failed":13,"unknown":999}.get(change,12)))
+    if change == "progress":
+        receipt["name"] += "-progress"
+    report = tmp_path/"continuity.json"
+    report.write_text("[]")
+    report.with_suffix(".candles.json").write_text(json.dumps(continuity.candle_handoff(rows, history)))
+    prior_id = 14 if change == "previous" else 11
+    body = ("<!-- volatility-lab-continuity -->\n\n- "+DAY+" historical recovery incomplete (NIFTY). "
+            f"[See evidence](https://github.com/owner/repo/actions/runs/{prior_id}).")
+    current = dict(number=1, state="open", body=body, assignees=[dict(login="owner")])
+    monkeypatch.setenv("GITHUB_REPOSITORY","owner/repo")
+    monkeypatch.setenv("CHECK_OUTCOME", "success")
+
+    def api(method, path, data=None, **kwargs):
+        if method == "GET" and "/actions/artifacts" in path:
+            return {"artifacts": [receipt] if path.endswith("="+receipt["name"]) else []}
+        if method == "GET":
+            return [[current]]
+        assert method == "PATCH"
+        current.update(data)
+        current["assignees"] = [dict(login="owner")]
+        return current
+
+    assert issue.main(["--continuity", "--report", str(report)], api=api) == 0
+    assert (current["state"] == "closed") == (change == "exact")
+    if change != "exact":
+        assert DAY+" historical recovery incomplete" in current["body"]
 
 
 def completed(clock="07:46"):

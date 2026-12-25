@@ -9,7 +9,13 @@ const day='2026-12-17',night=Date.parse('2026-12-23T00:30:00+05:30');
 const dates=[day,'2026-12-24','2026-12-31','2027-01-07','2027-01-14','2027-01-21','2027-01-28','2027-02-04','2027-02-25'];
 const id='d1-export/v1/'+day,control='retention/v2/'+day+'/0';
 const event=i=>({scheduledTime:night+i*minute,cron});
-const run=(env,i=0,lane=0)=>maintain(env,event(i),event(i).scheduledTime+20,lane);
+import {testReadback} from './drive-readback.mjs';
+await testReadback();
+// These full-session tests isolate D1 and metering after a verified readback.
+// Actual bytes, missing files and proof binding are exercised above.
+const run=(env,i=0,lane=0)=>maintain({...env,ARCHIVE_READBACK:{
+  verify:({t,nonce,symbol,files})=>({t,at:t+20,nonce,symbol,hashes:files.map(f=>f.hash)})
+}},event(i),event(i).scheduledTime+20,lane);
 // An ambiguous final response must not advance the next scheduled visit.
 for (const fault of ['before','lost','missing-cost','excess-cost','lost-and-offline','interrupted-confirm']) {
   const env={MODE:'cleanup'}, files=[];

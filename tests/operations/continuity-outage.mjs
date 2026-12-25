@@ -1,4 +1,5 @@
 // No network or file-backed databases. Capture source and worker schedules never called in production.
+import {driveService} from './drive-readback.mjs';
 import {registerHooks} from 'node:module';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -308,7 +309,7 @@ for(const n of [4,5,6]){
   }
   const status=await summaries(day),raw=count(env.EOD_NIFTY,'chains');
   const job={scheduledTime:midnight+6*d+minute*30,cron};
-  const cleanup=await maintain(env,job,job.scheduledTime);
+  const cleanup=await maintain({...env,ARCHIVE_READBACK:driveService(objects)},job,job.scheduledTime+2);
   const removed=raw-count(env.EOD_NIFTY,'chains');assert.equal(count(env.NIFTY,'iv'),391);
   let restored=0,members=0;
   for(const [name,value] of objects)if(name.endsWith('json')){

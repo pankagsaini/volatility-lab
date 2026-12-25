@@ -95,12 +95,15 @@ def download(day, sym, db, folder):
     a.check(re.fullmatch(r"[\w-]+", root))
     auth = {"Authorization": "Bearer " + existing_archive_token()}
     index = {}
-    def get(path="", **params):
+    def get(path="", *, alternate=None, **params):
         for attempt in range(4):
             try:
                 r = requests.get(DRIVE+path, headers=auth, params=params, timeout=(10, 50), allow_redirects=False)
                 if r.status_code == 200:
                     return r
+                if r.status_code == 404 and alternate and attempt < 3:
+                    path, alternate = alternate, None
+                    continue
                 if r.status_code not in (429, 500, 502, 503, 504):
                     raise RuntimeError(f"Archive HTTP {r.status_code}")
             except requests.RequestException:
@@ -124,9 +127,9 @@ def download(day, sym, db, folder):
                 previous = index[name]
                 a.check(previous["sha256Checksum"] == item["sha256Checksum"]
                         and str(previous["size"]) == str(item["size"]))
-                if previous["id"] <= item["id"]:
-                    continue
-            index[name] = item
+                previous["copies"].add(item["id"])
+            else:
+                index[name] = dict(item, copies={item["id"]})
         token = page.get("nextPageToken")
         if not token:
             break
@@ -136,8 +139,11 @@ def download(day, sym, db, folder):
         item = index[name]
         a.check(re.fullmatch(r"[\w-]+", item["id"]) and re.fullmatch(r"[a-f0-9]{64}", digest)
                 and item["sha256Checksum"] == digest and int(item["size"]) == file["size"] < 5_000_000)
-        raw = get("/"+item["id"], alt="media").content
-        a.check(sha256(raw).hexdigest() == digest)
+        # Stay inside the same four-attempt limit. Never retry a content mismatch.
+        copies = sorted(item["copies"])
+        alternate = "/" + copies[1] if len(copies) > 1 else None
+        raw = get("/"+copies[0], alternate=alternate, alt="media").content
+        a.check(len(raw) == file["size"] and sha256(raw).hexdigest() == digest)
         return raw
 
     result = db.read(sym, "SELECT data FROM daily WHERE id=?", ["d1-export/v1/"+day])

@@ -61,7 +61,7 @@ function fixture(change=()=>{}){
   entry.size=body.length;
   const raw=Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),body]);
   const digest=crypto.createHash('sha256').update(raw).digest('hex');
-  const file={name:day+'-'+symbol+'-0915-'+digest+'.vl1',id:'fixture',size:raw.length,sha256Checksum:digest,ownedByMe:true,shared:false};
+  const file={name:day+'-'+symbol+'-0915-'+digest+'.vl1',id:'fixture',size:raw.length,sha256Checksum:digest,ownedByMe:true,shared:false,trashed:false};
   return {raw,file,summary:()=>unpack(raw,{symbol,start,digest,size:raw.length},clock)};
 }
 (async()=>{
@@ -77,7 +77,21 @@ function fixture(change=()=>{}){
     g=>g[2].strike_price=g[1].strike_price,g=>g[2].expiry=day,g=>g[0].underlying_key='BSE_INDEX|SENSEX',
     g=>g[1].call_options.instrument_key=g[2].call_options.instrument_key
   ])assert.throws(fixture(change).summary);
-  assert.throws(()=>plan([file,file],clock,null));
+  const twin={...file,id:'alternate'};
+  assert.equal(plan([file,file,twin],clock,null).pending.length,1);
+  const fetched=[];
+  assert.deepEqual(await collect([file,twin],clock,null,async f=>{
+    fetched.push(f.id);
+    if(f.id===twin.id)throw Object.assign(new Error('missing'),{status:404});
+    return raw;
+  }),data);
+  assert.deepEqual(fetched,['alternate','fixture']);
+  for(const change of [{shared:true},{trashed:true},{ownedByMe:false},{size:raw.length+1},{sha256Checksum:'0'.repeat(64)}])
+    assert.throws(()=>plan([file,{...twin,...change}],clock,null));
+  await assert.rejects(collect([file,twin],clock,null,async f=>f.id===twin.id?Buffer.alloc(raw.length):raw),/digest/);
+  await assert.rejects(collect([file,twin],clock,null,async f=>{
+    assert.equal(f.id,twin.id);throw Object.assign(new Error('throttled'),{status:429});
+  }),/throttled/);
   assert.throws(()=>plan([{...file,shared:true}],clock,null));
   await assert.rejects(collect([file],clock,null,async()=>Buffer.alloc(raw.length)),/digest/);
   const {digest,parts}=prepare(data,null);
@@ -90,6 +104,24 @@ function fixture(change=()=>{}){
   }
   const live=Array.from({length:196},(_,i)=>({...file,name:file.name.replace('0915',new Date(start+120000*i+19800000).toISOString().slice(11,16).replace(':',''))}));
   assert(plan(live,clock,null).pending.length<=47);
+  const queue=['1331','1333','1335','1337'].map(hhmm=>{
+    const delta=Date.parse(day+'T13:'+hhmm.slice(2)+':00+05:30')-start;
+    const part=fixture((g,h)=>{
+      h.times=h.times.map(t=>t+delta);
+      for(const key of ['minute','requested_ms','received_ms'])h.entries[0][key]+=delta;
+    });
+    return {file:{...part.file,id:hhmm,name:part.file.name.replace('0915',hhmm)},raw:part.raw};
+  });
+  const listing=queue.map(f=>f.file), media=f=>queue.find(p=>f.id===p.file.id).raw;
+  assert.equal((await collect(listing,clock,null,media)).blocks.length,4);
+  let calls=0;
+  await assert.rejects(collect(listing,clock,null,async f=>{
+    if(++calls===1)throw Object.assign(new Error('throttled'),{status:429});
+    await new Promise(resolve=>setImmediate(resolve));
+    return media(f);
+  }),/throttled/);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,3,'no new media work after one lane fails');
   assert.equal(session(Date.parse('2026-12-20T15:00:00+05:30')),null);
   console.log('Minute archive checks passed for identity, gaps, digest, clocks, incremental reads and restricted output.');
 })().catch(e=>{console.error(e);process.exitCode=1});

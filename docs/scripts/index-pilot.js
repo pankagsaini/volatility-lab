@@ -119,6 +119,8 @@ window.IndexPilot = (() => {
       try { handlers.apply(payload, Object.fromEntries(newer.map(sym=>[sym,keys[sym]])), history); }
       catch (error) { latestSession = priorSession; throw error; }
       for (const sym of newer) stamps[sym] = payload.retrieved_at;
+      if (typeof D1Feed !== 'undefined' && payload.status==='complete' && payload.capture_source!=='Cloudflare')
+        D1Feed.remember('secondary',payload);
     }
     if (source === 'live') {
       feed.stamp = payload.retrieved_at;
@@ -133,7 +135,6 @@ window.IndexPilot = (() => {
       if (!response.ok) return;
       const payload = await response.json();
       await handlers.loadPricingInputs();
-      if (typeof D1Feed !== 'undefined') D1Feed.remember('secondary',payload);
       if (accept(payload, 'published')) handlers.afterRefresh();
     } catch (_) { /* The direct broker refresh runs independently. */ }
   }
@@ -151,13 +152,13 @@ window.IndexPilot = (() => {
     lastPoll = Date.now();
     request = (async () => {
       try {
-        const backup = async () => {
-          const r = await fetch(url + '?since=' + encodeURIComponent(lastArchiveStamp || feed.stamp || ''), {cache:'no-store',signal:AbortSignal.timeout(30000)});
+        const backup = async (timeout=30000) => {
+          const r = await fetch(url + '?since=' + encodeURIComponent(lastArchiveStamp || feed.stamp || ''), {cache:'no-store',signal:AbortSignal.timeout(timeout)});
           if (!r.ok) throw new Error('Pilot unavailable');
           return r.json();
         };
         const p = typeof D1Feed === 'undefined' ? await backup() :
-          await D1Feed.latest('secondary',lastArchiveStamp || feed.stamp,backup,research);
+          await D1Feed.latest('secondary',lastArchiveStamp || feed.stamp,backup,research,handlers.normalizeLiveSnapshot);
         if (p.feed === 'index-pilot' && p.status === 'awaiting_capture' && !feed.stamp) { feed.kind = 'waiting'; return; }
         if (p.feed === 'index-pilot' && p.unchanged === true && p.retrieved_at && p.retrieved_at === (lastArchiveStamp || feed.stamp)) {
           feed.kind = 'unchanged';

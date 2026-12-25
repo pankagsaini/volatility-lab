@@ -237,7 +237,7 @@ function findCompleteArchive_(folderId, day, skipId) {
   return null;
 }
 
-function api_(path, params) {
+function api_(path, params, retryServerError = true) {
   const allowedEndpoint = (
     /^\/v2\/(option\/(chain|contract)|market-quote\/quotes|market\/holidays|historical-candle)/.test(path) ||
     path.startsWith('/v3/historical-candle/') ||
@@ -286,7 +286,7 @@ function api_(path, params) {
       }
       return body.data;
     }
-    if (attempt === 0 && statusCode >= 500) {
+    if (retryServerError && attempt === 0 && statusCode >= 500) {
       Utilities.sleep(1000);
       continue;
     }
@@ -924,6 +924,9 @@ function capture_(mode, deferReceipt = false) {
     const batchReceivedAt = new Date().toISOString();
     // Apply a rate-limit signal to this whole invocation, even if a 5xx was listed first.
     let throttled = responses.some(res => res.error === 'Broker HTTP 429');
+    // One probe for a batch-wide outage. Keep the existing recovery of isolated failures.
+    let outage = responses.length > 1 && responses.every(res => /^Broker HTTP 5\d\d$/.test(res.error));
+    let probeFailed = false;
     for (const res of responses) {
       if (Date.now() - started > CAPTURE_SAFE_DEADLINE_MS) {
         report.errors.push({ item: res.label, reason: 'Runtime budget exhausted' });
@@ -933,7 +936,7 @@ function capture_(mode, deferReceipt = false) {
       let data = res.data;
       let receivedAt = res.receivedAt || batchReceivedAt;
       if (res.error) {
-        if (throttled || res.error === 'Broker HTTP 401' || res.error === 'Broker HTTP 403' || res.error === 'API fallback time budget exhausted') {
+        if (probeFailed || throttled || res.error === 'Broker HTTP 401' || res.error === 'Broker HTTP 403' || res.error === 'API fallback time budget exhausted') {
           report.errors.push({ item: res.label, reason: res.error });
           continue;
         }
@@ -944,9 +947,11 @@ function capture_(mode, deferReceipt = false) {
           continue;
         }
         try {
-          data = api_(res.path, res.params);
+          data = api_(res.path, res.params, !outage);
+          outage = false;
           receivedAt = new Date().toISOString();
         } catch (retryErr) {
+          if (outage) probeFailed = true;
           if (retryErr.message === 'Broker HTTP 429') throttled = true;
           report.errors.push({ item: res.label, reason: safeError_(retryErr) });
           continue;

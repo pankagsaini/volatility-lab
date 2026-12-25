@@ -74,7 +74,7 @@ function plan(files,clock,prior) {
   const {day,open,end,now}=clock;
   const retained=start=>start===open || start>=Math.min(now,end)-90*minute;
   const old=prior?.blocks.filter(b=>retained(b[1]))||[];
-  const ids=new Set(), have=new Set(old.map(([s,t])=>s+'|'+t)), pending=[];
+  const groups=new Map(), have=new Set(old.map(([s,t])=>s+'|'+t)), pending=[];
   for(const f of files) {
     const hit=/^(\d{4}-\d\d-\d\d)-([A-Z]+)-(\d{2})(\d{2})-([a-f0-9]{64})\.vl1$/.exec(f.name);
     if(!hit||hit[1]!==day||!symbols.includes(hit[2]))continue;
@@ -82,11 +82,19 @@ function plan(files,clock,prior) {
     const start=Date.parse(day+'T'+hh+':'+mm+':00+05:30');
     if(start<open||start>=end||start>=now||!retained(start))continue;
     const id=symbol+'|'+start;
-    check(Number.isSafeInteger(start)&&!ids.has(id)&&f.ownedByMe===true&&f.shared===false&&
+    check(Number.isSafeInteger(start)&&f.ownedByMe===true&&f.shared===false&&f.trashed===false&&
       typeof f.id==='string'&&/^[\w-]+$/.test(f.id)&&f.sha256Checksum===digest&&
       Number.isInteger(+f.size)&&+f.size>0&&+f.size<5000000,'archive inventory');
-    ids.add(id);
-    if(!have.has(id))pending.push({symbol,start,digest,size:+f.size,id:f.id});
+    const part=groups.get(id)??{symbol,start,digest,size:+f.size,ids:new Set()};
+    check(part.digest===digest&&part.size===+f.size,'conflicting archive copies');
+    part.ids.add(f.id);
+    groups.set(id,part);
+  }
+  // One logical file per slot. Keep one equivalent twin for a listing-to-read race.
+  for(const [key,{ids,...part}] of groups){
+    if(have.has(key))continue;
+    const [id,alternate]=[...ids].sort();
+    pending.push({...part,id,alternate});
   }
   check(pending.length<=240,'read budget');
   return {old,pending};
@@ -96,11 +104,25 @@ async function collect(files,clock,prior,get) {
   if(prior)DeskSurface.parseMinutes(prior,clock.day,clock.now);
   const {old,pending}=plan(files,clock,prior);
   const blocks=old.slice(), queue=pending.slice();
+  let spare=240-pending.length,stopped=false;
   // Three concurrent reads at most. On any error the previous file stays served.
   await Promise.all([1,2,3].map(async()=>{
-    while(queue.length){
-      const f=queue.shift();
-      blocks.push(unpack(await get(f),f,clock));
+    try{
+      while(!stopped&&queue.length){
+        const f=queue.shift();
+        let raw;
+        try{raw=await get(f);}
+        catch(error){
+          if(stopped||error.status!==404||!f.alternate||spare<=0)throw error;
+          spare--;
+          raw=await get({...f,id:f.alternate});
+        }
+        blocks.push(unpack(raw,f,clock));
+      }
+    }catch(error){
+      // Promise.all does not cancel sibling loops. Stop starting requests on failure.
+      stopped=true;
+      throw error;
     }
   }));
   if(!pending.length)return null;
@@ -143,7 +165,7 @@ async function drive(day) {
     check(++reads<=245,'read budget');
     const res=await fetch('https://www.googleapis.com/drive/v3/files'+route,{redirect:'error',
       headers:{Authorization:'Bearer '+grant.access_token},signal:AbortSignal.timeout(20000)});
-    check(res.ok,'archive read');
+    if(!res.ok)throw Object.assign(new Error('archive read'),{status:res.status});
     return res;
   }
   const files=[];
@@ -151,7 +173,7 @@ async function drive(day) {
   do {
     check(reads<5,'listing budget');
     const query=new URLSearchParams({q:"'"+folder+"' in parents and trashed=false and name contains '"+day+"-'",
-      pageSize:'1000',fields:'nextPageToken,incompleteSearch,files(id,name,ownedByMe,shared,size,sha256Checksum)'});
+      pageSize:'1000',fields:'nextPageToken,incompleteSearch,files(id,name,ownedByMe,shared,trashed,size,sha256Checksum)'});
     if(token)query.set('pageToken',token);
     const page=await (await read('?'+query)).json();
     check(!page.incompleteSearch&&Array.isArray(page.files),'listing');

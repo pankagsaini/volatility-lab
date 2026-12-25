@@ -633,6 +633,7 @@ async function main() {
   assert.equal(previous.lotSize,null);
   assert.equal(previous.b76AtmIv,null,'No pricing from a book with unknown executable lot size');
   assert.equal(previous.brokerAtmIv, 20);
+  assert.equal(previous.kind,'Listed','An empty futures list cannot identify a weekly');
   assert.equal(web.REAL_HISTORICAL_1Y.NIFTY.at(-1).iv, 20);
   assert.equal(web.REAL_HISTORICAL_1Y.NIFTY.at(-1).ivSource, 'Upstox option_greeks.iv');
   // A static response can arrive on either side of the live quote, including
@@ -643,7 +644,8 @@ async function main() {
     const publication=clone(report);
     publication.day=previous.sessionDate;
     publication.catalogue={day:publication.day,indices:{NIFTY:{
-      option_expiries:[expiry],option_lot_sizes:{[expiry]:65},futures:[]}}};
+      option_expiries:[expiry],option_lot_sizes:{[expiry]:65},
+      futures:['2026-11-23','2026-12-29','2027-01-25'].map((expiry,i)=>({expiry,instrument_key:'NSE_FO|'+(7000+i)}))}}};
     const load=async payload=>{
       web.fetch=async()=>({ok:true,json:async()=>payload});
       await web.loadPublishedSnapshot();
@@ -922,7 +924,8 @@ async function main() {
   const forwardCapture = clone(books);
   const forwardRec = forwardCapture.records.find(r=>r.label.startsWith('NIFTY|'));
   const forwardExpiry = '2026-11-17';
-  forwardCapture.catalogue = {day:forwardCapture.day,indices:{NIFTY:{option_lot_sizes:{[forwardExpiry]:65}}}};
+  forwardCapture.catalogue = {day:forwardCapture.day,indices:{NIFTY:{option_lot_sizes:{[forwardExpiry]:65},
+    contracts:{[forwardExpiry]:{weekly:true}}}}};
   forwardRec.label = 'NIFTY|'+forwardExpiry;
   for (const node of forwardRec.data) {
     node.expiry = forwardExpiry;
@@ -933,6 +936,22 @@ async function main() {
     yield_percent:100*Math.expm1(oldReceipt.model_rate*91/365)*365/91};
   const parityRow = () => web.normalizeLiveSnapshot(forwardCapture).catalog.NIFTY[0];
   const fixedCapture = parityRow();
+  {
+    const scope=forwardCapture.catalogue.indices.NIFTY;
+    const contracts=scope.contracts;
+    delete scope.contracts;
+    for (const futures of [[],[{expiry:'2026-12-29',instrument_key:'NSE_FO|1'}],
+      [{expiry:forwardExpiry,instrument_key:'NSE_FO|2'}]]) {
+      scope.futures=futures;
+      const held=parityRow();
+      assert.equal(held.kind,futures[0]?.expiry===forwardExpiry?'Monthly':'Listed');
+      assert.equal(held.brokerAtmIv,fixedCapture.brokerAtmIv);
+      assert.equal(held.modelAtmIv,null);
+      assert.equal(vm.runInContext('DeskSurface',web).forwardMark(held),null);
+    }
+    delete scope.futures;
+    scope.contracts=contracts;
+  }
   const checkpoint = web.pricingInputs.rate;
   const checkedAt = offset=>new Date(Date.parse(fixedCapture.snapshotId)+offset).toISOString();
   const prior = {...checkpoint,checked_at:checkedAt(-60000)};

@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-X4cR7B9Z3VldwM1Uyybua8dQbhbzqAwGfE5Dww05hA8='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-UqSICTK4d243WXl/xjVKaPtLbX230BZsvhD6EBSBhdY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -45,8 +45,8 @@
 
 
 
-  <script src="scripts/d1-feed.js?v=3"></script>
-  <script src="scripts/index-pilot.js?v=refresh-3"></script>
+  <script src="scripts/d1-feed.js?v=4"></script>
+  <script src="scripts/index-pilot.js?v=refresh-4"></script>
   <script src="scripts/expiry-chain.js?v=decision-2"></script>
   <script src="scripts/desk-surface.js?v=close-3"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
@@ -285,6 +285,10 @@
     </style></head>
 <body class="min-h-screen">
 
+  <div id="deskUnavailable" role="alert" hidden style="padding:12px;text-align:center;color:#ffce75">
+    <span id="deskUnavailableText"></span>
+    <button id="reloadDesk" type="button" style="margin-left:8px;color:#72dcff;text-decoration:underline">Reload page</button>
+  </div>
   <div class="lab-shell">
 
     <!-- =================================================================== -->
@@ -629,7 +633,53 @@
   </div>
 
   <script>
-    (function() {
+    (function startLab(retried = false) {
+      // A data refresh cannot recover a failed script. Retry only missing, local files once.
+      if (document.scripts?.length && document.getElementById('deskUnavailable')) {
+        const required = [
+          ['snapshot-metrics.js',typeof pairedBookMid_,'Quote checks'],
+          ['trading-sessions.js',typeof TradingSessions,'Market hours'],
+          ['expiry-chain.js',typeof ExpiryChain,'Expiry data'],
+          ['desk-surface.js',typeof DeskSurface,'IV display'],
+          ['remaining-volatility.js',typeof RemainingVolatility,'Expiry estimates'],
+          ['eod-desk.js',typeof createEodDesk,'Closing data']
+        ];
+        const optional = [
+          ['index-pilot.js',typeof window.IndexPilot,'SENSEX, FINNIFTY and MIDCPNIFTY'],
+          ['d1-feed.js',typeof D1Feed,'Primary feed'],
+          ['options-charts.js',typeof OptionsCharts,'Term structure'],
+          ['chart.umd.js',typeof window.Chart,'Charts']
+        ];
+        const missing = required.concat(optional).filter(([,type]) => type === 'undefined');
+        if (missing.length) {
+          const blocked = missing.some(entry => required.includes(entry));
+          const banner = document.getElementById('deskUnavailable');
+          const detail = document.getElementById('deskUnavailableText');
+          const shell = document.querySelector('.lab-shell');
+          document.getElementById('reloadDesk').onclick = () => location.reload();
+          banner.hidden = false;
+          detail.textContent = missing.map(entry => entry[2]).join(' · ') + ' unavailable';
+          if (blocked) shell.hidden = true;
+          if (!retried) {
+            const originals = Array.from(document.scripts);
+            const retries = missing.map(([file]) => new Promise(resolve => {
+              const original = originals.find(s => s.src && new URL(s.src).pathname.endsWith('/'+file));
+              if (!original || new URL(original.src).origin !== location.origin) return resolve();
+              const script = document.createElement('script');
+              script.src = original.src;
+              script.onerror = script.onload = resolve;
+              document.head.appendChild(script);
+            }));
+            Promise.all(retries).then(() => {
+              banner.hidden = true;
+              shell.hidden = false;
+              startLab(true);
+            });
+            return;
+          }
+          if (blocked) return;
+        }
+      }
       // --- Disable All Chart.js Bounce/Sweep Animations Globally ---
       if (window.Chart) {
         function dismissOutsidePlot(event) {
@@ -772,7 +822,7 @@
               titleFont: { family: "'JetBrains Mono', monospace", size: 12, weight: '700' },
               bodyFont: { family: "'JetBrains Mono', monospace", size: 12 },
               callbacks: {label: item => {
-                const name = OptionsCharts.tooltipName(item.dataset.label);
+                const name = typeof OptionsCharts === 'undefined' ? item.dataset.label : OptionsCharts.tooltipName(item.dataset.label);
                 const value = item.parsed.y;
                 return name + ': ' + (Number.isFinite(value)
                   ? (unit === '₹' ? '₹' + Math.round(value).toLocaleString('en-IN') : value.toFixed(2) + (unit || '')) : '—');
@@ -2174,6 +2224,10 @@
       }
 
       function renderTab2Term() {
+        if (typeof OptionsCharts === 'undefined') {
+          document.getElementById('termGraphHeading').textContent = 'Term structure unavailable · Reload page';
+          return;
+        }
         var selected = currentRow();
         var list = researchExpiries(activeSymbol).map(item => snapshotRow(item))
           .sort((a, b) => a.expiry.localeCompare(b.expiry));
@@ -2729,7 +2783,7 @@
           }).catch(() => {});
       }
 
-      function normalizeLiveSnapshot(payload, symbols = {NIFTY:'NSE_INDEX|Nifty 50', BANKNIFTY:'NSE_INDEX|Nifty Bank'}) {
+      function normalizeLiveSnapshot(payload, symbols = {NIFTY:'NSE_INDEX|Nifty 50', BANKNIFTY:'NSE_INDEX|Nifty Bank'}, inspect = false) {
         var asOf = payload.retrieved_at;
         var captured = liveTimestamp(asOf);
         var sessionDay = new Date(captured + 19800000).toISOString().slice(0, 10);
@@ -2865,9 +2919,16 @@
           const matches = futures.filter(f => f.expiry === expiry);
           const future = matches.length === 1 && futures.filter(f => f.instrument_key === matches[0].instrument_key).length === 1
             ? matches[0] : null;
-          // Ambiguous matches are a failed monthly book, never evidence of a weekly expiry.
-          const kind = spec ? (spec.weekly ? 'Weekly' : 'Monthly') :
-            matches.length || sym==='BANKNIFTY' ? 'Monthly' : (metadata ? 'Weekly' : 'Listed');
+          // Missing futures are not evidence of a weekly. Only the complete
+          // dated three-month catalogue can imply weekly by exclusion.
+          const covered = sym==='NIFTY' && payload.catalogue?.day===sessionDay &&
+            futures.length===3 && new Set(futures.map(f=>f.instrument_key)).size===3 &&
+            futures.every((f,i)=>f.instrument_key && f.expiry>=sessionDay &&
+              (!i || f.expiry>futures[i-1].expiry)) && expiry<futures[2].expiry;
+          const prior = (marketCatalog[sym] || []).find(r=>r.sessionDate===sessionDay &&
+            r.catalogueDay===sessionDay && r.expiry===expiry && liveTimestamp(r.snapshotId)<=captured);
+          const knownMonth = matches.length || sym==='BANKNIFTY' || prior?.kind==='Monthly' || spec?.weekly===false;
+          const kind = knownMonth ? 'Monthly' : spec?.weekly===true || covered || prior?.kind==='Weekly' ? 'Weekly' : 'Listed';
           const lot = metadata?.option_lot_sizes?.[expiry] ?? spec?.lot_size ??
             publishedLot(sym, expiry, sessionDay, asOf, kind, future?.instrument_key);
           var futureQuote = future && quotes.get(future.instrument_key);
@@ -2903,6 +2964,12 @@
             quoteIntegrity: liveBookValid(atm, 'c', asOf) && liveBookValid(atm, 'p', asOf)
               ? 'VALIDATED_EVENT_TIME_TWO_SIDED_BOOK' : 'UNVALIDATED_BROKER_GREEKS' };
           item.ivCapturedAt = rec.chain_retrieved_at || rec.retrieved_at;
+          if (inspect) {
+            // Read-only comparison, without updating history, prices or clocks.
+            item.tCal = expiryClock(expiry,asOf)?.tCal;
+            catalog[sym].push(item);
+            return;
+          }
           item.bookCoverage = optionBookCoverage_(rec, lot);
           enrichItemWithBlack76(item);
           if (!(item.modelAtmIv > 0)) {
@@ -2993,7 +3060,7 @@
           }
           item.dualIntraday = Array.from(dualMarks.values()).sort((a, b) => liveTimestamp(a.markAt) - liveTimestamp(b.markAt));
         });
-        var history = {};
+        var history = {}, aligned = true;
         Object.keys(catalog).forEach(function(sym) {
           catalog[sym].sort(function(a, b) { return a.expiry.localeCompare(b.expiry); });
           if (!catalog[sym].length) throw new Error('Missing active chain for ' + sym);
@@ -3001,6 +3068,14 @@
           if (metadata && (metadata.option_expiries || []).some(function(exp) {
             return (exp > sessionDay || expiryEnd(sym,exp) > captured) && !seen[sym + '|' + exp];
           })) throw new Error('Incomplete expiry membership');
+          if (inspect) {
+            const rows = catalog[sym];
+            const selected = sym===activeSymbol && userSelectedExpiryManually && marketCatalog[sym]?.[activeExpiryIdx]?.expiry;
+            // A distant illiquid expiry should not force a Google read every minute.
+            const focus = new Set([rows[0],rows.find(r=>r.expiry>sessionDay),rows.find(r=>r.expiry===selected)]);
+            for (const row of focus) if (row && (!row.greeksAt || !DeskSurface.display(row).aligned)) aligned = false;
+            return;
+          }
           history[sym] = combineDailyCaptures(REAL_HISTORICAL_1Y[sym] || [], payload.daily_history?.[sym], sessionDay);
           var base = catalog[sym][0];
           const captureSession = observed && captured < midnight + observed.endMins*60000
@@ -3024,6 +3099,7 @@
           }
           history[sym].sort(function(a, b) { return a.d.localeCompare(b.d); });
         });
+        if (inspect) return {catalog,aligned};
         applyClosingRisk(history,payload.closing_risk,window.VL_PUBLIC_STATE?.dailyCloses?.rows);
         return { catalog: catalog, history: history, sessionDay: sessionDay, observed };
       }
@@ -3189,11 +3265,11 @@
         if (liveSnapshotRequest) return liveSnapshotRequest;
         if (lastCloudRefresh.kind === 'idle') lastCloudRefresh = {kind:'loading'};
         const since = loadedCloudCapture && liveSnapshotAccepted ? '&since=' + encodeURIComponent(lastSyncedRetrievedAt) : '';
-        const backup = () => fetch(CLOUD_EXEC_URL + '?_cb=' + Date.now() + since, {cache:'no-store',
-          signal:typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(35000) : undefined})
+        const backup = (timeout=35000) => fetch(CLOUD_EXEC_URL + '?_cb=' + Date.now() + since, {cache:'no-store',
+          signal:typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeout) : undefined})
           .then(function(resp) { if (!resp.ok) throw new Error('Cloud HTTP error'); return resp.json(); });
         const capture = typeof D1Feed === 'undefined' ? backup() :
-          D1Feed.latest('primary', lastSyncedRetrievedAt, backup);
+          D1Feed.latest('primary', lastSyncedRetrievedAt, backup, null, normalizeLiveSnapshot);
         liveSnapshotRequest = Promise.all([capture, loadPricingInputs()])
           .then(function([payload]) {
             const integrity = payload.capture_integrity;
@@ -3223,6 +3299,7 @@
               return false;
             }
             applyMarketSnapshot(payload);
+            if (typeof D1Feed !== 'undefined' && payload.capture_source!=='Cloudflare') D1Feed.remember('primary',payload);
             rememberMarketSnapshot(payload);
             lastCloudRefresh = {kind:'updated'};
             loadedCloudCapture = true;
@@ -3478,7 +3555,7 @@
         window.VL_PUBLIC_STATE = JSON.parse(document.getElementById('deskPublicState').textContent);
         window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
         try { restoreMarketSnapshot(JSON.parse(localStorage.getItem('vl.market.snapshot.v1'))); } catch (_) {}
-        window.IndexPilot?.setHandlers({loadPricingInputs, afterRefresh() {
+        window.IndexPilot?.setHandlers({loadPricingInputs, normalizeLiveSnapshot, afterRefresh() {
           if (window.IndexPilot.keys[activeSymbol]) updateMarketClock();
         }, applyResearch(publication, keys) {
           const state = window.VL_PUBLIC_STATE;

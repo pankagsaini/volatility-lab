@@ -218,6 +218,21 @@ def snapshot_cutoff(now, windows):
     return ready if now >= ready + 5 * MINUTE else None
 
 
+def snapshot_window(now, day, first, history):
+    """Require a second full pass after 22:37, keeping the original daily budget."""
+    late = datetime.combine(day, time(22, 37), IST)
+    if day == date(2026, 12, 21) or first >= late or now < late + 10 * MINUTE:
+        return first, history, []
+    # Skipped runs made no D1 reads. Queued work and actual failures retain
+    # the normal overlap guard and cooldown. Manual runs still count below.
+    active = [r for r in history if r["conclusion"] != "skipped"]
+    latest = next((r for r in active if datetime.fromisoformat(r["created_at"]) >= late
+                   and r["display_title"] in ("Full snapshot", f"Full snapshot {day}")), None)
+    if latest and latest["status"] == "completed" and latest["conclusion"] != "success":
+        return late, active, [f"{day} late full snapshot failed. Review the 22:37 IST recovery."]
+    return late, active, []
+
+
 def needs_publication(report):
     pending = report.with_suffix(".pending.json")
     return (report.exists() and any(f.startswith(PUBLIC) for f in json.loads(report.read_bytes()))
@@ -318,6 +333,40 @@ def coverage_audit(expected, receipts):
             if coverage["missingNativeRanges"]:
                 gaps.setdefault(day, {})[symbol] = entry["digest"]
     return missing, rows, gaps
+
+
+def history_sources(receipts, day):
+    sources = {}
+    for group, symbols in GROUPS.items():
+        item = receipts[group].get(day, {})
+        if item.get("digest"):
+            for symbol in symbols:
+                if item.get("coverage", {}).get(symbol, {}).get("missingNativeRanges"):
+                    sources[symbol] = item["digest"]
+    return sources
+
+
+def candle_handoff(receipts, history):
+    """Pass only expected receipt names and trusted run IDs to this job's issue step."""
+    candidates = {}
+    for day in set().union(*receipts.values()):
+        sources = history_sources(receipts, day)
+        if sources and day >= str(watch.PROOF_FROM) and not any(
+                watch.needs_proof(date.fromisoformat(day), rows.get(day, {})) for rows in receipts.values()):
+            candidates[day] = watch.pass_name(day, sources, True)
+    runs = [run["id"] for run in history if run["status"] == "completed" and run["conclusion"] == "success"]
+    return {"candidates": candidates, "runs": runs}
+
+
+def include_previous(gaps, receipts, expected, today):
+    """Mirror the watchdog's last imported session even across a holiday and weekend."""
+    if not any(close.date() == today for close in expected.values()):
+        return
+    lower = str(max(watch.PROOF_FROM, today - timedelta(days=watch.SCAN_DAYS)))
+    prior = max((day for rows in receipts.values() for day, row in rows.items()
+                 if lower <= day < str(today) and row.get("digest")), default=None)
+    if prior and (sources := history_sources(receipts, prior)):
+        gaps[prior] = sources
 
 
 def historical_status(day, sources, now, receipts, history):
@@ -476,18 +525,21 @@ def main(*, report_only=False):
 
     def eod_recovery():
         day = now.date() - timedelta(days=int(now.hour < 8))
-        since = snapshot_cutoff(now, sessions(day))
-        if since and SNAPSHOTS in running:
+        first = snapshot_cutoff(now, sessions(day))
+        if first and SNAPSHOTS in running:
             history = running[SNAPSHOTS]
-            if not snapshot_budget(history, since):
-                if due(history, now, since, HOUR, verified=lambda r: full_snapshot(r, day)):
+            since, eligible, warnings = snapshot_window(now, day, first, history)
+            alerts.extend(warnings)
+            if not snapshot_budget(history, first):
+                if due(eligible, now, since, HOUR, verified=lambda r: full_snapshot(r, day)):
                     alerts.append(f"{day} full snapshot remains unverified after the dispatch limit. Review the EOD runs.")
                 return
+            running[SNAPSHOTS] = eligible
             if day == date(2026, 12, 21):
                 start(SNAPSHOTS, since, 35 * MINUTE, "-f", "day=2026-12-21", "-f", "reset_check=true",
                       verified=lambda r: full_snapshot(r, day))
             else:
-                start(SNAPSHOTS, since, HOUR, verified=lambda r: full_snapshot(r, day))
+                start(SNAPSHOTS, since, HOUR, "-f", f"day={day}", verified=lambda r: full_snapshot(r, day))
 
     def archive_backlog():
         history = running.get(watch.RECOVERY)
@@ -521,19 +573,12 @@ def main(*, report_only=False):
         elif any(backlog.values()) and (now.hour < 7 or now.hour >= 21):
             start(watch.ARCHIVE, now - 6 * HOUR, 6 * HOUR)
         if watch.RECOVERY in running:
-            # Publication can advance before a capped prior session is done.
-            # Retain that recovery finding through the evening handover.
-            yesterday = now.date() - timedelta(days=1)
-            if yesterday >= watch.PROOF_FROM and yesterday.isoformat() not in gaps and any(
-                    close.date() == now.date() for close in expected.values()):
-                for group, symbols in GROUPS.items():
-                    entry = receipts[group].get(yesterday.isoformat(), {})
-                    if entry.get("digest"):
-                        for symbol in symbols:
-                            if entry.get("coverage", {}).get(symbol, {}).get("missingNativeRanges"):
-                                gaps.setdefault(yesterday.isoformat(), {})[symbol] = entry["digest"]
+            include_previous(gaps, receipts, expected, now.date())
+            history = running[watch.RECOVERY]
             for day, sources in gaps.items():
-                alerts.extend(historical_status(day, sources, now, receipts, running[watch.RECOVERY]))
+                alerts.extend(historical_status(day, sources, now, receipts, history))
+            Path(os.environ["RUNNER_TEMP"], "continuity.candles.json").write_text(
+                json.dumps(candle_handoff(receipts, history)))
         print("Session coverage:", len(rows), "verified,", len(missing), "missing.")
         report = Path(os.environ["RUNNER_TEMP"]) / "capture-health.json"
         if needs_publication(report):

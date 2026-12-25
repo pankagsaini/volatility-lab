@@ -53,6 +53,76 @@ async function boot(feed,storage=new Map()) {
     current:sym=>ctx.marketCatalog[sym][0],refresh:()=>ctx.syncLiveCloudSnapshot(true)};
 }
 async function check() {
+  // Keep the same contract when futures discovery goes missing. Never
+  // borrow a cached price, even if the prior catalogue is authoritative.
+  now=ist('09:48:35');
+  {
+    const base=report();
+    const meta=base.catalogue.indices.NIFTY, expiry=meta.option_expiries[0];
+    delete meta.contracts;
+    meta.futures=[{expiry,instrument_key:'NSE_FO|123'}];
+    const data={primary:base};
+    const desk=await boot(data);
+    assert.equal(desk.current('NIFTY').kind,'Monthly');
+    now+=60000;
+    data.d1=d1(report());
+    await desk.refresh();
+    const kept=desk.current('NIFTY');
+    assert.equal(kept.kind,'Monthly');
+    assert.equal(kept.futureBook,null);
+    assert.equal(kept.brokerAtmIv,13);
+    assert.equal(kept.modelAtmIv,null);
+    const cold=await boot({d1:data.d1});
+    assert.equal(cold.current('NIFTY').kind,'Listed');
+    assert.equal(cold.current('NIFTY').modelAtmIv,null);
+    assert(!cold.requests.some(u=>u.includes('?_cb=')),'Healthy spot data needs no extra request');
+  }
+  // Replay real group selection, including the 60 s display boundary,
+  // missing ATM inputs and a newer envelope hiding a regressing chain.
+  for (const secondary of [false,true]) {
+    const symbol=secondary?'SENSEX':'NIFTY', channel=secondary?'secondary':'primary';
+    const count=desk=>desk.requests.filter(u=>u.includes(secondary?'?since=':'?_cb=')).length;
+    for (const fault of ['healthy','59s','60s','70s','120s','zero','stale','partial','same','older','scope','unavailable']) {
+      now=ist('09:54:35');
+      const data={[channel]:report(secondary)};
+      const desk=await boot(data);
+      desk.change(symbol);
+      desk.requests.length=0;
+      now+=60000;
+      const old=report(secondary), bad=old.records[1].data[1].call_options;
+      const date=old.records[1].label.split('|')[1];
+      if (fault==='stale') bad.market_data.quote_timestamp=iso(now-9000);
+      else if (!fault.endsWith('s') && fault!=='healthy') bad.option_greeks.iv=0;
+      data.d1=d1(old);
+      now+=fault.endsWith('s')?parseInt(fault)*1000-2000:fault==='same'?0:1000;
+      const alt=report(secondary);
+      alt.records[1].data[1].call_options.option_greeks.iv=16;
+      if(fault==='partial') alt.status='partial';
+      if(fault==='older') alt.records[2].chain_retrieved_at=iso(Date.parse(old.records[2].chain_retrieved_at)-1);
+      if(fault==='scope') {
+        const meta=alt.catalogue.indices[symbol];
+        const other='2026-12-30', rec=alt.records[1];
+        meta.option_expiries=[other];
+        meta.contracts[other]=meta.contracts[date];
+        rec.label=symbol+'|'+other;
+        for(const row of rec.data)row.expiry=other;
+      }
+      data[channel]=fault==='unavailable'?null:alt;
+      if (secondary) await desk.ctx.IndexPilot.refresh(true);
+      else await desk.refresh();
+      const healthy=['healthy','59s'].includes(fault);
+      const useBackup=['60s','70s','120s','zero','stale'].includes(fault);
+      assert.equal(count(desk),healthy?0:1,channel+' '+fault);
+      assert.equal(desk.current(symbol).expiry,date);
+      assert.equal(desk.current(symbol).brokerAtmIv,healthy?13:useBackup?15:null,channel+' '+fault);
+      assert.equal(desk.badge()==='Live quotes',healthy||useBackup,channel+' '+fault);
+      if (!healthy && !useBackup) {
+        if (secondary) await desk.ctx.IndexPilot.refresh(true);
+        else await desk.refresh();
+        assert.equal(count(desk),1,'No repeated comparison within one minute');
+      }
+    }
+  }
   now=ist('10:00:34');
   const feed={primary:report(),secondary:report(true)};
   const ui=await boot(feed),live='Live quotes';

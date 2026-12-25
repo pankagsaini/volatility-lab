@@ -74,6 +74,10 @@ const D1Feed = (() => {
         } else {
           const lot=spec?.option_lot_sizes?.[expiry];
           if(Number.isInteger(lot)&&lot>0)meta.option_lot_sizes[expiry]=lot;
+          // Remember only the contract identity. A past catalogue cannot
+          // provide a current price, timestamp or matching futures book.
+          if(contract?.weekly===false || spec?.futures?.some(f=>f?.expiry===expiry && f.instrument_key))
+            (meta.contracts??={})[expiry]={weekly:false};
         }
         // Older readers omit per-batch clocks. Keep raw IV usable, but never
         // confer a verified quote time on a leg from an ambiguous wide book.
@@ -139,7 +143,38 @@ const D1Feed = (() => {
       if(!entry.complete&&requests.get(group)===entry)requests.delete(group);
     }
   }
-  async function latest(group, previous, fallback, research) {
+  // Check a complete alternative at most once per group and minute. A failed
+  // comparison must leave the original, accurately dated snapshot available.
+  const comparisons=new Map();
+  async function compare(group,doc,fallback,normalize) {
+    const now=Date.now(), names=groups[group];
+    const symbols=Object.fromEntries(names.map(s=>[s,keys[s]]));
+    const assess=p=>normalize(p,symbols,true);
+    const current=assess(doc);
+    if(current.aligned)return doc;
+    if(now-(comparisons.get(group)??-Infinity)<60000)return doc;
+    comparisons.set(group,now);
+    const backup=await fallback(7000);
+    check(backup?.schema===1 && backup.status==='complete' && backup.provider==='Upstox' &&
+      backup.mode==='snapshot' && backup.day===doc.day && backup.catalogue?.day===doc.day &&
+      stamp(backup.retrieved_at)>stamp(doc.retrieved_at) && stamp(backup.retrieved_at)<=Date.now() &&
+      (group==='secondary' ? backup.feed==='index-pilot' :
+        backup.nfo_session_validated===true && Number.isFinite(backup.capture_integrity?.age_seconds) &&
+        backup.capture_integrity.age_seconds>=0 && backup.capture_integrity.age_seconds<60));
+    const candidate=assess(backup);
+    check(candidate.aligned && Object.keys(backup.catalogue.indices).length===names.length);
+    for(const s of names) {
+      const expiryList=backup.catalogue.indices[s].option_expiries;
+      const rows=current.catalog[s], alternative=candidate.catalog[s];
+      check(rows.length===alternative.length && expiryList.length===alternative.length &&
+        rows.every((r,i)=>expiryList[i]===r.expiry && alternative[i].expiry===r.expiry &&
+          (r.kind==='Listed' || r.kind===alternative[i].kind) &&
+          stamp(alternative[i].ivCapturedAt)>=stamp(r.ivCapturedAt) &&
+          stamp(alternative[i].spotQuoteAt)>=stamp(r.spotQuoteAt)));
+    }
+    return backup;
+  }
+  async function latest(group, previous, fallback, research, normalize) {
     try {
       check(origin);
       const rows=await readGroup(group);
@@ -149,11 +184,13 @@ const D1Feed = (() => {
       check(!(Date.parse(previous)>Date.parse(doc.retrieved_at)));
       // Never mask today's market with yesterday's complete close.
       if(closed)check(iso(Date.now()+19800000).slice(0,10)===doc.day);
+      if(!closed && normalize && Date.now()<doc.exchange_session.end) {
+        try { return await compare(group,doc,fallback,normalize); }
+        catch { return doc; }
+      }
       return doc;
     } catch {
-      const doc=await fallback();
-      remember(group,doc);
-      return doc;
+      return fallback();
     }
   }
   return {combine,remember,latest,origin,groups,listingFor};

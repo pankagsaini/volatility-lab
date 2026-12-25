@@ -79,10 +79,30 @@ async function selected(state,raw,job,slots){
   return parts;
 }
 
+// Request only the current manifest plus this visit's sealed parts. Accept
+// a proof for exactly this symbol, minute, file set and order. No durable
+// token can authorize a later deletion. Never send payloads or credentials.
+export async function confirmArchive(service,job,receipt,parts,now){
+  const {symbol,t}=job;
+  const files=[receipt,...parts.map(p=>p.file)].map(({name,hash,size})=>({name,hash,size}));
+  if(now()<t||now()>=t+45000)return null;
+  const nonce=crypto.randomUUID();
+  try{
+    const proof=await service.verify({symbol,t,files,nonce});
+    if(proof?.t===t && proof.symbol===symbol && Number.isSafeInteger(proof.at) &&
+      proof.nonce===nonce && proof.at>=t && proof.at<t+45000 && now()<t+minute &&
+      Array.isArray(proof.hashes) && files.length===proof.hashes.length &&
+      files.every((file,i)=>file.hash===proof.hashes[i]))return proof;
+  }catch{/* A lost or unavailable service response cannot permit a delete. */}
+  return null;
+}
+
 // Execute a single sealed part with its own CPU budget. The parent has
 // checked the entire manifest, schedule and cursor. No HTTP entry point.
 export async function comparePart(env,info,now=Date.now){
-  const {symbol,day,times,file,t,cutoff}=info;
+  const {symbol,day,times,file,t,cutoff,proof}=info;
+  check(proof?.t===t && proof.symbol===symbol && proof.at>=t &&
+    proof.at<t+45000 && proof.hashes.slice(1).includes(file.hash),'Missing fresh archive proof');
   check(env.MODE==='cleanup' && symbols.includes(symbol) && t<=now() && now()<t+minute &&
     cutoff===t-5*dayMs && day===dateIST(t-6*dayMs) && day>=firstExport);
   const db=env[symbol],cache=env['EOD_'+symbol],meter={reads:0,writes:0};
@@ -158,11 +178,13 @@ async function expire(env,job,meter,now,proofs,rpc) {
     proofs[symbol]=proof.raw;
   }
   const parts=await selected(state,proofs[symbol],job,slots);
+  const proof=await confirmArchive(env.ARCHIVE_READBACK,job,state.receipt,parts,now);
+  if(!proof)return 'archive hold';
   let attempted=false;
   for(const part of parts){
     const max=span===4?164:68;
     check(now()<job.t+minute && meter.reads+max+4<=390 && meter.writes+(span===4?38:14)+2<=79);
-    const cost=await rpc.compare({...job,...part,dates,expiryCutoff});
+    const cost=await rpc.compare({...job,...part,dates,expiryCutoff,proof});
     check(Number.isSafeInteger(cost.reads) && cost.reads>=0 && cost.reads<=max &&
       Number.isSafeInteger(cost.writes) && cost.writes>=0 && cost.writes<=(span===4?38:14));
     meter.reads+=cost.reads;

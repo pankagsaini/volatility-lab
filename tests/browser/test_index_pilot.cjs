@@ -308,6 +308,23 @@ assert.throws(()=>context.captureSessionMinute(),/fresh index quote or option qu
 assert.equal(props.get('LATEST_PILOT'),previousPointer);
 assert.equal(JSON.parse(files.at(-1)).archive_only.records.length,3);
 assert.equal(stored('LAST_PILOT_ERROR').reason,'stale_quotes');
+{
+  const savedBatch=context.UrlFetchApp.fetchAll;
+  for(const [code,reason] of [[429,'broker_throttled'],[503,'broker_unavailable']]){
+    let batches=0;
+    context.UrlFetchApp.fetchAll=rs=>{
+      batches++;
+      assert(rs.every(r=>r.url.includes('/option/chain')));
+      return rs.map(()=>({getResponseCode:()=>code}));
+    };
+    now+=60000;
+    assert.throws(()=>context.captureSessionMinute(),new RegExp('HTTP '+code));
+    assert.equal(stored('LAST_PILOT_ERROR').reason,reason);
+    assert.equal(props.get('LATEST_PILOT'),previousPointer);
+    assert.equal(batches,1);
+  }
+  context.UrlFetchApp.fetchAll=savedBatch;
+}
 for (const [id,type] of triggers) if (type==='recurring') triggers.delete(id);
 assert.equal(status().minute_schedule,'missing_trigger');
 context.recoverPilotSchedule(); context.recoverPilotSchedule();

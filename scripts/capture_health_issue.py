@@ -19,8 +19,34 @@ def gh(method, endpoint, data=None, paginate=False):
     return json.loads(result.stdout)
 
 
+def retain_candle_findings(repo, body, findings, evidence, api):
+    """An empty new session, a progress marker or a clear retry backlog settles no old date."""
+    kept = list(findings)
+    # Bound this optional GitHub lookup independently of the number of old
+    # incidents. No broker, Drive, D1 or workflow request is made here.
+    checks = 2
+    for line in body.splitlines():
+        match = re.match(r"^- (\d{4}-\d\d-\d\d) historical recovery incomplete ", line)
+        if not match:
+            continue
+        day = match[1]
+        if any(f.startswith(day+" historical recovery incomplete ") for f in findings):
+            continue
+        name = evidence.get("candidates", {}).get(day, "")
+        previous = re.search(r"/actions/runs/(\d+)\)", line)
+        trusted = {i for i in evidence.get("runs", []) if type(i) is int and (not previous or i > int(previous[1]))}
+        if checks and trusted and re.fullmatch("upstox-checked-"+day+r"-[0-9a-f]{20}-history-v[345]", name):
+            checks -= 1
+            receipt = api("GET", f"repos/{repo}/actions/artifacts?name={name}")
+            if any(a["name"] == name and not a["expired"] and a["workflow_run"]["id"] in trusted
+                   for a in receipt["artifacts"]):
+                continue
+        kept.append(line[2:])
+    return kept
+
+
 def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False, day=None,
-              targeted=False):
+              targeted=False, candles=None):
     owner = repo.split("/")[0]
     marker = "<!-- volatility-lab-capture-health" + ("-test" if test else "") + " -->"
     title = "Capture health notification test" if test else "Capture or published market data needs attention"
@@ -34,6 +60,8 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplet
     pages = api("GET", collection + "?state=open&creator=github-actions%5Bbot%5D&per_page=100", paginate=True)
     existing = next((issue for page in pages for issue in page if "pull_request" not in issue
                      and marker in (issue.get("body") or "")), None)
+    if continuity and existing and not incomplete:
+        findings = retain_candle_findings(repo, existing["body"], findings, candles or {}, api)
     if recovery and day and existing and not incomplete and targeted:
         # A historical recheck can settle its own date only. Keep any other
         # current operational warning, including those without a date.
@@ -99,9 +127,14 @@ def main(argv=None, *, api=gh):
         incomplete = True
         issues.append("No matching dated snapshot report was verified.")
     gaps = args.recovery and any(" incomplete evidence. Front IV " in issue for issue in issues)
+    candles = None
+    if args.continuity and not incomplete:
+        handoff = args.report.with_suffix(".candles.json")
+        if handoff.exists():
+            candles = json.loads(handoff.read_bytes())
     reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification,
               continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery, day=day,
-              targeted=bool(requested))
+              targeted=bool(requested), candles=candles)
     if gaps and not incomplete and day and day == os.environ.get("RECHECKED_GAP_DAY"):
         print("::warning::Repeated gaps confirmed against identical archives. Owner incident remains open.")
         return 0
