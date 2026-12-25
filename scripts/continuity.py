@@ -329,12 +329,11 @@ def historical_status(day, sources, now, receipts, history):
     key = watch.pass_name(day, sources, True)
     if not refresh and watch.has_receipt(key, history):
         return []
-    if not refresh and watch.has_receipt(key + "-incomplete", history):
+    if not refresh and (run := watch.receipt_run(key + "-incomplete", history)):
         symbols = ", ".join(sorted(set(sources).intersection(s for group in GROUPS.values() for s in group)))
         return [f"{day} historical recovery incomplete ({symbols or 'see receipt'}). "
-                "The broker candle pass finished with unresolved evidence. "
-                "Check unverified instrument-minutes, expired contracts and missing mappings in the recovery summary. "
-                "Missing bars prove neither zero trades nor missing IV."]
+                "Missing bars prove neither zero trades nor missing IV. "
+                f"[See broker bars and unresolved minutes](https://github.com/pankagsaini/volatility-lab/actions/runs/{int(run)})."]
     reason = "Needs a fresh contract and session inventory." if refresh else "No matching completion receipt."
     if watch.history_deferred(target, now):
         message = f"{day} historical candle recovery pending. {reason} Paused for live IV until at least 16:30 IST."

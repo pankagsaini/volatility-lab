@@ -173,3 +173,25 @@ def test_long_catchup_refreshes_only_once_before_expiry(monkeypatch):
     now[0] += 3100
     assert reader._response("", {}) == reader._response("", {}) == "renewed-token"
     assert renewals == [3200]
+
+
+def test_download_is_bound_to_current_complete_inventory(monkeypatch, tmp_path):
+    file = row()
+    reader, _ = listing(monkeypatch, {"files":[file]}, {"files":[], "incompleteSearch":True})
+    sent = []
+    monkeypatch.setattr(source.DriveReader, "download", lambda _, c, target: sent.append(c))
+    def read(item):
+        reader.download(source.checked_capture(item), tmp_path/"unused")
+    with pytest.raises(ValueError, match="inventory"):
+        read(file)
+    reader.inventory(DAY, DAY)
+    read(file)
+    for changed in (dict(id="different-id"), dict(size="20"), dict(md5Checksum="0"*32),
+                    dict(name=row("121212")["name"])):
+        with pytest.raises(ValueError, match="inventory"):
+            read(dict(file, **changed))
+    with pytest.raises(source.DriveUnavailable):
+        reader.inventory(DAY, DAY)
+    with pytest.raises(ValueError, match="inventory"):
+        read(file)
+    assert sent == [source.checked_capture(file)]

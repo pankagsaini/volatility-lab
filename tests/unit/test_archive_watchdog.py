@@ -204,4 +204,5 @@ def test_only_unexpired_receipts_from_trusted_recovery_runs_count(monkeypatch):
     assert not job.has_receipt("checked", trusted)
     trusted[0]["conclusion"] = "success"
     assert job.has_receipt("checked", trusted)
+    assert job.receipt_run("checked", trusted) == 1
     assert job.pass_name(FRIDAY, {"NIFTY": "first"}, True) != job.pass_name(FRIDAY, {"NIFTY": "replacement"}, True)

@@ -55,6 +55,14 @@ class ReplayReader(DriveReader):
         self._renew = renew
         self._renew_at = time.monotonic() + 3000
         self._renew_lock = Lock()
+        self._listed = {}
+
+    def download(self, capture, destination):
+        # Never trust an ID from a report or a previous job under the shared
+        # Drive login. Bind the entire receipt to this reader's own listing.
+        if capture not in self._listed.get(capture.name[:10], ()):
+            raise ValueError("Capture outside the verified folder inventory")
+        return super().download(capture, destination)
 
     def _response(self, file_id, params):
         # A catch-up can run longer than Google's one-hour access token. Only one
@@ -70,6 +78,10 @@ class ReplayReader(DriveReader):
         lower, upper = day_string(since), day_string(through)
         if upper < lower:
             raise ValueError("Invalid capture date window")
+        # A failed or empty refresh invalidates earlier receipts in its window.
+        for day in tuple(self._listed):
+            if lower <= day <= upper:
+                del self._listed[day]
         folder = self.verify_folder()
         params = {
             "q": f"'{self.folder_id}' in parents and trashed = false",
@@ -125,6 +137,8 @@ class ReplayReader(DriveReader):
             raise ValueError("Only empty captures in requested archive window")
         for name, c in sorted(seen.items()):
             days.setdefault(name[:10], []).append(dict(name=name, id=c.file_id, size=c.size, md5Checksum=c.md5))
+        for day, rows in days.items():
+            self._listed[day] = frozenset(checked_capture(row) for row in rows)
         return days
 
 

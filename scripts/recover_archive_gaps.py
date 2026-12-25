@@ -279,6 +279,34 @@ def checkpoint_counts(items):
     return totals
 
 
+def verify_checkpoint(state, filename):
+    """Validate saved broker evidence before it can suppress work or earn a receipt."""
+    day, symbol = state["day"], state["symbol"]
+    if (symbol not in SPOT_TOKENS or date.fromisoformat(day).isoformat() != day
+            or filename != f"{symbol}-{day}.json.gz" or state["source"] != "Upstox"
+            or state["interval"] != "1 minute" or state["timeBasis"] != "bar start IST"
+            or state["fields"] != FIELDS or type(state.get("historyReady", False)) is not bool):
+        raise ValueError("Unexpected candle checkpoint identity")
+    segment = "BSE_FO" if symbol == "SENSEX" else "NSE_FO"
+    for key, item in state["instruments"].items():
+        contract = item["contract"]
+        if contract["kind"] == "index":
+            if key != SPOT_TOKENS[symbol]:
+                raise ValueError("Unexpected candle index")
+        elif (contract["kind"] not in ("CE", "PE") or not re.fullmatch(segment + r"\|\d+", key)
+              or type(contract["strike"]) not in (int, float) or not 0 < contract["strike"] < math.inf
+              or date.fromisoformat(contract["expiry"]) < date.fromisoformat(day)):
+            raise ValueError("Unexpected candle option")
+        wanted = item["wanted"]
+        if (len(set(wanted)) != len(wanted) or any(
+                not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", t) for t in wanted)):
+            raise ValueError("Invalid checkpoint minute list")
+        bars = item["bars"]
+        if select_bars(list(bars.values()), day, None) != bars:
+            raise ValueError("Candle key differs from the returned minute")
+    return checkpoint_counts(state["instruments"].values())
+
+
 def skip_expired(state, today):
     """Retain previously downloaded bars and distinguish skips from broker empties."""
     skipped = 0
@@ -371,12 +399,17 @@ def recover(state, path, today, pool, budget, blocked, deadline, write=save, pha
             # A later request for this same instrument and historical date
             # can include bars absent on both prior attempts. Only take
             # validated bars from that request. Never queue another call.
-            if day != today and bars and item.get("unverifiedMinutes"):
-                unknown = set(item["unverifiedMinutes"])
-                proved = (unknown & set(item["wanted"]) & bars.keys()) - set(item.get("skippedExpired", ()))
-                if proved:
-                    item["unverifiedMinutes"] = sorted(unknown - proved)
-                    received.update({t: bars[t] for t in proved})
+            if day != today and bars:
+                # Old "empty" markers do not prove that no trade occurred.
+                # Use only exact bars already returned for this contract/date.
+                eligible = (set(item["wanted"]) & bars.keys()) - set(item.get("skippedExpired", ()))
+                eligible -= item["bars"].keys()
+                for field in ("unverifiedMinutes", "empty"):
+                    unknown = set(item.get(field, ()))
+                    proved = unknown & eligible
+                    if proved:
+                        item[field] = sorted(unknown - proved)
+                        received.update({t: bars[t] for t in proved})
             item["bars"].update(received)
             missing = wanted - received.keys()
             if today == day:
@@ -419,17 +452,35 @@ class DriveCandles:
         self.restore(self.index)
         self.settled = json.loads(self.index.read_bytes()) if self.index.exists() else {}
 
+    def allowed(self, path):
+        if path.is_symlink() or path.parent.is_symlink():
+            raise ValueError("Unexpected archive path")
+        if path == self.index:
+            return "application/json"
+        name = re.fullmatch(r"([A-Z]+)-(\d{4}-\d{2}-\d{2})\.json\.gz", path.name)
+        if (not name or name[1] not in SPOT_TOKENS or path.parent != self.index.parent / "gap-candles"
+                or date.fromisoformat(name[2]).isoformat() != name[2]):
+            raise ValueError("Unexpected archive path")
+        return "application/gzip"
+
     def restore(self, path):
+        self.allowed(path)
         item = self.files.get(path.name)
         if item:
             self.mirror._download_file(item["id"], path)
             if hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest() != item["md5Checksum"]:
                 raise ValueError("Drive candle checkpoint checksum mismatch")
+            if path != self.index:
+                verify_checkpoint(json.loads(gzip.decompress(path.read_bytes())), path.name)
 
     def upload(self, path, mime):
+        if self.allowed(path) != mime:
+            raise ValueError("Unexpected archive type")
         self.files[path.name] = self.mirror._upload_file(self.mirror.history_id, path, mime, children=self.files)
 
     def write(self, path, state):
+        verify_checkpoint(state, path.name)
+        self.allowed(path)
         save(path, state)
         self.upload(path, "application/gzip")
 
@@ -576,7 +627,8 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
                                retry_cutoff=cutoff, holiday=holiday)
             inspected.add((day, sym))
             first = checkpoints.get((day, sym), (prior_count,))[0]
-            checkpoints[day, sym] = first, checkpoint_counts(values)
+            spot = [item for item in values if item["contract"]["kind"] == "index"]
+            checkpoints[day, sym] = first, checkpoint_counts(values), checkpoint_counts(spot)
             unknown = sum(len(set(v["wanted"]).intersection(v.get("unverifiedMinutes", ()))) for v in values)
             unmapped = len(state.get("minutesWithoutContractMap", ()))
             excluded = sum(len(set(v["wanted"]).intersection(v.get("skippedExpired", ()))) for v in values)
@@ -637,12 +689,14 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
                         waiting_for_confirmation.add(sym)
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
-    for (day, sym), (initial, final) in sorted(checkpoints.items()):
+    for (day, sym), (initial, final, spot) in sorted(checkpoints.items()):
         gain = final["validated"] - initial["validated"]
         report += (f"\n\n{day} {sym} · {final['planned']} planned instrument-minutes, "
                    f"{final['validated']} broker bars ({gain} added this run), "
                    f"{final['pending']} pending, {final['unverified']} unverified after retries, "
-                   f"{final['expired']} expired skips, {final['empty']} empty. IV unchanged.")
+                   f"{final['expired']} expired skips, {final['empty']} legacy empty markers. IV unchanged. "
+                   f"Index bars {spot['validated']}/{spot['planned']}. "
+                   f"Option bars {final['validated']-spot['validated']}/{final['planned']-spot['planned']}.")
     remaining = {sym for day, sym in unfinished if day == latest}
     output = os.getenv("GITHUB_OUTPUT")
     if "window" in blocked:

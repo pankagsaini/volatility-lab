@@ -37,10 +37,12 @@ def clock(monkeypatch):
     return Clock
 
 
-def test_already_requested_dated_bars_can_resolve_missing_minutes_without_an_extra_call(monkeypatch, tmp_path):
+@pytest.mark.parametrize("missing", ["empty", "unverifiedMinutes"])
+def test_already_requested_dated_bars_can_resolve_missing_minutes_without_an_extra_call(monkeypatch, tmp_path, missing):
     day = "2026-12-10"
     item = {"wanted":["09:15","09:16","09:17"], "contract":{"expiry":"2026-12-29"},
-            "bars":{}, "unverifiedMinutes":["09:15","09:17"], "empty":[]}
+            "bars":{}, "empty":[]}
+    item[missing] = ["09:15","09:17"]
     state = {"day": day, "instruments":{"k":item}}
     rows = [[day + "T" + t + ":00+05:30", 12, 14, 10, 13, 0, 3] for t in ("09:15","09:16","09:18")]
     calls = []
@@ -53,7 +55,7 @@ def test_already_requested_dated_bars_can_resolve_missing_minutes_without_an_ext
             assert not job.recover(state, tmp_path / "state", "2026-12-11", pool, [2], set(), time.monotonic()+15)
     assert calls == [("k", day, {"09:16"})]
     assert item["bars"] == {"09:15":rows[0], "09:16":rows[1]}
-    assert item["unverifiedMinutes"] == ["09:17"]
+    assert item[missing] == ["09:17"]
 
 
 def test_actual_bar_start_is_selected_and_bad_or_duplicate_prices_are_rejected():
@@ -880,3 +882,56 @@ def test_capped_history_progress_survives_exhausted_peer(
         assert output.read_text().splitlines() == [f"partial={expected}-incomplete", "backlog=clear"]
     else:
         assert output.read_text().splitlines() == [f"checked={expected}", "backlog=clear"]
+
+
+@pytest.mark.parametrize("damage", ["source", "clock", "ohlc", "segment", "symbol", "date", "overlap", "index", "unit"])
+def test_drive_candle_receipt_rejects_cross_session_or_corrupted_evidence(tmp_path, damage):
+    day = "2026-12-24"
+    key = job.SPOT_TOKENS["NIFTY"]
+    proof, instruments = recovery_fixture(day, key, ["10:38"])
+    data = dict(source="Upstox", day=day, symbol="NIFTY", interval="1 minute", timeBasis="bar start IST",
+                fields=job.FIELDS, instruments=instruments, plan=signature(["10:38"], "x", proof))
+    name = "NIFTY-" + day + ".json.gz"
+    assert job.verify_checkpoint(data, name)["validated"] == 2
+    opt = instruments["NSE_FO|321"]
+    if damage == "source":
+        data["source"] = "other"
+    elif damage == "clock":
+        opt["bars"]["10:39"] = opt["bars"].pop("10:38")
+    elif damage == "ohlc":
+        opt["bars"]["10:38"][2] = 0
+    elif damage == "segment":
+        instruments["BSE_FO|321"] = instruments.pop("NSE_FO|321")
+    elif damage == "symbol":
+        data["symbol"] = "BANKNIFTY"
+    elif damage == "date":
+        opt["bars"]["10:38"][0] = "2026-12-23T10:38:00+05:30"
+    elif damage == "index":
+        instruments["other"] = instruments.pop(key)
+    elif damage == "unit":
+        data["interval"] = "5 minutes"
+    else:
+        opt["empty"] = ["10:38"]
+    store = job.DriveCandles.__new__(job.DriveCandles)
+    store.upload = lambda *_: pytest.fail("refuse damaged upload")
+    with pytest.raises(ValueError):
+        store.write(tmp_path / name, data)
+    assert not (tmp_path / name).exists()
+
+
+def test_candle_store_rejects_unrelated_files_before_drive_access(tmp_path):
+    store = job.DriveCandles.__new__(job.DriveCandles)
+    store.index = tmp_path / "settled.json"
+    store.files = {}
+    folder = tmp_path / "gap-candles"
+    file = folder / "NIFTY-2026-12-24.json.gz"
+    assert store.allowed(store.index) == "application/json"
+    assert store.allowed(file) == "application/gzip"
+    with pytest.raises(ValueError):
+        store.upload(file, "application/json")
+    for other in [tmp_path / file.name, folder / "settled.json", folder / "NIFTY-2026-02-31.json.gz",
+                  folder / "OTHER-2026-12-24.json.gz", folder / "private.txt"]:
+        with pytest.raises(ValueError):
+            store.restore(other)
+        with pytest.raises(ValueError):
+            store.upload(other, "application/gzip")
