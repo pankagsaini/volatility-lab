@@ -208,6 +208,7 @@ def test_report_keeps_pause_visible_and_requires_matching_receipt(monkeypatch, p
     key = watch.pass_name(DAY, sources, True)
     monkeypatch.setattr(watch, "has_receipt", lambda name, _: name == {
         "legacy":key, "capped":None, "partial":key+"-incomplete", "done":key, "progress":key+"-progress"}[phase])
+    monkeypatch.setattr(watch, "receipt_run", lambda name, _: 37 if phase == "partial" and name == key+"-incomplete" else None)
     def status(clock):
         return " ".join(continuity.historical_status(DAY, sources, at(clock), rows, [completed()]))
     assert not status("07:45")
@@ -219,7 +220,7 @@ def test_report_keeps_pause_visible_and_requires_matching_receipt(monkeypatch, p
     elif phase == "partial":
         partial = status("12:00")
         assert "incomplete" in partial and "NIFTY" in partial
-        assert "neither zero trades nor missing IV" in partial
+        assert "neither zero trades nor missing IV" in partial and "/actions/runs/37" in partial
     else:
         assert "Paused for live IV" in status("12:00") and "overdue" in status("18:00")
         assert ("contract" in status("12:00")) == (phase == "legacy")

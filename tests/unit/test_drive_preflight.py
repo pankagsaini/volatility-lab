@@ -17,13 +17,16 @@ ENV = dict(DHAN_DRIVE_CLIENT_ID="mock-login", DHAN_DRIVE_CLIENT_SECRET="mock-sec
 
 def test_exact_grants_are_needed_before_metadata(monkeypatch, capsys):
     calls = []
+    allow_raw = False
 
     def exchange(host, path, *, fields=None, access=None):
         calls.append((host, path))
         if fields:
             assert host == "oauth2.googleapis.com" and path == "/token"
-            return {"token_type":"Bearer", "access_token":"only-memory", "scope":fields["scope"]}
-        assert access == "only-memory" and host == "www.googleapis.com" and "alt=media" not in path
+            return {"token_type":"Bearer", "access_token":fields["scope"], "scope":fields["scope"]}
+        assert host == "www.googleapis.com" and "alt=media" not in path
+        if access == probe.DRIVE+"file" and "folder_secondary?" in path and not allow_raw:
+            raise probe.FolderInvisible
         if path.startswith("/drive/v3/files?"):
             return {"files":[dict(mimeType=probe.FOLDER, id="folder_existing")]}
         return dict(id=path.split("?")[0].split("/")[-1], mimeType=probe.FOLDER,
@@ -31,9 +34,12 @@ def test_exact_grants_are_needed_before_metadata(monkeypatch, capsys):
 
     monkeypatch.setattr(probe, "request", exchange)
     assert probe.main(ENV) == 0
-    assert len(calls) == 12  # two OAuth exchanges and ten bounded metadata reads
+    assert len(calls) == 13  # two OAuth exchanges and eleven bounded metadata reads
     assert sum(path == "/token" for _, path in calls) == 2
-    assert capsys.readouterr().out.count("scope-and-folders-verified") == 2
+    assert "scope-folders-and-exclusion-verified" in capsys.readouterr().out
+    allow_raw = True
+    assert probe.main(ENV) == 1
+    assert "writer-sees-capture-folder" in capsys.readouterr().out
     for granted in ("", probe.DRIVE[:-1], access.READ_SCOPE + " " + access.WRITE_SCOPE):
         calls.clear()
         def broader(host, path, **kwargs):
@@ -124,3 +130,16 @@ def test_every_archive_credential_job_checks_protected_origin_and_no_new_schedul
     assert "on: workflow_dispatch" in probe_job and "schedule:" not in probe_job
     assert ": write" not in probe_job and "github.triggering_actor == github.repository_owner" in probe_job
     assert "python3 -I scripts/drive_preflight.py" in probe_job and "upload-artifact" not in probe_job
+
+
+@pytest.mark.parametrize("status,reason,invisible", [
+    (404,"notFound",True), (404,"other",False), (403,"notFound",False), (429,"rateLimitExceeded",False)])
+def test_negative_control_requires_specific_drive_error(status, reason, invisible, monkeypatch):
+    from unittest.mock import Mock
+    connection = Mock()
+    response = connection.getresponse.return_value
+    response.status = status
+    response.read.return_value = json.dumps(dict(error=dict(code=status,errors=[dict(reason=reason)]))).encode()
+    monkeypatch.setattr(probe, "HTTPSConnection", Mock(return_value=connection))
+    with pytest.raises(probe.FolderInvisible if invisible else ValueError):
+        probe.request("www.googleapis.com", "/drive/v3/files/folder_secondary?fields=id", access="test")

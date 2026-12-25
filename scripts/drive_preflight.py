@@ -16,6 +16,10 @@ FIELDS = ("client_id", "client_secret", "refresh_token")
 FOLDER = "application/vnd.google-apps.folder"
 
 
+class FolderInvisible(Exception):
+    """Drive could not find a requested item with this grant."""
+
+
 class ScopeRefused(Exception):
     """Google rejected the requested temporary scope."""
 
@@ -44,6 +48,13 @@ def request(host, path, *, fields=None, access=None):
             if json.loads(reply.read(8192)).get("error") == "invalid_scope":
                 raise ScopeRefused
             raise TokenRefused
+        if fields is None and reply.status == 404:
+            # Only accept the provider's file-not-found response. A generic
+            # proxy error, a timeout, a rate limit or a 403 is inconclusive.
+            error = json.loads(reply.read(8192)).get("error", {})
+            if error.get("code") == 404 and any(
+                    e.get("reason") == "notFound" for e in error.get("errors", [])):
+                raise FolderInvisible
         if reply.status != 200:
             raise ValueError("Request rejected")
         data = reply.read(65537)
@@ -118,6 +129,14 @@ def check(scope, credentials, env):
         metadata(root, "publication-checkpoints-v1")
         metadata(root, "upstox-gap-candles")
     metadata(root, "upstox-eod-recovery")
+    if scope == DRIVE + "file":
+        # The reader must see this exact archive, but a backup writer must
+        # not see the raw minute collector. The combined result requires both.
+        try:
+            metadata(env["SECONDARY_CAPTURE_DRIVE_FOLDER_ID"])
+        except FolderInvisible:
+            return "scope-folders-and-exclusion-verified"
+        return "writer-sees-capture-folder"
     return "scope-and-folders-verified"
 
 
@@ -134,7 +153,7 @@ def main(env):
         except Exception:
             outcome = "folder-check-unavailable"
         print(("Reader", "Writer")[i], outcome)
-        ok &= outcome == "scope-and-folders-verified"
+        ok &= outcome == ("scope-and-folders-verified" if i == 0 else "scope-folders-and-exclusion-verified")
     return int(not ok)
 
 

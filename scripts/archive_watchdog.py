@@ -119,10 +119,14 @@ def pass_name(day, sources, historical):
     return f"upstox-checked-{day}-{digest}-{phase}"
 
 
-def has_receipt(name, runs):
+def receipt_run(name, runs):
     trusted = {r["id"] for r in runs if r["status"] == "completed" and r.get("conclusion") == "success"}
-    return any(not a["expired"] and a["workflow_run"]["id"] in trusted
-               for a in api(f"actions/artifacts?name={name}")["artifacts"])
+    return max((a["workflow_run"]["id"] for a in api(f"actions/artifacts?name={name}")["artifacts"]
+                if not a["expired"] and a["workflow_run"]["id"] in trusted), default=None)
+
+
+def has_receipt(name, runs):
+    return receipt_run(name, runs) is not None
 
 
 def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt):
