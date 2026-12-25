@@ -470,6 +470,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
     inspected = set()
     checkpoints = {}
     latest_requested = False
+    waiting_for_confirmation = set()
     budget, blocked, problems = [request_limit], set(), []
     with ExitStack() as stack, ThreadPoolExecutor(max_workers=BATCH_SIZE) as pool:
         readers, inventories = {}, {}
@@ -612,6 +613,17 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
                 prepared.pop((day, sym), None)
             if budget[0] != before:
                 latest_requested |= day == latest
+                # An uncapped first pass can legitimately stop after saving
+                # option retries. Require dated index evidence and a persisted
+                # delay for every remaining instrument on this symbol.
+                if (day == latest and day != today and phase != "index"
+                        and (day, sym) in unfinished and state.get("historyReady") is True
+                        and not (unmapped or unknown or excluded or failures)):
+                    waiting = [v for v in values if pending(v, False)]
+                    if waiting and all(
+                            v["contract"].get("kind") in ("CE", "PE") and v.get("retryEmptyAfter")
+                            and datetime.fromisoformat(v["retryEmptyAfter"]) > cutoff for v in waiting):
+                        waiting_for_confirmation.add(sym)
                 print(f"{sym} {day} ({phase}): {before-budget[0]} instrument requests", flush=True)
     report = f"Upstox gap candles: {request_limit-budget[0]} instrument requests. Destination: upstox-gap-candles."
     for (day, sym), (initial, final) in sorted(checkpoints.items()):
@@ -633,8 +645,11 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None):
         exhausted = sorted(sym for day, sym in incomplete if day == latest)
         if exhausted:
             report += f" Incomplete for {latest}: {', '.join(exhausted)}. No history certification."
+        confirming = remaining == waiting_for_confirmation and not exhausted
+        if confirming:
+            report += " Saved the first historical pass. Waiting for an independent retry. No history certification."
         if (latest and latest != today and output and not problems
-                and latest_requested and (budget[0] <= 0 or "window" in blocked
+                and latest_requested and (confirming or budget[0] <= 0 or "window" in blocked
                                           or time.monotonic() >= deadline)):
             with open(output, "a", encoding="utf8") as out:
                 print("progress=" + pass_name(latest, sources, True) + "-progress", file=out)

@@ -765,6 +765,35 @@ def test_overnight_backlog_cannot_issue_progress_for_deferred_date(tmp_path, mon
     assert output.read_text().strip() == "backlog=clear"
 
 
+@pytest.mark.parametrize("late_bar", [False, True])
+def test_uncapped_confirmation_wait_records_progress_then_real_result(tmp_path, monkeypatch, clock, late_bar):
+    day = "2026-12-24"
+    output, calls = historical_queue(tmp_path, monkeypatch, clock, {day: ("2026-12-29", {})})
+    clock.instant = datetime.fromisoformat("2026-12-25T07:58:00+05:30")
+    name = job.pass_name(day, {"NIFTY": "v"}, True)
+
+    def download(key, item, requested, today, wanted):
+        calls.append(key)
+        if key == "NIFTY" or (late_bar and len(calls) > 1):
+            return {"10:38": [1]}
+        return {}
+
+    monkeypatch.setattr(job, "download", download)
+
+    def run(hm):
+        clock.instant = datetime.fromisoformat(f"2026-12-25T{hm}:00+05:30")
+        output.write_text("")
+        job.run(tmp_path, explicit_day=day)
+        return output.read_text().splitlines()
+
+    assert run("07:58") == ["progress="+name+"-progress"]
+    assert run("08:14") == []  # No new work, no new progress.
+    assert run("09:45") == []
+    assert calls == ["NSE_FO|321"]
+    assert run("16:35") == (["checked="+name] if late_bar else ["partial="+name+"-incomplete"])
+    assert calls == ["NSE_FO|321", "NIFTY", "NSE_FO|321"]
+
+
 def test_retry_maturing_after_index_phase_waits_for_fresh_index_check(tmp_path, monkeypatch, clock):
     day = "2026-12-23"
     output, calls = historical_queue(tmp_path, monkeypatch, clock, {
