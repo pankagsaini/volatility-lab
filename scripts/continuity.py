@@ -300,7 +300,7 @@ def coverage_audit(expected, receipts):
 
 
 def historical_status(day, sources, now, receipts, history):
-    """Distinguish capped work from a missed run. Neither certifies recovery."""
+    """Distinguish saved progress from a missed run. Neither certifies recovery."""
     target = date.fromisoformat(day)
     if now < watch.history_start(target) + 2 * HOUR:
         return []
@@ -328,7 +328,8 @@ def historical_status(day, sources, now, receipts, history):
         recent = [run for run in history if run.get("updated_at")
                   and max(now - 2 * HOUR, resume) < datetime.fromisoformat(run["updated_at"]) <= now]
         if recent and watch.has_receipt(key + "-progress", recent):
-            return [f"{day} historical candles pending. A capped pass saved a checkpoint within two hours. "
+            return [f"{day} historical candles pending. A checkpoint was saved within two hours. "
+                    "The pass was capped or is waiting for a second response. "
                     "Only new broker bars count as recovered. "
                     "Automatic retries remain enabled. No completion receipt. Native gaps remain separate."]
     return [f"{day} historical candle check is overdue. {reason} Native gaps remain separately recorded."]
