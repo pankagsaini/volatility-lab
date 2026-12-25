@@ -29,7 +29,7 @@ for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','ob
   'forwardInterval','termNote','termForwardMark','black76Price','black76Greeks','black76IvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab3Smile',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
-  'syncDeskExpiry','displayExpiryDays','populateExpiryDropdown','deskExpirySession','expiryDeskRow','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'syncDeskExpiry','comparisonDay','displayExpiryDays','populateExpiryDropdown','deskExpirySession','expiryDeskRow','renderTab6ZeroDteDesk','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);

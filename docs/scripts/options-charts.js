@@ -58,8 +58,10 @@ const OptionsCharts = (() => {
     if (/^Call-minus-put/.test(name)) return 'Net OI gamma';
     return name.replace(/\s*\([^)]*\)/g, '').trim();
   }
-  function resolveForecast(state, symbol, {expiry}) {
-    const series = state?.forecasts?.[symbol];
+  function resolveForecast(state, symbol, row) {
+    return resolveSeries(state?.forecasts?.[symbol], row);
+  }
+  function resolveSeries(series, {expiry}) {
     const matches = (series?.expiries || []).filter(item => item.expiry === expiry);
     const record = matches[0];
     const sourced = TradingSessions.annualSourced(expiry);
@@ -90,6 +92,41 @@ const OptionsCharts = (() => {
   }
   const day = ms => Number.isFinite(ms) ? new Date(ms + 19800000).toISOString().slice(0,10) : '';
   const stamp = iso => /(Z|[+-]\d\d:\d\d)$/.test(iso) ? Date.parse(iso) : NaN;
+  // Validate before installing a release, using the same calendar and model checks as the chart.
+  function validPublication(series, generated, prior) {
+    const rows = series?.expiries, training = series?.training_through;
+    if (!Array.isArray(rows) || !rows.length || !Number.isFinite(generated) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(training) || !TradingSessions.session(training)) return false;
+    const seen = new Set();
+    for (const row of rows) {
+      const expiry = row?.expiry;
+      if (row?.training_through !== training || !(stamp(row.as_of) <= generated) ||
+          !(expiry > training) || !/^\d{4}-\d{2}-\d{2}$/.test(expiry) ||
+          seen.has(expiry)) return false;
+      seen.add(expiry);
+      if (resolveSeries(series, row).record) continue;
+      if (!TradingSessions.forecastSessions(training, expiry)) return false;
+      // Preserve explicit withdrawals. Older calendar estimates can still supply listings,
+      // but can never replace an eligible forecast or be promoted to a verified value.
+      const withdrawn = row.egarch == null && row.estimated_egarch == null &&
+        ['Awaiting sourced exchange calendar','Expiry is not a verified trading session.',
+         'Calendar revised; forecast refresh required','Official calendar available; forecast refresh required'].includes(row.status);
+      const superseded = row.calendar_status === 'Provisional future holidays' ||
+        (row.calendar_status === 'Estimated weekday horizon' && TradingSessions.annualSourced(expiry));
+      if (!withdrawn && !(superseded && !resolveSeries(prior, row).record)) return false;
+    }
+    // A truncated same-session publication must not silently lose a previously good expiry.
+    return prior?.training_through !== training || !Array.isArray(prior.expiries) ||
+      prior.expiries.every(row => !row || seen.has(row.expiry) || !resolveSeries(prior, row).record);
+  }
+  function forecastChanged(before, after) {
+    // Compare the displayed horizon and values, not file clocks, key order or refresh metadata.
+    const signature = series => JSON.stringify((series?.expiries || []).map(r => [
+      r.expiry, r.training_through, r.sessions, r.egarch, r.estimated_sessions, r.estimated_egarch,
+      r.status, r.calendar_status
+    ]).sort((a,b) => a[0].localeCompare(b[0])));
+    return signature(before) !== signature(after);
+  }
   function generatedAt(state, symbol) {
     return stamp(state?.forecasts?.[symbol]?.generated_at ??
       (['NIFTY','BANKNIFTY'].includes(symbol) ? state?.forecast_update?.generated_at : null));
@@ -187,5 +224,5 @@ const OptionsCharts = (() => {
     if (!issues.size && (view.centerFlag || view.marks?.[2]?.flag)) issues.add('Indicative');
     return [...issues].join(' · ');
   }
-  return {smile, strikeSmile, straddleSeries, latestForecast, tooltipName, forecast, comparison, intervalForecast, termQuality};
+  return {smile, strikeSmile, straddleSeries, validPublication, forecastChanged, latestForecast, tooltipName, forecast, comparison, intervalForecast, termQuality};
 })();

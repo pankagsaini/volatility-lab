@@ -16,41 +16,52 @@ window.IndexPilot = (() => {
   let request = null;
   let history;
   let research, researchRequest;
+  const acceptedAt = new Map();
   async function loadResearch() {
     if (researchRequest) return researchRequest;
     researchRequest = (async () => {
       const response = await fetch('index-research.json', {cache:'no-cache', signal:AbortSignal.timeout(10000)});
       if (!response.ok) return {kind:'unavailable'};
       const p = await response.json();
-      const stamp = Date.parse(p.published_at);
+      const releaseTime = value => typeof value === 'string' && /(Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+      const stamp = releaseTime(p.published_at);
       if (p.schema !== 1 || !Number.isFinite(stamp) || stamp > Date.now()) return {kind:'unavailable'};
-      if (stamp <= Date.parse(research?.published_at)) return {kind:'unchanged'};
-      const accepted = {};
+      // One file can contain a valid release for only two desks. Retry the missing desk
+      // even when the publisher repairs the file without changing its timestamp.
+      if (stamp < Date.parse(research?.published_at)) return {kind:'unavailable'};
+      const accepted = {}, symbols = [], changed = [];
       const isoDay = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
       for (const sym of Object.keys(keys)) {
         const e = p.indices?.[sym], forecast = e?.forecast, prior = research?.indices?.[sym]?.forecast;
+        const generated = releaseTime(forecast?.generated_at);
         if (!Array.isArray(e?.series) || !e.series.length || !Array.isArray(forecast?.expiries) || !forecast.expiries.length ||
             !e.series.every((r,i,a)=>Array.isArray(r) && r.length===6 && isoDay(r[0]) && (!i || r[0]>a[i-1][0]) &&
               r[1]>0 && r.slice(1).every(n=>Number.isFinite(n) && n>=0)) ||
-            e.series.at(-1)[0] !== forecast.training_through || !Number.isFinite(Date.parse(forecast.generated_at)) ||
-            forecast.training_through < (prior?.training_through || '') || Date.parse(forecast.generated_at) < Date.parse(prior?.generated_at) ||
-            Date.parse(forecast.generated_at) > stamp || !e.contracts || !Object.entries(e.contracts).every(([day,c])=>
+            e.series.at(-1)[0] !== forecast.training_through || !Number.isFinite(generated) ||
+            forecast.training_through < (prior?.training_through || '') || generated < releaseTime(prior?.generated_at) ||
+            generated > stamp || !e.contracts || !Object.entries(e.contracts).every(([day,c])=>
               isoDay(day) && Number.isInteger(c?.lot_size) && c.lot_size>0 && typeof c.weekly==='boolean' && (sym==='SENSEX' || !c.weekly)) ||
-            !forecast.expiries.every(r=>r && e.contracts[r.expiry] && r.training_through === forecast.training_through) ||
-            !Array.isArray(e.atm_iv_history) || !e.surface) continue;
+            !forecast.expiries.every(r=>r && e.contracts[r.expiry]) ||
+            !Array.isArray(e.atm_iv_history) || !e.surface ||
+            !OptionsCharts.validPublication(forecast,generated,prior)) continue;
+        symbols.push(sym);
+        if (acceptedAt.get(sym) === stamp) continue;
+        if (OptionsCharts.forecastChanged(prior, forecast)) changed.push(sym);
         accepted[sym] = e;
       }
-      if (!Object.keys(accepted).length) return {kind:'unavailable'};
+      if (!symbols.length) return {kind:'unavailable'};
+      if (!Object.keys(accepted).length) return {kind:'unchanged',symbols,changed};
       const scoped = Object.fromEntries(Object.keys(accepted).map(sym=>[sym,keys[sym]]));
       const previous = research;
       research = {...p,indices:{...research?.indices,...accepted}};
       try { handlers.applyResearch({...p,indices:accepted},scoped); } catch (err) { research=previous; throw err; }
       history ||= {source:'Upstox daily index closes', series:{}, available_at:{}};
       for (const [sym, e] of Object.entries(accepted)) {
+        acceptedAt.set(sym,stamp);
         history.series[sym] = e.series;
         history.available_at[sym] = e.forecast.generated_at;
       }
-      return {kind:'updated',symbols:Object.keys(accepted)};
+      return {kind:changed.length?'updated':'unchanged',symbols,changed};
     })().catch(() => ({kind:'unavailable'})).finally(() => { researchRequest = null; });
     return researchRequest;
   }
