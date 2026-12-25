@@ -112,6 +112,23 @@ def backlog_pending(history):
                  if r["status"] == "completed" and r["id"] in states), False)
 
 
+def recent_calendar_outage(now, checked, data, name):
+    """A single network failure can use the reviewed circulars for at most six hours."""
+    from volatility_lab.core.derivatives_holidays import ISSUED, NOTICES, calendar_2027
+    other = "BSE" if name == "NSE" else "NSE"
+    try:
+        last = datetime.fromisoformat(data["source_success_at"][name])
+        return (data.get("source_unavailable") == [name] and set(data["source_years"]) == {other}
+                and datetime.fromisoformat(data["source_success_at"][other]) == checked
+                and now - 6*HOUR <= last < checked <= now
+                and ISSUED <= now.date() <= date(2027, 12, 23)
+                and not data.get("review_days") and not data.get("review_years")
+                and data["years"]["2027"] == calendar_2027()
+                and data["circulars"]["2027"] == {"issued": ISSUED.isoformat(), "notices": NOTICES})
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def calendar_alerts(now, data):
     """Escalate failed rollover checks without treating every autumn as an outage."""
     today = now.date()
@@ -126,8 +143,12 @@ def calendar_alerts(now, data):
     # A recent build can reuse an old calendar when either parser or feed fails.
     for name in ("NSE", "BSE"):
         if "source_years" in data and name not in data["source_years"]:
-            alerts.append(f"{name} calendar refresh failed. Last success: "
-                          f"{data.get('source_success_at', {}).get(name, 'unknown')}.")
+            warning = (f"{name} calendar refresh failed. Last success: "
+                       f"{data.get('source_success_at', {}).get(name, 'unknown')}.")
+            if recent_calendar_outage(now, checked, data, name):
+                print("::warning::"+warning+" Retaining verified circulars.")
+            else:
+                alerts.append(warning)
     if data.get("review_days"):
         alerts.append("Review dated NFO/BFO session hours for " + ", ".join(data["review_days"]))
     deadline = date(today.year, 12, 24)
@@ -309,7 +330,11 @@ def historical_status(day, sources, now, receipts, history):
     if not refresh and watch.has_receipt(key, history):
         return []
     if not refresh and watch.has_receipt(key + "-incomplete", history):
-        return [f"{day} historical recovery incomplete. Verify missing bars and contract maps."]
+        symbols = ", ".join(sorted(set(sources).intersection(s for group in GROUPS.values() for s in group)))
+        return [f"{day} historical recovery incomplete ({symbols or 'see receipt'}). "
+                "The broker candle pass finished with unresolved evidence. "
+                "Check unverified instrument-minutes, expired contracts and missing mappings in the recovery summary. "
+                "Missing bars prove neither zero trades nor missing IV."]
     reason = "Needs a fresh contract and session inventory." if refresh else "No matching completion receipt."
     if watch.history_deferred(target, now):
         message = f"{day} historical candle recovery pending. {reason} Paused for live IV until at least 16:30 IST."

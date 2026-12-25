@@ -42,6 +42,26 @@ for(const [group,names] of Object.entries(reader.groups)){
   const partial=structuredClone(spec);
   partial[names[0]].option_expiries=[day,expiry];
   assert.throws(()=>reader.combine(group,rows,partial,slot+1000));
+  if(group==='secondary'){
+    const today=structuredClone(spec);
+    const extra='2026-12-24', research={indices:{SENSEX:{
+      listing_day:'2026-12-18',contracts:{[extra]:{weekly:true,lot_size:20}}
+    }}};
+    const listing=()=>reader.listingFor(group,day,today,research);
+    assert.deepEqual(reader.combine(group,rows,listing(),slot+1000),doc);
+    assert(!Object.hasOwn(today.SENSEX.contracts,extra));
+    for(const d of [day,'2026-12-16',null,'2026-02-30']){
+      research.indices.SENSEX.listing_day=d;
+      assert.throws(()=>reader.combine(group,rows,listing(),slot+1000));
+    }
+    research.indices.SENSEX.listing_day='2026-12-18';
+    today.SENSEX.option_expiries=[extra,expiry];
+    assert.throws(()=>reader.combine(group,rows,listing(),slot+1000));
+    delete today.SENSEX.option_expiries;
+    delete today.SENSEX.contracts[expiry];
+    research.indices.SENSEX.contracts[expiry]=spec.SENSEX.contracts[expiry];
+    assert.throws(()=>reader.combine(group,rows,listing(),slot+1000));
+  }
   const originalNow=Date.now;
   let calls=0;
   try{

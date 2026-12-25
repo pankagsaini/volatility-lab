@@ -217,7 +217,9 @@ def test_report_keeps_pause_visible_and_requires_matching_receipt(monkeypatch, p
         assert not status("12:00") and "overdue" in status("16:30")
         assert decide(rows, "18:00", checked={key+"-progress"}) == (watch.RECOVERY, DAY)
     elif phase == "partial":
-        assert "incomplete" in status("12:00")
+        partial = status("12:00")
+        assert "incomplete" in partial and "NIFTY" in partial
+        assert "neither zero trades nor missing IV" in partial
     else:
         assert "Paused for live IV" in status("12:00") and "overdue" in status("18:00")
         assert ("contract" in status("12:00")) == (phase == "legacy")

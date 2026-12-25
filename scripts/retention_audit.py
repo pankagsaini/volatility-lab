@@ -123,17 +123,25 @@ def artifact_run(phase, target, *, retry=False):
     return count(matches[0]['workflow_run']['id'])
 
 
+def skipped(reason):
+    message = f'Observation skipped. {reason} No D1 query issued. No new retention evidence.'
+    print('::warning::'+message)
+    if path := os.getenv('GITHUB_STEP_SUMMARY'):
+        with open(path, 'a', encoding='utf8') as out:
+            print('## D1 retention · skipped\n\n'+message, file=out)
+
+
 def prepare(now, cron):
     try:
         phase, target = plan(now, cron)
     except ValueError:
         if cron not in (BEFORE, AFTER):
             raise
-        print('::warning::Outside the intended observation window. No D1 query issued.')
+        skipped('Outside the intended observation window.')
         return
     retry = phase == 'before' and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
     if phase != 'inventory' and (target < FIRST or artifact_run(phase, target, retry=retry) is not None):
-        print('No eligible or outstanding observation. No D1 query issued.')
+        skipped('No eligible or outstanding observation.')
         return
     with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
         print('phase='+phase, file=out)
@@ -303,6 +311,26 @@ def observe(now, cron, reader, snapshot, usage, base=None):
     return report
 
 
+def assessment(report):
+    # Keep separate facts visible even when the combined release gate fails.
+    outcomes, usage = report['outcomes'], report['usage']
+    if set(outcomes) != set(SYMBOLS) or 'unverified' in outcomes.values():
+        rows = 'unverified'
+    elif set(outcomes.values()) == {'no_evidence'}:
+        rows = 'no session evidence for any index, no removal proved'
+    elif report['phase'] != 'after':
+        rows = 'observation only'
+    elif not set(outcomes.values()) <= {'already_empty', 'removed'}:
+        rows = 'incomplete comparison'
+    else:
+        rows = 'removal observed' if 'removed' in outcomes.values() else 'already empty'
+    def errors(field):
+        count = usage.get(field)
+        return str(count) if type(count) is int and count >= 0 else 'unknown'
+    return (f"Row comparison · {rows}. Retention Worker errors · {errors('retentionErrors')}. "
+            f"Continuity Worker errors · {errors('continuityErrors')}.")
+
+
 def run():
     if sys.argv[1] == 'catchup':
         return catchup(datetime.now(IST), os.environ['GH_TOKEN'])
@@ -335,7 +363,8 @@ def run():
     (folder/'report.json').write_text(json.dumps(result, indent=2)+'\n', encoding='utf8')
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
         print(f'## D1 retention · {phase} · {target} IST\n', file=out)
-        print('Evidence · '+result['evidence'].replace('_', ' '), file=out)
+        print(assessment(result), file=out)
+        print('Combined evidence · '+result['evidence'].replace('_', ' '), file=out)
         for symbol, status in result['outcomes'].items():
             row = result['indices'].get(symbol, {})
             counts = [row[k]['eligible'] for k in ('chains','books')] if row.get('status') == 'sealed' else None
@@ -363,6 +392,7 @@ def run():
     if result['usage']['status'] != 'available':
         print('::warning::Incomplete account analytics. Missing metrics are unknown, never zero.')
     if result['alerts']:
+        print('::error::'+assessment(result))
         raise ValueError('Review retention evidence')
 
 

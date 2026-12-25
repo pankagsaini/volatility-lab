@@ -46,7 +46,8 @@ async function checkGroup(group, context, get = fetch, clock = Date.now,
   }
   try {
     const closed = rows.every(r => r.slot === r.session.end);
-    feed.combine(group, rows, context.listing, now, closed);
+    const spec=feed.listingFor(group, rows[0].day, context.listing, context.research);
+    feed.combine(group, rows, spec, now, closed);
   } catch { throw new DeliveryFault('validation'); }
   return 'ok';
 }

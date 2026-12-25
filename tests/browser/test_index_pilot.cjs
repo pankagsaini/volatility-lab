@@ -354,14 +354,35 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   check();
   assert.equal(data.get('CONTINUITY_WATCH'),'{}');
   holiday=true;
-  for(const code of [403,429,503]){
+  for(const [day,code] of [403,429,503].entries()){
+    at=Date.parse('2026-12-'+(14+day)+'T10:00:00+05:30');
     healthStatus=code;
     check();
     at+=30*minute;
     assert.throws(check,/Check GitHub health status unavailable\.$/);
+    assert.equal(data.get('GITHUB_HEALTH_READ'),'HTTP '+code);
     healthStatus=200;
     check();
+    assert(JSON.parse(data.get('CONTINUITY_WATCH'))['GitHub health status unavailable']);
+    // A separate outage still alerts while the GitHub alert is latched.
+    holiday=false;
+    outage=true;
+    data.delete('LAST_ARCHIVE_WRITER');
+    healthStatus=code;
+    at+=30*minute;
+    check();
+    at+=30*minute;
+    assert.throws(check,err=>/primary capture.*secondary capture/.test(err.message) &&
+      !/GitHub health status unavailable/.test(err.message));
+    outage=false;
+    holiday=true;
+    for (const status of [code,code,200,code,code,200,200]){
+      at+=30*minute;
+      healthStatus=status;
+      check();
+    }
     assert.equal(data.get('CONTINUITY_WATCH'),'{}');
+    assert.equal(data.get('GITHUB_HEALTH_OK_MS'),String(at));
   }
   context.UrlFetchApp.fetchAll=()=>{throw new Error('private response details');};
   check();
@@ -379,7 +400,12 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   context.recoverPilotSchedule();
   assert.equal(status().runtime_used_ms,4500);
   context.checkPilotContinuity_=()=>{now+=1750;throw Error('watchdog failed');};
+  const warn=context.warnBrokerRenewal_;
+  let reminders=0;
+  context.warnBrokerRenewal_=()=>{reminders++;};
   assert.throws(()=>context.recoverPilotSchedule(),/watchdog failed/);
+  assert.equal(reminders,1);
+  context.warnBrokerRenewal_=warn;
   assert.equal(status().runtime_used_ms,6250);
   context.checkPilotContinuity_=check;
   context.captureSessionWorker_=(p,t)=>{now+=100;return worker(p,t);};

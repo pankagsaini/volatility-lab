@@ -350,3 +350,20 @@ def test_failed_sources_cannot_refresh_success_timestamps(tmp_path, monkeypatch)
     assert all(any(x+' calendar refresh failed' in msg and prior in msg for msg in alerts) for x in ('NSE','BSE'))
     data['review_days']=['2027-01-04']
     assert any('2027-01-04' in msg for msg in calendar_alerts(now,data))
+
+
+def test_one_short_network_outage_keeps_evidence_and_escalates_staleness(capsys):
+    from scripts.continuity import calendar_alerts, HOUR
+    now = refresh.datetime.fromisoformat('2026-12-25T21:00:00+05:30')
+    years = {}
+    circulars = refresh.include_circulars(years, now.date())
+    data = dict(schema=1, checked_at=now.isoformat(), verified_through=2027, years=years,
+                circulars=circulars, source_years={'BSE':2026}, source_unavailable=['NSE'],
+                source_success_at={'BSE':now.isoformat(), 'NSE':(now-3*HOUR).isoformat()})
+    assert not calendar_alerts(now, data)
+    assert 'NSE calendar refresh failed' in capsys.readouterr().out
+    assert calendar_alerts(now+4*HOUR, data)
+    for changes in [dict(circulars={}), dict(source_unavailable=[]), dict(source_years={}),
+                    dict(review_years=[2027]), dict(source_success_at={'NSE':(now+HOUR).isoformat(),
+                                                                       'BSE':now.isoformat()})]:
+        assert any('NSE calendar refresh failed' in x for x in calendar_alerts(now, dict(data, **changes)))

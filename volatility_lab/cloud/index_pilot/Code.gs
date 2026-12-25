@@ -386,8 +386,17 @@ function recoverPilotScheduleWorker_(props) {
   }
   // Never hold the minute writer's lock during external checks.
   const now = Date.now();
-  checkPilotContinuity_(props, now);
-  warnBrokerRenewal_(props, now);
+  let failure;
+  try { checkPilotContinuity_(props, now); } catch (err) { failure = err; }
+  try { warnBrokerRenewal_(props, now); }
+  catch (err) {
+    if (!failure) throw err;
+    const reminder = /^Volatility Lab: renew Upstox Analytics access by \d{4}-\d\d-\d\d IST\./.exec(err.message);
+    throw new Error((reminder ? reminder[0] : 'Check broker renewal.') + ' ' +
+      (String(failure.message).startsWith('Volatility Lab requires attention.') ?
+        failure.message : 'Check the collector watchdog.'));
+  }
+  if (failure) throw failure;
 }
 
 // Independent of the other Google account, GitHub Actions and the Worker.
@@ -406,6 +415,7 @@ function checkPilotContinuity_(props, now) {
     batch = UrlFetchApp.fetchAll(urls.map(url=>({url, muteHttpExceptions:true, timeoutSeconds:5})));
   } catch (_) { /* Treat an unreachable dependency as unverified. */ }
   const issues = [];
+  let github = 'transport';
   const fresh = (stamp, minutes) => stamp > 0 && stamp <= now+60000 && now-stamp <= minutes*60000;
   const read = i => {
     try {
@@ -440,8 +450,13 @@ function checkPilotContinuity_(props, now) {
       ? health.workflow_runs : null;
     const backup = r => r.event === 'workflow_dispatch' && r.display_title === 'Cloudflare backup' &&
       r.actor?.login === 'volatility-lab-scheduler[bot]' && r.run_attempt === 1;
-    if (!runs) issues.push('GitHub health status unavailable');
-    else {
+    if (!runs) {
+      issues.push('GitHub health status unavailable');
+      let http;
+      try { http = batch[3].getResponseCode(); } catch (_) {}
+      if (Number.isInteger(http)) github = http === 200 ? 'invalid' : 'HTTP ' + http;
+    } else {
+      github = 'ok';
       if (!runs.some(r=>backup(r) && fresh(Date.parse(r.created_at), 240))) issues.push('Cloudflare schedule');
       if (!runs.some(r=>(r.event === 'schedule' || backup(r)) && r.conclusion === 'success' &&
           fresh(Date.parse(r.created_at), 180))) issues.push('automated health check');
@@ -451,15 +466,27 @@ function checkPilotContinuity_(props, now) {
   const previous = JSON.parse(props.getProperty(key) || '{}');
   const next = {};
   const due = [];
+  // One good poll between read failures must not reset the daily alert.
+  // Only the GitHub read is debounced. Capture failures keep independent clocks.
+  const statusIssue = 'GitHub health status unavailable';
+  const prior = previous[statusIssue];
+  if (prior?.alerted && !issues.includes(statusIssue)) {
+    if (github !== 'ok') next[statusIssue] = {...prior, healthySince:0};
+    else if (!prior.healthySince || now-prior.healthySince < 20*60000)
+      next[statusIssue] = {...prior, healthySince:prior.healthySince || now};
+  }
   for (const issue of issues) {
     const item = previous[issue] || {since:now};
+    delete item.healthySince;
     if (now-item.since >= 20*60000 && (!item.alerted || now-item.alerted >= 86400000)) {
       due.push(issue);
       item.alerted = now;
     }
     next[issue] = item;
   }
-  props.setProperties({WATCHDOG_AT_MS:String(now), [key]:JSON.stringify(next)});
+  const status = {WATCHDOG_AT_MS:String(now), [key]:JSON.stringify(next), GITHUB_HEALTH_READ:github};
+  if (github === 'ok') status.GITHUB_HEALTH_OK_MS = String(now);
+  props.setProperties(status);
   if (due.length) throw new Error('Volatility Lab requires attention. Check ' + due.join(', ') + '.');
 }
 

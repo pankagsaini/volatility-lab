@@ -278,13 +278,15 @@ def main():
         args.checkpoint.write_text(json.dumps(previous), encoding='utf8')
         return
     circulars = include_circulars(years, today)
-    results = {}
+    results, unavailable = {}, []
     for name, load in [('NSE', lambda: nse_calendars(fetch(NSE))), ('BSE', lambda: bse_calendars(bse_page()))]:
         try:
             results[name] = load()
             for year, record in sorted(results[name].items()):
                 print(name, year, len(record['closed']), 'weekday holidays')
         except (OSError, ValueError, KeyError, TypeError) as exc:
+            if isinstance(exc, OSError):
+                unavailable.append(name)
             print(f'::warning::{name} calendar unavailable: {type(exc).__name__} {str(exc)[:100]}')
     review = set(previous.get('review_years', []))
     for key in circulars:
@@ -315,7 +317,7 @@ def main():
     data = {'schema': 1, 'years': years, 'verified_through': through,
             'dated_nfo': windows, 'review_years': sorted(review), 'circulars': circulars,
             'checked_at': checked.isoformat(), 'sources': [NSE, BSE],
-            'source_success_at': successes, 'review_days': sorted(review_days),
+            'source_success_at': successes, 'source_unavailable': unavailable, 'review_days': sorted(review_days),
             'source_years': {name: max(result) for name, result in results.items()}}
     publish(args.docs, data)
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
