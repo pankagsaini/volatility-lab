@@ -104,19 +104,25 @@ async function collect(files,clock,prior,get) {
   if(prior)DeskSurface.parseMinutes(prior,clock.day,clock.now);
   const {old,pending}=plan(files,clock,prior);
   const blocks=old.slice(), queue=pending.slice();
-  let spare=240-pending.length;
+  let spare=240-pending.length,stopped=false;
   // Three concurrent reads at most. On any error the previous file stays served.
   await Promise.all([1,2,3].map(async()=>{
-    while(queue.length){
-      const f=queue.shift();
-      let raw;
-      try{raw=await get(f);}
-      catch(error){
-        if(error.status!==404||!f.alternate||spare<=0)throw error;
-        spare--;
-        raw=await get({...f,id:f.alternate});
+    try{
+      while(!stopped&&queue.length){
+        const f=queue.shift();
+        let raw;
+        try{raw=await get(f);}
+        catch(error){
+          if(stopped||error.status!==404||!f.alternate||spare<=0)throw error;
+          spare--;
+          raw=await get({...f,id:f.alternate});
+        }
+        blocks.push(unpack(raw,f,clock));
       }
-      blocks.push(unpack(raw,f,clock));
+    }catch(error){
+      // Promise.all does not cancel sibling loops. Stop starting requests on failure.
+      stopped=true;
+      throw error;
     }
   }));
   if(!pending.length)return null;

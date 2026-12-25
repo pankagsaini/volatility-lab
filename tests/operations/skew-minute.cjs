@@ -104,6 +104,24 @@ function fixture(change=()=>{}){
   }
   const live=Array.from({length:196},(_,i)=>({...file,name:file.name.replace('0915',new Date(start+120000*i+19800000).toISOString().slice(11,16).replace(':',''))}));
   assert(plan(live,clock,null).pending.length<=47);
+  const queue=['1331','1333','1335','1337'].map(hhmm=>{
+    const delta=Date.parse(day+'T13:'+hhmm.slice(2)+':00+05:30')-start;
+    const part=fixture((g,h)=>{
+      h.times=h.times.map(t=>t+delta);
+      for(const key of ['minute','requested_ms','received_ms'])h.entries[0][key]+=delta;
+    });
+    return {file:{...part.file,id:hhmm,name:part.file.name.replace('0915',hhmm)},raw:part.raw};
+  });
+  const listing=queue.map(f=>f.file), media=f=>queue.find(p=>f.id===p.file.id).raw;
+  assert.equal((await collect(listing,clock,null,media)).blocks.length,4);
+  let calls=0;
+  await assert.rejects(collect(listing,clock,null,async f=>{
+    if(++calls===1)throw Object.assign(new Error('throttled'),{status:429});
+    await new Promise(resolve=>setImmediate(resolve));
+    return media(f);
+  }),/throttled/);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,3,'no new media work after one lane fails');
   assert.equal(session(Date.parse('2026-12-20T15:00:00+05:30')),null);
   console.log('Minute archive checks passed for identity, gaps, digest, clocks, incremental reads and restricted output.');
 })().catch(e=>{console.error(e);process.exitCode=1});
