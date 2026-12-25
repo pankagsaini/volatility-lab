@@ -379,7 +379,17 @@ def run(*, errors=None, awaiting=None):
         errors.append(f"Public feed validation could not run ({type(exc).__name__})")
         delivery = []
     # A broker capture can finish while the requests are in flight.
-    return sorted(errors + delivery + assess(documents, datetime.now(IST), live, published, awaiting=awaiting))
+    result = sorted(errors + delivery + assess(documents, datetime.now(IST), live, published, awaiting=awaiting))
+    if (not result and not awaiting and os.getenv("RUNNER_TEMP")
+            and now.date() == date(2026, 12, 28) and now.hour >= 22):
+        # Reuse the observations already in memory. A missing review receipt
+        # blocks the freeze only and cannot change collector incident handling.
+        try:
+            from scripts.freeze_review import save_health
+            save_health(documents, now, published, Path(os.environ["RUNNER_TEMP"]))
+        except Exception:
+            print("::warning::Could not verify the dated freeze receipt.")
+    return result
 
 
 def main(argv=None):
@@ -399,6 +409,15 @@ def main(argv=None):
         args.report.write_text(json.dumps(failures), encoding="utf-8")
         # Keep automatic refresh independent from paging the owner.
         args.report.with_suffix(".pending.json").write_text(json.dumps(awaiting), encoding="utf-8")
+        now = datetime.now(IST)
+        if date(2026, 12, 27) <= now.date() <= date(2026, 12, 29) and os.getenv("GITHUB_OUTPUT"):
+            try:
+                from scripts.freeze_review import window
+                if window(now):
+                    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                        print("freeze_review=due", file=output)
+            except Exception:
+                print("::warning::Dated freeze review unavailable. Keep the freeze on hold.")
     if awaiting:
         print("Waiting for exchange closing data. Standard refresh still eligible for", ", ".join(awaiting))
     if failures:

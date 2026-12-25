@@ -306,7 +306,7 @@ def observe(now, cron, reader, snapshot, usage, base=None):
 def run():
     if sys.argv[1] == 'catchup':
         return catchup(datetime.now(IST), os.environ['GH_TOKEN'])
-    from .retention_proof import snapshot
+    from .retention_proof import REVIEW_DATE, snapshot
     from .retention_usage import usage
 
     cron = os.environ['AUDIT_CRON']
@@ -325,6 +325,10 @@ def run():
         return snapshot(read, symbol, day, before=phase in ("inventory", "before"))
 
     result = observe(now, cron, Reader(), inspect, usage, base)
+    if target.isoformat() == REVIEW_DATE:
+        result['protectedContent'] = 'row-sha256-v1'
+        if phase == 'after':
+            result['baselineRun'] = int(prior) if prior else None
     end = datetime.now(IST)
     check(plan(end, cron) == (phase, target))
     result.update(finished=end.isoformat(), run=int(os.environ['GITHUB_RUN_ID']))
@@ -338,7 +342,8 @@ def run():
             note = f' · {counts[0]} eligible chains and {counts[1]} eligible books' if counts else ''
             if status == 'removed':
                 removed = result['removed'][symbol]
-                note += f' · {removed} temporary rows removed · IV and protected keys unchanged (protected bytes not measured)'
+                proof = 'protected rows including payloads' if result.get('protectedContent') else 'protected keys (bytes not measured)'
+                note += f' · {removed} temporary rows removed · IV and {proof} unchanged'
             print(f'- {symbol} · {status.replace("_"," ")}{note}', file=out)
         print(f"\nProbe read {result['probe']['rowsRead']} rows across {result['probe']['queries']} queries.", file=out)
         print(f"Account usage evidence is {result['usage']['status']} for {result['usage']['day']} UTC.", file=out)
