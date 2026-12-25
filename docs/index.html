@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-iLCPACk9I7v79VCXyZiDlFbqDi8s4oM2DPy0P0C+IPE='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-oDBdtokQ+lcIh60fAuthK4A3IJToLCQj8rACVe2xfYI='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -46,7 +46,7 @@
 
 
   <script src="scripts/d1-feed.js?v=3"></script>
-  <script src="scripts/index-pilot.js?v=decision-1"></script>
+  <script src="scripts/index-pilot.js?v=refresh-2"></script>
   <script src="scripts/expiry-chain.js?v=decision-2"></script>
   <script src="scripts/desk-surface.js?v=close-3"></script>
   <script src="scripts/remaining-volatility.js?v=1"></script>
@@ -923,14 +923,19 @@
           && now >= liveTimestamp(stamp) && now - liveTimestamp(stamp) < 60000;
         const quote = recent && DeskSurface.display(selected,now);
         const fresh = quote?.aligned === true;
-        if (noContract) setLiveCaptureIntegrity(lastCloudRefresh?.kind === 'unavailable' ? 'Connection unavailable' : '', 'text-slate-300', true);
+        const report = pilot || lastCloudRefresh;
+        const transportError = report.kind === 'unavailable';
+        const outsideClose = !st.isOpen && stamp && !zero && DeskSurface.closeWindow(selected,now)?.eligible === false;
+        if (noContract) setLiveCaptureIntegrity('', 'text-slate-300', true);
         else if (expired) setLiveCaptureIntegrity('', 'text-slate-300', true);
+        else if (transportError) setLiveCaptureIntegrity(report.timedOut ? 'Market refresh timed out' : 'Market refresh failed', 'text-violet-300', true);
         else if (!stamp) setLiveCaptureIntegrity('Awaiting option capture for this expiry', 'text-slate-300', true);
+        else if (outsideClose) setLiveCaptureIntegrity('Outside close window', 'text-violet-300', true);
         else if (legsMissing && (pilot || snapshotSource === 'cloud')) setLiveCaptureIntegrity('ATM option evidence incomplete · quotes not live', 'text-violet-300', true);
         else if (recent && !fresh) setLiveCaptureIntegrity(quote.gridGap ? 'Strike gap · quotes not live' : 'ATM quotes not synchronized or incomplete', 'text-violet-300', true);
-        else if ((pilot || lastCloudRefresh).kind === 'older') setLiveCaptureIntegrity('Older snapshot rejected · previous capture retained', 'text-violet-300', true);
-        else if (pilot) setLiveCaptureIntegrity(st.isOpen && !fresh ? 'Quotes not live' : '', 'text-violet-300', true);
-        else if (lastCloudRefresh.kind === 'unavailable') setLiveCaptureIntegrity('Connection unavailable · showing the dated snapshot', 'text-violet-300');
+        else if (report.kind === 'older') setLiveCaptureIntegrity('Older snapshot rejected · previous capture retained', 'text-violet-300', true);
+        else if (pilot) setLiveCaptureIntegrity(st.isOpen && !fresh ? 'Quotes not live' :
+          pilot.verified === false && pilot.kind !== 'idle' ? 'Last verified capture' : '', 'text-violet-300', true);
         else if (snapshotSource === 'cloud') showCaptureState(lastCloudIntegrity, st.isOpen, fresh);
         else setLiveCaptureIntegrity(st.isOpen ? 'Quotes not live' : '', 'text-violet-300');
         txt.textContent = noContract ? 'No listed 0DTE contract' : expired ? 'Contract expired'
@@ -941,10 +946,17 @@
           const due = !st.isOpen && !zero && st.lastClosed;
           const missed = due && selected?.sessionDate && selected.sessionDate < due;
           const label = missed ? 'Latest session missing' : fresh ? 'Live' :
-            !pilot && snapshotSource === 'archive' ? 'Dated archive' : 'Snapshot';
+            !pilot && snapshotSource === 'archive' ? 'Dated archive' :
+            st.status === 'MARKET CLOSED' && selected?.sessionDate === st.lastClosed && !expired && !outsideClose ? 'Market closed' : 'Snapshot';
           asOf.textContent = noContract ? activeSymbol+' · '+deskSessionDay : !stamp ? '' : label+' · '
             + new Date(stamp).toLocaleString('en-GB', {day:'2-digit', month:'short', year:'numeric',
               hour:'2-digit', minute:'2-digit', second:'2-digit', timeZone:'Asia/Kolkata'}) + ' IST' + (loading ? ' · loading latest snapshot…' : '');
+        }
+        if (typeof refreshFeedback !== 'undefined') {
+          const context = [activeSymbol, activeResTab, deskSessionDay, zero ? deskSessionDay : selected?.expiry, st.day, st.status];
+          refreshFeedback.observe(context.join('/'), stamp, fresh, noContract || expired || !stamp || legsMissing ||
+            outsideClose || transportError || report.kind === 'older' || (pilot && !pilot.verified) ||
+            (st.isOpen ? !fresh : st.lastClosed && selected?.sessionDate !== st.lastClosed));
         }
         if (fresh) {
           pill.className = 'inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/60 border border-emerald-500/50 text-emerald-300 font-semibold';
@@ -3170,7 +3182,7 @@
         var st = updateMarketClock();
         if (!forceFetch && !st.isOpen) return Promise.resolve(false);
         if (liveSnapshotRequest) return liveSnapshotRequest;
-        lastCloudRefresh = {kind:'loading'};
+        if (lastCloudRefresh.kind === 'idle') lastCloudRefresh = {kind:'loading'};
         const since = loadedCloudCapture && liveSnapshotAccepted ? '&since=' + encodeURIComponent(lastSyncedRetrievedAt) : '';
         const backup = () => fetch(CLOUD_EXEC_URL + '?_cb=' + Date.now() + since, {cache:'no-store',
           signal:typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(35000) : undefined})
@@ -3250,7 +3262,7 @@
           const surfaceAt = Date.parse(state.surface_published_at);
           const currentSurfaceAt = Date.parse(window.VL_PUBLIC_STATE.surface_published_at) || 0;
           const surfaces = state.surface_history;
-          const surfaceUpdated = surfaceAt > currentSurfaceAt && surfaces && !Array.isArray(surfaces) &&
+          const surfaceUpdated = surfaceAt <= Date.now() && surfaceAt > currentSurfaceAt && surfaces && !Array.isArray(surfaces) &&
             typeof surfaces === 'object' && Object.entries(surfaces).every(([symbol, row]) =>
               ['NIFTY','BANKNIFTY'].includes(symbol) && Array.isArray(row?.observations) && row.norms &&
               ['upstox_live','dhan_historical'].includes(row.source) && Number.isFinite(Date.parse(row.through)));
@@ -3266,15 +3278,29 @@
             window.VL_PUBLIC_STATE.surface_published_at = state.surface_published_at;
             renderActiveOptionsTab();
           }
-          const newer = Date.parse(state.forecast_update?.generated_at);
-          const current = Date.parse(window.VL_PUBLIC_STATE?.forecast_update?.generated_at) || 0;
-          if (!Number.isFinite(newer) || newer <= current) return {kind:'unchanged', surfaceUpdated};
+          // A future release must never advance the watermark or hide the last usable forecast.
+          const releaseTime = value => typeof value === 'string' && /(Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+          const newer = releaseTime(state.forecast_update?.generated_at);
+          const now = Date.now(), target = window.VL_PUBLIC_STATE;
+          const current = releaseTime(target.forecast_update?.generated_at);
+          if (!Number.isFinite(newer) || newer > now) return {kind:'unavailable', surfaceUpdated};
+          if (current <= now && newer <= current) return {kind:'unchanged', surfaceUpdated};
+          const next = {};
           for (const symbol of ['NIFTY','BANKNIFTY']) {
-            const series = state.forecasts?.[symbol];
-            if (!series || !/^\d{4}-\d{2}-\d{2}$/.test(series.training_through) || !Array.isArray(series.expiries)) return {kind:'unavailable'};
-            if (series.training_through < (window.VL_PUBLIC_STATE?.forecasts?.[symbol]?.training_through || '')) return {kind:'unavailable'};
+            const series = state.forecasts?.[symbol], prior = target.forecasts?.[symbol];
+            const generated = releaseTime(series?.generated_at ?? state.forecast_update.generated_at);
+            const previous = releaseTime(prior?.generated_at ?? target.forecast_update?.generated_at);
+            const training = series?.training_through;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(training) || !(generated <= newer) ||
+                (previous <= now && (generated < previous || training < prior?.training_through)) ||
+                !Array.isArray(series.expiries) || !series.expiries.length ||
+                !series.expiries.every(row => row?.training_through === training &&
+                  releaseTime(row.as_of) <= generated && row.expiry > training) ||
+                new Set(series.expiries.map(row => row.expiry)).size !== series.expiries.length)
+              return {kind:'unavailable', surfaceUpdated};
+            next[symbol] = series;
           }
-          Object.assign(window.VL_PUBLIC_STATE.forecasts, state.forecasts);
+          Object.assign(target.forecasts, next);
           window.VL_PUBLIC_STATE.forecast_update = state.forecast_update;
           window.VL_PUBLIC_STATE.forecastObservedAt = Date.now();
           renderActiveOptionsTab();
@@ -3287,38 +3313,97 @@
         if (!publicationRequest) {
           publicationRequest = Promise.all([refreshPublishedForecasts(),window.IndexPilot?.loadResearch(),refreshEod(),refreshDailyCloses(),
             loadPublishedSnapshot(),window.IndexPilot?.loadPublishedSnapshot()])
-            .finally(() => { publicationRequest = null; });
+            .then(results => {
+              refreshFeedback.reconcile(results);
+              return results;
+            }).finally(() => { publicationRequest = null; });
         }
         return publicationRequest;
       }
+      // Quote failures belong to the live clock. Manual notices belong to one selection.
+      const refreshFeedback = (() => {
+        const warnings = new Map();
+        let scope, stamp, blocked, live, note = '', timer;
+        function draw() {
+          const message = [warnings.get(activeSymbol),note].filter(Boolean).join(' · ');
+          const status = document.getElementById('refreshStatus');
+          if (status.textContent !== message) status.textContent = message;
+        }
+        function clearNote() {
+          clearTimeout(timer);
+          timer = null;
+          note = '';
+        }
+        function observe(key, time, fresh, unavailable) {
+          if (key !== scope?.key) {
+            scope = {key};
+            clearNote();
+          } else if (timer && (unavailable || time !== stamp)) clearNote();
+          else if (!unavailable && time !== stamp && note === 'Market refresh failed') clearNote();
+          stamp = time;
+          live = fresh;
+          blocked = unavailable;
+          draw();
+        }
+        function problem(results, symbol) {
+          const [main, secondary, closes, risk] = results;
+          const pilot = !!globalThis.IndexPilot?.keys[symbol];
+          const forecast = pilot ? secondary : main;
+          const errors = [];
+          if (!forecast || forecast.kind === 'unavailable' ||
+              (pilot && forecast.symbols && !forecast.symbols.includes(symbol))) errors.push('Forecast refresh unavailable');
+          if (closes?.kind === 'unavailable' || (!pilot && risk?.kind === 'unavailable')) errors.push('Closing data incomplete');
+          return errors.join(' · ');
+        }
+        function reconcile(results) {
+          // A scheduled publication refresh can resolve a manual warning, independently of market data.
+          for (const symbol of warnings.keys()) {
+            const issue = problem(results, symbol);
+            if (issue) warnings.set(symbol, issue);
+            else warnings.delete(symbol);
+          }
+          draw();
+        }
+        function start() {
+          clearNote();
+          note = 'Checking…';
+          draw();
+          return {scope, stamp};
+        }
+        function finish(ticket, market, publications) {
+          if (scope !== ticket.scope) return;
+          clearNote();
+          const results = publications.value || [];
+          const issue = problem(results, activeSymbol);
+          if (issue) warnings.set(activeSymbol, issue);
+          else warnings.delete(activeSymbol);
+          if (market.status === 'rejected' && !blocked) note = 'Market refresh failed';
+          else if (!blocked && !issue) {
+            const forecast = results[globalThis.IndexPilot?.keys[activeSymbol] ? 1 : 0];
+            const newer = stamp && (!ticket.stamp || Date.parse(stamp) > Date.parse(ticket.stamp));
+            note = newer ? 'Quote updated' : forecast.kind === 'updated' ? 'Research updated' :
+              live ? 'No new quote' : 'Checked';
+            timer = setTimeout(() => { clearNote(); draw(); }, 3000);
+          }
+          draw();
+        }
+        return {observe,start,finish,reconcile};
+      })();
       var manualRefreshInFlight = false;
       async function refreshDesk() {
         if (manualRefreshInFlight) return;
         manualRefreshInFlight = true;
-        const button=document.getElementById('syncDesk'), label=document.getElementById('refreshButtonLabel'), status=document.getElementById('refreshStatus');
+        const button=document.getElementById('syncDesk'), label=document.getElementById('refreshButtonLabel');
         button.disabled=true;button.setAttribute('aria-busy','true');label.textContent='Refreshing';
-        status.textContent='Checking market data and published research…';
         try {
+          updateMarketClock();
+          const ticket = refreshFeedback.start();
           const pilot = globalThis.IndexPilot?.keys[activeSymbol] ? globalThis.IndexPilot : null;
-          const symbol=activeSymbol;
-          const outcomes=await Promise.allSettled([pilot ? pilot.refresh(true) : syncLiveCloudSnapshot(true),refreshPublications()]);
-          const cloud=pilot ? pilot.statusFor(symbol) : lastCloudRefresh;
-          const [main,secondary,closes,risk]=outcomes[1].value || [];
-          const forecast=pilot ? secondary : main;
-          const clock=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})+' IST';
-          let message=outcomes[0].status==='rejected'||cloud.kind==='unavailable'
-            ? (cloud.timedOut?'Market refresh timed out':'Market refresh failed')+' · showing the dated snapshot.'
-            : pilot && !cloud.verified ? (cloud.stamp ? 'Showing the last verified capture for '+symbol+'.' : 'Awaiting a verified capture for '+symbol+'.')
-            : cloud.kind==='updated'?'Market data updated.'
-            : cloud.kind==='older'?'No newer usable capture · latest accepted snapshot retained.'
-            : 'No newer market capture available.';
-          if (!forecast || forecast.kind==='unavailable') message+=' Forecast refresh unavailable.';
-          else if (pilot && forecast.symbols && !forecast.symbols.includes(symbol)) message+=' Showing retained research for '+symbol+'.';
-          else if (forecast.kind==='updated') message+=pilot?' Published research updated.':' Forecasts updated.';
-          if (closes?.kind==='unavailable' || (!pilot && risk?.kind==='unavailable')) message+=' Closing data refresh incomplete.';
-          else if (closes?.kind==='updated' || (!pilot && risk?.kind==='updated')) message+=' Closing data updated.';
-          if (forecast?.surfaceUpdated) message+=' Option surface history updated.';
-          status.textContent=symbol+' · Checked '+clock+' · '+message;
+          const [market, publications] = await Promise.allSettled([
+            pilot ? pilot.refresh(true) : syncLiveCloudSnapshot(true),refreshPublications()
+          ]);
+          updateMarketClock();
+          refreshFeedback.finish(ticket, market, publications);
         } finally {
           manualRefreshInFlight=false;button.disabled=false;button.setAttribute('aria-busy','false');label.textContent='Refresh';
         }

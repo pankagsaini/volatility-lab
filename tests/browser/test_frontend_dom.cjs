@@ -42,8 +42,15 @@ const server = http.createServer((request,response) => {
 (async () => {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser = await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
+  async function offlinePage(client, options) {
+    const tab = await client.newPage(options);
+    // Scenario routes take priority. Never let an external feed race the dated fixtures.
+    await tab.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
+      ? route.continue() : route.abort());
+    return tab;
+  }
   try {
-    const page = await browser.newPage({viewport:{width:1440,height:1000}});
+    const page = await offlinePage(browser,{viewport:{width:1440,height:1000}});
     const baselineTime = new Date('2026-11-13T13:15:00+05:30');
     await page.clock.setFixedTime(baselineTime);
     const errors = [];
@@ -161,7 +168,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
     await page.locator('#syncDesk').click();
     await page.waitForFunction(()=>document.getElementById('syncDesk').getAttribute('aria-busy')==='false');
-    assert.match(await page.locator('#refreshStatus').textContent(),/Market refresh failed/,'Offline refresh is visibly reported');
+    assert.match(await page.locator('#liveCaptureIntegrity').textContent(),/Market refresh failed/,'Offline refresh is visibly reported');
     assert.equal(await page.locator('#refreshButtonLabel').textContent(),'Refresh');
     if(process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'research-desktop.png'),fullPage:true});
     assert.equal(await page.locator('#syncDesk').getAttribute('aria-label'),'Refresh market data');
@@ -335,7 +342,12 @@ const server = http.createServer((request,response) => {
     refreshed.forecasts.NIFTY.expiries[0].egarch = 12.34;
     await page.route('**/live_state.json', route => route.fulfill({json:refreshed}));
     await page.locator('#syncDesk').click();
-    await page.waitForFunction(()=>window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch === 12.34);
+    await page.waitForFunction(()=>document.getElementById('syncDesk').getAttribute('aria-busy')==='false');
+    assert.deepEqual(await page.evaluate(()=>[window.VL_PUBLIC_STATE.forecast_update.generated_at,
+      window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch]),
+      [publicState.forecast_update.generated_at,publicState.forecasts.NIFTY.expiries[0].egarch],
+      'A future release must not change the forecast or its watermark');
+    assert.match(await page.locator('#refreshStatus').textContent(),/Forecast refresh unavailable/);
     assert(!await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data.some(p=>p.y===12.34)),
       'A later refresh must not leak onto the captured term chart');
     assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
@@ -491,7 +503,7 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#smileTable').isVisible());
     assert.deepEqual(errors,[]);
     // First visit with only a saved intraday snapshot and published daily closes.
-    const cold = await browser.newPage();
+    const cold = await offlinePage(browser);
     try {
       const stamp = '2026-12-02T13:53:00+05:30';
       await cold.clock.setFixedTime(new Date('2026-12-02T14:00:00+05:30'));
@@ -506,7 +518,9 @@ const server = http.createServer((request,response) => {
           '2026-12-02':{NIFTY:[25000,90,90,90,90],BANKNIFTY:[55000,90,90,90,90]}}}}));
       await cold.goto('http://127.0.0.1:'+server.address().port);
       await cold.waitForFunction(()=>document.getElementById('snapshotAsOf').textContent.includes('02 Dec 2026'));
-      await cold.waitForFunction(()=>/Quotes not live|showing the dated snapshot/.test(document.getElementById('liveCaptureIntegrity').textContent));
+      // A saved quote can render before the failed refresh. Check the settled state, not the loading frame.
+      await cold.waitForFunction(()=>document.getElementById('liveCaptureIntegrity').textContent==='Market refresh failed');
+      assert.equal(await cold.locator('#snapshotAsOf').textContent(),'Snapshot · 02 Dec 2026, 13:53:00 IST');
       assert.match(await cold.locator('#marketClockText').textContent(),/quotes not live/);
       for (const [sym,hv,spread] of [['NIFTY','20.60% / 16.54%','+0.71 pp'],['BANKNIFTY','29.07% / 21.96%','-4.71 pp']]) {
         await cold.locator('[data-sym="'+sym+'"]').click();
@@ -530,7 +544,7 @@ const server = http.createServer((request,response) => {
       assert.equal(await cold.locator('[data-range].active').textContent(),'10D');
     } finally { await cold.close(); }
     // Each additional desk can open all four tabs before its first broker capture.
-    const daily = await browser.newPage();
+    const daily = await offlinePage(browser);
     try {
       const ref = JSON.parse(fs.readFileSync(path.join(root,'docs/index-research.json'),'utf8'));
       for (const entry of Object.values(ref.indices)) {
@@ -592,7 +606,7 @@ const server = http.createServer((request,response) => {
     // Replay both feeds in isolation so published listings cannot change the session.
     for (const day of ['2026-12-24','2026-12-23']) {
       const expiring = day === '2026-12-24';
-      const nav = await browser.newPage({viewport:{width:1280,height:900}});
+      const nav = await offlinePage(browser,{viewport:{width:1280,height:900}});
       const errors = [];
       nav.on('pageerror', error => errors.push(error.message));
       try {
@@ -652,7 +666,8 @@ const server = http.createServer((request,response) => {
           await view('SENSEX','zerodte');
           assert.equal(await nav.locator('#zerodteContractBadge').innerText(),'SENSEX · '+day);
           await nav.evaluate(()=>window.IndexPilot.refresh(true));
-          assert.equal(await nav.evaluate(()=>window.IndexPilot.feed.kind),'updated');
+          assert.equal(await nav.evaluate(()=>window.IndexPilot.feed.kind),'unchanged');
+          assert(await nav.evaluate(()=>window.IndexPilot.statusFor('SENSEX').verified));
           await view('SENSEX','zerodte');
           await select('NIFTY');
           await view('NIFTY','regime');
@@ -682,7 +697,7 @@ const server = http.createServer((request,response) => {
       } finally { await nav.close(); }
     }
     // The private pilot and the primary collector can update and fail independently.
-    const pilotPage = await browser.newPage({...devices['iPhone 14']});
+    const pilotPage = await offlinePage(browser,{...devices['iPhone 14']});
     try {
       const stamp = '2026-12-04T09:17:00+05:30', day = stamp.slice(0,10), expiry = '2026-12-10';
       await pilotPage.clock.setFixedTime(new Date(stamp));
@@ -726,6 +741,11 @@ const server = http.createServer((request,response) => {
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.feed.kind),'unavailable');
       assert(await pilotPage.evaluate(()=>window.marketCatalog.SENSEX[0].brokerAtmIv===17.25));
       corrupt = false;
+      await pilotPage.evaluate(()=>window.IndexPilot.refresh(true));
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.feed.kind),'unchanged');
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('MIDCPNIFTY').verified),false);
+      assert.doesNotMatch(await pilotPage.locator('#liveCaptureIntegrity').textContent(),/refresh failed/i);
+      assert.doesNotMatch(await pilotPage.locator('#snapshotAsOf').textContent(),/^Live/);
       const later = '2026-12-04T09:17:15+05:30';
       await pilotPage.clock.setFixedTime(new Date(later));
       scoped = {...pilot,status:'partial',retrieved_at:later,catalogue:{day,indices:{MIDCPNIFTY:pilot.catalogue.indices.MIDCPNIFTY}},
@@ -788,7 +808,7 @@ const server = http.createServer((request,response) => {
     for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
       const client = await browser.newContext({viewport, isMobile:viewport.width < 500});
       try {
-        const tab = await client.newPage();
+        const tab = await offlinePage(client);
         await tab.clock.setFixedTime(new Date('2026-11-21T08:30:00Z'));
         const errors = [];
         tab.on('pageerror', error => errors.push(error.message));

@@ -2,7 +2,7 @@
 window.IndexPilot = (() => {
   const url = 'https://script.google.com/macros/s/AKfycbxcpUyR41lDOZ-DzSyNg58aA_BUNXuBfzjTGnzToH5jvglG9tUE7ox3lUC3v5EM6h8M/exec';
   const keys = {SENSEX:'BSE_INDEX|SENSEX', FINNIFTY:'NSE_INDEX|Nifty Fin Service', MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
-  const feed = {stamp:null, kind:'idle', verified:false};
+  const feed = {stamp:null, kind:'idle', verified:false, timedOut:false};
   const stamps = {}, restoreAttempts = {};
   let liveSymbols = new Set(), missingSymbols = [];
   let latestSession;
@@ -94,8 +94,7 @@ window.IndexPilot = (() => {
     if (source === 'published' && payload.status !== 'complete') return false;
     if (source === 'retained' && (names.length !== 1 || names[0] !== retainedFor || stamp > Date.parse(lastArchiveStamp))) return false;
     if (source === 'live' && stamp < Date.parse(lastArchiveStamp)) return false;
-    // After a failed refresh the previous payload alone cannot restore live status.
-    if (source === 'live' && !feed.verified && stamp <= Date.parse(feed.stamp)) return false;
+    if (source === 'live' && stamp < Date.parse(feed.stamp)) return false;
     // A slower response may fill a different index, but can never replace a newer chain.
     // Validate the actual live chains before confirming an equal-time
     // published receipt, even when the response carries no minute history.
@@ -181,12 +180,16 @@ window.IndexPilot = (() => {
           } catch (_) { /* Broker observations remain available during a history outage. */ }
         }
         await handlers.loadPricingInputs();
+        const priorStamp = feed.stamp, wasVerified = feed.verified;
         if (!accept(p, 'live')) throw new Error('Incomplete pilot capture');
         lastArchiveStamp=p.retrieved_at;
-        feed.kind = 'updated'; feed.verified = true;
+        feed.kind = Date.parse(priorStamp) === Date.parse(feed.stamp) ? 'unchanged' : 'updated';
+        // A valid replay restores transport, but only a newer receipt can re-arm live status after failure.
+        feed.verified = wasVerified || feed.kind === 'updated';
         await Promise.all(missingSymbols.map(restoreMissing));
       } catch (error) {
         feed.kind = error?.code === 'OLDER_CHAIN' ? 'older' : 'unavailable';
+        feed.timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
         feed.verified = false;
       } finally {
         request = null;
