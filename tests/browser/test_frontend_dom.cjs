@@ -50,6 +50,35 @@ const server = http.createServer((request,response) => {
     return tab;
   }
   try {
+    // Block only the static script under test. No external traffic even on retry.
+    for (const [file,critical] of [['expiry-chain.js',true],['trading-sessions.js',true],
+      ['eod-desk.js',true],['snapshot-metrics.js',true],['desk-surface.js',true],
+      ['remaining-volatility.js',true],['index-pilot.js',false],['options-charts.js',false],
+      ['chart.umd.js',false],['d1-feed.js',false]]) {
+      const tab=await offlinePage(browser,{...devices['iPhone 14']});
+      const faults=[];
+      tab.on('pageerror',err=>faults.push(err.message));
+      let attempts=0,restoring=false;
+      await tab.route('**/'+file+'?*',route=>{
+        attempts++;
+        return restoring&&attempts===4 ? route.continue() : route.abort();
+      });
+      await tab.goto('http://127.0.0.1:'+server.address().port);
+      await tab.waitForFunction(()=>document.getElementById('deskUnavailable').hidden===false);
+      assert.equal(attempts,2,file);
+      assert.equal(await tab.locator('#reloadDesk').isVisible(),true,file);
+      assert.equal(await tab.evaluate(()=>!!window._vlDeskInitialized),!critical,file);
+      if(file==='options-charts.js'){
+        await tab.locator('[data-tab="term"]').click();
+        assert.match(await tab.locator('#termGraphHeading').textContent(),/unavailable/);
+      }
+      restoring=true;
+      await Promise.all([tab.waitForEvent('load'),tab.locator('#reloadDesk').click()]);
+      await tab.waitForFunction(()=>window._vlDeskInitialized && document.getElementById('deskUnavailable').hidden);
+      assert.equal(attempts,4,file);
+      assert.deepEqual(faults,[],file);
+      await tab.close();
+    }
     const page = await offlinePage(browser,{viewport:{width:1440,height:1000}});
     const baselineTime = new Date('2026-11-13T13:15:00+05:30');
     await page.clock.setFixedTime(baselineTime);

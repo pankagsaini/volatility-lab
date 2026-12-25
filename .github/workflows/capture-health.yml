@@ -111,7 +111,9 @@ jobs:
         run: python3 -I scripts/credential_status.py
 
   inspect:
-    needs: [archive-catchup, credential-check]
+    # Always inspect capture, even if a sibling failed. A positive freeze
+    # decision also requires this run's independent D1 and issue checks.
+    needs: [archive-catchup, credential-check, d1-watch]
     if: >-
       !cancelled() && github.ref == 'refs/heads/master' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
@@ -197,11 +199,11 @@ jobs:
       - name: Review the two December freeze checks from existing evidence
         if: >-
           !cancelled() && !inputs.test_notification && github.ref_protected &&
-          github.event_name != 'workflow_run' && steps.captures.outputs.freeze_review == 'due' &&
+          github.event_name != 'workflow_run' &&
+          (steps.captures.outputs.freeze_review == 'due' || steps.captures.outcome == 'failure') &&
           github.repository == 'pankagsaini/volatility-lab' && github.run_attempt == '1'
         timeout-minutes: 2
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          FREEZE_CHECKS: ${{ steps.captures.outcome }}-${{ steps.continuity.outcome }}-${{ needs.archive-catchup.result }}-${{ needs.credential-check.result }}
+          FREEZE_CHECKS: ${{ steps.captures.outcome }}-${{ steps.continuity.outcome }}-${{ needs.archive-catchup.result }}-${{ needs.credential-check.result }}-${{ needs.d1-watch.result }}-${{ job.status }}
         run: python3 -m scripts.freeze_review

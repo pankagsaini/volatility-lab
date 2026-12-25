@@ -127,6 +127,17 @@ def test_identical_private_copies_across_pages_only(tmp_path, monkeypatch, chang
             p.download(DAY, "NIFTY", db, tmp_path)
     else:
         assert p.download(DAY, "NIFTY", db, tmp_path)[0] == receipt
+        calls = []
+
+        def gone(url, params, **kwargs):
+            if params.get("alt") != "media":
+                return get(url, params, **kwargs)
+            calls.append(url.rsplit("/", 1)[-1])
+            return SimpleNamespace(status_code=404 if calls[-1] == "a" else 200, content=raw)
+
+        monkeypatch.setattr(p.requests, "get", gone)
+        assert p.download(DAY, "NIFTY", db, tmp_path)[0] == receipt
+        assert calls == ["a", "b"]
 
 
 @pytest.mark.parametrize("keyed", [True, False])

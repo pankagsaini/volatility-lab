@@ -23,6 +23,13 @@ function brokerBatch_(requests, allowMissing = false, props = PropertiesService.
   }));
   if (responses.length && responses.every(r => [401,403].includes(r.getResponseCode())))
     throw new Error('Broker HTTP ' + responses[0].getResponseCode());
+  // There is no chain to enrich when every request was throttled or unavailable.
+  // Keep partial results and the existing quote archive path for successful chains.
+  if (responses.length && requests.every(r => r.path === 'option/chain') &&
+      responses.every(r => r.getResponseCode() === 429 || r.getResponseCode() >= 500)) {
+    const throttled = responses.some(r => r.getResponseCode() === 429);
+    throw new Error('Broker HTTP ' + (throttled ? 429 : responses[0].getResponseCode()));
+  }
   return responses.map((response, i) => {
     const code = response.getResponseCode();
     if (code !== 200) {
@@ -637,6 +644,8 @@ function captureSessionWorker_(props, started) {
     if (reason.includes('Capture folder unavailable')) category = 'archive_folder';
     else if (reason.includes('archive write')) category = 'archive_write';
     else if (/HTTP (401|403)|UPSTOX_TOKEN/.test(reason)) category = 'broker_authorization';
+    else if (reason.includes('HTTP 429')) category = 'broker_throttled';
+    else if (/HTTP 5\d\d/.test(reason)) category = 'broker_unavailable';
     else if (/market\/timings|market timings/.test(reason)) category = 'market_timings';
     else if (reason.includes('fresh index quote')) category = 'stale_quotes';
     pilotState_(props, () => {

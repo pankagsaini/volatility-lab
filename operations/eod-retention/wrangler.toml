@@ -9,6 +9,11 @@ preview_urls = false
 # Safe staging default. Enable only on the verified deployment.
 MODE = "disabled"
 
+[[services]]
+binding = "ARCHIVE_READBACK"
+service = "vl-d1-continuity"
+entrypoint = "ArchiveReadback"
+
 [triggers]
 # UTC. Run two disjoint symbol groups from 00:30 to 04:29 IST.
 crons = ["* 19-22 * * *"]

@@ -8,7 +8,20 @@ import {captureStatus,heartbeat,inspect,checkDesk,siteAvailable,sessionDue} from
 
 import {verifyClose} from './health.mjs';
 
+import {readback,readMedia} from './readback.mjs';
+
+// Bind only this entrypoint to maintenance. It cannot upload, choose a
+// folder, return file contents or reveal the Drive session.
+export class ArchiveReadback extends WorkerEntrypoint {
+  async verify(bundle){
+    try{
+      return await readback(this.env.DRIVE,bundle,(...args)=>this.ctx.exports.Task.media(...args));
+    }catch{return null;}
+  }
+}
+
 export class Task extends WorkerEntrypoint {
+  async media(...args){return readMedia(...args);}
   async archive(symbol,day,hours,auth,now,limit) {
     // RPC exceptions lose their native class. Return a label across each
     // boundary but still reject the first bad part before any cursor update.

@@ -37,6 +37,10 @@ node tests/operations/d1-continuity.mjs
 python -m pytest -q tests/unit/test_verify_d1_archive.py
 ```
 
+## Private retention readback
+
+The separate `ArchiveReadback` service entrypoint accepts a current overnight visit with an exact sealed manifest and up to three named parts. It uses only the existing restricted Drive grant, streams and verifies the requested bytes, and returns the request identity and hashes. It cannot upload, change an export cursor or disclose credentials or file contents. It has no public URL or independent schedule. See the [retention procedure](../eod-retention/README.md) for the failure behavior, budgets and rollout order.
+
 ## Deployment boundaries
 
 Use the existing Workers Free account and bindings in `wrangler.toml`. Deploy only this directory. Keep both `workers_dev` and preview URLs disabled. Workers secrets are `HEARTBEAT` (the private Healthchecks ping URL) and `DRIVE` (JSON with folder, client_id, client_secret and refresh_token). Never paste these values into GitHub or logs. The Drive application must have the restricted `drive.file` grant on the primary account. The unshared, owned destination must carry the application property `lab=vl-d1-v1`. An external Google app in Testing can lose its refresh grant in seven days. Resolve the app status and renew consent if necessary before relying on unattended operation.

@@ -111,6 +111,42 @@ def test_snapshot_credit_needs_same_full_day_and_reconciled_report(monkeypatch):
     assert "env.RECOVERY_DAY != ''" in workflow and 'REQUESTED_RECOVERY_DAY:' in workflow
 
 
+@pytest.mark.parametrize("fault,retry,warn", [
+    ("missing", True, False), ("skipped", True, False), ("failure", False, True),
+    ("queued", False, False), ("in_progress", False, False), ("success", False, False),
+    ("partial", True, False), ("skipped_report", True, False), ("spent", False, False),
+])
+def test_late_eod_requires_its_own_full_pass_under_one_budget(fault, retry, warn, monkeypatch):
+    day = date(2026, 12, 28)
+    first = datetime(2026, 12, 28, 16, 17, tzinfo=audit.IST)
+    late = first.replace(hour=22, minute=37)
+    step = {"name": "Reconcile owner alert for missing data, collector outages or storage",
+            "conclusion": "skipped" if fault == "skipped_report" else "success"}
+    monkeypatch.setattr(ops.watch, "api", lambda u: dict(jobs=[dict(steps=[step])]))
+    early = dict(id=1, status="completed", conclusion="success", event="schedule",
+                 display_title="Full snapshot", created_at=first.isoformat(), updated_at=first.isoformat())
+    runs = [early]
+    if fault == "spent":
+        runs += [dict(early, id=i, event="workflow_dispatch") for i in (2, 3)]
+    elif fault != "missing":
+        later = dict(early, id=2, created_at=late.isoformat(), updated_at=late.isoformat())
+        if fault in ("queued", "in_progress"):
+            later.update(status=fault, conclusion=None)
+        elif fault == "partial":
+            later.update(display_title="Partial snapshot")
+        elif fault in ("failure", "skipped"):
+            later.update(conclusion=fault)
+        runs.insert(0, later)
+    assert ops.snapshot_window(late, day, first, runs)[0] == first
+    now = late + (2*ops.HOUR if fault in ("partial","skipped_report") else 30*ops.MINUTE)
+    since, eligible, warnings = ops.snapshot_window(now, day, first, runs)
+    assert since == late and bool(warnings) == warn
+    permitted = ops.snapshot_budget(runs, first) and ops.due(
+        eligible, now, since, ops.HOUR, verified=lambda r: ops.full_snapshot(r, day))
+    assert permitted == retry
+    assert ops.snapshot_window(now, day, now, runs)[0] == now
+
+
 def test_explicit_recheck_keeps_other_days_and_unscoped_alerts(tmp_path, monkeypatch):
     report = tmp_path/'report.json'
     report.write_text('[]')

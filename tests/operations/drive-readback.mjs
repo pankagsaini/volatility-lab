@@ -1,0 +1,109 @@
+// Isolated fault injection. The default transport is never used.
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {fixture} from './retention-fixture.mjs';
+import {database} from './retention-db.mjs';
+import {readback,readMedia} from '../../operations/d1-continuity/readback.mjs';
+import {cron,maintain,confirmArchive} from '../../operations/eod-retention/worker.mjs';
+const day='2026-12-17',t=Date.parse('2026-12-23T00:30:00+05:30');
+const secret=JSON.stringify({folder:'fixture_folder_1'});
+const fileStatus={ownedByMe:true,trashed:false,shared:false};
+const account=()=>Response.json({scope:'https://www.googleapis.com/auth/drive.file',access_token:'test'});
+const sha=b=>createHash('sha256').update(b).digest('hex');
+
+export function driveService(files,fault=''){
+  const calls=[],now=()=>t+2;
+  const ids=new Map();
+  const fetch=async(url,init)=>{
+    assert.equal(init.redirect,'manual');
+    assert.equal(init.cache,'no-store');
+    const u=new URL(url);
+    calls.push(u.pathname);
+    if(u.hostname==='oauth2.googleapis.com')return account();
+    assert.equal(u.hostname,'www.googleapis.com');
+    assert.equal(init.headers.Authorization,'Bearer test');
+    assert(!init.method || init.method==='GET');
+    if(u.pathname.endsWith('fixture_folder_1'))return Response.json({...fileStatus,appProperties:{lab:'vl-d1-v1'}});
+    if(u.searchParams.has('q')){
+      const items=[];
+      for(const [,name] of u.searchParams.get('q').matchAll(/name = '([^']+)'/g)){
+        const bytes=files.get(name);
+        if(!bytes)continue;
+        const id='file_'+items.length;
+        ids.set(id,bytes);
+        items.push({id,name,...fileStatus,size:String(bytes.length),sha256Checksum:sha(bytes)});
+      }
+      if(fault==='shared')items[1].shared=true;
+      if(fault==='duplicate'||fault==='conflict')items.push({...items[1],id:'twin',shared:fault==='conflict'});
+      if(fault==='mismatch')items[1].size='1';
+      if(fault==='empty')items.length=0;
+      return Response.json({files:items,incompleteSearch:fault==='incomplete',nextPageToken:fault==='more'?'page':undefined});
+    }
+    assert.equal(u.searchParams.get('alt'),'media');
+    const id=u.pathname.split('/').at(-1);
+    const body=ids.get(id);
+    if(fault==='throttle')return new Response(null,{status:429});
+    if(id==='file_1'){
+      if(fault==='gone')return new Response(null,{status:404});
+      if(fault==='short')return new Response(body.subarray(1));
+      if(fault==='overflow')return new Response(Buffer.concat([body,body]));
+      if(fault==='mediaBad')return new Response(Buffer.alloc(body.length));
+      if(fault==='redirect')return new Response(null,{status:302});
+    }
+    return new Response(body,{headers:{'Content-Length':String(body.length)}});
+  };
+  return {calls,async verify(bundle){
+    const proof=await readback(secret,bundle,(...args)=>readMedia(...args,now,fetch),now,fetch);
+    if(fault==='stale')proof.t-=60000;
+    if(fault==='wrongTick')proof.at=t+60000;
+    if(fault==='replay')proof.nonce=crypto.randomUUID();
+    if(fault==='swapped')proof.hashes.reverse();
+    if(fault==='incompleteProof')proof.hashes.pop();
+    if(fault==='wrongGroup')proof.symbol='SENSEX';
+    return proof;
+  }};
+}
+
+export async function testReadback(){
+  for(const fault of ['intact','lost_part','lost_manifest','bad_part','missing','mediaBad','shared','mismatch',
+    'empty','duplicate','conflict','gone','short','overflow','redirect','throttle','more','incomplete','stale',
+    'wrongTick','swapped','incompleteProof','wrongGroup','replay']){
+    const f=await fixture('NIFTY',4,9,32);
+    const db=database(f.meta),stage=database(f.stage,true);
+    const service=driveService(f.files,fault);
+    const env={MODE:'cleanup',NIFTY:db,EOD_NIFTY:stage,ARCHIVE_READBACK:fault==='missing'?undefined:service};
+    try{
+      assert((await f.run()).snapshotMatch);
+      const iv=f.meta.prepare('SELECT * FROM iv ORDER BY minute,expiry').all();
+      if(fault==='lost_part')f.files.delete(f.parts[0].name);
+      if(fault==='lost_manifest')f.files.delete([...f.files.keys()].find(k=>k.endsWith('.json')));
+      if(fault==='bad_part')f.files.get(f.parts[0].name)[0]^=1;
+      const healthy=fault==='intact'||fault==='duplicate';
+      const result=await maintain(env,{scheduledTime:t,cron},t+2);
+      assert.equal(result,healthy?'checked':'archive hold',fault);
+      assert.equal(stage.writes,healthy?76:0,fault);
+      assert.deepEqual(f.meta.prepare('SELECT * FROM iv ORDER BY minute,expiry').all(),iv);
+      assert(service.calls.length<=6);
+      if(healthy)assert.equal(service.calls.length,6);
+      // A failed segment is retained without poisoning the next symbol's cursor.
+      const control=JSON.parse(f.meta.prepare('SELECT data FROM daily WHERE id=?').get('retention/v2/'+day+'/0').data);
+      assert(control.confirmed && control.next===1 && control.status===result);
+    }finally{f.close();}
+  }
+
+  // No D1 access. Exercise the largest possible sealed payload as a separate digest.
+  const bytes=randomBytes(4899999),file={size:bytes.length,hash:sha(bytes)};
+  assert.equal(await readMedia('fake','id',file,t,()=>t,async()=>new Response(bytes)),file.hash);
+  const f=await fixture('BANKNIFTY',6,3,100),service=driveService(f.files);
+  try{
+    const receipt=JSON.parse(f.meta.prepare('SELECT data FROM daily WHERE id=?').get('d1-export/v1/'+day).data).receipt;
+    const job={symbol:'BANKNIFTY',t},parts=f.parts.map(file=>({file}));
+    assert(await confirmArchive(service,job,receipt,parts,()=>t+2));
+    assert.equal(service.calls.length,7);
+    assert.equal(await confirmArchive(service,job,receipt,parts,()=>t+45000),null);
+    assert.equal(await confirmArchive(service,job,receipt,[...parts,parts[0]],()=>t+2),null);
+    assert.equal(await confirmArchive(service,{...job,symbol:'NIFTY'},receipt,parts,()=>t+2),null);
+    assert.equal(service.calls.length,7);
+  }finally{f.close();}
+  console.log('Drive readback passed 24 maintenance cases, full-size digest and 6/7 request bounds');
+}

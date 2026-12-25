@@ -21,6 +21,10 @@ DAY = "2026-12-28"
 MARK = "<!-- vl-freeze-20261228 -->"
 BASE = "repos/" + REPO
 SYMBOLS = set(EXPECTED)
+ALL_PASSED = "-".join(["success"] * 6)
+READY = "Ready for a one-year feature freeze"
+HOLD = "Hold the one-year freeze"
+REVOKED = "<!-- review-final-superseded -->"
 
 
 def require(value):
@@ -91,7 +95,7 @@ def save_health(documents, now, published, folder):
 
 
 def session_check(folder, now, receipts, text):
-    require(os.environ["FREEZE_CHECKS"] == "success-success-success-success")
+    require(os.environ.get("FREEZE_CHECKS") == ALL_PASSED)
     for name in ("capture-health", "capture-health.pending", "continuity"):
         require(json.loads((folder/(name+".json")).read_bytes()) == [])
     info = json.loads((folder/"freeze-health.json").read_bytes())
@@ -205,6 +209,17 @@ def link(run):
     return f"[Run {run}](https://github.com/{REPO}/actions/runs/{run})"
 
 
+def current_blockers(issues):
+    blockers = []
+    if os.environ.get("FREEZE_CHECKS") != ALL_PASSED:
+        blockers.append("A required monitoring job, D1 check or incident update did not succeed.")
+    open_items = [str(i["number"]) for i in issues if i["state"] == "open"
+                  and any((i.get("body") or "").startswith(m) for m in INCIDENTS)]
+    if open_items:
+        blockers.append("Review active monitoring incidents #"+", #".join(open_items)+".")
+    return blockers
+
+
 def review(stage, now, folder, issues):
     notes, blockers = [], []
     try:
@@ -214,6 +229,7 @@ def review(stage, now, folder, issues):
         blockers.append("27 December cleanup, protected data or account usage is unverified. Check the two D1 reports.")
     if stage == "cleanup":
         return ("Cleanup needs review" if blockers else "Cleanup verified"), notes, blockers
+    blockers.extend(current_blockers(issues))
     if stage == "missed":
         blockers.append("The 28 December closing review did not finish in its window.")
     else:
@@ -224,11 +240,7 @@ def review(stage, now, folder, issues):
                          +" "+link(archive)+" · "+link(run))
         except Exception:
             blockers.append("Check the full 28 December recovery, coverage receipts, closing data and collector limits.")
-        open_items = [str(i["number"]) for i in issues if i["state"] == "open"
-                      and any((i.get("body") or "").startswith(m) for m in INCIDENTS)]
-        if open_items:
-            blockers.append("Review active monitoring incidents #"+", #".join(open_items)+".")
-    title = "Hold the one-year freeze" if blockers else "Ready for a one-year feature freeze"
+    title = HOLD if blockers else READY
     notes.append("Keep monitoring and urgent data, security and provider repairs available throughout the year.")
     return title, notes, blockers
 
@@ -244,25 +256,47 @@ def deliver(now, folder, api=gh):
     require(len(threads) <= 1)
     if threads:
         item, = threads
-        if item["state"] == "closed":
-            return
         path += "/"+str(item["number"])+"/comments"
         pages = api("GET", path+"?per_page=100", paginate=True)
-        messages = [c["body"] for page in pages for c in page if c["user"]["login"] == BOT]
+        messages = [c for page in pages for c in page if c["user"]["login"] == BOT]
     else:
         messages = []
     key = "<!-- review-"+("cleanup" if stage == "cleanup" else "final")+"-"
-    if any(m.startswith(key+"done -->") for m in messages):
+    completed = [m for m in messages if m["body"].startswith(key+"done -->")]
+    prior_ready = next((m for m in completed if "### "+READY in m["body"]), None)
+    if completed and not prior_ready:
         return
-    title, notes, blockers = review(stage, now, folder, issues)
+    # A morning sanity check cannot recreate the previous night's session
+    # receipt. It can still invalidate yesterday's recommendation.
+    if stage == "missed" and prior_ready:
+        title, notes, blockers = HOLD, [], current_blockers(issues)
+    else:
+        title, notes, blockers = review(stage, now, folder, issues)
+    if prior_ready:
+        if not blockers:
+            return
+        # Replace the positive status as well as notifying the owner. If the
+        # notification fails, a later run must still finish posting the hold.
+        cid = prior_ready["id"]
+        require(type(cid) is int and cid > 0)
+        replacement = REVOKED+"\n\n### "+HOLD+"\n\nLater monitoring superseded the earlier decision."
+        edited = api("PATCH", BASE+"/issues/comments/"+str(cid), {"body": replacement})
+        require(edited["user"]["login"] == BOT and edited["body"] == replacement)
+    revoked = bool(prior_ready or any(m["body"].startswith(REVOKED) for m in messages))
+    if revoked:
+        title = HOLD
+        blockers.insert(0, "Later monitoring invalidated the earlier decision. Review the latest checks.")
     # Allow late observations or a still-running recovery to finish. A missing
     # result must turn into an explicit hold, never a successful default.
-    done = (not blockers or stage == "missed" or
+    done = (not blockers or revoked or stage == "missed" or
             (stage == "cleanup" and now.hour >= 10) or
             (stage == "final" and now.strftime("%H%M") >= "2340"))
     flag = key+("done" if done else "pending")+" -->"
-    if flag in [m.splitlines()[0] for m in messages if m]:
+    if flag in [m["body"].splitlines()[0] for m in messages if m["body"] and m is not prior_ready]:
         return
+    if threads and item["state"] == "closed":
+        reopened = api("PATCH", BASE+"/issues/"+str(item["number"]), {"state": "open"})
+        require(reopened["state"] == "open" and reopened["body"].startswith(MARK))
     if not threads:
         item = api("POST", path, {"title": "Volatility Lab · 27 and 28 December 2026 freeze review",
                    "body": MARK+"\n\nDated checks only. A missing result means the freeze remains on hold."})

@@ -413,6 +413,10 @@ assert.deepEqual(days, archives.slice(0, 60).map(f => f.id));
     assert.deepEqual([singles,batches],[expectedRetries,1]);
     assert.equal(result.records.length,responses.filter(c=>c===200).length);
   }
+  const outage=run('10:14:02',[503,503,503],503);
+  assert.equal(outage.status,'partial');
+  assert.deepEqual([singles,batches,outage.records.length],[1,1,0]);
+  assert.equal(run('10:15:02',[200,200,200]).status,'complete');
   scheduled={dated:true,special:true,startMins:555,endMins:960};
   assert.equal(run('15:30:00',[200]).records.length,1,'extended dated trading keeps the regular expiry cutoff');
   scheduled.endMins=840;

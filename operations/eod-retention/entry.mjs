@@ -22,7 +22,7 @@ export default {
     if(env.MODE!=='cleanup' || !target(event,Date.now()))return;
     const tick={scheduledTime:event.scheduledTime,cron:event.cron};
     const results=await Promise.allSettled([0,1].map(lane=>ctx.exports.Maintenance.run(tick,lane)));
-    if(results.some(r=>r.status!=='fulfilled'||r.value==='held'))throw Error('Retention paused');
+    if(results.some(r=>r.status!=='fulfilled'||r.value==='held'||r.value==='archive hold'))throw Error('Retention paused');
   },
   fetch(){return new Response(null,{status:404});}
 };
