@@ -341,8 +341,23 @@ const server = http.createServer((request,response) => {
     assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
       'The comparison and chart must respect the same capture cutoff');
     assert.equal(await page.locator('#panel-term table').count(),1);
-    assert.deepEqual(await page.locator('#expiryComparisonTable thead th').allTextContents(),
-      ['Expiry / DTE','ATM IV','EGARCH','Forward vol','VRP(30)','ATM strike','Forward mark']);
+    const termHeaders = await page.locator('#expiryComparisonTable thead th').allTextContents();
+    assert.match(termHeaders[5],/^(Spot ATM|ATM strike)$/);
+    assert.deepEqual(termHeaders,
+      ['Expiry / DTE','ATM IV','EGARCH','Fwd IV / EGARCH','VRP(30)',termHeaders[5],'Forward mark']);
+    const checkTermDetails = async () => {
+      const toggle = page.locator('#termDetails summary');
+      const extra = page.locator('#expiryComparisonBody .term-extra');
+      assert(await page.locator('#termHorizons').isHidden());
+      assert.equal(await page.locator('#expiryComparisonBody .term-extra:visible').count(),0);
+      const compact = await page.locator('#expiryComparisonBody').innerText();
+      await toggle.click();
+      assert(await page.locator('#termHorizons').isVisible());
+      assert(await extra.count() > 0 && await extra.first().isVisible());
+      await toggle.click();
+      assert.equal(await page.locator('#expiryComparisonBody').innerText(),compact);
+    };
+    await checkTermDetails();
     assert.deepEqual(await page.locator('#regimeRankTableBody td:first-child').allTextContents(),
       ['ATM IV','HV10','HV30','VRP(30)']);
     assert.doesNotMatch(await page.locator('#regimeRankTableBody').textContent(),/\d{4}-\d{2}-\d{2}|\d{2}:\d{2} IST/);
@@ -447,6 +462,7 @@ const server = http.createServer((request,response) => {
     await page.setViewportSize({width:390,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'Expiry comparison must scroll inside its panel on mobile');
     await checkPhoneTable(page.locator('#expiryComparisonTable'),3);
+    await checkTermDetails();
     await page.waitForFunction(()=>Chart.getChart('termMainCanvas').width < innerWidth);
     assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets[0].data.length),7,
       'Compact date labels must keep every expiry in the curve');
