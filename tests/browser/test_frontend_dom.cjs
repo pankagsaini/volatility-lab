@@ -161,7 +161,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
     await page.locator('#syncDesk').click();
     await page.waitForFunction(()=>document.getElementById('syncDesk').getAttribute('aria-busy')==='false');
-    assert.match(await page.locator('#refreshStatus').textContent(),/Market refresh failed/,'Offline refresh is visibly reported');
+    assert.match(await page.locator('#liveCaptureIntegrity').textContent(),/Market refresh failed/,'Offline refresh is visibly reported');
     assert.equal(await page.locator('#refreshButtonLabel').textContent(),'Refresh');
     if(process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'research-desktop.png'),fullPage:true});
     assert.equal(await page.locator('#syncDesk').getAttribute('aria-label'),'Refresh market data');
@@ -335,7 +335,12 @@ const server = http.createServer((request,response) => {
     refreshed.forecasts.NIFTY.expiries[0].egarch = 12.34;
     await page.route('**/live_state.json', route => route.fulfill({json:refreshed}));
     await page.locator('#syncDesk').click();
-    await page.waitForFunction(()=>window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch === 12.34);
+    await page.waitForFunction(()=>document.getElementById('syncDesk').getAttribute('aria-busy')==='false');
+    assert.deepEqual(await page.evaluate(()=>[window.VL_PUBLIC_STATE.forecast_update.generated_at,
+      window.VL_PUBLIC_STATE.forecasts.NIFTY.expiries[0].egarch]),
+      [publicState.forecast_update.generated_at,publicState.forecasts.NIFTY.expiries[0].egarch],
+      'A future release must not change the forecast or its watermark');
+    assert.match(await page.locator('#refreshStatus').textContent(),/Forecast refresh unavailable/);
     assert(!await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets.find(ds=>ds.label.includes('EGARCH')).data.some(p=>p.y===12.34)),
       'A later refresh must not leak onto the captured term chart');
     assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('12.34%'),
@@ -652,7 +657,8 @@ const server = http.createServer((request,response) => {
           await view('SENSEX','zerodte');
           assert.equal(await nav.locator('#zerodteContractBadge').innerText(),'SENSEX · '+day);
           await nav.evaluate(()=>window.IndexPilot.refresh(true));
-          assert.equal(await nav.evaluate(()=>window.IndexPilot.feed.kind),'updated');
+          assert.equal(await nav.evaluate(()=>window.IndexPilot.feed.kind),'unchanged');
+          assert(await nav.evaluate(()=>window.IndexPilot.statusFor('SENSEX').verified));
           await view('SENSEX','zerodte');
           await select('NIFTY');
           await view('NIFTY','regime');
@@ -726,6 +732,11 @@ const server = http.createServer((request,response) => {
       assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.feed.kind),'unavailable');
       assert(await pilotPage.evaluate(()=>window.marketCatalog.SENSEX[0].brokerAtmIv===17.25));
       corrupt = false;
+      await pilotPage.evaluate(()=>window.IndexPilot.refresh(true));
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.feed.kind),'unchanged');
+      assert.equal(await pilotPage.evaluate(()=>window.IndexPilot.statusFor('MIDCPNIFTY').verified),false);
+      assert.doesNotMatch(await pilotPage.locator('#liveCaptureIntegrity').textContent(),/refresh failed/i);
+      assert.doesNotMatch(await pilotPage.locator('#snapshotAsOf').textContent(),/^Live/);
       const later = '2026-12-04T09:17:15+05:30';
       await pilotPage.clock.setFixedTime(new Date(later));
       scoped = {...pilot,status:'partial',retrieved_at:later,catalogue:{day,indices:{MIDCPNIFTY:pilot.catalogue.indices.MIDCPNIFTY}},

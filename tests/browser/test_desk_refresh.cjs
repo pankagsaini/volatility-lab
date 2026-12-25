@@ -1,28 +1,40 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const root=path.resolve(__dirname,'../..'),html=fs.readFileSync(path.join(root,'docs/index.html'),'utf8');
-const start=html.indexOf('      async function refreshDesk() {');
-assert(start>=0);
-const elements=new Map();
+const start=html.indexOf('      const refreshFeedback =');
+const end=html.indexOf('      let lastMarketPoll', start);
+assert(start>0 && end>start);
+const elements=new Map(), timers=new Map();
 const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,attributes:{},setAttribute(k,v){this.attributes[k]=v;}});return elements.get(id);};
-const context=vm.createContext({Date,console,document:{getElementById:element},manualRefreshInFlight:false,lastCloudRefresh:{kind:'idle'}});
-vm.runInContext(html.slice(start,html.indexOf('\n      }',start)+8),context);
-async function verify(kind,forecastKind,expected) {
-  context.syncLiveCloudSnapshot=async()=>{context.lastCloudRefresh={kind};return kind==='updated';};
-  context.refreshPublications=async()=>[{kind:forecastKind}];
-  context.activeSymbol='NIFTY';
-  await context.refreshDesk();
-  assert.match(element('refreshStatus').textContent,expected);
-  assert.equal(element('syncDesk').disabled,false);
-  assert.equal(element('syncDesk').attributes['aria-busy'],'false');
-  assert.equal(element('refreshButtonLabel').textContent,'Refresh');
-}
+let scope='term',stamp='2026-12-24T10:15:35Z',blocked=false;
+const context=vm.createContext({Date,console,document:{getElementById:element},activeSymbol:'NIFTY',
+ setTimeout(fn,ms){assert.equal(ms,3000);timers.set(fn,ms);return fn;},clearTimeout(fn){timers.delete(fn);},
+ updateMarketClock(){context.feedback.observe(scope,stamp,false,blocked);}});
+vm.runInContext(html.slice(start,end)+'\nthis.feedback=refreshFeedback;',context);
+const status=()=>element('refreshStatus').textContent;
+const ok={kind:'unchanged'},bad={kind:'unavailable'};
+const expire=()=>{assert.equal(timers.size,1);[...timers.keys()][0]();assert.equal(status(),'');};
 (async()=>{
- await verify('updated','unchanged',/Market data updated/);
- await verify('unchanged','unchanged',/No newer market capture available/);
- await verify('older','unchanged',/latest accepted snapshot retained/);
- await verify('unavailable','unchanged',/Market refresh failed/);
- await verify('unchanged','unavailable',/Forecast refresh unavailable/);
- await verify('unchanged','updated',/Forecasts updated/);
+ context.syncLiveCloudSnapshot=async()=>true;
+ context.refreshPublications=async()=>[ok,ok,ok,ok];
+ await context.refreshDesk();
+ assert.equal(status(),'Checked','An unchanged selected chain is not new data');
+ expire();
+ context.syncLiveCloudSnapshot=async()=>{stamp='2026-12-24T10:15:46Z';return true;};
+ await context.refreshDesk();assert.equal(status(),'Quote updated');expire();
+ for(const reason of ['missing ATM pair','no contract','expired','stale','unverified secondary']){
+   blocked=true;await context.refreshDesk();assert.equal(status(),'',reason);
+ }
+ blocked=false;
+ context.refreshPublications=async()=>[bad,ok,bad,ok];
+ await context.refreshDesk();
+ assert.match(status(),/Forecast refresh unavailable.*Closing data incomplete/);
+ assert.equal(timers.size,0);
+ context.feedback.reconcile([ok,ok,bad,ok]);
+ assert.equal(status(),'Closing data incomplete');
+ context.feedback.reconcile([ok,ok,ok,ok]);assert.equal(status(),'');
+ context.refreshPublications=async()=>[{kind:'updated'}];
+ await context.refreshDesk();assert.equal(status(),'Research updated');
+ scope='smile';context.updateMarketClock();assert.equal(status(),'');assert.equal(timers.size,0);
  // A retained forecast can coexist with a freshly published 15:15 history.
  const original = {NIFTY:{source:'upstox_live',through:'2026-11-12',observations:[],norms:{}}};
  const published = {surface_history:original,surface_published_at:'2026-11-12T18:00:00+05:30'};
@@ -31,7 +43,7 @@ async function verify(kind,forecastKind,expected) {
  const fn=html.indexOf('      async function refreshPublishedForecasts() {');
  vm.runInContext(html.slice(fn,html.indexOf('\n      }',fn)+8),live);
  let incoming={};
- assert.equal((await live.refreshPublishedForecasts()).kind,'unchanged');
+ assert.equal((await live.refreshPublishedForecasts()).kind,'unavailable');
  assert.equal(published.surface_history,original,'Missing optional publication retains the previous dated history');
  const newer={surface_published_at:'2026-11-13T18:00:00+05:30',
    surface_history:{NIFTY:{...original.NIFTY,through:'2026-11-13'}}};
@@ -41,18 +53,46 @@ async function verify(kind,forecastKind,expected) {
  incoming={surface_published_at:'2026-11-11T18:00:00+05:30',surface_history:original};
  await live.refreshPublishedForecasts();
  assert.equal(published.surface_history.NIFTY.through,'2026-11-13');
+ // Retain the known release, including its observation time, on an invalid response.
+ const series={training_through:'2026-11-12',expiries:[{expiry:'2026-11-17',
+   training_through:'2026-11-12',as_of:'2026-11-12T15:45:00+05:30',egarch:13}]};
+ const at='2026-11-12T16:00:00+05:30',nextAt='2026-11-12T17:00:00+05:30';
+ const releaseAt=t=>({forecast_update:{generated_at:t},forecasts:{NIFTY:structuredClone(series),BANKNIFTY:structuredClone(series)}});
+ Object.assign(published,releaseAt(at),{forecastObservedAt:123});
+ live.Date=class extends Date{static now(){return Date.parse('2026-11-13T23:00:00+05:30');}};
+ for (const mutate of [
+   f=>f.forecast_update.generated_at='2026-11-14T01:00:00Z',
+   f=>f.forecasts.BANKNIFTY.generated_at='2026-11-14T01:00:00Z',
+   f=>f.forecast_update.generated_at='2026-11-12T17:00:00',
+   f=>f.forecasts.BANKNIFTY.expiries[0].as_of='2026-11-12T19:00:00+05:30',
+   f=>f.forecasts.BANKNIFTY.expiries=[],
+   f=>f.forecasts.BANKNIFTY.expiries.push(f.forecasts.BANKNIFTY.expiries[0])
+ ]){
+   incoming=releaseAt(nextAt);incoming.forecasts.NIFTY.expiries[0].egarch=99;mutate(incoming);
+   assert.equal((await live.refreshPublishedForecasts()).kind,'unavailable');
+   assert.equal(published.forecast_update.generated_at,at);
+   assert.equal(published.forecasts.NIFTY.expiries[0].egarch,13);
+   assert.equal(published.forecastObservedAt,123);
+ }
+ incoming=releaseAt(nextAt);incoming.forecasts.NIFTY.expiries[0].egarch=14;
+ assert.equal((await live.refreshPublishedForecasts()).kind,'updated');
+ assert.equal(published.forecast_update.generated_at,nextAt);
+ assert.equal(published.forecasts.NIFTY.expiries[0].egarch,14);
  let release,calls=0;
  context.syncLiveCloudSnapshot=()=>{calls++;return new Promise(resolve=>{release=resolve;});};
  const first=context.refreshDesk();
  assert.equal(element('syncDesk').disabled,true);
  assert.equal(element('syncDesk').attributes['aria-busy'],'true');
- assert.match(element('refreshStatus').textContent,/Checking/);
+ assert.match(status(),/Checking/);
  await context.refreshDesk();assert.equal(calls,1,'Double clicks share one manual refresh');
- context.lastCloudRefresh={kind:'unavailable',timedOut:true};release(false);await first;
- assert.match(element('refreshStatus').textContent,/timed out/);
+ scope='other expiry';context.updateMarketClock();scope='smile';context.updateMarketClock();
+ release(false);await first;assert.equal(status(),'','Leaving and returning invalidates the old click');
  context.syncLiveCloudSnapshot=async()=>{throw new Error('network failure');};
- await context.refreshDesk();assert.equal(element('syncDesk').disabled,false,'Rejected requests cannot leave the button stuck');
- assert.match(element('refreshStatus').textContent,/refresh (failed|timed out)/);
+ await context.refreshDesk();
+ assert.equal(element('syncDesk').disabled,false);
+ assert.equal(element('syncDesk').attributes['aria-busy'],'false');
+ assert.equal(element('refreshButtonLabel').textContent,'Refresh');
+ assert.match(status(),/Market refresh failed/);
  let hiddenPanel=true,now=100000,marketCalls=0,closingCalls=0;
  const poll=vm.createContext({Date:{now:()=>now},document:{hidden:false,getElementById:()=>({classList:{contains:()=>hiddenPanel}})},
    getMarketSessionState:()=>({isOpen:true,day:'2026-11-19',mins:560}),TradingSessions:{session:()=>({endMins:930})},

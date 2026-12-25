@@ -159,7 +159,34 @@ async function check() {
   const pending=plainDesk.events.syncDeskclick();
   plainDesk.change('SENSEX');
   await pending;
-  assert.match(plainDesk.text('refreshStatus'),/^NIFTY .*Market data updated/);
+  assert.equal(plainDesk.text('refreshStatus'),'','A late response cannot describe another index');
+  // Transport failures belong to the selected feed and clear on successful automatic recovery.
+  for (const [symbol,key] of [['NIFTY','primary'],['SENSEX','secondary']]) {
+    const transport={primary:report(),secondary:report(true)};
+    const test=await boot(transport);
+    test.change(symbol);
+    const transportFetch = test.ctx.fetch;
+    test.ctx.fetch = async url => {
+      if (url.includes('/exec?')) throw Object.assign(new Error('timeout'),{name:'TimeoutError'});
+      return transportFetch(url);
+    };
+    await test.events.syncDeskclick();
+    assert.match(test.text('liveCaptureIntegrity'),/Market refresh timed out/);
+    test.ctx.fetch=transportFetch;
+    transport[key]=null;
+    await test.events.syncDeskclick();
+    assert.match(test.text('liveCaptureIntegrity'),/Market refresh failed/);
+    assert.doesNotMatch(test.text('refreshStatus'),/updated/i);
+    now+=60000;
+    transport[key]=report(key==='secondary');
+    if(key==='secondary') await test.ctx.IndexPilot.refresh(true);
+    else await test.refresh();
+    assert.equal(test.badge(),live);
+    assert.doesNotMatch(test.text('refreshStatus')+test.text('liveCaptureIntegrity'),/Market refresh failed/);
+    assert.match(test.text('refreshStatus'),/Forecast refresh unavailable/,'Quote recovery cannot clear a research failure');
+    test.change(key==='secondary'?'NIFTY':'SENSEX');
+    assert.equal(test.text('refreshStatus'),'');
+  }
   // The 0DTE listing can arrive after the index switch, before any tab click.
   const delayed={primary:report(),secondary:report(true)};
   const navigation=await boot(delayed);

@@ -23,7 +23,7 @@ function browserFunction(name) {
 const web = vm.createContext({ Date: Clock, console, window: {}, B76_RISK_FREE_RATE: 0.066, B76_INV_SQRT_2PI: 1 / Math.sqrt(2 * Math.PI),
   marketCatalog: {NIFTY: [], BANKNIFTY: []}, REAL_HISTORICAL_1Y: {NIFTY: [], BANKNIFTY: []},
   activeSymbol: 'NIFTY', activeExpiryIdx: 0, lastSyncedRetrievedAt: '', loadedCloudCapture:false, liveSnapshotRequest: null,
-  deskSessionDay:'2026-11-13', userSelectedExpiryManually: false,
+  deskSessionDay:'2026-11-13', userSelectedExpiryManually: false, lastCloudRefresh:{kind:'idle'},
   CLOUD_EXEC_URL: 'https://example.invalid', updateMarketClock() {
     if (web.snapshotSource === 'cloud') web.showCaptureState(web.lastCloudIntegrity, true, web.liveSnapshotAccepted);
     return {isOpen:true};
