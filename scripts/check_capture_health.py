@@ -321,7 +321,7 @@ def delivery_checks(documents, now, live):
     """Check public files. Only a minute boundary may require a second group read."""
     if not all(ex in live and live[ex].date() == now.date() for ex in EXCHANGES):
         return []
-    listing = {}
+    listing, research = {}, {}
     for group, symbols in GROUPS.items():
         latest = documents.get(group + " latest", {})
         metadata = latest.get("catalogue", {}).get("indices", {})
@@ -329,9 +329,8 @@ def delivery_checks(documents, now, live):
             listing[symbol] = metadata.get(symbol, {})
             if group == "secondary":
                 published = documents.get("index-research.json", {}).get("indices", {}).get(symbol, {})
-                listing[symbol] = {**listing[symbol], "contracts": {
-                    **listing[symbol].get("contracts", {}), **published.get("contracts", {})}}
-    context = {"listing": listing,
+                research[symbol] = {key: published[key] for key in ("contracts", "listing_day") if key in published}
+    context = {"listing": listing, "research": {"indices": research},
                "due": {k: int((v + LIVE_GRACE).timestamp() * 1000) for k, v in live.items()}}
     result = subprocess.check_output(
         ["node", str(ROOT / "scripts/check_static_feed.cjs")], input=json.dumps(context).encode(),

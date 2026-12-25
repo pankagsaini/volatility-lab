@@ -5,6 +5,27 @@ const path = require('node:path');
 const vm = require('node:vm');
 const {gzipSync, gunzipSync} = require('node:zlib');
 const source = fs.readFileSync(process.env.COLLECTOR_SOURCE_PATH || path.join(__dirname, '../../volatility_lab/cloud/apps_script/Code.gs'), 'utf8').replace(/\r\n/g,'\n');
+// Simulate the next normal invocation after a lost receipt. Never retry
+// an uncertain write inside the same invocation or accept a short file.
+{
+  let writes=0, result;
+  const save=vm.runInNewContext(source.slice(source.indexOf('function save_('),source.indexOf('function catalogue_('))+'\n;save_',{
+    Utilities:{newBlob:value=>value,gzip:()=>({getBytes:()=>[1,2,3],setName(){}})},
+    folder_:()=>({createFile(){
+      writes++;
+      if(result==='lost')throw Error('Drive reply lost');
+      return {getSize:()=>result,getId:()=>'complete'};
+    }})
+  });
+  for(result of ['lost',0,2]){
+    const prior=writes;
+    assert.throws(()=>save('fixture',{}),/reply lost|archive write incomplete/);
+    assert.equal(writes,prior+1);
+  }
+  result=3;
+  assert.equal(save('fixture',{}),'complete');
+  assert.equal(writes,4);
+}
 const values = new Map();
 const cached = new Map();
 const cloud = vm.createContext({

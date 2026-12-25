@@ -233,3 +233,21 @@ def test_public_observer_has_no_mutating_grants():
     assert 'inputs.' not in yml.replace('inputs.window', '')
     assert 'inputs.' not in yml.split('steps:', 1)[1]
     assert yml.index('scripts.d1_budget reserve') < yml.index('scripts.retention_audit measure')
+
+
+def test_missed_window_records_no_evidence(tmp_path, monkeypatch):
+    summary = tmp_path/'report'
+    monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
+    audit.prepare(BEFORE.replace(hour=13), audit.BEFORE)
+    assert 'No D1 query issued. No new retention evidence' in summary.read_text(encoding='utf8')
+
+
+def test_no_session_separates_execution_errors_and_keeps_gate_closed():
+    report = dict(phase='after', outcomes=dict.fromkeys(audit.SYMBOLS, 'no_evidence'),
+                  usage=dict(retentionErrors=0, continuityErrors=17), alerts=['continuity'])
+    message = audit.assessment(report)
+    assert 'no removal proved' in message
+    assert 'Retention Worker errors · 0' in message and 'Continuity Worker errors · 17' in message
+    assert audit.evidence(report) == 'review_required'
+    report['usage'].clear()
+    assert audit.assessment(report).count('unknown') == 2

@@ -11,6 +11,22 @@ const D1Feed = (() => {
   function remember(group,doc){
     if(doc?.provider==='Upstox' && doc.catalogue?.indices) metadata[group]=doc.catalogue.indices;
   }
+  // An exchange can list a new weekly contract on a holiday. A later
+  // research catalogue cannot establish what was listed at an older close.
+  // Keep every capture-day constraint, including the front-expiry check.
+  function listingFor(group, day, known, research) {
+    const listing={...known};
+    if(group==='secondary')for(const s of groups[group]){
+      const entry=research?.indices?.[s];
+      if(entry?.listing_day!=null){
+        check(/^\d{4}-\d\d-\d\d$/.test(entry.listing_day) &&
+          iso(Date.parse(entry.listing_day)).slice(0,10)===entry.listing_day);
+        if(entry.listing_day>day)continue;
+      }
+      listing[s]={...listing[s],contracts:{...listing[s]?.contracts,...entry?.contracts}};
+    }
+    return listing;
+  }
   function combine(group,rows,listing,now,allowClosed=false) {
     const names=groups[group], first=rows[0], {day,slot}=first;
     const records=[],indices={},exchanges={},quotes={},series={};
@@ -127,10 +143,7 @@ const D1Feed = (() => {
     try {
       check(origin);
       const rows=await readGroup(group);
-      const spec={...metadata[group]};
-      if(group==='secondary')for(const s of groups[group]){
-        spec[s]={contracts:{...spec[s]?.contracts,...research?.indices?.[s]?.contracts}};
-      }
+      const spec=listingFor(group,rows[0].day,metadata[group],research);
       const closed=rows.every(r=>r.slot===r.session.end);
       const doc=combine(group,rows,spec,Date.now(),closed);
       check(!(Date.parse(previous)>Date.parse(doc.retrieved_at)));
@@ -143,6 +156,6 @@ const D1Feed = (() => {
       return doc;
     }
   }
-  return {combine,remember,latest,origin,groups};
+  return {combine,remember,latest,origin,groups,listingFor};
 })();
 if(typeof module!=='undefined')module.exports=D1Feed;
