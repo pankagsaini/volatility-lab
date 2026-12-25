@@ -29,7 +29,8 @@ def test_sparse_health_jobs_import_in_isolation(tmp_path):
     workflow = (ROOT / ".github/workflows/capture-health.yml").read_text(encoding="utf-8")
     for job, modules in {
         "archive-catchup": ["archive_watchdog"],
-        "inspect": ["archive_watchdog", "continuity", "check_capture_health", "capture_health_issue", "weekly_health"],
+        "inspect": ["archive_watchdog", "continuity", "check_capture_health", "capture_health_issue", "weekly_health",
+                    "freeze_review"],
     }.items():
         block = workflow.split(f"\n  {job}:\n", 1)[1].split("sparse-checkout: |\n", 1)[1]
         files = re.match(r"(?: +/[^\n]+\n)+", block)

@@ -13,6 +13,19 @@ IST = timezone(timedelta(hours=5, minutes=30))
 MINUTE = 60_000
 DAY = 1440 * MINUTE
 HEX = re.compile("[0-9a-f]{64}")
+REVIEW_DATE = "2026-12-21"
+
+
+def _protected_columns(label, disposable, cutoff):
+    """Only project protected payloads in the existing, indexed day query."""
+    _check(label in ("expiry", "label") and type(cutoff) is int)
+    _check(len(disposable) <= 480 and all(type(t) is int for t in disposable))
+    # These are validated minute integers from the sealed timetable. No SQL
+    # parameters per minute, additional scans or per-row calls to D1.
+    ticks = ",".join(map(str, sorted(disposable))) or "-1"
+    extra = ",expected,received,fresh,usable" if label == "label" else ""
+    return (f",requested_ms,received_ms{extra},CASE WHEN minute IN ({ticks}) "
+            f"AND ({label}<>? OR minute<{cutoff}) THEN NULL ELSE hex(payload) END AS protected_body")
 
 
 def _check(condition):
@@ -151,8 +164,10 @@ def _snapshot(read, symbol, day, before=False):
     proof = dict(status="sealed", ivRows=len(iv), ivHash=_hash(iv),
                  evidenceHash=_hash([digest, hours, dates]))
     for table, label in (("chains", "expiry"), ("books", "label")):
-        rows = read(tmp, f"SELECT minute,{label},symbol FROM {table} WHERE minute>=? AND minute<? "
-                         f"ORDER BY minute,{label} LIMIT 4801", bounds)
+        verify_bytes = day == REVIEW_DATE
+        columns = _protected_columns(label, allowed[table], cutoff) if verify_bytes else ""
+        rows = read(tmp, f"SELECT minute,{label},symbol{columns} FROM {table} WHERE minute>=? AND minute<? "
+                         f"ORDER BY minute,{label} LIMIT 4801", (day, *bounds) if verify_bytes else bounds)
         inventory = keys(rows, label)
         if before:
             # A sealed complete group implies every active key must still exist
@@ -165,7 +180,14 @@ def _snapshot(read, symbol, day, before=False):
                 _check(all((t, k) in present for k in required))
         protected = [(t, k) for t, k in inventory
                      if t not in allowed[table] or (k == day and t >= cutoff)]
-        proof[table] = dict(eligible=len(rows)-len(protected), protected=len(protected), protectedHash=_hash(protected))
+        contents = protected
+        if verify_bytes:
+            keep = set(protected)
+            contents = [r for key, r in zip(inventory, rows, strict=True) if key in keep]
+            for row in contents:
+                body = row["protected_body"]
+                _check(isinstance(body, str) and len(body) % 2 == 0 and re.fullmatch("[0-9A-F]+", body))
+        proof[table] = dict(eligible=len(rows)-len(protected), protected=len(protected), protectedHash=_hash(contents))
     return proof
 
 

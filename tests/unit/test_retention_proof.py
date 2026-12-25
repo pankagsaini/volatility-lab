@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 import sqlite3
 import unittest
+from unittest.mock import patch
 
+from scripts.retention_audit import compare
 from scripts.retention_proof import _schedule, snapshot
 
 SCHEMA = Path(__file__).resolve().parents[2] / "operations" / "iv-backup"
@@ -27,9 +29,12 @@ class TestRetentionProof(unittest.TestCase):
         self.reads = 0
 
     def read(self, binding, sql, params=()):
+        self.assertNotIn("payload", sql.lower())
+        return self.indexed(binding, sql, params)
+
+    def indexed(self, binding, sql, params=()):
         db = self.db[binding]
         self.assertTrue(sql.startswith("SELECT "))
-        self.assertNotIn("payload", sql.lower())
         self.assertNotIn("SELECT *", sql if db is self.tmp else "")
         for step in db.execute("EXPLAIN QUERY PLAN " + sql, params):
             self.assertIn("SEARCH", step[3])
@@ -106,6 +111,25 @@ class TestRetentionProof(unittest.TestCase):
         self.assertNotEqual(after["ivHash"], self.proof()["ivHash"])
         self.tmp.execute("UPDATE chains SET expiry=? WHERE minute=?", (DAY, SLOTS[2]))
         self.assertNotEqual(after["chains"]["protectedHash"], self.proof()["chains"]["protectedHash"])
+
+    @patch("scripts.retention_proof.REVIEW_DATE", DAY)
+    def test_protected_contents_survive_cleanup_with_no_extra_queries(self):
+        self.seed()
+        prior = snapshot(self.indexed, "SENSEX", DAY)
+        self.assertEqual(self.reads, 11)
+        self.assertNotIn("protected_body", json.dumps(prior))
+        self.tmp.execute("DELETE FROM chains WHERE minute<?", (SLOTS[2],))
+        self.tmp.execute("DELETE FROM books WHERE label='reference'")
+        current = snapshot(self.indexed, "SENSEX", DAY)
+        self.assertEqual(self.reads, 22)
+        self.assertEqual(compare(prior, current), ("removed", 6))
+        for table in ("chains", "books"):
+            with self.subTest(table=table):
+                self.tmp.execute(f"UPDATE {table} SET payload=X'FE'")
+                self.assertRaises(ValueError, compare, prior, snapshot(self.indexed, "SENSEX", DAY))
+                self.tmp.execute(f"UPDATE {table} SET payload=X'FF'")
+        self.tmp.execute("UPDATE books SET usable=0")
+        self.assertRaises(ValueError, compare, prior, snapshot(self.indexed, "SENSEX", DAY))
 
     def test_no_session_requires_absence_of_all_evidence(self):
         self.assertEqual(self.proof(), {"status": "no_session"})

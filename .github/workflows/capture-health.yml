@@ -137,6 +137,7 @@ jobs:
             /scripts/continuity.py
             /scripts/credential_status.py
             /scripts/weekly_health.py
+            /scripts/freeze_review.py
             /scripts/retention_audit.py
             /scripts/retention_client.py
             /scripts/archive_watchdog.py
@@ -193,3 +194,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.weekly_health
+      - name: Review the two December freeze checks from existing evidence
+        if: >-
+          !cancelled() && !inputs.test_notification && github.ref_protected &&
+          github.event_name != 'workflow_run' && steps.captures.outputs.freeze_review == 'due' &&
+          github.repository == 'pankagsaini/volatility-lab' && github.run_attempt == '1'
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FREEZE_CHECKS: ${{ steps.captures.outcome }}-${{ steps.continuity.outcome }}-${{ needs.archive-catchup.result }}-${{ needs.credential-check.result }}
+        run: python3 -m scripts.freeze_review
