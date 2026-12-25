@@ -313,6 +313,9 @@ def historical_status(day, sources, now, receipts, history):
     reason = "Needs a fresh contract and session inventory." if refresh else "No matching completion receipt."
     if watch.history_deferred(target, now):
         message = f"{day} historical candle recovery pending. {reason} Paused for live IV until at least 16:30 IST."
+        if watch.holiday_candidate(target, now):
+            message = (f"{day} historical candle recovery pending. {reason} Daytime recovery requires verified "
+                       "closure of both derivatives markets. The regular window opens at 16:30 IST.")
         if (not refresh and target == now.date() - timedelta(days=1)
                 and watch.has_receipt(key + "-progress", history)):
             print(message)

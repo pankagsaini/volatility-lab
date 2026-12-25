@@ -43,6 +43,63 @@ def test_missed_schedule_after_close_and_next_morning():
         assert job.decide(now, lambda g: {}, lambda w: [], market) is None
 
 
+@pytest.mark.parametrize("case", [
+    "verified", "special", "regular", "weekend", "same_day", "too_old", "stale", "one_open",
+    "settlement_only", "no_timings", "future_segment", "missing_exchange", "offline", "duplicated",
+    "bad_status", "unverified_year", "timing_error",
+])
+def test_daytime_recovery_requires_positive_evidence_for_both_exchanges(monkeypatch, case):
+    now = at({"regular":"2026-12-24", "weekend":"2026-12-26", "special":"2025-10-21",
+              "unverified_year":"2028-01-26"}.get(case, "2026-12-25"), "12:00")
+    target = now.date() - timedelta(days={"same_day":0, "too_old":8}.get(case, 1))
+    record = dict(date=now.date().isoformat(), holiday_type="TRADING_HOLIDAY",
+                  closed_exchanges=["BFO","NFO","NSE","BSE"], open_exchanges=[])
+    times = {"NFO":[], "BFO":[]}
+    if case == "stale":
+        record["date"] = "2026-12-24"
+    if case == "one_open":
+        record["open_exchanges"] = ["BFO"]
+    if case == "settlement_only":
+        record["holiday_type"] = "SETTLEMENT_HOLIDAY"
+    if case == "missing_exchange":
+        record["closed_exchanges"].remove("BFO")
+    if case == "no_timings":
+        times.pop("NFO")
+    if case == "future_segment":
+        times["BFO"] = [(now+timedelta(hours=4),now+timedelta(hours=5))]
+    calendar = Mock(return_value=times, side_effect=TimeoutError if case == "timing_error" else None)
+    request = Mock(return_value=dict(status="error" if case=="bad_status" else "success",
+                                     data=[record] * (2 if case=="duplicated" else 1)),
+                   side_effect=TimeoutError if case=="offline" else None)
+    monkeypatch.setattr(job,"fetch",request)
+    assert job.confirmed_holiday(target, now, calendar) is (case=="verified")
+    if case in ("regular","special","weekend","same_day","too_old","unverified_year"):
+        calendar.assert_not_called()
+        request.assert_not_called()
+
+
+def test_holiday_dispatch_keeps_cooldowns_and_terminal_receipts(monkeypatch):
+    today, day = "2026-12-25", "2026-12-24"
+    now = at(today, "12:00")
+    def calendar(d):
+        pairs = [(at(day, "09:15"),at(day, "15:45"))] if str(d)==day else []
+        return {"NFO":pairs,"BFO":pairs}
+    def receipt(group):
+        return {day: dict(digest="d", files=1, missing=[],
+                          coverage={s:dict(missingNativeRanges=["10:38"] if s=="NIFTY" else [])
+                                    for s in job.GROUPS[group]},
+                          recoveryProof={"NIFTY":dict(grid="x",periods=[[1,2]])})}
+    verify = Mock(return_value=True)
+    monkeypatch.setattr(job,"confirmed_holiday",verify)
+    def dispatch(age, terminal=False):
+        return job.decide(now, receipt, lambda w:[run(now-timedelta(minutes=age))], calendar, lambda *_:terminal)
+    assert dispatch(25) is None and dispatch(31, True) is None
+    verify.assert_not_called()
+    assert dispatch(31) == (job.RECOVERY,day)
+    verify.return_value = False
+    assert dispatch(31) is None
+
+
 def test_late_bfo_only_special_session():
     def hours(day):
         return {"BFO": [(at(day, "18:00"), at(day, "19:00"))] if str(day) == SATURDAY else [], "NFO": []}

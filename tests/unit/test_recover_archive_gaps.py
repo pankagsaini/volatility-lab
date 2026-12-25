@@ -794,6 +794,24 @@ def test_uncapped_confirmation_wait_records_progress_then_real_result(tmp_path, 
     assert calls == ["NSE_FO|321", "NIFTY", "NSE_FO|321"]
 
 
+def test_holiday_runner_rechecks_explicit_date_and_reserves_budget(tmp_path, monkeypatch, clock):
+    day = "2026-12-24"
+    output, broker, store = complete_fixture(tmp_path, day, ["NIFTY","BANKNIFTY"], monkeypatch)
+    clock.instant = datetime.fromisoformat("2026-12-25T12:00:00+05:30")
+    monkeypatch.setattr(job, "confirmed_holiday", lambda target, now: False)
+    job.run(tmp_path, day, 5, store, check_holiday=True)
+    assert not broker.called
+    monkeypatch.setattr(job, "confirmed_holiday", lambda target, now: str(target)==day)
+    job.run(tmp_path, None, 5, store, check_holiday=True)
+    assert not broker.called
+    output.write_text("")
+    job.run(tmp_path, day, 5, store, check_holiday=True)
+    assert broker.call_count == 1 and "progress=" in output.read_text()
+    assert not job.recovery_open("2026-12-23","2026-12-25", (day,"2026-12-25"))
+    clock.instant += timedelta(days=1)
+    assert not job.recovery_open(day,"2026-12-25", (day,"2026-12-25"))
+
+
 def test_retry_maturing_after_index_phase_waits_for_fresh_index_check(tmp_path, monkeypatch, clock):
     day = "2026-12-23"
     output, calls = historical_queue(tmp_path, monkeypatch, clock, {
