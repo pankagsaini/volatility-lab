@@ -56,11 +56,18 @@ jobs:
           uv export --locked --no-dev --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
           python -m pip check
+      - name: Restore the dated option listing for verified recovery
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/eod-checkpoint
+          key: eod-chains-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: eod-chains-v1-
       - name: Verify daily Cloudflare archive against both Google collectors
         id: audit
         env:
           VL_CAPTURE_SOURCE: ${{ vars.VL_CAPTURE_SOURCE || 'cloudflare' }}
           VL_D1_ARCHIVE_FOLDER: ${{ vars.VL_D1_ARCHIVE_FOLDER }}
+          VL_CONTRACT_REFERENCE: ${{ runner.temp }}/eod-checkpoint/contract-reference.json
           REPLAY_DAY: ${{ inputs.day }}
           THROUGH: ${{ inputs.through }}
           CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}

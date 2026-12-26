@@ -61,3 +61,16 @@ def test_domain_free_inputs_and_release_boundary():
     assert "needs: build" in job and "github.ref_protected" in job
     assert "secrets." not in job and "force-with-lease=" in job
     assert "refs/heads/public-site" in job and "refs/heads/master" in job
+
+
+def test_no_stale_build_and_same_reference_across_writers():
+    pages = (ROOT / ".github/workflows/pages.yml").read_text(encoding="utf8")
+    deploy, copy = pages.split("\n  deploy:\n")[1].split("\n  independent:\n")
+    for job, publication in [(deploy, "uses: actions/deploy-pages@"), (copy, "git push --force-with-lease")]:
+        assert job.index('refs/heads/master | cut -f1)') < job.index(publication)
+        assert job.index('test "${BASH_REMATCH[1]}" -le "$GITHUB_RUN_ID"') < job.index(publication)
+    assert copy.index("git push --force-with-lease") < copy.index("VL_RELEASE $GITHUB_RUN_ID $GITHUB_SHA")
+    assert pages.index("scripts.contract_reference --checkpoint") < pages.index("node scripts/retain_smiles")
+    skew = (ROOT / ".github/workflows/skew-minute.yml").read_text(encoding="utf8")
+    assert "restore-keys: eod-chains-v1-" in pages and "restore-keys: eod-chains-v1-" in skew
+    assert "VL_CONTRACT_REFERENCE: ${{ runner.temp }}/eod-checkpoint/contract-reference.json" in skew

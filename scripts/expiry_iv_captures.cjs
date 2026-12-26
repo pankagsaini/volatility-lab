@@ -3,11 +3,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const vm = require('node:vm');
-const {capture,basisQuote} = vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
 const calendar = vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../docs/scripts/trading-sessions.js'),'utf8')+';TradingSessions');
 const [day,group] = process.argv.slice(2);
 const symbols = group === 'primary' ? ['NIFTY','BANKNIFTY'] : ['SENSEX','FINNIFTY','MIDCPNIFTY'];
-const files = JSON.parse(fs.readFileSync(0,'utf8'));
+const {files,directory} = JSON.parse(fs.readFileSync(0,'utf8'));
+// Legacy sessions predate independent retention. Never substitute a later listing.
+if (!Array.isArray(files) || (directory ? directory.day!==day || !directory.ids : day>='2026-12-28'))
+  throw Error('Missing or mismatched expiry listing');
+const library = fs.readFileSync(path.join(__dirname,'../docs/scripts/expiry-chain.js'),'utf8');
+const slot = 'const contractReference = null;';
+if (library.split(slot).length!==2) throw Error('Ambiguous contract reference slot');
+const {capture,basisQuote,legCounts} = vm.runInNewContext(
+  library.replace(slot,'const contractReference = directory;')+';ExpiryChain',{directory});
+const expiries = directory && new Set(Object.values(directory.ids).filter(r=>r[1]===day).map(r=>r[0]));
 const result = {};
 for (const file of files) {
   const report = JSON.parse(zlib.gunzipSync(fs.readFileSync(file),{maxOutputLength:40000000}));
@@ -19,7 +27,9 @@ for (const file of files) {
   const indices=report.catalogue?.indices || {};
   const listed=symbols.filter(s=>indices[s]?.option_expiries?.includes(day));
   const points={}, basis={}, windows={}, identities={};
+  const counts=legCounts(report.records.flatMap(r=>Array.isArray(r.data)?r.data:[]));
   for (const symbol of listed) {
+    if (expiries && !expiries.has(symbol)) throw Error('Missing expiring contract directory');
     const exchanges = report.exchange_session?.exchanges;
     const midnight = Date.parse(day+'T00:00:00+05:30'), dated = report.nfo_window;
     const observed = exchanges ? exchanges[symbol==='SENSEX' ? 'BFO' : 'NFO'] || null :
@@ -41,7 +51,7 @@ for (const file of files) {
     if (quote && inside(at) && inside(quote[1]) && (quote[4]===null || inside(quote[4]))) basis[symbol]=quote;
     const recs=report.records.filter(r=>r.label===symbol+'|'+day);
     if (recs.length!==1 || (group==='primary' && report.status!=='complete')) continue;
-    const snap=capture(recs[0],symbol,day,report.retrieved_at);
+    const snap=capture(recs[0],symbol,day,report.retrieved_at,false,counts);
     if (snap && inside(at) && inside(snap.at)) {
       points[symbol]=[snap.at,snap.atm,snap.iv];
       if (snap.iv===null) {

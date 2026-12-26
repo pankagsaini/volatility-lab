@@ -353,20 +353,93 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const expiry='2026-12-22';
   const record={label:'NIFTY|'+expiry,chain_retrieved_at:at,data:[{
     expiry,underlying_key:'NSE_INDEX|Nifty 50',strike_price:25000,underlying_spot_price:25000,
-    call_options:{instrument_key:'C',option_greeks:{iv:13}},put_options:{instrument_key:'P',option_greeks:{iv:15}}}]};
+    call_options:{instrument_key:'NSE_FO|1',option_greeks:{iv:13}},put_options:{instrument_key:'NSE_FO|2',option_greeks:{iv:15}}}]};
   const sample={provider:'Upstox',status:'complete',mode:'snapshot',day:'2026-12-17',retrieved_at:at,records:[record]};
-  const rows=extract(sample);
+  const listing={day:sample.day,ids:{'NSE_FO|1':['NIFTY',expiry,25000,'CE'],'NSE_FO|2':['NIFTY',expiry,25000,'PE']}};
+  const rows=extract(sample,listing);
   assert.equal(rows.length,1);
   assert.deepEqual([...rows[0].values],[null,null,14,null,null]);
   assert.deepEqual(retain([...rows,...rows]),rows);
-  assert.equal(extract({...sample,provider:'Other'}).length,0);
-  assert.equal(extract({...sample,day:'2026-12-18'}).length,0);
-  assert.equal(extract({...sample,records:[{...record,label:'SENSEX|'+expiry}]}).length,0);
+  assert.equal(extract({...sample,provider:'Other'},listing).length,0);
+  assert.equal(extract({...sample,day:'2026-12-18'},listing).length,0);
+  assert.equal(extract({...sample,records:[{...record,label:'SENSEX|'+expiry}]},listing).length,0);
   record.data[0].put_options.option_greeks.iv=0;
-  assert.equal(extract(sample).length,0);
+  assert.equal(extract(sample,listing).length,0);
 }
 
-// Every observation is an independent prior session, matched on listed
+// The first eligible close has no prior checkpoint to defend it. A unique
+// token swap is as consequential as a duplicated contract across expiries.
+{
+  const {extract,retain}=require('../../scripts/retain_smiles.cjs');
+  const day='2026-12-24',expiry='2026-12-29',at=day+'T10:15:35Z';
+  const listing={day,ids:{}};
+  const data=[25250,25300,25350,25400].map((k,i)=>{
+    const leg=(side,iv,delta)=>{
+      const key='NSE_FO|'+k+(side==='CE'?1:2);
+      listing.ids[key]=['NIFTY',expiry,k,side];
+      return {instrument_key:key,option_greeks:{iv,delta}};
+    };
+    return {expiry,underlying_key:'NSE_INDEX|Nifty 50',strike_price:k,underlying_spot_price:25280.4,
+      call_options:leg('CE',[8.85,9.08,9.13,10][i],[.6,.5,.4,.1][i]),
+      put_options:leg('PE',[9,9.10,9.3,9.5][i],[-.25,-.5,-.6,-.8][i])};
+  });
+  const sample={provider:'Upstox',status:'complete',mode:'snapshot',day,retrieved_at:at,
+    records:[{label:'NIFTY|'+expiry,chain_retrieved_at:at,retrieved_at:at,data}]};
+  const [good]=extract(sample,listing);
+  assert.equal(good.values[2],9.09);
+  assert.equal(extract(sample,{...listing,day:'2026-12-26'}).length,0);
+  const thin=structuredClone(sample);
+  thin.records[0].data=data.filter(n=>n.strike_price%100===50);
+  assert.equal(extract(thin,listing).length,0);
+  const coarse={day,ids:Object.fromEntries(Object.entries(listing.ids).filter(([,x])=>x[2]%100===50))};
+  assert.equal(extract(thin,coarse)[0].values[2],8.925);
+  const duplicate=structuredClone(sample);
+  duplicate.records.push({label:'NIFTY|2027-01-05',data:[{call_options:data[1].call_options}]});
+  assert.equal(extract(duplicate,listing)[0].values[2],null);
+  [data[1].call_options,data[2].call_options]=[data[2].call_options,data[1].call_options];
+  const [swap]=extract(sample,listing);
+  assert.deepEqual([...swap.values],[null,9,null,null,10]);
+  assert.equal(retain([good,swap])[0].values[2],9.09);
+}
+
+// Round-trip spot observations through the actual writer, including
+// interpolated deltas, a wide leg, an old trade and an absent wing.
+{
+  const {extract,retain}=require('../../scripts/retain_smiles.cjs');
+  const day='2026-12-17', at=day+'T10:15:35Z', expiry='2026-12-22';
+  const listing={day,ids:{}};
+  const leg=(strike,type,iv,delta,patch={})=>{
+    const instrument_key='NSE_FO|'+(100+Object.keys(listing.ids).length);
+    listing.ids[instrument_key]=['NIFTY',expiry,strike,type];
+    return {instrument_key,option_greeks:{iv,delta},market_data:{ltp:100,bid_price:99,ask_price:101,
+      bid_qty:20,ask_qty:20,quote_timestamp:at,volume:10,...patch}};
+  };
+  const data=[-2,-1,0,1,2].map(i=>{
+    const k=25000+i*50;
+    return {underlying_key:'NSE_INDEX|Nifty 50',underlying_spot_price:25000,expiry,strike_price:k,
+      call_options:leg(k,'CE',14+i,i===1?.25:.5,i===1?{last_trade_time:day+'T10:10:00Z'}:{}),
+      put_options:leg(k,'PE',14-i,i===-2?-.2:i===-1?-.3:-.5,i===-1?{ask_price:112}:{})};
+  });
+  delete data[4].call_options;
+  const snapshot={provider:'Upstox',status:'complete',mode:'snapshot',day,retrieved_at:at,
+    records:[{label:'NIFTY|'+expiry,chain_retrieved_at:at,retrieved_at:at,data}]};
+  const [saved]=JSON.parse(JSON.stringify(extract(snapshot,listing)));
+  assert.deepEqual(saved.values,[null,15.5,14,15,null]);
+  const q=(indicative,interpolated=false)=>({indicative,interpolated});
+  assert.deepEqual(saved.quality,[null,q(true,true),q(false),q(true),null]);
+  const {quality,...legacy}=saved;
+  for (const rows of [[legacy,saved],[saved,legacy],[saved,saved]]) assert.deepEqual(retain(rows),[saved]);
+  assert.deepEqual(retain([legacy]),[legacy]);
+  assert.deepEqual(retain([{...saved,quality:[null,q(false)]}]),[legacy]);
+  assert.deepEqual(retain([saved,{...legacy,kind:'Weekly',values:[null,15.5,null,15,null]}]),[saved]);
+  assert.deepEqual(retain([saved,{...legacy,at:day+'T10:15:36Z'}]),[{...legacy,at:day+'T10:15:36Z'}]);
+  delete data[2].put_options;
+  const [gap]=extract(snapshot,listing);
+  assert.equal(gap.values[2],null);
+  assert.equal(gap.quality[2],null);
+}
+
+// Every observation is a distinct prior session, matched on listed
 // calendar DTE and contract family. The real chart path gets the same test.
 {
   const table={};
@@ -387,6 +460,13 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const nine=observations.slice(0,9);
   assert.equal(medianOf(nine),null);
   const ten=medianOf(observations.slice(0,10));
+  assert.match(ten.caption,/25Δ 10 closes .* 10 unknown/);
+  const qualified=observations.slice(0,10).map((x,i)=>i>=8?x:{...x,
+    quality:x.values.map((v,j)=>v===null?null:{indicative:i===0 && j===2,interpolated:i===1 && j===1})});
+  const flagged=medianOf(qualified);
+  assert.deepEqual([...flagged.metrics],[...ten.metrics]);
+  assert.match(flagged.caption,/ATM 10 closes · 1 indicative \/ 0 interpolated \/ 2 unknown/);
+  assert.match(flagged.caption,/25Δ 10 closes .*1 indicative \/ 1 interpolated \/ 2 unknown/);
   assert.deepEqual([...ten.counts],[9,10,0,10,9]);
   assert.deepEqual([...ten.mean],[null,17,16,15,null]);
   const adjusted=api.plot(r,r.symbol,view,{plugins:{legend:{},tooltip:{callbacks:{}}},scales:{x:{ticks:{}}}},
@@ -608,7 +688,15 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   }
   assert.equal(chart('close').baseline.raw[2],17);
   assert.match(chart('close').caption,/Missing 25Δ P/);
-  assert.match(chart('close').referenceNote,/Spot ATM.*Indicative.*Missing 25Δ P/);
+  assert.match(chart('close').referenceNote,/Spot ATM.*Quality unknown.*Missing 25Δ P/);
+  assert.doesNotMatch(chart('close').referenceNote,/Indicative/);
+  close.quality=close.values.map((v,i)=>v===null?null:{indicative:i===3,interpolated:i===3});
+  const marked=chart('close');
+  assert.match(marked.referenceNote,/Interpolated · Indicative/);
+  assert.match(marked.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:3}),/Interpolated · Indicative/);
+  assert.doesNotMatch(marked.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:2}),/Indicative/);
+  close.quality[2].indicative='false';
+  assert.match(chart('close').referenceNote,/Quality unknown/);
   assert.doesNotMatch(chart('close').referenceNote,/ATM-adjusted/);
   assert.equal(chart('close').baseline.mean[1],null);
   close.at-=60000;

@@ -23,7 +23,9 @@ export function driveService(files,fault=''){
     assert.equal(u.hostname,'www.googleapis.com');
     assert.equal(init.headers.Authorization,'Bearer test');
     assert(!init.method || init.method==='GET');
-    if(u.pathname.endsWith('fixture_folder_1'))return Response.json({...fileStatus,appProperties:{lab:'vl-d1-v1'}});
+    if(u.pathname.endsWith('fixture_folder_1'))return Response.json({...fileStatus,
+      trashed:fault==='unknownFolder'?undefined:fault==='nullFolder'?null:fault==='trashedFolder',
+      appProperties:{lab:'vl-d1-v1'}});
     if(u.searchParams.has('q')){
       const items=[];
       for(const [,name] of u.searchParams.get('q').matchAll(/name = '([^']+)'/g)){
@@ -65,9 +67,10 @@ export function driveService(files,fault=''){
 }
 
 export async function testReadback(){
-  for(const fault of ['intact','lost_part','lost_manifest','bad_part','missing','mediaBad','shared','mismatch',
+  const faults=['intact','lost_part','lost_manifest','bad_part','missing','mediaBad','shared','mismatch',
     'empty','duplicate','conflict','gone','short','overflow','redirect','throttle','more','incomplete','stale',
-    'wrongTick','swapped','incompleteProof','wrongGroup','replay']){
+    'unknownFolder','nullFolder','trashedFolder','wrongTick','swapped','incompleteProof','wrongGroup','replay'];
+  for(const fault of faults){
     const f=await fixture('NIFTY',4,9,32);
     const db=database(f.meta),stage=database(f.stage,true);
     const service=driveService(f.files,fault);
@@ -105,5 +108,5 @@ export async function testReadback(){
     assert.equal(await confirmArchive(service,{...job,symbol:'NIFTY'},receipt,parts,()=>t+2),null);
     assert.equal(service.calls.length,7);
   }finally{f.close();}
-  console.log('Drive readback passed 24 maintenance cases, full-size digest and 6/7 request bounds');
+  console.log('Drive readback passed',faults.length,'maintenance cases, full-size digest and 6/7 request bounds');
 }

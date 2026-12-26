@@ -8,40 +8,62 @@ const {TradingSessions,ExpiryChain,DeskSurface}=vm.runInNewContext(
   ['trading-sessions','expiry-chain','desk-surface'].map(script).join('\n')+
   '\n;({TradingSessions,ExpiryChain,DeskSurface})');
 
-function extract(snapshot) {
+function extract(snapshot,reference) {
   const {day,records}=snapshot;
   if (snapshot.provider!=='Upstox' || snapshot.status!=='complete' || snapshot.mode!=='snapshot' ||
-      !Array.isArray(records) || !TradingSessions.session(day)) return [];
+      !Array.isArray(records) || !TradingSessions.session(day) || !ExpiryChain.datedIds(day,reference)) return [];
+  const counts=ExpiryChain.legCounts(records.flatMap(r=>Array.isArray(r.data)?r.data:[]));
+  const captured=Date.parse(snapshot.retrieved_at), midnight=Date.parse(day+'T00:00:00+05:30');
+  const hours=TradingSessions.captureHours(snapshot.nfo_window,snapshot.retrieved_at) || TradingSessions.session(day);
+  const time=t=>/^\d{10,13}$/.test(String(t)) ? Number(t)*(Number(t)<1e11?1000:1) : Date.parse(t||'');
   const result=[];
   for (const rec of records) {
     const [symbol,expiry]=String(rec.label).split('|');
     const at=rec.chain_retrieved_at || rec.retrieved_at;
     const lag=Date.parse(snapshot.retrieved_at)-Date.parse(at);
     if (!Object.hasOwn(ExpiryChain.keys,symbol) || rec.label!==symbol+'|'+expiry ||
+        records.filter(r=>r.label===rec.label).length!==1 ||
         !/^\d{4}-\d\d-\d\d$/.test(expiry) || !(expiry>day) || !(lag>=0 && lag<=120000) ||
         !DeskSurface.closeWindow({sessionDate:day,ivCapturedAt:at})?.eligible ||
         !Array.isArray(rec.data) || !rec.data.length) continue;
     const spot=rec.data[0]?.underlying_spot_price;
     if (!(Number.isFinite(spot)&&spot>0) || rec.data.some(n=>n?.expiry!==expiry ||
         n.underlying_spot_price!==spot || n.underlying_key!==ExpiryChain.keys[symbol])) continue;
+    const actual=snapshot.exchange_session?.exchanges?.[symbol==='SENSEX'?'BFO':'NFO'];
+    const valid=t=>DeskSurface.validEvent(time(t),time(rec.retrieved_at),captured,actual,hours,midnight);
     const chain=rec.data.map(n=>{
-      const c=n.call_options,p=n.put_options;
-      return {k:n.strike_price,cKey:c?.instrument_key,pKey:p?.instrument_key,
+      const c=ExpiryChain.checkedLeg(n,'CE',symbol,expiry,day,counts,reference);
+      const p=ExpiryChain.checkedLeg(n,'PE',symbol,expiry,day,counts,reference);
+      const node={k:n.strike_price,cKey:c?.instrument_key,pKey:p?.instrument_key,
         uCallIv:c?.option_greeks?.iv,uCallDelta:c?.option_greeks?.delta,
         uPutIv:p?.option_greeks?.iv,uPutDelta:p?.option_greeks?.delta};
+      for (const [prefix,option] of [['c',c],['p',p]]) {
+        const md=option?.market_data || {};
+        const event=md.quote_timestamp || md.feed_timestamp || md.currentTs || md.ts;
+        node[prefix+'TradeAt']=valid(md.last_trade_time)?md.last_trade_time:null;
+        node[prefix+'QuoteAt']=valid(event)?event:null;
+        node[prefix+'Ltp']=Number(md.ltp);
+        node[prefix+'Bid']=Number(md.bid_price);
+        node[prefix+'Ask']=Number(md.ask_price);
+        node[prefix+'BidQty']=Number(md.bid_qty);
+        node[prefix+'AskQty']=Number(md.ask_qty);
+        DeskSurface.legQuality(node,prefix,md);
+      }
+      return node;
     }).sort((a,b)=>a.k-b.k);
-    const keys=chain.flatMap(n=>[n.cKey,n.pKey]).filter(Boolean);
-    if (new Set(keys).size!==keys.length) continue;
-    const atm=chain[ExpiryChain.atmIndex(chain.map(n=>n.k),spot)]?.k;
+    const atm=chain[ExpiryChain.atmIndex(chain.map(n=>n.k),spot,symbol,expiry,day,reference)]?.k;
     if (!atm) continue;
-    const values=DeskSurface.reading({spot,atm,chain},true).marks.map(m=>m?.iv??null);
+    const listedStrikes=ExpiryChain.listedStrikes(symbol,expiry,day,reference);
+    const {marks}=DeskSurface.reading({spot,atm,chain,listedStrikes},true);
+    const values=marks.map(m=>m?.iv??null);
+    const quality=marks.map(m=>m && {indicative:m.flag,interpolated:!!m.interpolated});
     const meta=snapshot.catalogue?.day===day && snapshot.catalogue.indices?.[symbol];
     const weekly=meta?.contracts?.[expiry]?.weekly;
     const futures=meta?.futures;
     const kind=typeof weekly==='boolean' ? (weekly?'Weekly':'Monthly') :
       Array.isArray(futures) && futures.length && meta.option_expiries?.includes(expiry) ?
       (futures.some(f=>String(f.expiry).slice(0,10)===expiry)?'Monthly':'Weekly') : null;
-    if (values.some(Boolean)) result.push({broker:'Upstox',symbol,expiry,day,kind,at,values});
+    if (values.some(Boolean)) result.push({broker:'Upstox',symbol,expiry,day,kind,at,values,quality});
   }
   return result;
 }
@@ -56,9 +78,15 @@ function retain(rows) {
         !DeskSurface.closeWindow({sessionDate:r.day,ivCapturedAt:r.at})?.eligible) continue;
     const key=[r.day,r.symbol,r.expiry].join('|');
     const old=byKey.get(key);
-    if (!old || Date.parse(old.at)<Date.parse(r.at) || (old.at===r.at && !old.kind && r.kind)) {
-      const {broker,symbol,expiry,day,kind,at,values}=r;
-      byKey.set(key,{broker,symbol,expiry,day,kind,at,values});
+    const {broker,symbol,expiry,day,kind,at,values}=r;
+    const quality=DeskSurface.closeQuality(r);
+    if (!old || Date.parse(old.at)<Date.parse(at)) {
+      byKey.set(key,{broker,symbol,expiry,day,kind,at,values,...(quality?{quality}:{})});
+    } else if (old.at===at && old.values.every((v,i)=>v===values[i])) {
+      // A matching replay can enrich a legacy close. Never splice a flag
+      // onto another receipt, change a mark or fill a gap.
+      if (!old.kind && kind) old.kind=kind;
+      if (!old.quality && quality) old.quality=quality;
     }
   }
   const days=new Set([...new Set([...byKey.values()].map(r=>r.day))].sort().slice(-260));

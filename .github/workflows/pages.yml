@@ -187,6 +187,8 @@ jobs:
         run: python scripts/publish_eod_chains.py --checkpoint "$RUNNER_TEMP/eod-checkpoint/eod-chains.json"
       - name: Keep dated rate and dividend observations for closing IV
         run: node scripts/retain_pricing.cjs "$RUNNER_TEMP/eod-checkpoint/replay-pricing.json"
+      - name: Check option identities independently of chain prices
+        run: python -m scripts.contract_reference --checkpoint "$RUNNER_TEMP/eod-checkpoint/contract-reference.json"
       - name: Keep recent Upstox close smiles for the chart
         run: node scripts/retain_smiles.cjs "$RUNNER_TEMP/eod-checkpoint/smile-history.json"
       - name: Verify the Research-only Pages artifact
@@ -197,8 +199,6 @@ jobs:
           test ! -e docs/paper-ledger.json
           test ! -e docs/paper-risk-history.json
           python -c "import json; from pathlib import Path; assert 'ledger' not in json.loads(Path('docs/live_state.json').read_bytes())"
-      - name: Check option identities independently of chain prices
-        run: python -m scripts.contract_reference
       - name: Record published dashboard digest
         id: state_digest
         working-directory: docs
@@ -271,12 +271,22 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Require the current source and prevent stale release reruns
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/master | cut -f1)" = "$GITHUB_SHA"
+          prior=$(gh api "repos/$GITHUB_REPOSITORY/commits/public-site" --jq .commit.message)
+          [[ "$prior" =~ ^Public\ Pages\ build\ ([0-9]+)\ from\ [0-9a-f]{40}$ ]]
+          test "${BASH_REMATCH[1]}" -le "$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Deploy website
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
@@ -338,6 +348,7 @@ jobs:
         run: python3 -m scripts.independent_pages "$RUNNER_TEMP/website-input/artifact.tar" "$SEALED" "$RUNNER_TEMP/website-copy"
       - name: Replace only the disposable public build pointer
         env:
+          SEALED: ${{ needs.build.outputs.manifest_sha256 }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -360,3 +371,4 @@ jobs:
           fi
           git push --force-with-lease="refs/heads/public-site:$prev" origin HEAD:refs/heads/public-site
           test "$(git ls-remote origin refs/heads/public-site | cut -f1)" = "$(git rev-parse HEAD)"
+          echo "VL_RELEASE $GITHUB_RUN_ID $GITHUB_SHA $(git rev-parse HEAD) $SEALED $(sha256sum release.sha256 | cut -d' ' -f1)"

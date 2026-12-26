@@ -298,11 +298,11 @@ function pilotState_(props, action) {
 function saveSessionCapture_(props, session, started) {
   let folder;
   try { folder = pilotFolder_(props); } catch (_) { throw new Error('Capture folder unavailable or sharing mismatch'); }
-  const report = pilotSnapshot_(session,props);
+  const report = pilotSnapshot_(session,props,started);
   const captured = Date.parse(report.retrieved_at);
   const closes = Object.entries(session.exchanges || {}).filter(([,w]) => started >= w.end && captured < w.end+60000);
   const close = started >= session.end;
-  if (captured >= session.end + (close ? 60000 : 0) || captured - started > 55000) throw new Error('Capture exceeded observation window');
+  const exceeded = captured >= session.end + (close ? 60000 : 0) || captured - started > 55000;
   const observed = report.records.concat(report.option_only?.records || []).filter(r => r.label !== 'quotes');
   const timed = reportsAt => observed.length > 0 && observed.every(r =>
     Math.floor(Date.parse(r.chain_retrieved_at)/60000) === Math.floor(reportsAt/60000));
@@ -322,6 +322,11 @@ function saveSessionCapture_(props, session, started) {
   try {
     receipt = writePilotArchive_(props, folder, name, blob);
   } catch (_) { throw new Error('Capture archive write incomplete'); }
+  if (report.archive_only?.records.some(r=>r.reason==='broker_authorization'))
+    throw new Error('UPSTOX_TOKEN authorization failed');
+  if (report.archive_only?.records.some(r=>r.reason==='quote_transport'))
+    throw new Error('Broker quote transport failed');
+  if (exceeded) throw new Error('Capture exceeded observation window');
   const spotSymbols = Object.keys(report.catalogue.indices);
   const optionOnly = Object.keys(report.option_only?.indices || {});
   const symbols = spotSymbols.concat(optionOnly);
@@ -645,6 +650,7 @@ function captureSessionWorker_(props, started) {
     else if (reason.includes('archive write')) category = 'archive_write';
     else if (/HTTP (401|403)|UPSTOX_TOKEN/.test(reason)) category = 'broker_authorization';
     else if (reason.includes('HTTP 429')) category = 'broker_throttled';
+    else if (reason==='Broker quote transport failed') category = 'broker_unavailable';
     else if (/HTTP 5\d\d/.test(reason)) category = 'broker_unavailable';
     else if (/market\/timings|market timings/.test(reason)) category = 'market_timings';
     else if (reason.includes('fresh index quote')) category = 'stale_quotes';
@@ -670,14 +676,15 @@ function pilotTrade_(quote, stamp) {
   return {ltp:quote.last_price, last_trade_time:quote.last_trade_time};
 }
 
-function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()) {
-  const indices = {}, chains = [], started = Date.now();
+function pilotSnapshot_(session, props = PropertiesService.getScriptProperties(), invocation = Date.now()) {
+  const indices = {}, chains = [], cutoffs = {}, started = Date.now();
   for (const [sym, scope] of Object.entries(pilotCatalogue_(session.day,props).indices)) {
     const window = session.exchanges?.[sym === 'SENSEX' ? 'BFO' : 'NFO'] || (!session.exchanges && session);
     if (!pilotPeriod_(window,started)) continue;
     // BSE 20261125-25 and NSE/FAOP/77356: expiring contracts stop before the segment closes.
     const regular = window.start === Date.parse(session.day+'T09:15:00+05:30');
     const cutoff = regular && session.day >= '2026-12-07' ? Math.min(window.end,Date.parse(session.day+'T15:30:00+05:30')) : window.end;
+    cutoffs[sym] = cutoff;
     const dates = scope.option_expiries.filter(d => d > session.day || (d === session.day && started < cutoff));
     if (!dates.length) continue;
     indices[sym] = {...scope, option_expiries:dates, contracts:Object.fromEntries(dates.map(d=>[d,scope.contracts[d]])),
@@ -756,7 +763,14 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
     batch.push(key);
   }
   if (batch.length) batches.push(batch);
-  const blocks = brokerBatch_(batches.map(group => ({path:'market-quote/quotes', params:{instrument_key:group.join(',')}})), true, props);
+  let blocks;
+  try {
+    blocks = brokerBatch_(batches.map(group => ({path:'market-quote/quotes', params:{instrument_key:group.join(',')}})), true, props);
+  } catch (error) {
+    blocks = [];
+    const denied = /^(Broker HTTP (401|403)|Set UPSTOX_TOKEN in this project)$/.test(String(error?.message || ''));
+    for (const sym of Object.keys(indices)) invalid.set(sym,denied ? 'broker_authorization' : 'quote_transport');
+  }
   const quotes = Object.assign({}, ...blocks);
   const byKey = new Map();
   for (const q of Object.values(quotes)) {
@@ -766,11 +780,33 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
   const stamp = new Date().toISOString();
   const now = Date.parse(stamp);
   const optionOnly = {indices:{}, records:[]};
+  const raw = {indices:{}, records:[]};
+  // Enforce the same cutoff by actual receipt time, including the exact millisecond.
+  // Keep any later expiries eligible without exposing the expired contract.
+  records = records.filter(rec => {
+    if (!rec) return false;
+    const [sym,expiry] = rec.label.split('|');
+    if (expiry !== session.day || Date.parse(chainStamp) < cutoffs[sym]) return true;
+    const scope = indices[sym];
+    raw.indices[sym] = scope;
+    raw.records.push({label:rec.label, chain_retrieved_at:chainStamp, retrieved_at:stamp,
+      reason:'expiry_cutoff', data:rec.data});
+    const dates = scope.option_expiries.filter(d=>d!==expiry);
+    if (dates.length) {
+      indices[sym] = {...scope, option_expiries:dates, contracts:Object.fromEntries(dates.map(d=>[d,scope.contracts[d]])),
+        futures:scope.futures.filter(f=>f.expiry!==expiry)};
+    } else {
+      delete indices[sym];
+    }
+    return false;
+  });
   for (const sym of Object.keys(indices)) {
     const q = byKey.get(PILOT_INDEX[sym]);
     const age = now - timestampMillis_(q?.timestamp);
     const end = pilotPeriod_(session.exchanges?.[sym==='SENSEX'?'BFO':'NFO'] ?? session,started).end;
-    if ((started < end && now >= end) || now >= end+60000) invalid.set(sym,'session_boundary');
+    // Reject a crossed window before quote enrichment mutates the received chains.
+    if ((started < end && now >= end) || now >= end+60000 || now-invocation > 55000 ||
+        (invocation < session.end && now >= session.end)) invalid.set(sym,'session_boundary');
     if (invalid.has(sym) || (q?.last_price > 0 && age >= 0 && age <= 120000)) continue;
     // The cash index can stop ticking while its options are still trading.
     // Keep independently timestamped option prices out of spot-based signals.
@@ -806,11 +842,11 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
   }
   // Keep the broker chain and its receipt even when that symbol cannot be published.
   // Existing replay and health readers only consume records and option_only.
-  const archiveOnly = {indices:{}, records:[]};
+  const archiveOnly = raw;
   for (const [sym, reason] of invalid) {
     for (const rec of records) {
       if (!rec?.label.startsWith(sym+'|')) continue;
-      archiveOnly.indices[sym] = indices[sym];
+      if (!archiveOnly.indices[sym]) archiveOnly.indices[sym] = indices[sym];
       archiveOnly.records.push({label:rec.label, chain_retrieved_at:rec.chain_retrieved_at,
         retrieved_at:stamp, reason, data:rec.data});
     }

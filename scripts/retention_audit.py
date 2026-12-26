@@ -201,7 +201,7 @@ def predecessor(path, target, prior):
         check(t.tzinfo and plan(t.astimezone(IST), BEFORE) == ('before', target))
         times.append(t)
     check(times[0] <= times[1] and not doc.get('alerts'))
-    return doc['indices']
+    return doc
 
 
 def evidence(report):
@@ -223,27 +223,54 @@ def evidence(report):
         return 'review_required'
     # The two lanes can remove at most 2*38 and 3*14 temporary rows per
     # invocation. Analytics may be partial or sampled. Never extrapolate.
-    requests = metrics.get('retentionRequests')
-    written = metrics.get('d1RowsWritten')
+    cleanup = metrics.get('cleanup')
+    if (not isinstance(cleanup, dict) or cleanup.get('open') != expected+'T19:00:00Z'
+            or cleanup.get('close') != expected+'T23:00:00Z'):
+        return 'usage_unverified'
+    counters = ('workerRequests', 'retentionRequests', 'continuityRequests')
+    for period in (metrics, cleanup):
+        if any(type(period.get(k)) is not int or not 0 < period[k] < 80_000 for k in counters):
+            return 'execution_unverified'
+        if period['workerRequests'] < period['retentionRequests'] + period['continuityRequests']:
+            return 'execution_unverified'
+        for worker in ('retention', 'continuity'):
+            errors = period.get(worker+'Errors')
+            cpu = period.get(worker+'CpuP99Us')
+            if type(errors) is not int or errors != 0 or type(cpu) not in (int, float) or not 0 <= cpu < 10_000:
+                return 'execution_unverified'
+    # Requests belonging to all other Workers must also fit the daily total.
+    if (any(cleanup[k] > metrics[k] for k in counters)
+            or metrics['workerRequests'] - cleanup['workerRequests'] <
+            sum(metrics[k] - cleanup[k] for k in counters[1:])):
+        return 'execution_unverified'
     removed = report.get('removed', {})
-    if (type(requests) is not int or requests <= 0 or metrics.get('retentionErrors') != 0
-            or set(removed) != {s for s, state in outcomes.items() if state == 'removed'}
+    if (set(removed) != {s for s, state in outcomes.items() if state == 'removed'}
             or any(type(n) is not int or n <= 0 for n in removed.values())):
         return 'execution_unverified'
-    if type(written) is not int or written < sum(removed.values()):
-        return 'usage_unverified'
+    visits = readbacks = 0
     for lane, limit in ((('NIFTY', 'SENSEX'), 76), (('BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY'), 42)):
-        minimum = sum((removed.get(sym, 0) + limit - 1) // limit for sym in lane)
-        if minimum > min(240, requests):
+        # Lanes alternate symbols. The last required visit cannot skip intervening turns.
+        minimum = max((len(lane)*((removed[sym]-1)//limit) + i
+                       for i, sym in enumerate(lane, 1) if sym in removed), default=0)
+        if minimum > min(240, cleanup['retentionRequests']):
             return 'execution_unverified'
-    if type(metrics.get('workerRequests')) is not int or metrics['workerRequests'] < requests:
+        visits += minimum
+        readbacks += sum((removed.get(sym, 0) + limit - 1)//limit for sym in lane)
+    deletions = sum(removed.values())
+    if cleanup['continuityRequests'] < readbacks:
         return 'execution_unverified'
-    if metrics.get('continuityErrors') != 0:
-        return 'review_required'
+    # The baseline and cleanup run on the same UTC day. Each deletion needs
+    # a staging read. Each confirmed lane visit claims, saves and unlocks.
+    baseline = report.get('baselineReads')
+    reads, written = metrics.get('d1RowsRead'), metrics.get('d1RowsWritten')
+    if (type(baseline) is not int or not deletions <= baseline <= 50_000
+            or type(reads) is not int or not baseline + deletions <= reads < 4_000_000
+            or type(written) is not int or not deletions + 3*visits <= written < 80_000):
+        return 'usage_unverified'
     return 'removal_and_usage_verified'
 
 
-def observe(now, cron, reader, snapshot, usage, base=None):
+def observe(now, cron, reader, snapshot, usage, base=None, *, baseline_reads=None):
     phase, target = plan(now, cron)
     if phase == 'inventory':
         # Weekend dates may have a special session. Decline the manual probe
@@ -258,6 +285,8 @@ def observe(now, cron, reader, snapshot, usage, base=None):
             errors.append('No unique evening baseline')
     report = dict(schema=1, phase=phase, target=target.isoformat(), started=now.isoformat(),
                   storage=reader.storage, indices={}, outcomes={}, removed={})
+    if phase == 'after':
+        report['baselineReads'] = baseline_reads
     if reader.storage['largestBytes'] >= 400_000_000 or reader.storage['allocatedBytes'] >= 4_000_000_000:
         errors.append('Storage above the 80 percent warning level')
     for symbol in SYMBOLS:
@@ -352,7 +381,8 @@ def run():
         # Both the day-two inventory and the evening baseline predate cleanup.
         return snapshot(read, symbol, day, before=phase in ("inventory", "before"))
 
-    result = observe(now, cron, Reader(), inspect, usage, base)
+    result = observe(now, cron, Reader(), inspect, usage, base['indices'] if base else None,
+                     baseline_reads=base.get('probe', {}).get('rowsRead') if base else None)
     if target.isoformat() == REVIEW_DATE:
         result['protectedContent'] = 'row-sha256-v1'
         if phase == 'after':
@@ -378,10 +408,11 @@ def run():
         print(f"Account usage evidence is {result['usage']['status']} for {result['usage']['day']} UTC.", file=out)
         print(f"Allocated bytes across ten stores · {result['storage']['allocatedBytes']}", file=out)
         if result['usage']['status'] != 'unavailable':
-            for k in ('workerRequests', 'd1RowsRead', 'd1RowsWritten', 'retentionRequests',
-                      'retentionErrors', 'retentionCpuP99Us', 'continuityErrors', 'continuityCpuP99Us'):
-                value = result['usage'][k]
-                print(f"- {k} · {value if value is not None else 'unknown'}", file=out)
+            for label, counters in (('Full UTC day', result['usage']), ('19:00–23:00 UTC', result['usage']['cleanup'])):
+                print(f"\n{label}", file=out)
+                for k, value in counters.items():
+                    if k.endswith(('Requests', 'Errors', 'CpuP99Us')) or k in ('d1RowsRead', 'd1RowsWritten'):
+                        print(f"- {k} · {value if value is not None else 'unknown'}", file=out)
         for alert in result['alerts']:
             print(f'- {alert}', file=out)
         for warning in result['warnings']:

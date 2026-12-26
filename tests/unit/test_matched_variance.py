@@ -50,6 +50,34 @@ def test_reject_truncated_training_and_incomplete_targets():
             m.score_origin(df, df.Date[754], targets)
 
 
+def test_calendar_at_origin_precedes_horizon_and_realized_dates():
+    target = "2027-01-27"
+    dates = m.sessions("2023-01-01", target)
+    p = 100 + np.cos(np.arange(len(dates)) / 7)
+    df = pd.DataFrame(dict(Date=pd.to_datetime(dates), Open=p, High=p+1, Low=p-1, Close=p))
+    seen = []
+
+    def predictor(frame, horizons):
+        seen.append(horizons)
+        return dict(through=str(frame.index[-1].date()), **m._training_receipt(frame),
+                    returns=750, forecasts={h: dict(EGARCH=.01, GARCH=.01, HV30=.01) for h in horizons})
+
+    # Both circulars are dated the 22nd, with no time of publication.
+    for targets in ([target], ["2026-12-24", target]):
+        with pytest.raises(ValueError, match="calendar unavailable at forecast origin"):
+            m.score_origin(df, "2026-12-22", targets, predictor)
+    assert not seen
+    result = m.score_origin(df, "2026-12-23", [target, "2026-12-24"], predictor)
+    assert seen == [[23, 1]]
+    assert result["calendar"] == dict(as_of="2026-12-23", sourced_through_year=2027,
+                                      revision=m.CALENDAR_REVISION)
+    assert result["scores"][1]["realized_dates"] == ["2026-12-24"]
+    score = result["scores"][23]
+    assert score["target"] == target
+    assert score["realized_dates"] == list(df.Date.dt.strftime("%Y-%m-%d").tail(23))
+    assert "2027-01-26" not in score["realized_dates"]
+
+
 def test_intraday_cutoff_cannot_consume_the_same_evening_close():
     df = sample()
     origin, end = df.Date[754], df.Date[755]

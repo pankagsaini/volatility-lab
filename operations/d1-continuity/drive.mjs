@@ -12,7 +12,7 @@ export class TemporaryDriveError extends Error {
 export class DriveFailure extends Error {
   constructor(stage,message){super(message);this.stage=stage;}
 }
-export async function authorize(secret,request=(url,init)=>fetch(url,init)) {
+export async function authorize(secret,request=(url,init)=>fetch(url,init),{readback=false}={}) {
   const {folder,client_id,client_secret,refresh_token}=JSON.parse(secret);
   check(/^[\w-]{12,128}$/.test(folder),'Bad folder');
   const r=await request('https://oauth2.googleapis.com/token',{method:'POST',redirect:'manual',
@@ -26,7 +26,7 @@ export async function authorize(secret,request=(url,init)=>fetch(url,init)) {
     'Unexpected Drive permission');
   const auth={folder,token:session.access_token};
   const info=await drive(auth,'/drive/v3/files/'+folder+'?fields=trashed,ownedByMe,shared,appProperties',{},request);
-  check(info.shared===false&&info.ownedByMe===true&&!info.trashed&&info.appProperties?.lab==='vl-d1-v1','Folder privacy');
+  check(info.shared===false&&info.ownedByMe===true&&(readback?info.trashed===false:!info.trashed)&&info.appProperties?.lab==='vl-d1-v1','Folder privacy');
   return auth;
 }
 async function drive(auth,path,init={},request=(url,init)=>fetch(url,init)) {

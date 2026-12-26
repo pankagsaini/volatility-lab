@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 
 from volatility_lab.core.conventions import TRADING_SESSIONS_PER_YEAR
+from volatility_lab.core.market_calendar import CALENDAR_REVISION, sourced_year_at
 from volatility_lab.core.vol_lib import validate_ohlc
 from volatility_lab.forecasting.egarch import TRAINING_RETURNS, fit_egarch
 from volatility_lab.forecasting.expiry_forecast import _completed_history, _training_receipt, sessions
@@ -55,18 +56,24 @@ def predict(training, horizons):
 
 
 def score_origin(frame, origin, targets, predictor=predict):
-    """Use the exchange clock to count sessions. No interpolation of a missing close."""
+    """Score only targets with a sourced session count at the origin close."""
     data = _daily(frame)
     start = _session_date(origin)
     ends = [_session_date(d) for d in targets]
     if not ends or len(ends) != len(set(ends)) or start not in data.index.date:
         raise ValueError("Invalid evaluation dates")
+    # The later evaluation tape must never reveal a holiday to the predictor.
+    # This matched study has no estimated-horizon cohort.
+    sourced_year = sourced_year_at(start)
+    if max(ends).year > sourced_year:
+        raise ValueError("Target calendar unavailable at forecast origin")
     dates = sessions(start, max(ends))
     if not dates or start != dates[0] or any(e not in dates[1:] for e in ends):
         raise ValueError("Require dated future sessions")
     horizons = [dates.index(d) for d in ends]
     future = data.loc[str(start):str(max(ends))]
-    if list(future.index.date) != dates:
+    realized_dates = list(future.index.date)
+    if realized_dates != dates:
         raise ValueError("Missing evaluation session")
     training = data.loc[:str(start)].tail(TRAINING_RETURNS + 1).copy()
     if len(training) != TRAINING_RETURNS + 1:
@@ -87,6 +94,8 @@ def score_origin(frame, origin, targets, predictor=predict):
     scores = {}
     for h, target in zip(horizons, ends):
         y = float(squares[:h].mean())
-        scores[h] = dict(target=str(target), realized=y, qlike={
+        scores[h] = dict(target=str(target), realized_dates=[str(d) for d in realized_dates[1:h+1]],
+                         realized=y, qlike={
             k: float(np.log(v) + y/v) for k, v in result["forecasts"][h].items()})
-    return {**result, "scores": scores}
+    calendar = dict(as_of=str(start), sourced_through_year=sourced_year, revision=CALENDAR_REVISION)
+    return {**result, "calendar": calendar, "scores": scores}

@@ -87,7 +87,7 @@ def observations(day, symbol, recovery):
         audit.check(row["symbol"] == symbol and audit.as_time(at).date().isoformat() == day and
                     audit.minute(audit.as_time(at)) == t and t <= row["requested_ms"] <= at and expiry >= day)
         if row["kind"] == "chain":
-            identity, valid = audit.inspect_chain(symbol, expiry, row["chain"])
+            identity, valid = audit.inspect_chain(symbol, expiry, row["chain"], day=day)
             center = next(r for r in row["chain"] if r["strike_price"] == identity[0])
             sides = [center[k]["option_greeks"].get("iv") for k in audit.SIDES]
         else:

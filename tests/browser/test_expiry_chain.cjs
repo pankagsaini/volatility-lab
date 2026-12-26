@@ -68,4 +68,32 @@ const data=minuteSeries([[open+2000,25250,16],[open+1000,25200,11],[open+125000,
   open,open+300000,open+242000);
 assert.deepEqual(Array.from(data,p=>p.y),[16,null,null,19,null]);
 assert.equal(data[0].k,25250);
+{
+  const ids={};
+  for (const n of rec.data) for (const [leg,side] of [['call_options','CE'],['put_options','PE']])
+    ids[n[leg].instrument_key]=['NIFTY',day,n.strike_price,side];
+  const source=fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8');
+  const api=reference=>vm.runInNewContext(source.replace('const contractReference = null;',
+    'const contractReference = '+JSON.stringify(reference)+';')+';ExpiryChain');
+  const dated=api({day,ids}), test=structuredClone(rec);
+  for (const r of test.data) r.underlying_spot_price=25280.4;
+  const thin={...test,data:test.data.filter(r=>r.strike_price%100===50)};
+  const read=(desk,r=test,counts)=>desk.capture(r,'NIFTY',day,iso(open+8000),true,counts);
+  assert.equal(read(dated).atm,25300);
+  assert.equal(read(dated,rec).atm,25250);
+  assert.equal(read(dated,thin),null);
+  assert.equal(read(api({day:'2026-12-09',ids})),null,'Do not apply a later listing');
+  assert.equal(read(api({day:'2026-12-07',ids})).atm,25300,'A continuing listing survives a delayed morning refresh');
+  assert.equal(read(api({day:'2026-12-07',ids}),thin),null);
+  assert.equal(read(api({day:'2026-12-09',ids:{},previous:{[day]:ids}})).atm,25300);
+  const coarse=api({day,ids:Object.fromEntries(Object.entries(ids).filter(([,r])=>r[2]%100===50))});
+  assert.equal(read(coarse,thin).atm,25250);
+  const a=test.data.find(n=>n.strike_price===25300), b=test.data.find(n=>n.strike_price===25350);
+  assert.equal(read(dated,test,dated.legCounts([...test.data,a])).iv,null);
+  [a.call_options,b.call_options]=[b.call_options,a.call_options];
+  assert.equal(read(dated).iv,null);
+  assert.deepEqual(Array.from(read(dated).rows[10].put),[17,10.5,0,-3.2,-.5,0]);
+}
 console.log('Expiry IV verified: minute gaps, moving ATM, identity, broker fields and 21-strike window.');
+
+require('./test_archive_retry.cjs');

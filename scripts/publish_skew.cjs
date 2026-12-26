@@ -20,24 +20,31 @@ function session(now) {
   return {day,open:zero+h.startMins*minute,end:zero+h.endMins*minute,now};
 }
 
-function summarize(grid,expiry,symbol,at) {
+function summarize(grid,expiry,symbol,at,reference,counts) {
   check(Array.isArray(grid)&&grid.length>0&&grid.length<=4000);
+  const day=ist(at).slice(0,10);
+  check(ExpiryChain.activeIds(day,reference),'option directory');
+  counts ??= ExpiryChain.legCounts(grid);
   const spot=grid[0].underlying_spot_price;
   check(Number.isFinite(spot)&&spot>0);
   const keys=new Set(), strikes=new Set();
   const chain=grid.map(row=>{
-    const k=row.strike_price, c=row.call_options, p=row.put_options;
+    const k=row.strike_price;
     check(row.expiry===expiry&&row.underlying_key===ExpiryChain.keys[symbol]&&
       row.underlying_spot_price===spot&&Number.isFinite(k)&&k>0&&!strikes.has(k));
     strikes.add(k);
-    for(const id of [c?.instrument_key,p?.instrument_key])if(id){
+    for(const id of [row.call_options?.instrument_key,row.put_options?.instrument_key])if(id){
       check(typeof id==='string'&&!keys.has(id)); keys.add(id);
     }
+    const c=ExpiryChain.checkedLeg(row,'CE',symbol,expiry,day,counts,reference);
+    const p=ExpiryChain.checkedLeg(row,'PE',symbol,expiry,day,counts,reference);
     return {k,cKey:c?.instrument_key,pKey:p?.instrument_key,uCallIv:c?.option_greeks?.iv,
       uPutIv:p?.option_greeks?.iv,uCallDelta:c?.option_greeks?.delta,uPutDelta:p?.option_greeks?.delta};
   }).sort((a,b)=>a.k-b.k);
-  const atm=chain[ExpiryChain.atmIndex(chain.map(n=>n.k),spot)]?.k;
-  const {marks}=DeskSurface.reading({spot,atm,chain},true);
+  const atm=chain[ExpiryChain.atmIndex(chain.map(n=>n.k),spot,symbol,expiry,day,reference)]?.k;
+  if (!atm) return null;
+  const listedStrikes=ExpiryChain.listedStrikes(symbol,expiry,day,reference);
+  const {marks}=DeskSurface.reading({spot,atm,chain,listedStrikes},true);
   if(!marks[2])return null;
   return [expiry,at,atm,marks.some(m=>m?.interpolated),Array.from(marks,m=>m?.iv??null)];
 }
@@ -51,6 +58,7 @@ function unpack(raw,{symbol,start,digest,size},clock) {
     h.times[0]===start&&[1,2].includes(h.times.length)&&h.times.every((t,i)=>t===start+i*minute&&t<=clock.end)&&
     Array.isArray(h.dates)&&h.dates.length<=12&&Array.isArray(h.entries)&&h.entries.length<=64,'block identity');
   let offset=0;
+  const chains=[], counts=new Map();
   for(const r of h.entries) {
     const t=r.minute, at=r.received_ms;
     check(r.symbol===symbol&&h.times.includes(t)&&Number.isSafeInteger(r.requested_ms)&&Number.isSafeInteger(at)&&
@@ -61,12 +69,21 @@ function unpack(raw,{symbol,start,digest,size},clock) {
     const key=t+'|'+r.expiry;
     check(r.kind==='chain'&&h.dates.includes(r.expiry)&&!seen.has(key),'block member');
     seen.add(key);
-    if(r.expiry<=h.day||t>=clock.end)continue;
+    if(t>=clock.end)continue;
     const grid=JSON.parse(gunzipSync(data.subarray(r.offset,offset),{maxOutputLength:8000000}));
-    const item=summarize(grid,r.expiry,symbol,at);
-    if(item)items.push(item);
+    check(Array.isArray(grid)&&grid.length>0&&grid.length<=4000);
+    if(!counts.has(t))counts.set(t,new Map());
+    for(const [key,n] of ExpiryChain.legCounts(grid)){
+      const receipt=counts.get(t);
+      receipt.set(key,(receipt.get(key)||0)+n);
+    }
+    if(r.expiry>h.day)chains.push({grid,r});
   }
   check(offset===data.length);
+  for(const {grid,r} of chains) {
+    const item=summarize(grid,r.expiry,symbol,r.received_ms,clock.reference,counts.get(r.minute));
+    if(item)items.push(item);
+  }
   return [symbol,start,items];
 }
 
@@ -302,6 +319,9 @@ async function run(mode) {
     return write(data,base,clock);
   }
   check(mode==='read');
+  check(env.VL_CONTRACT_REFERENCE && fs.existsSync(env.VL_CONTRACT_REFERENCE),'option directory');
+  clock.reference=JSON.parse(fs.readFileSync(env.VL_CONTRACT_REFERENCE,'utf8'));
+  check(ExpiryChain.activeIds(clock.day,clock.reference),'option directory');
   const {base,data:prior}=previous(clock.day);
   const {files,get}=await drive(clock.day);
   const data=await collect(files,clock,prior,get);

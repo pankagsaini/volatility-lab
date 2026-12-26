@@ -10,13 +10,38 @@ const ExpiryChain = (() => {
   // Filled once per Pages build from independent Upstox instrument files.
   // This never uses a chain to certify its own expiry.
   const contractReference = null;
-  function matchesContract(leg,symbol,expiry,strike,side,day) {
+  // Never use a later listing to reconstruct an earlier receipt. Previous
+  // sessions are carried only while their dated snapshots are still served.
+  function datedIds(day,reference=contractReference) {
+    return reference && (reference.day===day ? reference.ids : reference.previous?.[day]);
+  }
+  function activeIds(day,reference=contractReference) {
+    return datedIds(day,reference) || (reference && day>reference.day ? reference.ids : null);
+  }
+  const directories=new WeakMap();
+  function listedStrikes(symbol,expiry,day,reference=contractReference) {
+    const ids=activeIds(day,reference);
+    if (!ids) return null;
+    if (!directories.has(ids)) {
+      const listings=new Map();
+      for (const [s,e,k] of Object.values(ids)) {
+        const name=s+'|'+e;
+        if (!listings.has(name)) listings.set(name,new Set());
+        listings.get(name).add(k);
+      }
+      for (const [name,ks] of listings) listings.set(name,[...ks].sort((a,b)=>a-b));
+      directories.set(ids,listings);
+    }
+    return directories.get(ids).get(symbol+'|'+expiry);
+  }
+  function matchesContract(leg,symbol,expiry,strike,side,day,reference=contractReference) {
     if (!leg || (leg.instrument_type!=null && leg.instrument_type!==side) ||
         (leg.expiry!=null && leg.expiry!==expiry) ||
         (leg.strike_price!=null && leg.strike_price!==strike) ||
         (leg.underlying_key!=null && leg.underlying_key!==keys[symbol])) return false;
-    if (!contractReference || (day<contractReference.day && expiry<contractReference.day)) return true;
-    const match=contractReference.ids[leg.instrument_key];
+    if (!reference) return true;
+    const ids=activeIds(day,reference);
+    const match=ids?.[leg.instrument_key];
     // A delayed directory can still verify continuing listings. A missing
     // or recycled ID needs a new directory before it can support an IV.
     if (!Array.isArray(match) || match[1]<day) return false;
@@ -30,7 +55,25 @@ const ExpiryChain = (() => {
   }
   // Sorted, unique strikes. A hole around spot must not silently move ATM
   // to another contract. An exact strike needs no interpolation or bracket.
-  function atmIndex(strikes, spot) {
+  function atmIndex(strikes,spot,symbol,expiry,day,reference=contractReference) {
+    if (!positive(spot) || strikes.some((k,i)=>!positive(k) || i && k<=strikes[i-1])) return -1;
+    if (reference) {
+      // An evenly thinned chain can look continuous. Only the dated listing
+      // determines the nearest strike, including legitimately coarse grids.
+      const grid=listedStrikes(symbol,expiry,day,reference);
+      if (!grid || spot<grid[0] || spot>grid.at(-1)) return -1;
+      const hi=grid.findIndex(k=>k>=spot);
+      const expected=hi && spot-grid[hi-1]<=grid[hi]-spot ? grid[hi-1] : grid[hi];
+      // A page left open overnight may corroborate a continuing listing
+      // only if the received chain independently agrees on the same ATM.
+      // A new strike or expiry must wait for its own verified listing.
+      const i=strikes.indexOf(expected);
+      if (i<0 || strikes.some(k=>Math.abs(k-spot)<Math.abs(expected-spot) ||
+          (k<expected && Math.abs(k-spot)===Math.abs(expected-spot)))) return -1;
+      if (day>reference.day && atmIndex(strikes,spot,symbol,expiry,day,null)!==i) return -1;
+      return i;
+    }
+    // Legacy archive reads without a directory retain the bracket checks.
     const hi = strikes.findIndex(k => k >= spot);
     if (hi < 0 || strikes[hi] === spot) return hi;
     if (!hi) return -1;
@@ -57,7 +100,7 @@ const ExpiryChain = (() => {
   // Both the archive reader and the live desk require unique keys on the right exchange.
   function legCounts(rows) {
     const counts = new Map();
-    for (const row of rows) for (const leg of [row.call_options,row.put_options]) {
+    for (const row of rows) for (const leg of [row?.call_options,row?.put_options]) {
       const key = leg?.instrument_key;
       if (typeof key === 'string') counts.set(key, (counts.get(key) || 0) + 1);
     }
@@ -67,7 +110,12 @@ const ExpiryChain = (() => {
     const segment = symbol === 'SENSEX' ? 'BSE_FO|' : 'NSE_FO|';
     return counts.get(token) === 1 && token.startsWith(segment) && /^[^|\s]+$/.test(token.slice(segment.length));
   }
-  function capture(rec, symbol, day, asOf, displayQuality=false) {
+  function checkedLeg(row,side,symbol,expiry,day,counts,reference=contractReference) {
+    const leg=side==='CE' ? row.call_options : row.put_options;
+    return validLegKey(leg?.instrument_key,symbol,counts) &&
+      matchesContract(leg,symbol,expiry,row.strike_price,side,day,reference) ? leg : null;
+  }
+  function capture(rec, symbol, day, asOf, displayQuality=false,receiptCounts) {
     if (!keys[symbol] || rec?.label !== symbol + '|' + day || !Array.isArray(rec.data) || !rec.data.length) return null;
     const at = Date.parse(rec.chain_retrieved_at || rec.retrieved_at);
     const reportAt = Date.parse(asOf);
@@ -78,12 +126,13 @@ const ExpiryChain = (() => {
     if (chain.some((r,i) => r.expiry !== day || r.underlying_key !== keys[symbol] ||
         r.underlying_spot_price !== spot ||
         !positive(r.strike_price) || (i && r.strike_price === chain[i-1].strike_price))) return null;
-    const center = atmIndex(chain.map(r => r.strike_price), spot);
+    const center = atmIndex(chain.map(r => r.strike_price),spot,symbol,day,day);
     if (center < 0) return null;
     const atm = chain[center].strike_price;
+    const counts = receiptCounts || legCounts(chain);
     const checked = chain.slice(Math.max(0,center-10),center+11).map(r => ({...r,
-      call_options:matchesContract(r.call_options,symbol,day,r.strike_price,'CE',day)?r.call_options:null,
-      put_options:matchesContract(r.put_options,symbol,day,r.strike_price,'PE',day)?r.put_options:null
+      call_options:checkedLeg(r,'CE',symbol,day,day,counts),
+      put_options:checkedLeg(r,'PE',symbol,day,day,counts)
     }));
     const rows = checked.map(r => ({
       k:r.strike_price, call:legValues(r.call_options), put:legValues(r.put_options),
@@ -91,10 +140,7 @@ const ExpiryChain = (() => {
       ...(displayQuality ? tradeInfo(r.put_options,'put',at) : {})
     }));
     const {call,put} = rows.find(r => r.k === atm);
-    const counts = legCounts(chain);
-    const paired = [chain[center].call_options,chain[center].put_options]
-      .every(leg => validLegKey(leg?.instrument_key,symbol,counts));
-    return {at,spot,atm,iv:paired && positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
+    return {at,spot,atm,iv:positive(call[0]) && positive(put[0]) ? (call[0]+put[0])/2 : null,rows};
   }
 
   function quoteTime(value) {
@@ -143,8 +189,12 @@ const ExpiryChain = (() => {
         if (!atm || d<Math.abs(atm.strike_price-spot.last_price) ||
             (d===Math.abs(atm.strike_price-spot.last_price) && r.strike_price<atm.strike_price)) atm=r;
       }
-      const sides = [atm.call_options,atm.put_options];
-      if (!sides.every((leg,i)=>matchesContract(leg,symbol,day,atm.strike_price,i?'PE':'CE',day))) return null;
+      if (contractReference) {
+        const grid=[...strikes].sort((a,b)=>a-b);
+        if (grid[atmIndex(grid,spot.last_price,symbol,day,day)]!==atm.strike_price) return null;
+      }
+      const counts=legCounts(report.records.flatMap(r=>Array.isArray(r.data)?r.data:[]));
+      const sides = ['CE','PE'].map(side=>checkedLeg(atm,side,symbol,day,day,counts));
       if (sides.some(o=>typeof o?.instrument_key!=='string' || !o.instrument_key.startsWith(prefix)) ||
           sides[0].instrument_key===sides[1].instrument_key) return null;
       const books = sides.map(o=>o.market_data);
@@ -402,7 +452,11 @@ const ExpiryChain = (() => {
       }
     }
     function refresh(key, state, day) {
-      if (state.busy || now()-state.checked < 60000 || (now() >= range.end && state.checked !== -Infinity)) return;
+      if (state.busy || now()-state.checked < 60000) return;
+      if (now() >= range.end && state.checked !== -Infinity) {
+        if (!state.failed || state.retriedAfterClose) return;
+        state.retriedAfterClose=true;
+      }
       state.busy=true;
       state.checked=now();
       archiveFile(day,state.symbol).then(file => {
@@ -446,5 +500,5 @@ const ExpiryChain = (() => {
       }
     }};
   }
-  return {atmIndex,legCounts,validLegKey,matchesContract,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
+  return {atmIndex,legCounts,validLegKey,matchesContract,checkedLeg,datedIds,activeIds,listedStrikes,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();

@@ -84,7 +84,7 @@ def atm_strike(strikes, spot):
     return min(grid[hi-1:hi+1], key=lambda v: (abs(v - spot), v))
 
 
-def centre_row(sym, expiry, rows):
+def centre_row(sym, expiry, rows, *, day=None):
     check(isinstance(rows, list) and rows)
     spot = rows[0]['underlying_spot_price']
     check(positive(spot))
@@ -105,12 +105,16 @@ def centre_row(sym, expiry, rows):
                   and '|' not in token[len(prefix):] and not any(c.isspace() for c in token) and token not in seen)
             seen.add(token)
         grid[k] = row
+    expected = contract_reference.listed_atm(day, sym, expiry, spot)
+    if expected is not None:
+        check(expected == min(grid, key=lambda k: (abs(k - spot), k)))
+        return grid[expected]
     return grid[atm_strike(grid, spot)]
 
 
 def inspect_chain(sym, expiry, rows, *, day=None):
     """Return actual nearest strike and side IDs. Zero IV is a quality gap, not a missing file."""
-    row = centre_row(sym, expiry, rows)
+    row = centre_row(sym, expiry, rows, day=day)
     k = row['strike_price']
     pair = [row[s] for s in SIDES]
     keys = [s['instrument_key'] for s in pair]
@@ -130,10 +134,14 @@ def check_pair(day, sym, expiry, strike, call, put):
 BAD = (KeyError, IndexError, TypeError, ValueError, AttributeError, OSError, zlib.error, EOFError, OverflowError)
 
 
-def recorded_atm(symbol, expiry, rows):
+def recorded_atm(symbol, expiry, rows, *, day=None):
     """Withhold the historical mark when its ATM cannot be reconstructed."""
     try:
-        key, _ = inspect_chain(symbol, expiry, rows)
+        # The end-of-day writer binds one exact session for its chart helpers.
+        # Offline historical readers without a directory retain their legacy checks.
+        if day is None and contract_reference.current.get() is not None:
+            day = contract_reference.current.get()["day"]
+        key, _ = inspect_chain(symbol, expiry, rows, day=day)
         return next(row for row in rows if row['strike_price'] == key[0])
     except BAD:
         return None
@@ -273,7 +281,9 @@ def validate(row, sym, full):
     for k, c, p in grid:
         check(positive(k) and k > prior and all(x is None or positive(x) for x in (c, p)))
         prior = k
-    k = atm_strike([r[0] for r in grid], row['spot'])
+    expected = contract_reference.listed_atm(as_time(key[0]).date().isoformat(), sym, key[1], row['spot'])
+    k = expected if expected is not None else atm_strike([r[0] for r in grid], row['spot'])
+    check(k == row['atm'] == min((r[0] for r in grid), key=lambda v: (abs(v-row['spot']), v)))
     center = next(r for r in grid if r[0] == k)
     check(center == [row['atm'], row['call_iv'], row['put_iv']])
     row['strikes'] = grid
@@ -673,6 +683,23 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     return findings
 
 
+def session_directory(day, now, through, windows, checkpoint):
+    """Do not mint a new verified daily receipt from an unverified first write."""
+    if not windows or (not through and minute(now-timedelta(minutes=1)) <=
+                       minute(max(periods[-1][1] for periods in windows.values()))):
+        return None
+    if day == now.date().isoformat() and not through:
+        try:
+            return contract_reference.directory(day)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, EOFError, zlib.error):
+            write_summary("::warning::Public option listing unavailable. Checking the same session's cache.")
+    reference = contract_reference.cached_directory(checkpoint, day)
+    # Prior archives predate directory retention. Never reassign today's IDs to them.
+    if not reference and day >= contract_reference.DIRECTORY_START:
+        raise ValueError("No dated option directory. Holding the recovery write and preserving original captures.")
+    return reference
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--day', type=date.fromisoformat)
@@ -681,18 +708,13 @@ def main():
     args = parser.parse_args()
     now = datetime.now(IST)
     day = args.day or (now.date()-timedelta(days=int(now.hour < 8)))
-    # Never query the live broker or use today's IDs for an earlier session.
-    # Download each public exchange file once per same-day EOD job.
-    reference = None
-    if day == now.date() and not args.through:
-        try:
-            reference = contract_reference.directory(str(day))
-        except (OSError, ValueError, KeyError, TypeError, OverflowError, EOFError, zlib.error):
-            write_summary("::warning::Independent option directory unavailable. Retaining the original archive checks.")
+    check(START <= day.isoformat() <= now.date().isoformat())
+    windows = exchange_windows(day.isoformat())
+    reference = session_directory(day.isoformat(), now, args.through, windows, os.getenv("VL_CONTRACT_REFERENCE"))
     token = contract_reference.current.set(reference)
     try:
         with TemporaryDirectory() as tmp:
-            result = run(str(day), now, Path(tmp), through=args.through)
+            result = run(str(day), now, Path(tmp), through=args.through, windows=windows)
     finally:
         contract_reference.current.reset(token)
     if result is not None:
