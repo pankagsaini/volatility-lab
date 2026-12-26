@@ -1,49 +1,44 @@
 # Volatility Lab
 
-[![CI](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml)
+**[Open Volatility Lab](https://volatilitylab.in/)** · [Use the free GitHub Pages site](https://pankagsaini.github.io/lab/)
 
-Volatility Lab is an Indian index-options research desk for NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY. It shows volatility, term structure, option chains and expiry-day data.
+Volatility Lab helps you compare what Indian index options imply about future volatility with how much the underlying index has actually moved. It covers **NIFTY, BANKNIFTY, SENSEX, FINNIFTY and MIDCPNIFTY**.
 
-[Open the desk](https://volatilitylab.in/) · [Browse by date](archive/sessions.md) · [Data catalog](archive/README.md) · [Collectors and hosting](operations/README.md) · [Automation](.github/workflows/)
+## Read the dashboard
 
-## Find your way around
+Choose an index and an expiry. Check the capture time in IST before interpreting the numbers.
 
-| If you want to… | Start here |
+| Tab | Question it answers |
 | --- | --- |
-| Understand a price, forecast or simulated trade | [Data sources and trust](handbook/data-and-trust.md) · [Backtest rules](handbook/custom-backtests.md) |
-| Find a session, its expiry coverage or its import receipt | [Data catalog](archive/README.md) |
-| Change the website or a model | [Website source](docs/) · [Python package](volatility_lab/) · [Architecture](handbook/architecture.md) |
-| Maintain the two collectors | [NIFTY and BANKNIFTY](volatility_lab/cloud/apps_script/SETUP.md) · [SENSEX, FINNIFTY and MIDCPNIFTY](volatility_lab/cloud/index_pilot/README.md) |
-| Run a data job or diagnose a missed close | [Publishing and archive commands](scripts/README.md) · [Operator runbook](handbook/operations.md) |
-| Review a past audit or reproduce a study | [Historical reviews](handbook/reviews/README.md) · [Research evidence](archive/research/) |
+| **Volatility** | How does at-the-money implied volatility (IV) compare with historical volatility and its own recent range? |
+| **Term structure** | How does IV compare with forecast volatility at each expiry? |
+| **Smile** | How does IV differ between comparable puts and calls? How unusual is the current skew? |
+| **Expiry day (0DTE)** | How has IV moved on the day the contract expires? What do nearby strikes show? |
 
-GitHub Pages publishes Research from `master`. A [coverage audit](.github/workflows/session-archive.yml) checks both Drive archives and records missing minutes on the [session-data branch](https://github.com/pankagsaini/volatility-lab/tree/backtest-session-data).
+## Where the numbers come from
 
-## Run locally
+Cloudflare collects Upstox quotes every minute during market hours. Two Google Apps Script collectors provide independent backup captures from the same broker. Both websites use the same feed.
 
-With Node.js and npm installed, preview the website from the repository root.
+The timestamp shows when the data was captured. After hours, the dashboard can show the last verified close. Gaps remain visible when a quote cannot be verified. Model forecasts and historical observations are labelled separately.
+
+[Data sources and calculation rules](handbook/data-and-trust.md) · [Recorded sessions](archive/sessions.md) · [Data catalog](archive/README.md)
+
+## Explore the code
+
+| Area | Start here |
+| --- | --- |
+| Dashboard and charts | [Website source](docs/) · [GitHub Pages mirror](https://github.com/pankagsaini/lab) |
+| Models and data processing | [Python package](volatility_lab/) · [Architecture](handbook/architecture.md) |
+| Capture and publication | [Collectors and hosting](operations/README.md) · [Workflows](.github/workflows/) · [Runbook](handbook/operations.md) |
+| Verification | [Test suites](tests/README.md) · [Continuous integration](https://github.com/pankagsaini/volatility-lab/actions/workflows/ci.yml) |
+
+### Run locally
+
+From the repository root, use Node.js and npm to preview the dashboard.
 
 ```sh
 npm ci --ignore-scripts
 npm run dev
 ```
 
-For Python development, use Python 3.11–3.13. The following commands install the locked environment and run its health check.
-
-```sh
-python -m pip install uv==0.13.8
-uv sync --locked --extra dev --extra web
-uv run python -m volatility_lab --health
-```
-
-The health check reports missing or stale local research inputs. The operator runbook covers initializing a workstation and selecting an existing archive. Keep broker credentials in the configured private store. [Deployment guide](handbook/deployment.md) · [Operator runbook](handbook/operations.md)
-
-## Verify a change
-
-```sh
-uv run --locked --extra dev --extra web python -m pytest
-node tests/browser/test_frontend.cjs
-node tests/browser/test_pricing_policy.cjs
-```
-
-CI checks capture, pricing, the browser interface and the installed Python wheel. [Test suites](tests/README.md) · [Operator guides](handbook/README.md)
+For Python setup, data preparation and checks, see the [developer guides](handbook/README.md).
