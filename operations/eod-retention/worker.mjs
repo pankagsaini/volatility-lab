@@ -85,12 +85,16 @@ async function selected(state,raw,job,slots){
 export async function confirmArchive(service,job,receipt,parts,now){
   const {symbol,t}=job;
   const files=[receipt,...parts.map(p=>p.file)].map(({name,hash,size})=>({name,hash,size}));
-  if(now()<t||now()>=t+45000)return null;
+  const sent=now();
+  if(!Number.isSafeInteger(sent)||sent<t||sent>=t+45000)return null;
   const nonce=crypto.randomUUID();
   try{
     const proof=await service.verify({symbol,t,files,nonce});
+    // A matching nonce cannot vouch for an impossible clock. Retain the part on clock skew.
+    const received=now();
     if(proof?.t===t && proof.symbol===symbol && Number.isSafeInteger(proof.at) &&
-      proof.nonce===nonce && proof.at>=t && proof.at<t+45000 && now()<t+minute &&
+      proof.nonce===nonce && proof.at>=sent && proof.at<t+45000 &&
+      Number.isSafeInteger(received) && proof.at<=received && received<t+minute &&
       Array.isArray(proof.hashes) && files.length===proof.hashes.length &&
       files.every((file,i)=>file.hash===proof.hashes[i]))return proof;
   }catch{/* A lost or unavailable service response cannot permit a delete. */}
@@ -101,9 +105,11 @@ export async function confirmArchive(service,job,receipt,parts,now){
 // checked the entire manifest, schedule and cursor. No HTTP entry point.
 export async function comparePart(env,info,now=Date.now){
   const {symbol,day,times,file,t,cutoff,proof}=info;
-  check(proof?.t===t && proof.symbol===symbol && proof.at>=t &&
+  const started=now();
+  check(proof?.t===t && proof.symbol===symbol && Number.isSafeInteger(proof.at) &&
+    Number.isSafeInteger(started) && proof.at>=t && proof.at<=started &&
     proof.at<t+45000 && proof.hashes.slice(1).includes(file.hash),'Missing fresh archive proof');
-  check(env.MODE==='cleanup' && symbols.includes(symbol) && t<=now() && now()<t+minute &&
+  check(env.MODE==='cleanup' && symbols.includes(symbol) && started<t+minute &&
     cutoff===t-5*dayMs && day===dateIST(t-6*dayMs) && day>=firstExport);
   const db=env[symbol],cache=env['EOD_'+symbol],meter={reads:0,writes:0};
   check(cache && symbols.every(s=>cache!==env[s]));
@@ -136,7 +142,8 @@ export async function comparePart(env,info,now=Date.now){
   const count=plan.length/2;
   // Each guard and delete is a primary-key lookup. Reserve the entire
   // transaction before issuing it. Any changed or missing key aborts it.
-  check(count<=(2*width+1)*n && now()<t+minute);
+  const committing=now();
+  check(count<=(2*width+1)*n && Number.isSafeInteger(committing) && committing>=started && committing<t+minute);
   if(count){
     const result=await cache.batch(plan);
     check(result.length===plan.length);

@@ -58,6 +58,9 @@ export function driveService(files,fault=''){
     const proof=await readback(secret,bundle,(...args)=>readMedia(...args,now,fetch),now,fetch);
     if(fault==='stale')proof.t-=60000;
     if(fault==='wrongTick')proof.at=t+60000;
+    if(fault==='future')proof.at=t+3;
+    if(fault==='beforeRequest')proof.at=t+1;
+    if(fault==='fractional')proof.at=t+1.5;
     if(fault==='replay')proof.nonce=crypto.randomUUID();
     if(fault==='swapped')proof.hashes.reverse();
     if(fault==='incompleteProof')proof.hashes.pop();
@@ -69,7 +72,7 @@ export function driveService(files,fault=''){
 export async function testReadback(){
   const faults=['intact','lost_part','lost_manifest','bad_part','missing','mediaBad','shared','mismatch',
     'empty','duplicate','conflict','gone','short','overflow','redirect','throttle','more','incomplete','stale',
-    'unknownFolder','nullFolder','trashedFolder','wrongTick','swapped','incompleteProof','wrongGroup','replay'];
+    'unknownFolder','nullFolder','trashedFolder','wrongTick','future','beforeRequest','fractional','swapped','incompleteProof','wrongGroup','replay'];
   for(const fault of faults){
     const f=await fixture('NIFTY',4,9,32);
     const db=database(f.meta),stage=database(f.stage,true);
