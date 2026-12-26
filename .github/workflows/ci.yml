@@ -189,6 +189,9 @@ jobs:
       - name: Install locked browser tools
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Verify manual candle recovery inputs
+        run: node tests/operations/candle-dispatch.cjs
+
       - name: Check the browser lock for known high and critical advisories
         run: npm audit --package-lock-only --audit-level=high --ignore-scripts
 
