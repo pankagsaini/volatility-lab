@@ -64,9 +64,14 @@ def inventory(stage, access):
     for row in listing(folder["id"], f"name contains '{DAY}-'"):
         identity.check_source(stage, row, folder["id"])
         name = row["name"]
-        require(name.startswith(DAY+"-") and name not in items and row["id"] not in ids)
-        items[name] = row
+        require(row["id"] not in ids)
         ids.add(row["id"])
+        # Drive can match the day inside another dated name. Validate every
+        # returned identity, then admit only the exact leading session date.
+        if not name.startswith(DAY+"-"):
+            continue
+        require(name not in items)
+        items[name] = row
     return items
 
 
@@ -127,12 +132,22 @@ def review(items, fetch):
 
 
 def main(env):
+    step, loaded = "authorization", 0
     try:
         access = reader(env)
+        step = "inventory"
         files = inventory(env["DHAN_STAGING_FOLDER_ID"], access)
-        count, full, backups = review(files, lambda key: media(key, access))
+        step = "report and links"
+
+        def fetch(key):
+            nonlocal loaded
+            payload = media(key, access)
+            loaded += 1
+            return payload
+
+        count, full, backups = review(files, fetch)
     except Exception:
-        print("Restore verification held. No files published or changed.")
+        print(f"Restore verification held at {step} after {loaded} downloads. No files published or changed.")
         return 1
     print(f"{DAY} verified {count} linked files for five indices, {full}/1955 complete minutes, "
           f"{backups} Google fallback chains. Two original gaps preserved.")
