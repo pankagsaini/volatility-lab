@@ -3,6 +3,9 @@ const assert=require('node:assert/strict'),z=require('node:zlib'),crypto=require
 const {session,unpack,collect,plan,prepare,decode}=require('../../scripts/publish_skew.cjs');
 const day='2026-12-18',expiry='2026-12-22',symbol='NIFTY',now=Date.parse(day+'T15:00:00+05:30');
 const clock=session(now),start=clock.open, at=start+18000;
+clock.reference={day,ids:Object.fromEntries([9800,9900,10000,10100,10200].flatMap((k,i)=>[
+  ['NSE_FO|1'+i,[symbol,expiry,k,'CE']],['NSE_FO|2'+i,[symbol,expiry,k,'PE']]
+]))};
 const {due,overdue,reportAge}=require('../../scripts/publish_skew.cjs');
 const {readerForm}=require('../../scripts/publish_skew.cjs');
 const isolatedReader={VL_DRIVE_MODE:'isolated',VL_ARCHIVE_READER:JSON.stringify({
@@ -51,8 +54,8 @@ console.log('68 shared slots, overlapping triggers, missed starts, failed attemp
 function fixture(change=()=>{}){
   const grid=[9800,9900,10000,10100,10200].map((k,i)=>({
     expiry,strike_price:k,underlying_key:'NSE_INDEX|Nifty 50',underlying_spot_price:10000,
-    call_options:{instrument_key:'c'+i,option_greeks:{iv:[17,16,12,11,13][i],delta:[.9,.75,.5,.25,.10][i]}},
-    put_options:{instrument_key:'p'+i,option_greeks:{iv:[16,14,14,12,9][i],delta:[-.10,-.25,-.5,-.75,-.9][i]}}
+    call_options:{instrument_key:'NSE_FO|1'+i,option_greeks:{iv:[17,16,12,11,13][i],delta:[.9,.75,.5,.25,.10][i]}},
+    put_options:{instrument_key:'NSE_FO|2'+i,option_greeks:{iv:[16,14,14,12,9][i],delta:[-.10,-.25,-.5,-.75,-.9][i]}}
   }));
   const entry={kind:'chain',symbol,expiry,minute:start,offset:0,requested_ms:at-20,received_ms:at};
   const header={schema:1,broker:'Upstox',via:'Cloudflare',day,symbol,times:[start,start+60000],dates:[expiry],entries:[entry]};
@@ -70,6 +73,13 @@ function fixture(change=()=>{}){
   assert.deepEqual(data.blocks,[[symbol,start,[[expiry,at,10000,false,[16,14,13,11,13]]]]]);
   assert.equal(await collect([file],clock,data,async()=>assert.fail('reread')),null);
   assert.equal(fixture(g=>{g[2].put_options=null}).summary()[2].length,0);
+  assert.equal(fixture(g=>{[g[2].call_options,g[3].call_options]=[g[3].call_options,g[2].call_options]}).summary()[2].length,0);
+  assert.equal(fixture(g=>{g.splice(0,g.length,g[1],g[3])}).summary()[2].length,0);
+  assert.throws(()=>unpack(raw,{symbol,start,digest:file.sha256Checksum,size:raw.length},
+    {...clock,reference:{...clock.reference,day:'2026-12-19'}}),/option directory/);
+  const delayed=unpack(raw,{symbol,start,digest:file.sha256Checksum,size:raw.length},
+    {...clock,reference:{...clock.reference,day:'2026-12-17'}});
+  assert.deepEqual(delayed,data.blocks[0]);
   assert.equal(fixture(g=>{g[0].put_options=null}).summary()[2][0][4][0],null);
   for(const change of [
     (g,h)=>h.broker='Nubra',(g,h)=>h.entries[0].received_ms=start+60000,

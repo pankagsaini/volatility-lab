@@ -1,4 +1,8 @@
-# Historical reviews
+# Current review
+
+The [26 December review](2026-12-26.md) supersedes the older operating assessments. The historical reports below preserve the evidence and limitations at the time of each study.
+
+## Historical reviews
 
 Each report describes the implementation, data and evidence available when it was written. For today's operating procedures, use the [handbook](../README.md).
 

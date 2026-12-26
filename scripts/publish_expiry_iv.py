@@ -1,8 +1,10 @@
 """Publish captured expiry IV, same-expiry forward inputs and official post-session settlement."""
 import argparse
 from datetime import date, datetime
+from hashlib import sha256
 import json
 from math import isfinite
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +13,7 @@ from zipfile import BadZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts import contract_reference  # noqa: E402
 from scripts.exchange_bhavcopy import SYMBOLS, exchange_file  # noqa: E402
 from scripts.public_artifact import fetch_json  # noqa: E402
 from scripts.refresh_pricing_inputs import rate_check_time  # noqa: E402
@@ -107,10 +110,22 @@ def publish(group, reader, day, cache, output, settlement_reader=official_settle
     if not files:
         print(group, day, "no captures yet")
         return
+    # The verified Cloudflare pack above already passed dated reconciliation.
+    # For the independent Google fallback, bind each first write and each
+    # checkpoint reuse to the exact expiry listing from the existing build.
+    reference = contract_reference.cached_directory(os.getenv("VL_CONTRACT_REFERENCE"), day)
+    if not reference and day >= contract_reference.DIRECTORY_START:
+        raise ValueError("Dated option directory unavailable. Keep the last published expiry observations.")
+    expiry_only = reference and dict(day=day, ids={k: v for k, v in reference["ids"].items() if v[1] == day})
+    # Pre-migration sessions without a listing keep the old cache signature.
+    listing = None
+    if expiry_only:
+        listing = sha256(json.dumps(expiry_only, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     checkpoint = cache / f"{day}-{group}.json"
     saved = json.loads(checkpoint.read_bytes()) if checkpoint.exists() else {}
     known = {f["name"]: saved[f["name"]] for f in files
-             if f["name"] in saved and "basis" in saved[f["name"]] and saved[f["name"]]["digest"] == f["md5Checksum"]}
+             if f["name"] in saved and "basis" in saved[f["name"]]
+             and saved[f["name"]].get("listing") == listing and saved[f["name"]]["digest"] == f["md5Checksum"]}
 
     def scan(batch):
         pending = [f for f in batch if f["name"] not in known]
@@ -119,11 +134,11 @@ def publish(group, reader, day, cache, output, settlement_reader=official_settle
         with TemporaryDirectory() as raw:
             paths = fetch_captures(reader, day, raw, pending)
             result = subprocess.run(["node", str(ROOT / "scripts/expiry_iv_captures.cjs"), day, group],
-                                    input=json.dumps([str(p) for p in paths]), text=True,
+                                    input=json.dumps({"files": [str(p) for p in paths], "directory": expiry_only}), text=True,
                                     stdout=subprocess.PIPE, check=True)
         extracted = json.loads(result.stdout)
         for f in pending:
-            known[f["name"]] = dict(extracted[f["name"]], digest=f["md5Checksum"])
+            known[f["name"]] = dict(extracted[f["name"]], digest=f["md5Checksum"], listing=listing)
 
     # A dated listing on both ends avoids downloading thousands of non-expiry chains.
     for f in (files[0], files[-1]):
@@ -153,8 +168,12 @@ def publish(group, reader, day, cache, output, settlement_reader=official_settle
     save(checkpoint, known)
     if recovery:
         from scripts.recovered_observations import merge_expiry
-        for sym, window in windows.items():
-            merge_expiry(day, sym, window, points.setdefault(sym, {}), identities, recovery)
+        token = contract_reference.current.set(reference)
+        try:
+            for sym, window in windows.items():
+                merge_expiry(day, sym, window, points.setdefault(sym, {}), identities, recovery)
+        finally:
+            contract_reference.current.reset(token)
     series = {sym: [rows[m] for m in sorted(rows)] for sym, rows in points.items()}
     observations = {sym: [rows[m] for m in sorted(rows)] for sym, rows in basis.items()}
     settlements = settlement_reader(day, windows, cache) if windows else {}
@@ -174,7 +193,6 @@ if __name__ == "__main__":
     if args.day > datetime.now(IST).date():
         parser.error("The requested session is in the future")
     day = args.day.isoformat()
-    import os
     recovery = None
     if os.environ.get("VL_RECOVERY_ENABLED") == "1":
         from scripts.recovered_observations import read_report

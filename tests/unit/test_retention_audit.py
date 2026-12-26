@@ -57,7 +57,7 @@ def test_baseline_origin_and_integrity(tmp_path):
     doc = dict(phase='before', schema=1, target=TARGET.isoformat(), run=77,
                started=BEFORE.isoformat(), finished=BEFORE.isoformat(), indices={s:sealed() for s in audit.SYMBOLS})
     p.write_text(json.dumps(doc))
-    assert audit.predecessor(p, TARGET, 77) == doc['indices']
+    assert audit.predecessor(p, TARGET, 77) == doc
     for changes in (dict(schema=2), dict(run=79), dict(target='2026-12-18'), dict(phase='inventory'),
                     dict(finished=AFTER.isoformat()), dict(indices={}), dict(alerts=['incomplete']),
                     dict(started='2026-12-22T16:51:00+00:00', finished='2026-12-22T22:20:00+05:30')):
@@ -93,7 +93,7 @@ def test_prior_day_usage_does_not_break_a_complete_evening_baseline(tmp_path):
     path = tmp_path/'report.json'
     path.write_text(json.dumps(dict(report, run=77, finished=BEFORE.isoformat())))
     base = audit.predecessor(path, TARGET, 77)
-    morning = audit.observe(AFTER, audit.AFTER, db, lambda *args: sealed(0), usage, base)
+    morning = audit.observe(AFTER, audit.AFTER, db, lambda *args: sealed(0), usage, base['indices'])
     assert morning['alerts'] and morning['evidence'] == 'review_required'
     assert morning['removed'] == dict.fromkeys(audit.SYMBOLS, 6)
     db.storage['largestBytes'] = 400_000_000
@@ -148,9 +148,13 @@ def test_realistic_pair_and_denied_metrics():
     assert result['usage'] == {'day':'2026-12-22','status':'unavailable'} and result['alerts'] == []
     assert result['evidence'] == 'usage_unverified'
     metrics = dict(day='2026-12-22', status='available', retentionRequests=240, retentionErrors=0,
-                   d1RowsWritten=29855, workerRequests=40000,
+                   d1RowsWritten=29855, workerRequests=40000, d1RowsRead=100000,
+                   continuityRequests=600, retentionCpuP99Us=5000, continuityCpuP99Us=4000,
+                   cleanup=dict(open='2026-12-22T19:00:00Z',close='2026-12-22T23:00:00Z',
+                                workerRequests=400, continuityRequests=300, retentionRequests=3,
+                                continuityErrors=0, retentionErrors=0, continuityCpuP99Us=7000, retentionCpuP99Us=6000),
                    d1ReadWarning=False, d1WriteWarning=False, workerWarning=False, continuityErrors=0)
-    full = dict(result, usage=metrics)
+    full = dict(result, usage=metrics, baselineReads=13668)
     assert audit.evidence(full) == 'removal_and_usage_verified'
     impossible = dict(full, removed=dict(result['removed'], NIFTY=20699),
                       usage=dict(metrics, retentionRequests=1))

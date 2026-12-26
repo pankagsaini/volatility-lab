@@ -13,7 +13,7 @@ WORKERS = "workersInvocationsAdaptive"
 
 
 def result(field, rows):
-    return {"data": {"viewer": {"accounts": [{field: rows}]}}}
+    return {"data": {"viewer": {"accounts": [{field: rows, "cleanup": rows}]}}}
 
 
 def d1(read=269_820, written=29_855):
@@ -53,6 +53,9 @@ def test_exact_utc_window_and_allowlisted_counters():
         "continuityRequests": 6257,
         "continuityErrors": 796,
         "continuityCpuP99Us": 4323,
+        "cleanup": dict(open=DAY+"T19:00:00Z", close=DAY+"T23:00:00Z", workerRequests=48_989,
+                        retentionRequests=239, retentionErrors=0, retentionCpuP99Us=4123.5,
+                        continuityRequests=6257, continuityErrors=796, continuityCpuP99Us=4323),
         "d1ReadWarning": False,
         "d1WriteWarning": False,
         "workerWarning": False,
@@ -63,7 +66,11 @@ def test_exact_utc_window_and_allowlisted_counters():
         assert field in document and "accountTag:$acct" in document
         assert "datetime_geq:$start" in document and "datetime_lt:$end" in document
         assert "mutation" not in document and "subrequests" not in document
-        assert variables == {"start": "2024-02-29T00:00:00Z", "end": "2024-03-01T00:00:00Z"}
+        expected = {"start": "2024-02-29T00:00:00Z", "end": "2024-03-01T00:00:00Z"}
+        if field == WORKERS:
+            assert "cleanup: workersInvocationsAdaptive" in document
+            expected.update(open=DAY+"T19:00:00Z", close=DAY+"T23:00:00Z")
+        assert variables == expected
 
 
 @pytest.mark.parametrize(
@@ -92,7 +99,7 @@ def test_explicit_numeric_zero_is_valid():
     rows = [worker(name, 0, 0, 0) for name in ("vl-eod-retention", "vl-d1-continuity")]
     report = usage(Mock(side_effect=[d1(0, 0), result(WORKERS, rows)]), DAY)
     assert report["status"] == "available"
-    assert all(value == 0 for key, value in report.items() if key not in {"day", "status"})
+    assert all(value == 0 for key, value in report.items() if key not in {"day", "status", "cleanup"})
 
 
 @pytest.mark.parametrize(
@@ -112,7 +119,7 @@ def test_unavailable_is_distinct_from_zero(missing, capsys):
     report = usage(query, DAY)
     assert query.call_count <= 2
     assert report["status"] == "unavailable"
-    assert all(value is None for key, value in report.items() if key not in {"day", "status"})
+    assert all(value is None for key, value in report.items() if key not in {"day", "status", "cleanup"})
     assert capsys.readouterr() == ("", "")
 
 
@@ -151,6 +158,21 @@ def test_missing_quantile_preserves_verified_account_totals():
     report = usage(Mock(side_effect=[d1(0.5, 0), response]), DAY)
     assert report["status"] == "partial" and report["retentionCpuP99Us"] is None
     assert report["workerRequests"] == 48_989 and report["d1RowsRead"] is None
+
+
+def test_cleanup_metrics_are_separate_from_daily_counters_and_never_inferred():
+    raw = workers()
+    account = raw["data"]["viewer"]["accounts"][0]
+    account["cleanup"] = [worker("vl-eod-retention", 220, cpu=5000),
+                          worker("vl-d1-continuity", 300, cpu=50000)]
+    report = usage(Mock(side_effect=[d1(), raw]), DAY)
+    assert report["continuityCpuP99Us"] == 4323
+    assert report["cleanup"]["continuityCpuP99Us"] == 50000
+    assert report["cleanup"]["workerRequests"] == 520
+    account.pop("cleanup")
+    report = usage(Mock(side_effect=[d1(), raw]), DAY)
+    assert report["status"] == "partial" and report["workerRequests"] == 48989
+    assert report["cleanup"]["continuityErrors"] is None
 
 
 @pytest.mark.parametrize(

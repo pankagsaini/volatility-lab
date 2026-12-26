@@ -57,7 +57,7 @@ export async function readback(secret,bundle,media,now=Date.now,send=fetch){
   validate(bundle,now());
   const {t,symbol,files,nonce}=bundle,request=bounded(t,now,send);
   check(typeof nonce==='string' && /^[0-9a-f-]{36}$/.test(nonce));
-  const {folder,token}=await authorize(secret,request);
+  const {folder,token}=await authorize(secret,request,{readback:true});
   const q="'"+folder+"' in parents and trashed = false and ("+
     files.map(file=>"name = '"+file.name+"'").join(' or ')+')';
   const fields='nextPageToken,incompleteSearch,files(id,name,size,sha256Checksum,ownedByMe,shared,trashed)';

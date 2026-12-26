@@ -821,6 +821,14 @@ async function main() {
     const bound=vm.runInContext('(()=>{'+sealed+';return ExpiryChain;})()',web);
     const normal=vm.runInContext('((ExpiryChain)=>('+browserFunction('normalizeLiveSnapshot')+'))',web)(bound);
     assert.equal(normal(copy).catalog.NIFTY[0].brokerAtmIv,20);
+    const sparse=clone(copy), original=sparse.records.find(r=>r.label.startsWith('NIFTY|'));
+    for(const r of original.data)r.underlying_spot_price=24980.4;
+    assert.equal(normal(sparse).catalog.NIFTY[0].atm,25000);
+    original.data=original.data.filter(r=>r.strike_price%100===50);
+    const missing=normal(sparse).catalog.NIFTY[0];
+    assert.equal(missing.atm,null);
+    assert.equal(missing.brokerAtmIv,null,'A sparse but uniform chain cannot silently promote a strike');
+    assert.equal(normal(sparse).catalog.BANKNIFTY[0].brokerAtmIv,20);
     const [near,later]=copy.records.filter(x=>x.label.startsWith('NIFTY|')).map(rec=>
       rec.data.find(r=>r.strike_price===previous.atm));
     const laterDay=new Date(Date.parse(previous.sessionDate+'T00:00:00Z')+86400000).toISOString().slice(0,10);

@@ -516,8 +516,9 @@ def build(sym, day, periods, until, native, db, archive, root):
                     marks["latest"] = captured_iv(doc, sym, day+"-"+sym+"-verified")
     a.check(offset == len(slots))
     if basis_files:
+        payload = {"files": basis_files, "directory": a.contract_reference.current.get()}
         out = subprocess.run(["node", str(a.ROOT/"scripts/expiry_iv_captures.cjs"), day, group],
-                             input=json.dumps(basis_files), text=True, stdout=subprocess.PIPE, check=True)
+                             input=json.dumps(payload), text=True, stdout=subprocess.PIPE, check=True)
         desk["basis"] = [r["basis"][sym] for r in json.loads(out.stdout).values() if sym in r["basis"]]
     counts["frontAvailable"] = len(slots)-len(absent["missingFrontIV"])
     for k in ("googleMissingChains", "recoveredChains", "recoveredFrontPairs", "ivOnlyRecords",

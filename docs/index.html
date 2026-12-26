@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-UqSICTK4d243WXl/xjVKaPtLbX230BZsvhD6EBSBhdY='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-fvGZTzhaCSSqVgF1Vhookey8Bj7NjyZ/VFhqp9NJ9Yo='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -446,7 +446,9 @@
                 <span class="text-xs font-bold uppercase text-white">Distribution</span>
                 <span id="regimeHistoryDates" class="text-xs mono text-slate-400"></span>
               </div>
-              <table class="w-full text-left border-collapse text-xs mono">
+              <p id="regimeSample" class="px-3 py-2 text-xs text-slate-300"></p>
+              <span id="regimeSampleDetail" class="sr-only"></span>
+              <table aria-describedby="regimeSampleDetail" class="w-full text-left border-collapse text-xs mono">
                 <thead>
                   <tr class="border-b border-[#24344d] text-slate-300">
                     <th class="py-2 px-3">Metric</th>
@@ -1869,6 +1871,7 @@
               !Number.isFinite(value) || value <= 0) continue;
           const row = rows.get(day) || {d:day, l:format.format(Date.parse(day))};
           rows.set(day, {...row, dailyIv:value, ivExpiry:expiry||null, markAt:markAt||null,
+            ivBroker:source==='dhan_close'?'Dhan':source==='upstox_close'?'Upstox':null,
             rollingClose:source==='dhan_close', ivBasis:typeof source === 'string' && /^(NSE|BSE) closing prices \(/.test(source) ? source : null});
         }
         for (const archived of nativeRows) {
@@ -1880,7 +1883,7 @@
           if (!session || at.mins < session.startMins || at.mins > session.endMins) continue;
           const risk = at.mins < session.endMins ? rows.get(TradingSessions.previous(at.day)) || {} : prior;
           rows.set(at.day,{...prior,d:at.day,l:format.format(Date.parse(at.day)),dailyIv:value,
-            ivExpiry:archived.expiry,markAt:archived.snapshotId,archiveLabel:'Broker snapshot · '+fmtIstClockMin(at.mins)+' IST · '+archived.expiry+' expiry',
+            ivExpiry:archived.expiry,markAt:archived.snapshotId,ivBroker:'Upstox',archiveLabel:'Broker snapshot · '+fmtIstClockMin(at.mins)+' IST · '+archived.expiry+' expiry',
             spreadRisk:risk, intradayArchive:at.mins < session.endMins});
         }
         const dates = Array.from(rows.keys()).sort();
@@ -1914,7 +1917,7 @@
             const e = pt.ivExpiry;
             const verified = typeof e === 'string' && /^\d{4}-\d\d-\d\d$/.test(e) && e > pt.d &&
               Number.isFinite(Date.parse(e)) && new Date(e).toISOString().slice(0,10) === e;
-            return pt.ivBasis || pt.intradayArchive || !verified ? {...pt,dailyIv:null} : pt;
+            return pt.ivBasis || pt.intradayArchive || !verified || pt.ivBroker===null ? {...pt,dailyIv:null} : pt;
           })
           .filter(pt => [pt.dailyIv,pt.h10,pt.h30].some(Number.isFinite));
         return regimeLookback(rows, '2Y', sessionDay);
@@ -2094,13 +2097,40 @@
         function priorStats(latest, metric, unit) {
           const cutoff = latest?.d || (market.isOpen ? market.day : null);
           const prior = reading.vsFront && (latest===latestIv || latest===latestPair) ? [] :
-            sample.filter(pt => cutoff && pt.d < cutoff).map(metric);
-          return distribution(prior, latest ? metric(latest) : null, unit);
+            sample.filter(pt => cutoff && pt.d < cutoff && Number.isFinite(metric(pt)));
+          return {...distribution(prior.map(metric), latest ? metric(latest) : null, unit),prior};
         }
         const stIv = priorStats(latestIv, pt => pt.dailyIv, '%');
         const stH10 = priorStats(latestH10, pt => pt.h10, '%');
         const stH30 = priorStats(latestH30, pt => pt.h30, '%');
         const stVrp = priorStats(latestPair, pt => observedSpread(pt.dailyIv, pt.h30), ' pp');
+
+        // Derive disclosures from the same per-metric observations as the
+        // rank. Missing HV30 removes a spread without removing its IV.
+        const sources = (s,dates=false) => ['Dhan','Upstox'].map(broker => {
+          const rows = s.prior.filter(pt=>pt.ivBroker===broker);
+          const span = dates && rows.length ? ' from '+rows[0].d+' to '+rows.at(-1).d : '';
+          return broker+' '+rows.length+span;
+        }).join(' · ');
+        const detail = (name,s,iv=false) => {
+          if (!s.count) return name+' has no prior observations.';
+          const span = s.prior[0].d+' to '+s.prior.at(-1).d;
+          const dates = name+' uses '+s.count+' prior closes from '+span;
+          if (!iv) return dates+'.';
+          const near = s.prior.filter(pt=>Date.parse(pt.ivExpiry)-Date.parse(pt.d)<=7*86400000).length;
+          return dates+' ('+sources(s,true)+'). '+near+' had 1–7 calendar days to expiry.';
+        };
+        const note = document.getElementById('regimeSample');
+        const mixed = stIv.count===stVrp.count ? 'IV and spread · '+sources(stIv) :
+          'IV · '+sources(stIv)+' | Spread · '+sources(stVrp);
+        note.textContent = reading.vsFront ? 'Later expiry · No front rank' : !stIv.count ?
+          'No prior dated front IV' : mixed+' · Available front closes · DTE varies';
+        const summary = reading.vsFront ? note.textContent : [
+          'Descriptive ranks use available dated front closes. Coverage varies by time to expiry.',
+          'Upstox takes priority on overlapping dates. The spread is IV minus HV30.',
+          detail('ATM IV',stIv,true),detail('Spread',stVrp,true)].join(' ');
+        note.title = [summary,detail('HV10',stH10),detail('HV30',stH30)].join(' ');
+        document.getElementById('regimeSampleDetail').textContent = note.title;
 
         document.getElementById('regimeRankTableBody').innerHTML = [
           { m: 'ATM IV', s: stIv, unranked: reading.vsFront },
@@ -2807,17 +2837,9 @@
         const expiryEnd = (sym,expiry) => expiry === sessionDay
           ? TradingSessions.expirySession(expiry,sym,expiryWindow(sym))?.end
           : TradingSessions.expiryMillis(expiry,observed);
-        const eventOK = (value, receipt, bse) => {
-          const at = liveTimestamp(value), received = liveTimestamp(receipt);
-          if (!(captured - 120000 <= at && at <= received && received <= captured)) return false;
-          const actual = payload.exchange_session?.exchanges?.[bse ? 'BFO' : 'NFO'];
-          if (actual) return (actual.windows || [actual]).some(w=>at >= w.start && captured < w.end+60000);
-          if (!localHours) return false;
-          const periods = localHours.windows || (localHours.breakStart != null
-            ? [{startMins:localHours.startMins,endMins:localHours.breakStart},
-               {startMins:localHours.breakEnd,endMins:localHours.endMins}] : [localHours]);
-          return periods.some(w=>at >= midnight+w.startMins*60000 && captured < midnight+(w.endMins+1)*60000);
-        };
+        const eventOK = (value, receipt, bse) => DeskSurface.validEvent(
+          liveTimestamp(value),liveTimestamp(receipt),captured,
+          payload.exchange_session?.exchanges?.[bse ? 'BFO' : 'NFO'],localHours,midnight);
         var catalog = Object.fromEntries(Object.keys(symbols).map(s => [s, []]));
         const receipts = payload.records.filter(r => r.label === 'quotes');
         if (receipts.length > 1) throw new Error('Duplicate quote receipt');
@@ -2863,9 +2885,7 @@
             if (!(node.k > 0) || strikes[node.k] || row.expiry !== expiry || row.underlying_key !== symbols[sym]) throw new Error('Invalid strike or expiry');
             strikes[node.k] = true;
             ['c', 'p'].forEach(function(prefix) {
-              var option = row[prefix === 'c' ? 'call_options' : 'put_options'] || {};
-              if (!ExpiryChain.validLegKey(option.instrument_key,sym,receiptCounts) ||
-                  !ExpiryChain.matchesContract(option,sym,expiry,node.k,prefix==='c'?'CE':'PE',sessionDay)) option = {};
+              var option = ExpiryChain.checkedLeg(row,prefix==='c'?'CE':'PE',sym,expiry,sessionDay,receiptCounts) || {};
               var md = option.market_data || {}, greek = option.option_greeks || {};
               node[prefix + 'Ltp'] = liveNumber(md.ltp);
               node[prefix + 'Key'] = typeof option.instrument_key === 'string' ? option.instrument_key.trim() : '';
@@ -2880,17 +2900,7 @@
               const oi = liveNumber(md.oi);
               node[prefix + 'Oi'] = Number.isFinite(oi) && oi >= 0 ? oi / 1000 : null;
               node[prefix + 'QuoteAt'] = validEvent(event) ? event : null;
-              const price = node[prefix+'Ltp'], bid = node[prefix+'Bid'], ask = node[prefix+'Ask'];
-              const inBook = liveBookValid(node,prefix,asOf) && price >= bid && price <= ask;
-              // Use the Lab's 3% relative spread limit for wing selection.
-              node[prefix+'Wide'] = bid > 0 && ask > bid && 200*(ask-bid)/(ask+bid) > 3;
-              // Some collectors supply only the book timestamp. It does not
-              // date a trade, but a matching two-sided book can support a wing.
-              node[prefix+'SmileIssue'] = !node[prefix+'Key'] ? 'Missing leg'
-                : !(price > 0) || md.volume === 0 ? 'No trade'
-                : bid > 0 && ask > bid && (price < bid || price > ask) ? 'Outside book'
-                : md.last_trade_time != null && !node[prefix+'TradeAt'] ? 'Old trade'
-                : !node[prefix+'TradeAt'] && !inBook ? 'Unverified' : null;
+              DeskSurface.legQuality(node,prefix,md);
               node[prefix + 'Iv'] = Number.isFinite(greek.iv) ? greek.iv : NaN;
               for (const name of ['Gamma','Vega','Theta']) node['broker'+(prefix==='c'?'Call':'Put')+name] = liveNumber(greek[name.toLowerCase()]);
               node[prefix + 'Delta'] = liveNumber(greek.delta);
@@ -2905,7 +2915,7 @@
             node.mktIv = node.k < spot ? node.pIv : node.cIv;
             return node;
           }).sort(function(a, b) { return a.k - b.k; });
-          const center = coherentSpot ? ExpiryChain.atmIndex(chain.map(n => n.k),chainSpot) : -1;
+          const center = coherentSpot ? ExpiryChain.atmIndex(chain.map(n => n.k),chainSpot,sym,expiry,sessionDay) : -1;
           const atm = chain[center] || {k:null};
           var risk = payload.risk_metrics && payload.risk_metrics[sym];
           const fromCapture = !!risk;
@@ -2948,6 +2958,7 @@
             futureBook: futureQuote ? {expiry, lotSize:future.lot_size, key:future.instrument_key, fBid:liveNumber(bid.price), fAsk:liveNumber(ask.price),
               fBidQty:liveNumber(bid.quantity), fAskQty:liveNumber(ask.quantity), fQuoteAt:futureQuote.timestamp} : matches.length ? {expiry} : null,
             expiry: expiry, kind, dte: dte, spot: spot, atm: atm.k,
+            listedStrikes:ExpiryChain.listedStrikes(sym,expiry,sessionDay),
             chain: chain, snapshotId: asOf, sessionDate: sessionDay, pricingAsOf: asOf,
             riskAsOf: validRisk ? risk.as_of : null, riskSource: validRisk ? risk.source : null,
             atmEvidence, brokerAtmIv, iv: brokerAtmIv, cIv: atm.cIv, pIv: atm.pIv,
@@ -2981,7 +2992,7 @@
           if (expiry !== sessionDay) return;
           const previous = (marketCatalog[sym] || []).find(x => x.expiry === expiry &&
             (x.sessionDate || new Date(Date.parse(x.ivCapturedAt) + 19800000).toJSON()?.slice(0,10)) === sessionDay);
-          item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf,true);
+          item.expiryChain = ExpiryChain.capture(rec,sym,expiry,asOf,true,receiptCounts);
           const history = payload.expiry_iv_history, snap = item.expiryChain;
           // The current raw chain outranks the collector's cached tuple for
           // this minute. A missing grid must also mask any older cached point.

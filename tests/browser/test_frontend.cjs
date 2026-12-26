@@ -255,6 +255,82 @@ assert.equal(fallback.dailyIv,20);
 assert.equal(fallback.spreadRisk.h30,13);
 assert.match(fallback.archiveLabel,/15:00 IST/);
 assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(-1).dailyIv,22);
+// Freeze the calendar universe before looking at the available broker marks.
+// Reproduce the 24 December 2026 public MIDCPNIFTY sensitivity, without
+// changing the front distribution or estimating any missing observation.
+{
+  const original=web.Date;
+  web.Date=class extends Date {static now(){return Date.parse('2026-12-26T12:00:00+05:30');}};
+  const broker=vm.runInContext('createEodDesk({})',web);
+  const seed=require('../../docs/eod-iv-history.json');
+  broker.setHistory(seed);
+  const window=schedule.history([{d:'2025-12-04'},{d:'2026-11-22'}]);
+  assert.equal(window.length,239);
+  const dte=(d,e)=>(Date.parse(e)-Date.parse(d))/86400000;
+  for (const [sym,count] of Object.entries({NIFTY:238,BANKNIFTY:239,SENSEX:237,FINNIFTY:134,MIDCPNIFTY:205})) {
+    const observations=new Map(broker.history(sym).map(x=>[x[0],x]));
+    const dates=window.map(({d})=>({d,days:dte(d,seed.listed[sym].find(e=>e>d))}));
+    assert(dates.every(r=>r.days>0));
+    assert.equal(dates.filter(r=>observations.has(r.d)).length,count);
+    if (sym==='FINNIFTY'||sym==='MIDCPNIFTY') {
+      const counts=[[1,7],[8,14],[15,21],[22,40]].map(([lo,hi])=>{
+        const eligible=dates.filter(r=>lo<=r.days&&r.days<=hi);
+        return [eligible.filter(r=>observations.has(r.d)).length,eligible.length];
+      });
+      assert.deepEqual(counts,sym==='FINNIFTY'?[[46,55],[34,57],[27,60],[27,67]]:[[53,55],[53,57],[54,60],[45,67]]);
+    }
+  }
+  // Public index-research.json, 24 December release. Availability times
+  // are preserved separately from the dates of the completed daily closes.
+  const recent=[
+    ['07',18.045,13.7003,'10:15:33.077000+00:00'],['08',17.555,13.6313,'10:15:30.077000+00:00'],
+    ['09',17.34,13.6897,'10:15:29.496000+00:00'],['10',17.240000000000002,14.032,'10:15:29.963000+00:00'],
+    ['11',17.72,13.9871,'10:15:29.106000+00:00'],['14',18.215,13.1576,'10:15:28.994000+00:00'],
+    ['15',17.37,12.7837,'10:15:30.091000+00:00'],['16',17.155,12.4418,'10:15:29.376000+00:00'],
+    ['17',16.14,12.1578,'15:45:39.096000+05:30'],['18',14.11,11.4054,'15:45:38.531000+05:30'],
+    ['21',14.725000000000001,12.2842,'15:45:38.273000+05:30'],['22',13.649999999999999,12.608,'15:45:38.444000+05:30'],
+    ['23',12.15,12.6008,'15:45:37.279000+05:30'],['24',11.07,12.5419,'15:45:39.324000+05:30']
+  ];
+  const sym='MIDCPNIFTY', day='2026-12-24';
+  const eod_observations=recent.map(([d,atm_iv_pct,,time])=>({date:'2026-12-'+d,expiry:'2026-12-29',
+    atm_iv_pct,available_at:'2026-12-'+d+'T'+time}));
+  const native=require('../../docs/index-research.json').indices[sym].series.filter(x=>x[0]<='2026-12-03')
+    .map(([d,,,,h30])=>close(d,null,h30)).concat(recent.map(([d,,h30])=>close('2026-12-'+d,null,h30)));
+  const series=web.regimePlotRows(native,broker.history(sym,{eod_observations}));
+  const reading={market:{day,isOpen:false},quoteDay:day,riskDay:day,risk:{h30:12.5419},recordedIv:11.07,spreadIv:11.07};
+  const prior=web.recordedDistributionRows(series,null).filter(pt=>pt.d<day&&Number.isFinite(pt.dailyIv));
+  const near=prior.filter(pt=>dte(pt.d,pt.ivExpiry)<=7);
+  for(const [rows,n,pct] of [[prior,218,23.3945],[near,55,34.5455]]){
+    const spreads=rows.map(pt=>web.observedSpread(pt.dailyIv,pt.h30));
+    assert.equal(spreads.length,n);
+    assert(spreads.every(Number.isFinite));
+    const current=web.observedSpread(reading.recordedIv,reading.risk.h30);
+    const rank=100*spreads.reduce((r,x)=>r+(x<current?1:x===current?.5:0),0)/n;
+    assert.equal(+rank.toFixed(4),pct);
+    assert.equal(web.distribution(spreads,current,' pp').p,Math.round(pct)+'%');
+  }
+  web.renderVolatilityDistribution(series,reading);
+  const caption=element('regimeSample');
+  assert.match(caption.textContent,/IV and spread · Dhan 205 · Upstox 13/);
+  assert.match(caption.title,/218 prior closes from 2025-12-04 to 2026-12-23 .*55 had 1–7 calendar days/);
+  assert.equal(element('regimeSampleDetail').textContent,caption.title);
+  assert.match(html,/aria-describedby="regimeSampleDetail"/);
+  assert.match(auditRow('VRP(30)'),/>23%<.*>218</);
+  // Overlap takes Upstox once. A missing HV30 affects only the spread.
+  const overlap={...eod_observations[0],date:'2025-12-04',expiry:'2025-12-30'};
+  const marks=broker.history(sym,{eod_observations:[overlap,...eod_observations]});
+  assert.equal(marks.filter(x=>x[0]===overlap.date).length,1);
+  assert.equal(marks.find(x=>x[0]===overlap.date)[2],'upstox_close');
+  marks.push(['2026-12-04',99,'NSE closing prices (Black-76)','2026-12-29']);
+  const partial=web.regimePlotRows(native.filter(r=>r.d!==overlap.date),marks);
+  web.renderVolatilityDistribution(partial,reading);
+  assert.match(caption.textContent,/IV · Dhan 204 · Upstox 14 .*Spread · Dhan 204 · Upstox 13/);
+  assert.match(caption.title,/Spread uses 217 prior closes/);
+  web.renderVolatilityDistribution(partial,{...reading,vsFront:true});
+  assert.doesNotMatch(caption.title,/Dhan|Upstox/);
+  assert.equal(element('regimeRankTableBody').innerHTML.match(/No front rank/g).length,2);
+  web.Date=original;
+}
 // During trading the selected contract drives both tables. Each capture uses the same prior closes.
 {
   const originalClock=vm.runInContext('Date',web), originalDay=web.window._simulatedNowIST, originalCatalogue=web.marketCatalog;

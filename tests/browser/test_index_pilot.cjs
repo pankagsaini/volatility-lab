@@ -80,6 +80,67 @@ for (const file of fs.readdirSync(project).filter(name=>name.endsWith('.gs')).so
   assert.doesNotMatch(source, /(?:\|\||&&|\?\?)=/, 'Apps Script rejects logical assignment');
   vm.runInContext(source,context,{filename:file});
 }
+// Faults between receiving the broker chain and completing the separate quote request.
+{
+  const request = context.UrlFetchApp.fetchAll, saved = new Map(props), initial = now;
+  function attempt(when, delay, failure) {
+    props.clear();
+    for (const [k,v] of saved) props.set(k,v);
+    files.length=0;
+    expiryToday='2026-12-17';
+    now=Date.parse(expiryToday+'T'+when+'+05:30');
+    context.UrlFetchApp.fetchAll=req=>{
+      if(req[0].url.includes('option/chain')) now+=delay;
+      if(req[0].url.includes('market-quote/quotes')) {
+        if (failure==='throw') throw Error('must never appear in an archive');
+        if ([401,403,503].includes(failure)) return req.map(()=>({getResponseCode:()=>failure}));
+      }
+      return request(req);
+    };
+    if (failure) assert.throws(()=>context.captureSessionMinute());
+    else context.captureSessionMinute();
+    assert.equal(files.length,1);
+    const raw=JSON.parse(files[0]);
+    assert(!files[0].includes('must never appear'));
+    return raw;
+  }
+  for (const failure of ['throw',503,401,403]) {
+    const bad=attempt('10:00:00',0,failure);
+    assert.equal(bad.archive_only.records.length,4);
+    assert(!props.has('LATEST_PILOT'));
+    const denied = failure===401 || failure===403;
+    const reason = denied?'broker_authorization':failure==='throw'?'quote_transport':'stale_or_missing_index';
+    assert(bad.archive_only.records.every(r=>r.reason===reason));
+    assert.equal(JSON.parse(props.get('LAST_PILOT_ERROR')).reason,
+      denied?'broker_authorization':failure==='throw'?'broker_unavailable':'stale_quotes');
+    context.UrlFetchApp.fetchAll=request;
+    now+=18000;
+    context.captureSessionMinute();
+    assert(props.has('LATEST_PILOT'));
+  }
+  for (const delay of [999,1000,1001]) {
+    const file=attempt('15:29:59',delay);
+    const visible=file.catalogue.indices.SENSEX;
+    assert.equal(visible.option_expiries.includes(expiryToday),delay<1000);
+    assert.equal(file.records.some(r=>r.label==='SENSEX|'+expiryToday),delay<1000);
+    assert(visible.option_expiries.some(d=>d>expiryToday));
+    if (delay>=1000) {
+      assert(!visible.contracts[expiryToday]);
+      assert(!props.has('EXPIRY_IV_SENSEX_10'));
+      assert.equal(file.archive_only.records[0].reason,'expiry_cutoff');
+      assert(!context.publicPilotArchive_(file,false).archive_only);
+    }
+  }
+  for (const [when,ms] of [['15:39:59',2000],['10:02:00',55001]]) {
+    const held=attempt(when,ms,'window');
+    assert(!props.has('LATEST_PILOT'));
+    assert(held.archive_only.records.length>0 && held.archive_only.records.every(r=>r.reason==='session_boundary'));
+  }
+  context.UrlFetchApp.fetchAll=request;
+  now=initial;expiryToday=null;files.length=0;props.clear();
+  for (const [k,v] of saved) props.set(k,v);
+}
+
 // New-format archives can outlive the writer during a rollback. Every reader
 // must suppress the private envelope and books from the discarded symbol.
 {

@@ -8,6 +8,40 @@ const DeskSurface = (() => {
     times.every(t=> Number.isFinite(t) && t <= ref && ref-t <= lag) &&
     Math.max(...times) - Math.min(...times) <= lag;
   const day = t => new Date(t + 19800000).toISOString().slice(0,10);
+
+  // The retained spot Smile and the live chain share one event clock and
+  // one quality decision. A valid book can support a missing trade time,
+  // but it cannot make an explicitly stale trade current.
+  function validEvent(at,received,captured,actual,localHours,midnight) {
+    if (!(captured-120000<=at && at<=received && received<=captured)) return false;
+    if (actual) return (actual.windows || [actual]).some(w=>at>=w.start && captured<w.end+60000);
+    if (!localHours) return false;
+    const periods=localHours.windows || (localHours.breakStart!=null
+      ? [{startMins:localHours.startMins,endMins:localHours.breakStart},
+         {startMins:localHours.breakEnd,endMins:localHours.endMins}] : [localHours]);
+    return periods.some(w=>at>=midnight+w.startMins*60000 && captured<midnight+(w.endMins+1)*60000);
+  }
+
+  function legQuality(node,p,md) {
+    const price=node[p+'Ltp'], bid=node[p+'Bid'], ask=node[p+'Ask'];
+    const inBook=node[p+'QuoteAt']!=null && bid>0 && ask>bid && price>=bid && price<=ask &&
+      node[p+'BidQty']>0 && node[p+'AskQty']>0;
+    node[p+'Wide']=bid>0 && ask>bid && 200*(ask-bid)/(ask+bid)>3;
+    node[p+'SmileIssue']=!node[p+'Key'] ? 'Missing leg'
+      : !(price>0) || md.volume===0 ? 'No trade'
+      : bid>0 && ask>bid && (price<bid || price>ask) ? 'Outside book'
+      : md.last_trade_time!=null && !node[p+'TradeAt'] ? 'Old trade'
+      : !node[p+'TradeAt'] && !inBook ? 'Unverified' : null;
+  }
+
+  // Absent or malformed provenance never implies an unflagged observation.
+  function closeQuality(row) {
+    const q=row.quality;
+    if (!Array.isArray(q) || q.length!==5 || !row.values.every((v,i)=>v===null ? q[i]===null :
+        typeof q[i]?.indicative==='boolean' && typeof q[i]?.interpolated==='boolean' &&
+        Object.keys(q[i]).length===2 && !(i===2 && q[i].interpolated))) return null;
+    return q;
+  }
   const median = a => {
     const ordered = a.slice().sort((a,b)=>a-b), i = ordered.length >> 1;
     return ordered.length%2 ? ordered[i] : (ordered[i-1]+ordered[i])/2;
@@ -103,12 +137,18 @@ const DeskSurface = (() => {
     const spot={node:grid.find(n=>n.k===r.atm),level:r.spot,source:'Spot',forward:null};
     // Only identify a unique nearest listed strike when the entire
     // admissible forward interval resolves to the same strike.
+    if (r.atm===null) return {...spot,gridGap:true,forwardReason:'Strike gap'};
     if (f.reason) return {...spot,forwardReason:f.reason};
     if (f.low<grid[0].k || f.high>grid.at(-1).k) return {...spot,forwardReason:'Outside strike grid'};
     if (!continuous(grid,f.low,f.high)) return {...spot,gridGap:true,forwardReason:'Strike gap'};
     const i=grid.findIndex((n,j)=>(!j || f.low>(grid[j-1].k+n.k)/2) &&
       (j===grid.length-1 || f.high<(n.k+grid[j+1].k)/2));
     if (i<0) return {...spot,forwardReason:'Ambiguous ATM strike'};
+    if (r.listedStrikes) {
+      const ks=r.listedStrikes, k=grid[i].k, j=ks.indexOf(k);
+      if (j<0 || (j>0 && f.low<=(ks[j-1]+k)/2) || (j+1<ks.length && f.high>=(k+ks[j+1])/2))
+        return {...spot,gridGap:true,forwardReason:'Strike gap'};
+    }
     return {node:grid[i],level:f.value,source:f.source,forward:f};
   }
 
@@ -154,6 +194,7 @@ const DeskSurface = (() => {
       if (!a) continue;
       if (a.delta===target) choices.push(a);
       if (!b || b.strike-a.strike>step+1e-6 || !(a.delta>target && b.delta<target) || a.delta-b.delta>.100000001) continue;
+      if (row.listedStrikes?.some(k=>a.strike<k && k<b.strike)) continue;
       const w=(a.delta-target)/(a.delta-b.delta);
       choices.push({iv:a.iv+(b.iv-a.iv)*w,delta:target,interpolated:true,flag:a.flag||b.flag});
     }
@@ -305,12 +346,18 @@ const DeskSurface = (() => {
     }
     const closes=[...dates.keys()].sort().reverse().map(date=>{
       const {row}=dates.get(date);
-      return {expiry:row.expiry,metrics:skewMetrics(row.values)};
+      return {expiry:row.expiry,metrics:skewMetrics(row.values),quality:closeQuality(row)};
     });
     const counts=[0,0,0,0,0], mean=[null,null,atm,null,null], samples=[];
     const metrics=[null,null,null,null,null];
     // The raw ATM row has its own close history. At each delta the chart
     // and both table statistics share the same most recent paired closes.
+    function coverage(rows,indices) {
+      const known=rows.filter(x=>x.quality);
+      const count=field=>known.filter(x=>indices.some(j=>x.quality[j][field])).length;
+      return [count('indicative')+' indicative',count('interpolated')+' interpolated',
+        (rows.length-known.length)+' unknown'].join(' / ');
+    }
     if (closes.length>=10) metrics[0]=median(closes.slice(0,20).map(x=>x.metrics[0]));
     for (const [delta,p,c,i] of [[25,1,3,1],[10,0,4,3]]) {
       const paired=closes.filter(x=>Number.isFinite(x.metrics[i]) && Number.isFinite(x.metrics[i+1])).slice(0,20);
@@ -324,9 +371,12 @@ const DeskSurface = (() => {
       const put=atm+bf+skew/2, call=atm+bf-skew/2;
       if (positive(put) && positive(call)) { mean[p]=put; mean[c]=call; }
       const contracts=new Set(paired.map(x=>x.expiry)).size;
-      samples.push(delta+'Δ '+paired.length+' closes / '+contracts+(contracts===1?' expiry':' expiries'));
+      samples.push(delta+'Δ '+paired.length+' closes / '+contracts+(contracts===1?' expiry':' expiries')+
+        ' · '+coverage(paired,[p,2,c]));
     }
     if (!samples.length) return {broker,counts,best:Math.max(...counts)};
+    const centers=closes.slice(0,20);
+    samples.unshift('ATM '+centers.length+' closes · '+coverage(centers,[2]));
     const range=lo===hi?String(lo):lo+'–'+hi;
     return {mean,counts,broker,metrics,label:broker+' paired median',adjusted:true,
       caption:['Curve from paired skew and BF medians','Spot ATM',range+' calendar DTE',...samples].join(' · ')};
@@ -561,7 +611,9 @@ const DeskSurface = (() => {
           !positiveCurve(row.values) || !(ms(row.at)<at) ||
           !closeWindow({sessionDate:prior,ivCapturedAt:row.at},now)?.eligible)
         return missing('No '+broker+' close · '+prior+' · same expiry');
-      mark={values:row.values,at:ms(row.at),source:'Spot',indicative:true};
+      const quality=closeQuality(row);
+      mark={values:row.values,at:ms(row.at),source:'Spot',quality,
+        indicative:quality?.some(m=>m?.indicative),interpolated:quality?.some(m=>m?.interpolated)};
       label='Previous close';
     } else {
       if (!['open','15','30','60'].includes(period)) return missing('Unknown interval');
@@ -588,10 +640,11 @@ const DeskSurface = (() => {
     const markInfo=[dayLabel(mark.at),timeLabel(mark.at)+' IST',
       mark.source+' ATM'+(mark.strike?' '+mark.strike.toLocaleString('en-IN'):'')];
     const flags=[mark.interpolated && 'Interpolated',mark.indicative && 'Indicative',
+      period==='close' && !mark.quality && 'Quality unknown',
       missingWings.length && 'Missing '+missingWings.join(', '),age].filter(Boolean);
     const caption=[broker,...markInfo,'ATM-adjusted',...flags].join(' · ');
     const quoteNote=['Ref',...markInfo,...flags].join(' · ');
-    return {label:broker+' · '+label,mean,raw:values,metrics:skewMetrics(values),caption,quoteNote,adjusted:true,at:mark.at};
+    return {label:broker+' · '+label,mean,raw:values,quality:mark.quality,metrics:skewMetrics(values),caption,quoteNote,adjusted:true,at:mark.at};
   }
 
   function showChanges(view,result,isMedian,actualBroker='Upstox') {
@@ -645,7 +698,10 @@ const DeskSurface = (() => {
       if (it.datasetIndex) {
         if (baseline.raw) {
           const n=baseline.raw[it.dataIndex];
-          return timeLabel(baseline.at)+' IST'+(baseline.adjusted && positive(n)?' · raw '+n.toFixed(2)+'%':'');
+          const q=baseline.quality?.[it.dataIndex];
+          return [timeLabel(baseline.at)+' IST',baseline.adjusted && positive(n) && 'raw '+n.toFixed(2)+'%',
+            q?.interpolated && 'Interpolated',q?.indicative && 'Indicative',
+            period==='close' && !q && positive(n) && 'Quality unknown'].filter(Boolean).join(' · ');
         }
         return it.dataIndex===2 ? 'Current ATM anchor' :
           'Derived from '+baseline.counts[it.dataIndex]+' paired closes';
@@ -670,5 +726,5 @@ const DeskSurface = (() => {
     return f.estimated ? anchor(r,grid,f).forward : f;
   }
   return {reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,validPair,display,closeWindow,
-    parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges,smileView};
+    parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges,smileView,validEvent,legQuality,closeQuality};
 })();

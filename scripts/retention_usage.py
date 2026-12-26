@@ -15,31 +15,41 @@ _D1 = """query($acct: string!, $start: Time!, $end: Time!) {
   } }
 }"""
 _SCRIPT_LIMIT = 200
-_WORKERS = """query($acct: string!, $start: Time!, $end: Time!) {
+_WORKERS = """query($acct: string!, $start: Time!, $end: Time!, $open: Time!, $close: Time!) {
   viewer { accounts(filter:{accountTag:$acct}) {
     workersInvocationsAdaptive(limit:200, filter:{datetime_geq:$start, datetime_lt:$end}) {
+      dimensions { date scriptName } sum { requests errors } quantiles { cpuTimeP99 }
+    }
+    cleanup: workersInvocationsAdaptive(limit:200, filter:{datetime_geq:$open, datetime_lt:$close}) {
       dimensions { date scriptName } sum { requests errors } quantiles { cpuTimeP99 }
     }
   } }
 }"""
 
 
-def _rows(query, document, variables, field, day, limit):
+def _account(query, document, variables):
     try:
         response = query(document, dict(variables))
         if response.get("errors") not in (None, []):
-            return []
+            return {}
         accounts = response["data"]["viewer"]["accounts"]
         if not isinstance(accounts, list) or len(accounts) != 1:
-            return []
-        rows = accounts[0][field]
+            return {}
+        return accounts[0]
+    except Exception:
+        # Callback failures, denied analytics and malformed results contain private details.
+        return {}
+
+
+def _rows(account, field, day, limit):
+    try:
+        rows = account[field]
         # Hitting the limit may mean a partial page. Never add a pagination request.
         if not isinstance(rows, list) or not 0 < len(rows) < limit:
             return []
         if all(row["dimensions"]["date"] == day for row in rows):
             return rows
     except Exception:
-        # Callback failures, denied analytics and malformed results contain private details.
         pass
     return []
 
@@ -58,6 +68,24 @@ def _warning(value, budget):
     return None if value is None else value * 5 >= budget * 4
 
 
+def _workers(account, field, day):
+    scripts = {}
+    for row in _rows(account, field, day, _SCRIPT_LIMIT):
+        name = row["dimensions"].get("scriptName")
+        if not isinstance(name, str) or not name.strip() or name in scripts:
+            scripts.clear()
+            break
+        scripts[name] = row
+    requests = [_metric(row, "requests") for row in scripts.values()]
+    metrics = {"workerRequests": sum(requests) if requests and None not in requests else None}
+    for label, name in (("retention", "vl-eod-retention"), ("continuity", "vl-d1-continuity")):
+        row = scripts.get(name, {})
+        metrics[label + "Requests"] = _metric(row, "requests")
+        metrics[label + "Errors"] = _metric(row, "errors")
+        metrics[label + "CpuP99Us"] = _metric(row, "cpuTimeP99", cpu=True)
+    return metrics
+
+
 def usage(query, day: str) -> dict:
     """Make two independent, read-only requests. The caller injects the account ID."""
     if not isinstance(day, str):
@@ -66,35 +94,24 @@ def usage(query, day: str) -> dict:
     if start.isoformat() != day or start >= datetime.now(UTC).date():
         raise ValueError("Expected a complete UTC date")
     window = {"start": day + "T00:00:00Z", "end": (start + timedelta(days=1)).isoformat() + "T00:00:00Z"}
-    d1 = _rows(query, _D1, window, "d1AnalyticsAdaptiveGroups", day, 2)
-    workers = _rows(query, _WORKERS, window, "workersInvocationsAdaptive", day, _SCRIPT_LIMIT)
+    d1 = _rows(_account(query, _D1, window), "d1AnalyticsAdaptiveGroups", day, 2)
+    # Both intervals share the same request. A daily p99 can hide a slower readback window.
+    interval = {"open": day + "T19:00:00Z", "close": day + "T23:00:00Z"}
+    workers = _account(query, _WORKERS, {**window, **interval})
     metrics = {
         "d1RowsRead": _metric(d1[0], "rowsRead") if d1 else None,
         "d1RowsWritten": _metric(d1[0], "rowsWritten") if d1 else None,
-        "workerRequests": None,
+        **_workers(workers, "workersInvocationsAdaptive", day),
     }
-    scripts = {}
-    for row in workers:
-        name = row["dimensions"].get("scriptName")
-        if not isinstance(name, str) or not name.strip() or name in scripts:
-            scripts.clear()
-            break
-        scripts[name] = row
-    requests = [_metric(row, "requests") for row in scripts.values()]
-    if requests and None not in requests:
-        metrics["workerRequests"] = sum(requests)
-    for label, name in (("retention", "vl-eod-retention"), ("continuity", "vl-d1-continuity")):
-        row = scripts.get(name, {})
-        metrics[label + "Requests"] = _metric(row, "requests")
-        metrics[label + "Errors"] = _metric(row, "errors")
-        metrics[label + "CpuP99Us"] = _metric(row, "cpuTimeP99", cpu=True)
-
-    count = sum(value is not None for value in metrics.values())
-    status = "available" if count == len(metrics) else "partial" if count else "unavailable"
+    cleanup = _workers(workers, "cleanup", day)
+    values = [*metrics.values(), *cleanup.values()]
+    count = sum(value is not None for value in values)
+    status = "available" if count == len(values) else "partial" if count else "unavailable"
     return {
         "day": day,
         "status": status,
         **metrics,
+        "cleanup": {**interval, **cleanup},
         "d1ReadWarning": _warning(metrics["d1RowsRead"], _READS),
         "d1WriteWarning": _warning(metrics["d1RowsWritten"], _WRITES),
         "workerWarning": _warning(metrics["workerRequests"], _REQUESTS),

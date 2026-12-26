@@ -4,10 +4,11 @@ from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
-from scripts import freeze_review as f, retention_proof as proof
+from scripts import freeze_review as f, retention_proof as proof, retention_usage
 
 
 def clock(s):
@@ -25,12 +26,16 @@ def cleanup():
         before["indices"][name] = dict(status="sealed", ivRows=iv, ivHash="1"*64, evidenceHash="2"*64,
                                        chains=cell, books=dict(cell, protected=0, eligible=total-keep))
     after = deepcopy(before)
-    after.update(phase="after", run=102, baselineRun=101, started=clock("27T06:14").isoformat(),
+    after.update(phase="after", run=102, baselineRun=101, baselineReads=18000, started=clock("27T06:14").isoformat(),
                  finished=clock("27T06:15").isoformat(), removed={}, outcomes={},
                  evidence="removal_and_usage_verified",
                  usage=dict(day="2026-12-26", status="available", d1RowsRead=420000, d1RowsWritten=33000,
                             workerRequests=45000, retentionRequests=240, retentionErrors=0,
-                            retentionCpuP99Us=8000, continuityErrors=0, continuityRequests=5000,
+                            retentionCpuP99Us=8000, continuityErrors=0, continuityRequests=5000, continuityCpuP99Us=5000,
+                            cleanup=dict(open="2026-12-26T19:00:00Z", close="2026-12-26T23:00:00Z",
+                                         workerRequests=650, retentionRequests=240, retentionErrors=0,
+                                         retentionCpuP99Us=8000, continuityErrors=0, continuityRequests=400,
+                                         continuityCpuP99Us=5000),
                             d1ReadWarning=False, d1WriteWarning=False, workerWarning=False))
     for name, row in after["indices"].items():
         after["removed"][name] = row["books"]["eligible"]
@@ -62,6 +67,71 @@ def test_sql_projects_only_protected_data_and_uses_primary_key():
 
 def test_valid_proof():
     assert "10,609 eligible" in f.storage_check(*cleanup())
+
+
+@pytest.mark.parametrize("scope,field,bad", [
+    ("day","d1RowsRead",1), ("day","d1RowsRead",18000), ("day","d1RowsWritten",10609),
+    ("day","d1RowsWritten",10803), ("day","workerRequests",5000), ("day","continuityCpuP99Us",50000),
+    ("day","retentionCpuP99Us",float("nan")), ("day","continuityRequests",True),
+    ("cleanup","workerRequests",639), ("cleanup","continuityErrors",1), ("cleanup","retentionErrors",False),
+    ("cleanup","open","2026-12-25T19:00:00Z"), ("cleanup","retentionRequests",116),
+    ("cleanup","continuityRequests",193), ("cleanup","retentionRequests",241),
+    ("cleanup","continuityCpuP99Us",10000), ("cleanup","retentionCpuP99Us",None)])
+def test_cost_must_agree_with_comparison_and_cleanup_interval(scope, field, bad):
+    before, after = cleanup()
+    usage = after["usage"]
+    (usage if scope=="day" else usage["cleanup"])[field] = bad
+    assert f.audit.evidence(after) != "removal_and_usage_verified"
+    assert "removal observed" in f.audit.assessment(after)
+    with pytest.raises(ValueError):
+        f.storage_check(before, after)
+
+
+def test_usage_is_bound_to_actual_evening_read_probe():
+    before, after = cleanup()
+    after["baselineReads"] -= 1
+    with pytest.raises(ValueError):
+        f.storage_check(before, after)
+
+
+@pytest.mark.parametrize("case", ["clean","one_read","deletes_only","missing","slow","window_errors"])
+def test_real_usage_to_owner_review_witnesses_cleanup_separately(monkeypatch, tmp_path, case):
+    before, after = cleanup()
+    day = "2026-12-26"
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock("27T06:14").astimezone(tz)
+    monkeypatch.setattr(retention_usage, "datetime", Clock)
+    before_path = tmp_path / "report.json"
+    before_path.write_text(json.dumps(before))
+    base = f.audit.predecessor(before_path, f.TARGET, 101)
+    calls = []
+    def worker(name, requests, cpu, errors=0):
+        return dict(dimensions=dict(date=day,scriptName="vl-"+name),sum=dict(requests=requests,errors=errors),
+                    quantiles=dict(cpuTimeP99=cpu))
+    def query(doc, params):
+        calls.append(params)
+        if "d1AnalyticsAdaptiveGroups" in doc:
+            metrics = dict(rowsRead=1 if case=="one_read" else 28609,
+                           rowsWritten=10609 if case=="deletes_only" else 11290)
+            data = dict(d1AnalyticsAdaptiveGroups=[dict(dimensions=dict(date=day), sum=metrics)])
+        else:
+            daily = [worker("eod-retention",240,8000),worker("d1-continuity",5000,5000)]
+            data = dict(workersInvocationsAdaptive=daily)
+            if case!="missing":
+                data["cleanup"] = [daily[0],worker("d1-continuity",400,50000 if case=="slow" else 6000,
+                                                  int(case=="window_errors"))]
+        return dict(data=dict(viewer=dict(accounts=[data])))
+    db = SimpleNamespace(storage=after["storage"], reads=18000, calls=45, writes=0, query=query, read=None)
+    report = f.audit.observe(clock("27T06:14"), f.audit.AFTER, db, lambda _,s,d: after["indices"][s],
+                             retention_usage.usage,base["indices"],baseline_reads=base["probe"]["rowsRead"])
+    report.update({k:after[k] for k in ("finished","protectedContent","run","baselineRun")})
+    assert len(calls)==2 and report["removed"]==after["removed"]
+    assert "removal observed" in f.audit.assessment(report)
+    monkeypatch.setattr(f,"observation",lambda phase:before if phase=="before" else report)
+    title, notes, blockers = f.review("cleanup",clock("27T09:00"),tmp_path,[])
+    assert (title=="Cleanup verified" and not blockers)==(case=="clean")
 
 
 @pytest.mark.parametrize("field", ["date", "iv", "protected", "count", "cost", "cpu", "pending", "proof",
@@ -143,6 +213,9 @@ def test_session_is_strict(tmp_path,monkeypatch,case):
 
 def test_unique_comments_and_review_window(tmp_path,monkeypatch):
     now,data,text=session(monkeypatch,tmp_path)
+    monkeypatch.setattr(f, "publication", lambda instant: "Verified delivery")
+    monkeypatch.setattr(f, "closing_record", lambda rid: (json.loads((tmp_path/"freeze-health.json").read_bytes()),
+                                                          clock("28T23:40")))
     a,b=cleanup()
     monkeypatch.setattr(f,"observation",lambda phase:a if phase=="before" else b)
     monkeypatch.setattr(f,"latest_archive",lambda instant:499)
@@ -197,6 +270,7 @@ def test_failed_or_missing_d1_and_issue_writes_prevent_approval(tmp_path, monkey
 @pytest.mark.parametrize("cause", ["d1", "late_snapshot", "morning", "missing_job", "lost_notice"])
 def test_later_failure_revokes_ready_and_reopens_closed_review(tmp_path, monkeypatch, cause):
     now, data, text = session(monkeypatch, tmp_path)
+    monkeypatch.setattr(f, "publication", lambda instant: "Verified delivery")
     before, after = cleanup()
     monkeypatch.setattr(f, "observation", lambda phase: before if phase=="before" else after)
     monkeypatch.setattr(f, "latest_archive", lambda instant: 50)
@@ -283,3 +357,106 @@ def test_archive_requires_both_publication_steps(monkeypatch):
     jobs[1]["steps"][0]["conclusion"] = "skipped"
     with pytest.raises(ValueError):
         f.latest_archive(clock("28T23:32"))
+
+
+@pytest.mark.parametrize("case", ["good","push","late","older","failure","queued","stale","missing",
+                                  "independent","deploy","skipped","superseded","replaced","branch",
+                                  "custom","mirror","build","receipt","sync","early_sync","pending","cancelled","rerun"])
+def test_release_requires_current_jobs_receipt_and_served_manifests(monkeypatch, case):
+    head, revision = "a"*40, "b"*40
+    main, mirror = f.sha256(b"main").hexdigest(), f.sha256(b"mirror").hexdigest()
+    monkeypatch.setenv("GITHUB_RUN_ID", "999")
+    monkeypatch.setenv("GITHUB_SHA", head)
+    def run(repo, branch, name, rid, at):
+        return dict(id=rid, created_at=clock(at).isoformat(), updated_at=clock(at).isoformat(), head_sha=head,
+                    path=".github/workflows/"+name+".yml", head_branch=branch, run_attempt=1,
+                    head_repository={"full_name":repo}, event="schedule", status="completed", conclusion="success")
+    latest = run(f.REPO,"master","pages",401,"28T20:37")
+    old = run(f.REPO,"master","pages",400,"28T17:37")
+    sync = run("pankagsaini/lab","main","sync",500,"28T22:47")
+    history = [old, latest]
+    if case=="push": latest["event"]="push"
+    if case=="older": history.pop()
+    if case in ("failure","cancelled"): latest["conclusion"]=case
+    if case=="queued": latest["status"]="queued"
+    if case=="stale": latest["head_sha"]="e"*40
+    if case=="rerun": latest["run_attempt"]=2
+    if case=="pending": sync["status"]="in_progress"
+    if case=="sync": sync["conclusion"]="failure"
+    if case=="early_sync": sync["created_at"]=sync["updated_at"]=clock("28T17:42").isoformat()
+    jobs = [dict(id=101+i, name=n, run_id=401, run_attempt=1, conclusion="failure" if case==n else "success",
+                 steps=[dict(name=s, conclusion="skipped" if case=="skipped" else "success")])
+            for i,(n,s) in enumerate((("build","Record published dashboard digest"),
+                                     ("deploy","Verify the dashboard data served by the custom domain"),
+                                     ("independent","Replace only the disposable public build pointer")))]
+    paths = {"git/ref/heads/master": {"object":{"sha":head if case!="branch" else "c"*40}},
+             "git/ref/heads/public-site":{"object":{"sha":revision if case!="superseded" else "d"*40}},
+             "actions/runs/401/jobs":{"jobs":jobs}}
+    marker = f"2026-12-28T15:06:24Z VL_RELEASE 401 {head} {revision} {main} {mirror}\n"
+    monkeypatch.setattr(f.watch,"runs",lambda flow:history)
+    monkeypatch.setattr(f.watch,"api",paths.__getitem__)
+    monkeypatch.setattr(f,"job_log",lambda rid:marker if case!="missing" else "")
+    def get(url):
+        if "api.github.com" in url:
+            if case=="replaced": history.append(dict(latest,id=402))
+            return json.dumps(dict(workflow_runs=[sync])).encode()
+        if "delivery.txt" in url:
+            return b"" if case=="receipt" else f"{revision}\n{mirror}\n500\n".encode()
+        if "build.txt" in url: return b"old" if case=="build" else (revision+"\n").encode()
+        if "volatilitylab.in" in url: return b"old" if case=="custom" else b"main"
+        return b"old" if case=="mirror" else b"mirror"
+    monkeypatch.setattr(f,"public_file",get)
+    now = clock("29T09:27" if case=="late" else "28T23:17")
+    if case in ("good","push"):
+        assert "mirror run 500" in f.publication(now)
+    else:
+        with pytest.raises(ValueError):
+            f.publication(now)
+
+
+@pytest.mark.parametrize("case", ["verified","superseded","missing_log","old_sample","changed_cost","unconfirmed"])
+def test_late_mirror_catchup_requires_the_original_evening_health(tmp_path, monkeypatch, case):
+    now, receipts, recovery = session(monkeypatch,tmp_path)
+    old = clock("28T23:56")
+    fresh_health(tmp_path,old)
+    before, after = cleanup()
+    monkeypatch.setattr(f,"observation",lambda phase: before if phase=="before" else after)
+    monkeypatch.setattr(f,"latest_archive",lambda instant:499)
+    monkeypatch.setattr(f,"latest_snapshot",lambda instant:(500,recovery))
+    monkeypatch.setattr(f.watch,"receipt",receipts.__getitem__)
+    def publish(instant):
+        if (instant == old and case=="superseded") or (instant.hour>=10 and instant.day==29 and case!="unconfirmed"):
+            return "Verified delivery"
+        raise ValueError()
+    monkeypatch.setattr(f,"publication",publish)
+    run = dict(id=999, path=".github/workflows/capture-health.yml", head_repository=dict(full_name=f.REPO),
+               event="workflow_dispatch", head_branch="master", run_attempt=1, status="completed", conclusion="success",
+               created_at=clock("28T23:54").isoformat(), updated_at=clock("28T23:58").isoformat())
+    step = dict(name="Review the two December freeze checks from existing evidence",conclusion="success")
+    jobs = dict(jobs=[dict(id=430,name="inspect",conclusion="success",steps=[step])])
+    monkeypatch.setattr(f.watch,"api",lambda path: jobs if path.endswith("jobs") else run)
+    sample = now if case=="old_sample" else old
+    log = f"2026-12-28T18:26:00Z VL_CLOSING 999 {old.isoformat()} {sample.isoformat()} 4700000 4700000\n"
+    monkeypatch.setattr(f,"job_log",lambda rid: "" if case=="missing_log" else log)
+    comments, items = [], []
+    def api(method,path,body=None,**kwargs):
+        store=comments if "/comments" in path else items
+        if method=="GET": return [store]
+        if method=="PATCH":
+            comments[0].update(body)
+            return comments[0]
+        store.append(dict(**body,number=77,id=91+len(store),user={"login":f.BOT},state="open"))
+        return store[-1]
+    f.deliver(old,tmp_path,api)
+    assert (f.READY in comments[0]["body"]) == (case=="superseded")
+    (tmp_path/"freeze-health.json").unlink()
+    monkeypatch.setenv("GITHUB_RUN_ID","1000")
+    if case=="changed_cost": after["usage"]["continuityCpuP99Us"]=50000
+    for t in ("29T06:41","29T09:27"):
+        f.deliver(clock(t),tmp_path,api)
+        assert not any(f.READY in m["body"] for m in comments)
+    for t in ("29T10:57","29T11:27","29T11:57"):
+        f.deliver(clock(t),tmp_path,api)
+    expected = f.READY if case in ("verified","superseded") else f.HOLD
+    assert expected in comments[-1]["body"]
+    assert sum(f.READY in m["body"] for m in comments) <= 1
