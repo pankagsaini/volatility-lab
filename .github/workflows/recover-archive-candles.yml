@@ -10,10 +10,10 @@ on:
       day:
         description: Optional audited session date (YYYY-MM-DD)
         type: string
-        review_exhausted:
-          description: Check unresolved contracts against the verified 24 December 2026 listing
-          type: boolean
-          default: false
+      review_exhausted:
+        description: Check unresolved contracts against the verified 24 December 2026 listing
+        type: boolean
+        default: false
 
 concurrency:
   group: upstox-gap-candles
