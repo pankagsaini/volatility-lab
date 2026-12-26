@@ -1,0 +1,53 @@
+{
+  "checked_at": "2026-12-26T22:32:22.342456+05:30",
+  "circulars": {
+    "2027": {
+      "issued": "2026-12-22",
+      "notices": {
+        "BSE": {
+          "sha256": "fd86ced062c504e0ddae0fff9a822d612c415df327d29a1a8f6f3b20051e9678",
+          "url": "https://www.bseindia.com/downloads/UploadDocs/Notices/20261222-8/20261222-8.pdf"
+        },
+        "NSE": {
+          "sha256": "e1253f0aafd0aa14ad1ab222eb2b50a7ca0f667f493b842043447cacfcfc8897",
+          "url": "https://nsearchives.nseindia.in/content/circulars/FAOP78112.pdf"
+        }
+      }
+    }
+  },
+  "dated_nfo": {},
+  "review_days": [],
+  "review_years": [],
+  "schema": 1,
+  "source_success_at": {
+    "BSE": "2026-12-26T22:32:22.342456+05:30",
+    "NSE": "2026-12-26T22:32:22.342456+05:30"
+  },
+  "source_unavailable": [],
+  "source_years": {
+    "BSE": 2026,
+    "NSE": 2026
+  },
+  "sources": [
+    "https://www.nseindia.com/api/holiday-master?type=trading",
+    "https://www.bseindia.com/static/markets/marketinfo/listholi"
+  ],
+  "verified_through": 2027,
+  "years": {
+    "2027": {
+      "closed": [
+        "2027-01-26",
+        "2027-03-10",
+        "2027-03-22",
+        "2027-03-26",
+        "2027-04-14",
+        "2027-04-15",
+        "2027-04-19",
+        "2027-05-17",
+        "2027-06-16",
+        "2027-10-29"
+      ],
+      "muhurat": "2027-10-29"
+    }
+  }
+}

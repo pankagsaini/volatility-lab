@@ -1,0 +1,32 @@
+{
+  "checked_at": "2026-12-26T17:03:31.451924+00:00",
+  "dividends": {
+    "BANKNIFTY": {
+      "as_of": "2026-11-30",
+      "basis": "Published index dividend yield proxy; not expiry-specific expected dividends",
+      "checked_at": "2026-12-26T17:03:31.451924+00:00",
+      "model_yield": 0.0097,
+      "sha256": "740d92fd0082b6233d27cf1c8495ce7c0218a638e7aec4a14a7942f651f941cd",
+      "source": "https://www.niftyindices.com/Factsheet/ind_nifty_bank.pdf",
+      "yield_percent": 0.97
+    },
+    "NIFTY": {
+      "as_of": "2026-11-30",
+      "basis": "Published index dividend yield proxy; not expiry-specific expected dividends",
+      "checked_at": "2026-12-26T17:03:31.451924+00:00",
+      "model_yield": 0.0131,
+      "sha256": "37119a7fbe4517fa83ce0202ac1e870a8416be391d8531825a4b96db23a6d79a",
+      "source": "https://www.niftyindices.com/Factsheet/ind_nifty50.pdf",
+      "yield_percent": 1.31
+    }
+  },
+  "rate": {
+    "basis": "RBI 91-day T-bill latest auction cutoff; simple ACT/365 converted to continuous ACT/365",
+    "checked_at": "2026-12-26T17:03:31.451924+00:00",
+    "model_rate": 0.06061664500535135,
+    "sha256": "01e4782bbcbe8781b17886a17491b79d2931dc97467efdfac55b20c754580938",
+    "source": "https://www.rbi.org.in/",
+    "yield_percent": 6.1077
+  },
+  "schema": 1
+}
