@@ -14,7 +14,7 @@ from volatility_lab.core.derivatives_holidays import ISSUED, NOTICES, calendar_2
 
 NSE = 'https://www.nseindia.com/api/holiday-master?type=trading'
 BSE = 'https://www.bseindia.com/static/markets/marketinfo/listholi'
-SITE = 'https://volatilitylab.in/'
+SITE = 'https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/'
 FILE = 'exchange-calendar.json'
 
 

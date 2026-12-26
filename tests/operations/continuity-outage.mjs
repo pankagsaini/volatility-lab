@@ -116,11 +116,12 @@ const sample={};
   globalThis.fetch=async(url,init={})=>{
     const u=new URL(url);
     if(u.hostname==='live.volatilitylab.in'){retired++;throw Error('Retired');}
-    if(u.hostname!=='volatilitylab.in')return provider(url,init);
-    if(u.pathname==='/expiry-volatility-models.json'){
+    if(u.hostname==='volatilitylab.in')throw Error('Custom domain unavailable');
+    if(url==='https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/expiry-volatility-models.json'){
       models++;
       return Response.json({indices:Object.fromEntries(symbols.map(s=>[s,{through:day,variance:Array(375).fill(1)}]))});
     }
+    if(url!=='https://pankagsaini.github.io/lab/')return provider(url,init);
     site++;
     return new Response(null,{status:200});
   };
@@ -190,7 +191,7 @@ const sample={};
   runner.desk=async()=>true;
   globalThis.fetch=async(url,init={})=>{
     const u=new URL(url);
-    if(['volatilitylab.in','live.volatilitylab.in'].includes(u.hostname))return new Response(null,{status:200});
+    if(url==='https://pankagsaini.github.io/lab/')return new Response(null,{status:200});
     if(code && u.hostname==='www.googleapis.com' && !u.pathname.endsWith('fixture_folder_1') &&
         (init.method==='POST')===upload){
       if(challenge==='unknown')throw Error('Drive 503');

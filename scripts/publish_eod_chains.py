@@ -215,7 +215,7 @@ def build(output, inputs, research, day, checkpoint=None):
             forecasts = state["forecasts"] if filename == "live_state.json" else {
                 sym: entry["forecast"] for sym, entry in state["indices"].items()}
             remember_forecasts(history, forecasts, state.get("forecast_update", {}).get("generated_at"),
-                               datetime.now(IST), "https://volatilitylab.in/"+filename)
+                               datetime.now(IST), "https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/"+filename)
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             print(filename, "forecast receipts retained:", type(exc).__name__)
     source_dates(inputs, now)

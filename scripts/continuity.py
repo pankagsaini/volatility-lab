@@ -594,7 +594,7 @@ def main(*, report_only=False):
     guard("Post-close archive and publication", verify)
     guard("EOD option snapshots", eod_recovery)
     guard("Older candle recovery", archive_backlog)
-    guard("Exchange calendar", lambda: alerts.extend(calendar_alerts(now, fetch("https://volatilitylab.in/exchange-calendar.json"))))
+    guard("Exchange calendar", lambda: alerts.extend(calendar_alerts(now, fetch("https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/exchange-calendar.json"))))
     guard("Cache and backup storage", storage)
     guard("Independent scheduler", backups)
     guard("Website certificates and domain", lambda: alerts.extend(domain_alerts(now)))

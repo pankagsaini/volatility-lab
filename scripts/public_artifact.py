@@ -10,7 +10,7 @@ def fetch_json(filename, max_bytes, *, timeout=(5, 15)):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*\.json", filename):
         raise ValueError("Invalid public artifact name")
     options = {"stream": True, "allow_redirects": False, "timeout": timeout}
-    with requests.get(f"https://volatilitylab.in/{filename}", **options) as response:
+    with requests.get(f"https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/{filename}", **options) as response:
         if response.status_code == 404:
             raise FileNotFoundError(f"Published {filename} is missing")
         if response.status_code != 200:

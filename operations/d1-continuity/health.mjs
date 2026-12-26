@@ -64,7 +64,7 @@ export async function verifyClose(db,day,hours,now,read){
   if(saved&&(!saved.bad.length||now-saved.at<30*minute))return saved.bad;
   const bad=[];
   try{
-    const r=await fetch('https://volatilitylab.in/expiry-volatility-models.json',{signal:AbortSignal.timeout(8000)});
+    const r=await fetch('https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/expiry-volatility-models.json',{signal:AbortSignal.timeout(8000)});
     if(!r.ok)throw Error();
     bad.push(...modelReview(await r.json(),day).map(s=>'0DTE profile '+s));
   }catch{bad.push('model review unavailable');}

@@ -16,7 +16,7 @@ from volatility_lab.ingestion.snapshot_risk import closing_risk_history
 from volatility_lab.core.vol_lib import validate_ohlc
 from volatility_lab.storage.references import REFERENCE_DIR, text_digest
 
-URL = "https://volatilitylab.in/daily-candle-history.json"
+URL = "https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/daily-candle-history.json"
 NAMES = ("nifty_one_year.csv", "banknifty_one_year.csv")
 MAX_BYTES = 4_000_000
 

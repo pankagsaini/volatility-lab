@@ -70,7 +70,7 @@ function retain(rows) {
 // evicted. Restrict the read to the existing site and its release manifest.
 async function restore() {
   const get=async file=>{
-    const r=await fetch('https://volatilitylab.in/'+file,{redirect:'error',signal:AbortSignal.timeout(8000)});
+    const r=await fetch('https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/'+file,{redirect:'error',signal:AbortSignal.timeout(8000)});
     if (!r.ok) throw Error('previous release unavailable');
     const bytes=Buffer.from(await r.arrayBuffer());
     if (bytes.length>10000000) throw Error('unexpected size');

@@ -110,7 +110,7 @@ def endpoints():
     return {**{group + " " + action: relay + "?action=" + action
                for group, relay in (("primary", primary), ("secondary", secondary))
                for action in ("status", "latest")},
-            **{name: "https://volatilitylab.in/" + name for name in PUBLIC},
+            **{name: "https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/" + name for name in PUBLIC},
             "repository": "https://api.github.com/repos/pankagsaini/volatility-lab"}
 
 

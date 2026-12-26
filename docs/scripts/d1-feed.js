@@ -1,6 +1,8 @@
 // Each live refresh uses one complete group. Never join partial chains from different clocks.
 const D1Feed = (() => {
   const origin = 'https://vl-desk-static.pankajsaini2148.workers.dev';
+  // Static aliases share the same captured bytes. No proxy or extra fetch.
+  const route = globalThis.location?.origin === 'https://pankagsaini.github.io' ? '/github/v1/' : '/v1/';
   const groups = {primary:['NIFTY','BANKNIFTY'], secondary:['SENSEX','FINNIFTY','MIDCPNIFTY']};
   const keys={NIFTY:'NSE_INDEX|Nifty 50',BANKNIFTY:'NSE_INDEX|Nifty Bank',SENSEX:'BSE_INDEX|SENSEX',
     FINNIFTY:'NSE_INDEX|Nifty Fin Service',MIDCPNIFTY:'NSE_INDEX|NIFTY MID SELECT'};
@@ -129,7 +131,7 @@ const D1Feed = (() => {
     if(saved?.minute===minute && now>=saved.at && (saved.complete||now-saved.at<6000))return saved.result;
     const signal=AbortSignal.timeout(6500);
     const result=Promise.all(groups[group].map(async s=>{
-      const r=await fetch(origin+'/v1/'+s,{signal,credentials:'omit'});
+      const r=await fetch(origin+route+s,{signal,credentials:'omit'});
       check(r.ok);
       return r.json();
     }));

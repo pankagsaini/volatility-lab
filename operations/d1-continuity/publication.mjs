@@ -3,7 +3,7 @@ import {dateIST,get,minute,put,symbols} from './archive.mjs';
 const forecasts=['live_state.json','index-research.json'];
 const snapshots=['latest-snapshot.json','secondary-latest-snapshot.json'];
 const closing='eod-chains.json';
-const host='https://volatilitylab.in/';
+const host='https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/';
 
 // Both publishers use ISO timestamps with an explicit zone. Do not let
 // Date.parse silently interpret an unzoned exchange clock as UTC.
