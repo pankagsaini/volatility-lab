@@ -159,7 +159,10 @@ async function stub(url,opts){
   const ok=result=>Response.json({success:true,result});
   if(url.endsWith('/assets-upload-session')){
     assert.equal(opts.headers.Authorization,'Bearer test-only');
-    assert.deepEqual(Object.keys(JSON.parse(opts.body).manifest),names.map(s=>'/v1/'+s));
+    const manifest=JSON.parse(opts.body).manifest;
+    assert.deepEqual(Object.keys(manifest),['/v1/','/github/v1/'].flatMap(prefix=>names.map(s=>prefix+s)));
+    for(const s of names)assert.deepEqual(manifest['/v1/'+s],manifest['/github/v1/'+s]);
+    assert.equal(new Set(Object.values(manifest).map(f=>f.hash)).size,5);
     return ok({jwt:'upload-only',buckets:[files.slice(0,2).map(f=>f.hash),files.slice(2).map(f=>f.hash)]});
   }
   if(url.endsWith('/assets/upload?base64=true')){
@@ -177,7 +180,14 @@ async function stub(url,opts){
   const meta=JSON.parse(opts.body.get('metadata'));
   assert.deepEqual(Object.keys(meta).sort(),['assets','compatibility_date']);
   assert.equal(meta.assets.jwt,'finished');
-  assert.ok(meta.assets.config._headers.includes('Access-Control-Allow-Origin: https://volatilitylab.in'));
+  const rules=meta.assets.config._headers.trim().split(/\n(?=\/)/);
+  assert.equal(rules.length,2);
+  for(const [i,site] of ['https://volatilitylab.in','https://pankagsaini.github.io'].entries()){
+    const rule=rules[i];
+    assert.equal(rule.split('\n')[0],i?'/github/v1/*':'/v1/*');
+    assert.deepEqual(rule.split('\n').filter(l=>l.includes('Allow-Origin')),['  Access-Control-Allow-Origin: '+site]);
+    assert.ok(!rule.includes('Allow-Credentials'));
+  }
   return ok({id:target,has_assets:true,has_modules:false});
 }
 assert.equal(await publish(env,files,slot,stub,phase),slot);
@@ -195,3 +205,18 @@ await assert.rejects(publish(env,files,slot,async()=>Response.json({success:true
 await assert.rejects(publish(env,files,slot,async url=>Response.json({success:true,result:url.endsWith('session')?{jwt:'a',buckets:[[files[0].hash]]}:{}}),phase),/missing receipt/);
 assert.equal(attempted.length,4);
 console.log('Static-only manifest, byte parity, clocks, private source, wrong symbol, quota errors and interrupted releases passed');
+
+// A fresh browser on each hostname should use the corresponding five aliases.
+// Never include credentials. Do not accept lookalike hosts as the free site.
+{
+  const vm=await import('node:vm'),fs=await import('node:fs');
+  const src=fs.readFileSync(new URL('../../docs/scripts/d1-feed.js',import.meta.url),'utf8');
+  for(const [origin,base] of [['https://volatilitylab.in','/v1/'],
+    ['https://pankagsaini.github.io','/github/v1/'],['https://pankagsaini.github.io.invalid','/v1/']]){
+    const calls=[];
+    const client=vm.runInNewContext(src+'\n;D1Feed',{location:{origin},AbortSignal,
+      fetch:async(url,opts)=>{calls.push([url,opts.credentials]);return {ok:false};}});
+    for(const group of ['primary','secondary'])await client.latest(group,null,async()=>null);
+    assert.deepEqual(calls,names.map(s=>[client.origin+base+s,'omit']));
+  }
+}

@@ -3,7 +3,10 @@
 import {Buffer} from 'node:buffer';
 export const names = ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY'];
 export const target = 'vl-desk-static';
-export const headers = "/v1/*\n  Access-Control-Allow-Origin: https://volatilitylab.in\n  Cache-Control: public, max-age=5, must-revalidate\n  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex\n";
+const routes = [['/v1/', 'https://volatilitylab.in'], ['/github/v1/', 'https://pankagsaini.github.io']];
+export const headers = routes.map(([prefix, site]) =>
+  prefix+'*\n  Access-Control-Allow-Origin: '+site+'\n  Cache-Control: public, max-age=5, must-revalidate\n  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex\n'
+).join('');
 const minute = 60000;
 const dateIST = t => new Date(t+19800000).toISOString().slice(0,10);
 const requireThat = (ok,reason) => { if(!ok) throw Error(reason); };
@@ -69,7 +72,9 @@ export async function publish(env,files,scheduled,send=fetch,clock=Date.now,uplo
   within();
   const root='https://api.cloudflare.com/client/v4/accounts/'+env.ACCOUNT+'/workers';
   const script=root+'/scripts/'+target;
-  const manifest=Object.fromEntries(files.map(f=>['/v1/'+f.symbol,{hash:f.hash,size:f.bytes.byteLength}]));
+  // Two names for each digest, one upload per file, one atomic version.
+  const manifest=Object.fromEntries(routes.flatMap(([prefix])=>files.map(f=>
+    [prefix+f.symbol,{hash:f.hash,size:f.bytes.byteLength}])));
   const byHash=new Map(files.map(f=>[f.hash,f.bytes]));
   requireThat(byHash.size===names.length,'duplicate payload');
   const session=await request(send,script+'/assets-upload-session','POST',env.STATIC_EDITOR,

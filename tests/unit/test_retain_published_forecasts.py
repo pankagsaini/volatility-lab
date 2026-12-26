@@ -135,7 +135,7 @@ def test_same_origin_reader_size_and_redirects(monkeypatch):
     response = Response()
 
     def get(url, **options):
-        assert url == "https://volatilitylab.in/live_state.json"
+        assert url == "https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/live_state.json"
         assert options["allow_redirects"] is False and options["stream"] is True
         assert options["timeout"] == (5, 15)
         return response

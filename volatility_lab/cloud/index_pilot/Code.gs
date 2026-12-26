@@ -412,7 +412,7 @@ function checkPilotContinuity_(props, now) {
   const day = pilotDay_(now);
   const actions = 'https://api.github.com/repos/pankagsaini/volatility-lab/actions/workflows/';
   const urls = [
-    'https://volatilitylab.in/exchange-calendar.json',
+    'https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/exchange-calendar.json',
     'https://script.google.com/macros/s/AKfycbxDbTwpiRAE9ZRoGGWTyTncZhwUPmTnimv0HyejOiJilfS7lPnxZsF4mj701Fd4jdz5qQ/exec?action=status',
     'https://api.upstox.com/v2/market/timings/' + day,
     actions+'capture-health.yml/runs?branch=master&per_page=30'

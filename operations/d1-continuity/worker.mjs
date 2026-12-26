@@ -90,7 +90,7 @@ export default {
           if(r.status==='fulfilled' && r.value.cursor!==undefined)cursors.set(active[i],r.value.cursor);
         }
         if(active.length && now/minute%3===0){
-          const checks=['primary','secondary','volatilitylab.in'];
+          const checks=['primary','secondary','pankagsaini.github.io/lab'];
           const results=await Promise.allSettled(checks.map((k,i)=>i<2?runner.desk(k,Date.now()):siteAvailable(k)));
           const bad=checks.flatMap((k,i)=>results[i].value===true?[]:[k+(results[i].value==='runtime'?' runtime':'')]);
           await put(env.NIFTY,'desk/'+day,{at:now,bad});

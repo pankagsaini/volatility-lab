@@ -477,7 +477,7 @@ function publishedNfoYear_(properties, year) {
   if (cached.year === year && cached.retryAt > Date.now()) return cached.record;
   let record = cached.year === year ? cached.record : null;
   try {
-    const response = UrlFetchApp.fetch('https://volatilitylab.in/exchange-calendar.json', {
+    const response = UrlFetchApp.fetch('https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/exchange-calendar.json', {
       muteHttpExceptions:true, followRedirects:false, timeoutSeconds:8
     });
     const body = response.getResponseCode() === 200 && JSON.parse(response.getContentText());

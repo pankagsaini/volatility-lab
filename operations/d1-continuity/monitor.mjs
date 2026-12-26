@@ -166,7 +166,7 @@ export async function sessionDue(day,request=(url,init)=>fetch(url,init)){
   const weekend=[0,6].includes(new Date(day+'T06:00:00Z').getUTCDay());
   const defaults=!weekend && !day.endsWith('-12-25');
   try {
-    const calendar=await (await request('https://volatilitylab.in/exchange-calendar.json',
+    const calendar=await (await request('https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/exchange-calendar.json',
       {signal:AbortSignal.timeout(6000)})).json();
     const entry=calendar.years?.[day.slice(0,4)];
     if(calendar.schema!==1||!entry)return defaults;
