@@ -32,6 +32,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      verified: ${{ steps.audit.outputs.verified }}
       day: ${{ steps.handoff.outputs.day }}
       repeated: ${{ steps.handoff.outputs.repeated }}
       findings: ${{ steps.handoff.outputs.findings }}
@@ -122,3 +123,6 @@ jobs:
         run: |
           printf '%s' "$RECOVERY_FINDINGS" > "$RUNNER_TEMP/alerts.json"
           python scripts/capture_health_issue.py --recovery --report "$RUNNER_TEMP/alerts.json"
+      - name: ${{ needs.recover.outputs.verified || 'No complete reconciliation receipt' }}
+        if: ${{ success() && needs.recover.outputs.verified && needs.recover.outputs.day }}
+        run: echo 'Dated reconciliation and archive read-back verified.'

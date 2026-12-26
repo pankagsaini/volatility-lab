@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 import requests
 
-from scripts.archive_watchdog import confirmed_holiday, dated_marker, history_deferred, pass_name
+from scripts.archive_watchdog import confirmed_holiday, covered_by_primary, dated_marker, history_deferred, pass_name
 from scripts.import_replay_sessions import GROUPS, SNAPSHOT, atomic_bytes, encode, grid_digest, stamp, trading_periods
 from scripts.rebuild_backtest_archive import IST, SPOT_TOKENS
 from scripts.recover_session_candles import REQUEST_TIMES, WINDOW_LIMIT, WINDOW_SECONDS, throttle
@@ -530,7 +530,7 @@ def review_candidates(state, filename, signature, proof, today, directory):
                 or directory.get(key) != [sym, contract["expiry"], contract["strike"], contract["kind"]]):
             continue
         # Start with contracts that traded at another requested minute, then
-        # the closest strikes. A blank reply cannot justify more traffic.
+        # the closest strikes. Continue through every eligible key.
         distance = min(abs(contract["strike"] - index["bars"][m][4]) for m in missing)
         candidates.append((not bool(item["bars"]), contract["expiry"], distance, key, missing))
     return totals, [(key, missing) for *_, key, missing in sorted(candidates)]
@@ -585,23 +585,47 @@ def late_review(directory, store, tasks, proofs, today, limit, deadline):
                 or any(bars[t][1:5] != item["bars"][t][1:5] for t in item["wanted"])):
             raise ValueError("Dated index confirmation failed")
 
-    # Alternate indices. Stop after 32 probes per index unless the provider
-    # actually added evidence for that index. The usual sliding limits apply.
-    for i in range(max(len(v[3]) for v in prepared.values())):
-        if (calls >= limit or time.monotonic() >= deadline or (i >= 32 and not any(gains.values()))):
-            break
-        for sym, (_, state, _, queue) in prepared.items():
-            if i >= len(queue) or (i >= 32 and not gains[sym]) or calls >= limit or time.monotonic() >= deadline:
-                continue
-            key, missing = queue[i]
-            item = state["instruments"][key]
-            rows = download(key, item, day, today, set(missing))
-            calls += 1
-            tested[sym] += 1
-            active[sym] += int(bool(rows))
-            gains[sym] += add_late_bars(item, missing, rows)
+    # Alternate across all eligible contracts. The cap and rolling throttle
+    # apply to both indices together. A shortened review never retires a gap.
+    work = [(sym, entries[i], False) for i in range(max(len(v[3]) for v in prepared.values()))
+            for sym, (_, _, _, entries) in prepared.items() if i < len(entries)]
+    planned = len(work)
+    i = retries = 0
+    with ThreadPoolExecutor(max_workers=BATCH_SIZE) as pool:
+        while i < len(work) and calls < limit and time.monotonic() < deadline:
+            jobs = []
+            # Always finish the first pass before using any spare capacity.
+            stop = min(i + BATCH_SIZE, i + limit - calls, planned if i < planned else len(work))
+            for sym, (key, missing), retry in work[i:stop]:
+                item = prepared[sym][1]["instruments"][key]
+                jobs.append((sym, key, item, missing, retry, pool.submit(download, key, item, day, today, set(missing))))
+                calls += 1
+                retries += int(retry)
+            unavailable = 0
+            for sym, key, item, missing, retry, job in jobs:
+                try:
+                    rows = job.result()
+                except requests.RequestException as exc:
+                    code = exc.response.status_code if exc.response is not None else None
+                    if not (isinstance(exc, (requests.Timeout, requests.ConnectionError)) or code in range(500, 600)):
+                        raise RuntimeError(f"Historical API rejected the review ({code}).") from None
+                    unavailable += 1
+                    if not retry:
+                        work.append((sym, (key, missing), True))
+                    continue
+                gains[sym] += add_late_bars(item, missing, rows)
+                tested[sym] += 1
+                active[sym] += int(bool(rows))
+            i = stop
+            if unavailable == BATCH_SIZE:
+                raise RuntimeError("Historical service unavailable. Stopping the review.")
+            if i % 200 == 0:
+                print(f"Checked {sum(tested.values())} of {planned} eligible contracts.", flush=True)
 
-    report = [f"Dated Upstox review {day}. {calls} instrument requests. IV unchanged."]
+    exhausted = all(tested[s] == len(v[3]) and active[s] and sum(len(t) for _, t in v[3]) == v[2]["unverified"]
+                    for s, v in prepared.items())
+
+    report = [f"Dated Upstox review {day}. {calls} instrument requests. {retries} transport retries. IV unchanged."]
     for sym, (path, state, before, queue) in sorted(prepared.items()):
         after = verify_checkpoint(state, path.name)
         if after != dict(before, validated=before["validated"] + gains[sym],
@@ -614,14 +638,17 @@ def late_review(directory, store, tasks, proofs, today, limit, deadline):
         report.append(f"{day} {sym} · {after['planned']} planned instrument-minutes, "
                       f"{after['validated']} broker bars ({gains[sym]} added this run), "
                       f"0 pending, {after['unverified']} unverified after retries. "
-                      f"{tested[sym]} of {len(queue)} eligible contracts sampled, "
+                      f"{tested[sym]} of {len(queue)} eligible contracts checked, "
                       f"{active[sym]} returned dated bars.")
     # Only the standard full review can issue a checked receipt.
     if any(v[2]["unverified"] > gains[s] for s, v in prepared.items()):
         report.append(f"Evidence incomplete for {day}. No history certification.")
         if output := os.getenv("GITHUB_OUTPUT"):
             with open(output, "a", encoding="utf8") as out:
-                print("partial=" + pass_name(day, sources, True) + "-incomplete", file=out)
+                suffix = "-archived" if exhausted else "-incomplete"
+                print("partial=" + pass_name(day, sources, True) + suffix, file=out)
+        if exhausted:
+            report.append("Full contract review complete. Unreturned bars stay unknown and excluded.")
     print(*report, sep="\n\n", flush=True)
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf8") as out:
@@ -653,6 +680,9 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
             # A clean latest import still advances the backlog boundary.
             if latest_archive is None or day > latest_archive:
                 latest_archive = day
+            if not explicit_day and covered_by_primary(day, receipt):
+                print(day, group, "Verified IV and books. Preserving Google gaps without proxy candles.")
+                continue
             for sym, coverage in receipt.get("coverage", {}).items():
                 if sym not in GROUPS[group]:
                     raise ValueError("Invalid symbol in collector receipt")
@@ -668,6 +698,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
     sources = {sym: digest for day, _, sym, _, _, digest in tasks if day == latest}
     unfinished = {(day, sym) for day, _, sym, *_ in tasks}
     incomplete = set()
+    exhausted_options = set()
     inspected = set()
     checkpoints = {}
     latest_requested = False
@@ -806,6 +837,15 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
             if not any(pending(v, today == day) for v in values):
                 if unmapped or unknown or excluded or any(set(v["wanted"]).intersection(v["empty"]) for v in values):
                     incomplete.add((day, sym))
+                    # Only a fully mapped dated pass with every index control and
+                    # no untried options can end in a recorded option-only gap.
+                    counts = checkpoints[day, sym][1]
+                    underlying = checkpoints[day, sym][2]
+                    if (store and day < today and state.get("historyReady") and window and proof.get("grid")
+                            and not (unmapped or excluded or failures or counts["empty"] or counts["pending"])
+                            and unknown and underlying["validated"] == underlying["planned"] == len(wanted)
+                            and set(wanted) <= set(window) and counts["validated"] > underlying["validated"]):
+                        exhausted_options.add((day, sym))
                     print(f"::warning::{sym} {day}: {unknown} instrument minutes unverified, "
                           f"{unmapped} minutes without contract mapping, {excluded} expired skips. No completion receipt.")
                 elif store and day != today:
@@ -861,7 +901,9 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
         report += f" Evidence incomplete for {latest}. No history certification."
         if output and not problems:
             with open(output, "a", encoding="utf8") as out:
-                print("partial=" + pass_name(latest, sources, latest != today) + "-incomplete", file=out)
+                terminal = all((day, sym) in exhausted_options for day, sym in incomplete if day == latest)
+                suffix = "-archived" if terminal else "-incomplete"
+                print("partial=" + pass_name(latest, sources, latest != today) + suffix, file=out)
     elif latest and output and not problems:
         name = pass_name(latest, sources, latest != today)
         with open(output, "a", encoding="utf8") as out:

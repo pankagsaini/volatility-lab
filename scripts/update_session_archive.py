@@ -16,7 +16,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.archive_watchdog import (  # noqa: E402
-    FIRST_SESSION, PROOF_FROM, SCAN_DAYS, history_deferred, import_backlog, needs_proof,
+    FIRST_SESSION, PROOF_FROM, SCAN_DAYS, history_deferred, import_backlog, needs_proof, covered_by_primary,
 )
 from scripts.import_replay_sessions import (  # noqa: E402
     import_sessions, minute_coverage, trading_periods,
@@ -75,6 +75,46 @@ def range_included(interval, approved):
         if lower <= start <= (end or start) <= (upper or lower):
             return True
     return False
+
+
+def routine_gap(day, coverage, previous, windows):
+    """Only minor Google backup omissions with a verified full primary session."""
+    if not coverage or set(coverage) != set(windows):
+        return False
+    for sym, row in coverage.items():
+        total = row["expectedMinutes"]
+        periods = windows[sym]
+        start, end = periods[0][0], periods[-1][1]
+        protected = max(start, min(end.replace(hour=15, minute=15), end - timedelta(minutes=15)))
+        clocks = {v.strftime("%H:%M") for v in (start, end, protected)}
+        losses = set()
+        for kind, count in (("Native", row["nativeMinutes"]), ("Book", row["bookMinutes"])):
+            gaps = row["missing"+kind+"Ranges"]
+            if not 0 <= total-count <= 2 or len(gaps) != total-count:
+                return False
+            if any(not re.fullmatch(r"\d\d:\d\d", t) or t in clocks for t in gaps):
+                return False
+            losses.update(gaps)
+        if not row.get("nativeClose") or not row.get("bookAtClose") or total < 100 or len(losses) > 2:
+            return False
+        # Do not absorb a newly lost or relocated minute from an earlier import.
+        old = (previous or {}).get(sym)
+        if old and any(set(row[k]) - set(old.get(k, ())) for k in ("missingBookRanges", "missingNativeRanges")):
+            return False
+    return True
+
+
+def apply_review(group, key, row, files, windows, previous, review):
+    """Bind the aggregated EOD proof to this exact Google inventory and receipt."""
+    from scripts.recovery_evidence import inventory
+    if (not review or not files or not row.get("digest") or row.get("missing") or row.get("retryOn")
+            or review["expected"] != review["full"] or review.get(group) != inventory(key, group, files)
+            or not routine_gap(key, row["coverage"], previous, windows)):
+        return False
+    if not any(v["missingBookRanges"] or v["missingNativeRanges"] for v in row["coverage"].values()):
+        return False
+    row["ivReview"] = {"run": review["run"], "digest": row["digest"]}
+    return True
 
 
 def coverage_gaps(group, day, coverage, previous=None):
@@ -191,6 +231,9 @@ def current_receipt(receipt, signature, symbols):
 
 def process_group(group, directory, candles, research, now, errors, touched, explicit_day=None):
     state_file = directory / (group + "-imports.json")
+    reviews = {}
+    if evidence := os.getenv("IV_REVIEW_FILE"):
+        reviews = json.loads(Path(evidence).read_bytes())
     receipts = json.loads(state_file.read_bytes()) if state_file.is_file() else {}
     today = now.date()
     days = scan_days(receipts, today, explicit_day)
@@ -308,7 +351,16 @@ def process_group(group, directory, candles, research, now, errors, touched, exp
                     errors.append(f"{key} missing recorded prices for {', '.join(sorted(missing))}")
                 prior = previous.get("coverage") if (previous.get("digest") and not previous.get("missing")
                                                      and previous.get("coverageVersion") == COVERAGE_VERSION) else None
-                errors.extend(coverage_gaps(group, key, coverage, prior))
+                if apply_review(group, key, row, files, windows, prior, reviews.get(key)):
+                    save(state_file, receipts)
+                elif day > cutoff and row.pop("ivReview", None) is not None:
+                    save(state_file, receipts)
+                issues = coverage_gaps(group, key, coverage, prior)
+                if covered_by_primary(key, row):
+                    print(key, group, "Google omissions recorded. Primary IV and books verified by EOD run",
+                          row["ivReview"]["run"], flush=True)
+                else:
+                    errors.extend(issues)
             except (OSError, ValueError, KeyError, RuntimeError, TypeError, subprocess.SubprocessError) as exc:
                 failed(key, exc)
 
