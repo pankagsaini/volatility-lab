@@ -10,6 +10,10 @@ on:
       day:
         description: Optional audited session date (YYYY-MM-DD)
         type: string
+        review_exhausted:
+          description: Check unresolved contracts against the verified 24 December 2026 listing
+          type: boolean
+          default: false
 
 concurrency:
   group: upstox-gap-candles
@@ -21,6 +25,10 @@ jobs:
   recover:
     if: >-
       github.ref == 'refs/heads/master' && github.ref_protected && github.repository == 'pankagsaini/volatility-lab' &&
+      (!inputs.review_exhausted ||
+       (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner &&
+        github.triggering_actor == github.repository_owner && github.run_attempt == '1' &&
+        inputs.day == '2026-12-24')) &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.head_repository.full_name == github.repository &&
         contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)))
@@ -64,6 +72,7 @@ jobs:
         id: candles
         env:
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
+          LATE_REVIEW: ${{ inputs.review_exhausted || false }}
           SESSION_DAY: ${{ inputs.day }}
           UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
           CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}

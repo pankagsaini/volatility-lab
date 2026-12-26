@@ -373,10 +373,10 @@ def encode(data):
 class Archive:
     """Content-addressed, private recovery packs. Never update a Google snapshot."""
     def __init__(self, path):
-        from scripts.dhan_options_downloader import DriveMirror
+        from scripts.guarded_archive import GuardedArchive
         from scripts.archive_access import backup_credentials
         self.path = path
-        self.mirror = DriveMirror(os.environ['DHAN_STAGING_FOLDER_ID'], path, backup_credentials(),
+        self.mirror = GuardedArchive(os.environ['DHAN_STAGING_FOLDER_ID'], path, backup_credentials(),
                                   history_name='upstox-eod-recovery')
         self.folder = self.mirror.history_id
         permissions = self.mirror.service.permissions().list(fileId=self.folder, fields='permissions(type)').execute()
