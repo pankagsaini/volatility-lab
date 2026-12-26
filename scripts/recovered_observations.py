@@ -6,6 +6,7 @@ import re
 import requests
 
 from scripts import reconcile_snapshots as audit
+from scripts.archive_identity import FIELDS, check_source
 from scripts.replay_capture_source import existing_archive_token
 
 API = "https://www.googleapis.com/drive/v3/files"
@@ -30,16 +31,23 @@ def read_report(day):
 
     def listing(folder, condition):
         audit.check(re.fullmatch(r"[a-zA-Z0-9_-]+", folder))
-        token, entries = None, []
+        token, entries, seen, ids, names = None, [], set(), set(), set()
         while True:
             result = read(q=f"'{folder}' in parents and trashed = false and {condition}",
                           orderBy="createdTime desc", pageSize=1000, pageToken=token,
-                          fields="incompleteSearch,nextPageToken,files(id,name,size)").json()
-            audit.check(not result.get("incompleteSearch"))
-            entries.extend(result.get("files", []))
+                          fields=f"incompleteSearch,nextPageToken,files({FIELDS})").json()
+            audit.check(result.get("incompleteSearch") is False)
+            for item in result["files"]:
+                check_source(root, item, None if folder == root else folder)
+                audit.check(item["id"] not in ids and item["name"] not in names)
+                ids.add(item["id"])
+                names.add(item["name"])
+                entries.append(item)
             token = result.get("nextPageToken")
             if not token:
                 return entries
+            audit.check(token not in seen)
+            seen.add(token)
 
     folders = listing(root, "name = 'upstox-eod-recovery' and mimeType = 'application/vnd.google-apps.folder'")
     if not folders:
@@ -48,9 +56,13 @@ def read_report(day):
     condition = f"name contains '{day}-'" if day else "mimeType = 'application/gzip'"
     entries = listing(folders[0]["id"], condition)
 
+    approved = {item["id"]: (item["name"], int(item["size"])) for item in entries}
+
     def load(item, label):
+        audit.check(approved.get(item["id"]) == (item["name"], int(item["size"])))
         audit.check(0 < int(item["size"]) <= 40_000_000 and re.fullmatch(r"[a-zA-Z0-9_-]+", item["id"]))
         data = read("/" + item["id"], alt="media").content
+        audit.check(len(data) == int(item["size"]))
         return verified(data, item["name"], label)
 
     if not day:

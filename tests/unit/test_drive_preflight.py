@@ -127,7 +127,7 @@ def test_every_archive_credential_job_checks_protected_origin_and_no_new_schedul
                 assert "vars.VL_DRIVE_MODE == 'legacy'" in job, path
     assert count >= 9
     probe_job = (folder/"drive-preflight.yml").read_text()
-    assert "on: workflow_dispatch" in probe_job and "schedule:" not in probe_job
+    assert "on:\n  workflow_dispatch:" in probe_job and "schedule:" not in probe_job
     assert ": write" not in probe_job and "github.triggering_actor == github.repository_owner" in probe_job
     assert "python3 -I scripts/drive_preflight.py" in probe_job and "upload-artifact" not in probe_job
 

@@ -118,6 +118,20 @@ for (const file of fs.readdirSync(project).filter(name=>name.endsWith('.gs')).so
     context.captureSessionMinute();
     assert(props.has('LATEST_PILOT'));
   }
+  // A simultaneous timing failure must not disguise a broker outage as a generic capture error.
+  for (const [when,ms] of [['15:39:59',2000],['10:02:00',55001]]) {
+    for (const failure of [401,403,'throw']) {
+      const held=attempt(when,ms,failure);
+      const denied=failure!=='throw';
+      assert.equal(JSON.parse(props.get('LAST_PILOT_ERROR')).reason,
+        denied?'broker_authorization':'broker_unavailable');
+      assert(!props.has('LATEST_PILOT'));
+      assert(held.archive_only.records.length>0);
+      assert(held.archive_only.records.every(r=>r.reason===(denied?'broker_authorization':'quote_transport')));
+      assert.deepEqual(held.catalogue.indices,{});
+      assert(!context.publicPilotArchive_(held,false).archive_only);
+    }
+  }
   for (const delay of [999,1000,1001]) {
     const file=attempt('15:29:59',delay);
     const visible=file.catalogue.indices.SENSEX;

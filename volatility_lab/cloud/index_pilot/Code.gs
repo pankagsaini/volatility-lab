@@ -805,8 +805,10 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
     const age = now - timestampMillis_(q?.timestamp);
     const end = pilotPeriod_(session.exchanges?.[sym==='SENSEX'?'BFO':'NFO'] ?? session,started).end;
     // Reject a crossed window before quote enrichment mutates the received chains.
-    if ((started < end && now >= end) || now >= end+60000 || now-invocation > 55000 ||
-        (invocation < session.end && now >= session.end)) invalid.set(sym,'session_boundary');
+    // A denied or failed quote batch already forces private-only storage. Keep its actionable cause.
+    const quoteFailed = ['broker_authorization','quote_transport'].includes(invalid.get(sym));
+    if (!quoteFailed && ((started < end && now >= end) || now >= end+60000 || now-invocation > 55000 ||
+        (invocation < session.end && now >= session.end))) invalid.set(sym,'session_boundary');
     if (invalid.has(sym) || (q?.last_price > 0 && age >= 0 && age <= 120000)) continue;
     // The cash index can stop ticking while its options are still trading.
     // Keep independently timestamped option prices out of spot-based signals.
