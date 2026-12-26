@@ -1761,5 +1761,10 @@
         ]
       }
     }
+  },
+  "2026-12-25": {
+    "exchangeClosed": true,
+    "files": 0,
+    "missing": []
   }
 }
