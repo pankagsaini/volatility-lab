@@ -91,3 +91,29 @@ def test_restore_is_bounded_and_private():
     assert "VL_ARCHIVE_WRITER" not in step and "D1_" not in step
     assert "run: python3 -I -B scripts/restore_check.py" in step
     assert "default: false" in workflow and "upload-artifact" not in workflow
+
+@pytest.mark.parametrize("fault", ["", "duplicate", "permissions", "more", "untrusted"])
+def test_inventory_requires_exact_day_after_drive_search(monkeypatch, fault):
+    stage = "staging012345"
+    folder = dict(id="folder012345", name=check.identity.EOD, mimeType="application/vnd.google-apps.folder",
+                  parents=[stage], trashed=False,
+                  permissions=[dict(id="owner",role="owner",type="user"),dict(id="editor",role="writer",type="user")])
+    pin = check.identity.permission_pin(stage, check.identity.EOD, folder["id"], folder, stage, writing=False)
+    monkeypatch.setitem(check.identity.PINS, check.identity.EOD, pin)
+    row = dict(folder, id="file0123456", mimeType="application/gzip", parents=[folder["id"]],
+               name=check.DAY+"-report-"+"a"*64+".json.gz")
+    other = dict(row, id="other123456", name="2026-12-18-report-"+"b"*64+".json.gz")
+    if fault == "duplicate":
+        other["name"] = row["name"]
+    if fault == "permissions":
+        other["trashed"] = True
+    if fault == "untrusted":
+        row["parents"] = ["wrong"]
+    pages = iter([dict(files=[folder], incompleteSearch=False),
+                  dict(files=[other, row], incompleteSearch=False, nextPageToken="next" if fault == "more" else None)])
+    monkeypatch.setattr(check.probe, "request", lambda *a, **kw: next(pages))
+    if fault:
+        with pytest.raises(ValueError):
+            check.inventory(stage, "mock")
+    else:
+        assert check.inventory(stage, "mock") == {row["name"]:row}
