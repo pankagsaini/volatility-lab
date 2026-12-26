@@ -443,9 +443,9 @@ class DriveCandles:
     """Persist only gap data in its own folder using the existing Drive writer."""
 
     def __init__(self, directory):
-        from scripts.dhan_options_downloader import DriveMirror
+        from scripts.guarded_archive import GuardedArchive
         from scripts.archive_access import backup_credentials
-        self.mirror = DriveMirror(os.environ["DHAN_STAGING_FOLDER_ID"], directory, backup_credentials(),
+        self.mirror = GuardedArchive(os.environ["DHAN_STAGING_FOLDER_ID"], directory, backup_credentials(),
                                   history_name="upstox-gap-candles")
         self.files = self.mirror._list_children(self.mirror.history_id)
         self.index = directory / "settled.json"
@@ -484,6 +484,18 @@ class DriveCandles:
         save(path, state)
         self.upload(path, "application/gzip")
 
+    def write_verified(self, path, state):
+        """Reject a changed checkpoint and read back every supplemental write."""
+        previous = self.files[path.name]
+        self.files = self.mirror._list_children(self.mirror.history_id)
+        if any(self.files.get(path.name, {}).get(k) != previous[k] for k in ("id", "md5Checksum", "modifiedTime")):
+            raise ValueError("Checkpoint changed during review")
+        self.write(path, state)
+        expected = hashlib.sha256(path.read_bytes()).digest()
+        self.restore(path)
+        if hashlib.sha256(path.read_bytes()).digest() != expected:
+            raise ValueError("Checkpoint read-back differs")
+
     def finished(self, path, signature):
         checksum = self.files.get(path.name, {}).get("md5Checksum")
         return bool(checksum and self.settled.get(path.name) == [signature, checksum])
@@ -494,11 +506,134 @@ class DriveCandles:
         self.upload(self.index, "application/json")
 
 
-def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *, check_holiday=False):
+def review_candidates(state, filename, signature, proof, today, directory):
+    """Consider only previously unresolved bars with two independent identity checks."""
+    totals = verify_checkpoint(state, filename)
+    day, sym = state["day"], state["symbol"]
+    items = state["instruments"]
+    window = index_window(day, proof)
+    wanted = signature[0]
+    index = items[SPOT_TOKENS[sym]]
+    if (day >= today or state.get("plan") != signature or not state.get("historyReady")
+            or state.get("truncatedIndex") or not window or state.get("indexWindow") != window
+            or not set(wanted) <= set(window) or not set(wanted) <= index["bars"].keys()
+            or unmapped_minutes(items, wanted, proof.get("grid"))
+            or totals["pending"] or totals["expired"] or totals["empty"]):
+        raise ValueError("Late review requires a complete dated plan and verified index")
+    candidates = []
+    for key, item in items.items():
+        missing = sorted(set(item.get("unverifiedMinutes", ())).intersection(item["wanted"]))
+        contract = item["contract"]
+        if not missing or contract["kind"] == "index" or expired(contract["expiry"], today):
+            continue
+        if (not set(missing) <= set(wanted)
+                or directory.get(key) != [sym, contract["expiry"], contract["strike"], contract["kind"]]):
+            continue
+        # Start with contracts that traded at another requested minute, then
+        # the closest strikes. A blank reply cannot justify more traffic.
+        distance = min(abs(contract["strike"] - index["bars"][m][4]) for m in missing)
+        candidates.append((not bool(item["bars"]), contract["expiry"], distance, key, missing))
+    return totals, [(key, missing) for *_, key, missing in sorted(candidates)]
+
+
+def add_late_bars(item, missing, rows):
+    rows = rows or {}
+    if any(rows[t][1:] != bar[1:] for t, bar in item["bars"].items() if t in rows):
+        raise ValueError("Previously recorded broker candle differs")
+    proved = set(missing).intersection(rows)
+    if proved:
+        if not proved <= (set(item["unverifiedMinutes"]) & set(item["wanted"])) - item["bars"].keys():
+            raise ValueError("Unexpected late candle")
+        item["bars"].update({t: rows[t] for t in proved})
+        item["unverifiedMinutes"] = sorted(set(item["unverifiedMinutes"]) - proved)
+    return len(proved)
+
+
+def late_review(directory, store, tasks, proofs, today, limit, deadline):
+    """Owner-requested supplemental check. Never clear or restart the normal retry queue."""
+    from scripts.contract_reference import seed_ids
+
+    day = "2026-12-24"  # The only session covered by this independent immutable listing.
+    if (sorted((d, g, s) for d, g, s, *_ in tasks) != [(day, "primary", s) for s in ("BANKNIFTY", "NIFTY")]
+            or not recovery_open(day, today) or today <= day or not 2 <= limit <= REQUEST_LIMIT):
+        raise ValueError("Late review outside the approved session, window or budget")
+    ids = seed_ids()
+    prepared = {}
+    sources = {}
+    for _, _, sym, wanted, _, digest in tasks:
+        proof = proofs[day, sym]
+        signature = [wanted, digest, hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()]
+        path = directory / "gap-candles" / f"{sym}-{day}.json.gz"
+        store.restore(path)
+        state = json.loads(gzip.decompress(path.read_bytes()))
+        before, queue = review_candidates(state, path.name, signature, proof, today, ids)
+        if not queue:
+            raise ValueError("No eligible unresolved contracts for both indices")
+        prepared[sym] = path, state, before, queue
+        sources[sym] = digest
+
+    calls = 0
+    gains = dict.fromkeys(prepared, 0)
+    active = dict.fromkeys(prepared, 0)
+    tested = dict.fromkeys(prepared, 0)
+    for sym, (_, state, _, _) in prepared.items():
+        key = SPOT_TOKENS[sym]
+        item = state["instruments"][key]
+        bars = download(key, item, day, today, set(item["wanted"]))
+        calls += 1
+        if (not bars or not set(state["indexWindow"]) <= bars.keys()
+                or any(bars[t][1:5] != item["bars"][t][1:5] for t in item["wanted"])):
+            raise ValueError("Dated index confirmation failed")
+
+    # Alternate indices. Stop after 32 probes per index unless the provider
+    # actually added evidence for that index. The usual sliding limits apply.
+    for i in range(max(len(v[3]) for v in prepared.values())):
+        if (calls >= limit or time.monotonic() >= deadline or (i >= 32 and not any(gains.values()))):
+            break
+        for sym, (_, state, _, queue) in prepared.items():
+            if i >= len(queue) or (i >= 32 and not gains[sym]) or calls >= limit or time.monotonic() >= deadline:
+                continue
+            key, missing = queue[i]
+            item = state["instruments"][key]
+            rows = download(key, item, day, today, set(missing))
+            calls += 1
+            tested[sym] += 1
+            active[sym] += int(bool(rows))
+            gains[sym] += add_late_bars(item, missing, rows)
+
+    report = [f"Dated Upstox review {day}. {calls} instrument requests. IV unchanged."]
+    for sym, (path, state, before, queue) in sorted(prepared.items()):
+        after = verify_checkpoint(state, path.name)
+        if after != dict(before, validated=before["validated"] + gains[sym],
+                         unverified=before["unverified"] - gains[sym]):
+            raise ValueError("Checkpoint totals differ from verified additions")
+        if gains[sym]:
+            state["counts"] = dict(requestedInstrumentMinutes=after["planned"], brokerCandles=after["validated"],
+                                   confirmedEmpty=0, unverifiedInstrumentMinutes=after["unverified"])
+            store.write_verified(path, state)
+        report.append(f"{day} {sym} · {after['planned']} planned instrument-minutes, "
+                      f"{after['validated']} broker bars ({gains[sym]} added this run), "
+                      f"0 pending, {after['unverified']} unverified after retries. "
+                      f"{tested[sym]} of {len(queue)} eligible contracts sampled, "
+                      f"{active[sym]} returned dated bars.")
+    # Only the standard full review can issue a checked receipt.
+    if any(v[2]["unverified"] > gains[s] for s, v in prepared.items()):
+        report.append(f"Evidence incomplete for {day}. No history certification.")
+        if output := os.getenv("GITHUB_OUTPUT"):
+            with open(output, "a", encoding="utf8") as out:
+                print("partial=" + pass_name(day, sources, True) + "-incomplete", file=out)
+    print(*report, sep="\n\n", flush=True)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf8") as out:
+            print(*report, sep="\n\n", file=out)
+
+
+def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *, check_holiday=False,
+        review_exhausted=False):
     now = datetime.now(IST)
     today = now.date().isoformat()
     holiday = None
-    if check_holiday and explicit_day and request_limit > 4:
+    if check_holiday and not review_exhausted and explicit_day and request_limit > 4:
         # Recheck independently in the actual runner, including for a manual
         # dispatch. Both public calendar reads allow at most two attempts.
         if confirmed_holiday(date.fromisoformat(explicit_day), now):
@@ -525,6 +660,10 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
                 if wanted:
                     proofs[day, sym] = receipt.get("recoveryProof", {}).get(sym, {})
                     tasks.append((day, group, sym, wanted, receipt["files"], receipt["digest"]))
+    if review_exhausted:
+        if explicit_day != "2026-12-24" or store is None:
+            raise ValueError("Late review requires the exact authorized date and archive")
+        return late_review(directory, store, tasks, proofs, today, request_limit, deadline)
     latest = max((task[0] for task in tasks), default=None)
     sources = {sym: digest for day, _, sym, _, _, digest in tasks if day == latest}
     unfinished = {(day, sym) for day, _, sym, *_ in tasks}
@@ -757,4 +896,5 @@ if __name__ == "__main__":
         completed = json.loads(args.prior_runs.read_bytes())
         REQUEST_TIMES.extend(previous_usage(completed, datetime.now(IST), time.monotonic()))
         print(f"Reserved {len(REQUEST_TIMES)} requests from previous runs.", flush=True)
-    run(args.data, args.day and args.day.isoformat(), store=DriveCandles(args.data), check_holiday=True)
+    run(args.data, args.day and args.day.isoformat(), store=DriveCandles(args.data), check_holiday=True,
+        review_exhausted=os.getenv("LATE_REVIEW") == "true")
