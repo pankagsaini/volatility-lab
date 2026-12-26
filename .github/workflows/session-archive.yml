@@ -21,6 +21,7 @@ jobs:
   update:
     permissions:
       contents: read
+      actions: read
     outputs:
       imported: ${{ steps.import.outcome }}
       digest: ${{ steps.handoff.outputs.digest }}
@@ -63,10 +64,15 @@ jobs:
         run: |
           python -m scripts.refresh_exchange_calendar --published-only --checkpoint "$RUNNER_TEMP/exchange-calendar/verified.json"
           echo "VL_EXCHANGE_CALENDAR=$RUNNER_TEMP/exchange-calendar/verified.json" >> "$GITHUB_ENV"
+      - name: Read completed EOD checks without collector credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.recovery_evidence
       - name: Import both collectors and check for outstanding gaps
         id: import
         continue-on-error: true
         env:
+          IV_REVIEW_FILE: ${{ runner.temp }}/verified-eod.json
           IMPORT_DAY: ${{ inputs.day }}
           CAPTURE_DRIVE_READER_JSON: ${{ secrets.PAPER_DRIVE_READER_JSON }}
           CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.PAPER_DRIVE_FOLDER_ID }}

@@ -330,7 +330,7 @@ def coverage_audit(expected, receipts):
                 missing.add((day, symbol))
                 continue
             rows.append({"symbol": symbol, "date": day, "coverage": coverage})
-            if coverage["missingNativeRanges"]:
+            if coverage["missingNativeRanges"] and not watch.covered_by_primary(day, entry):
                 gaps.setdefault(day, {})[symbol] = entry["digest"]
     return missing, rows, gaps
 
@@ -339,7 +339,7 @@ def history_sources(receipts, day):
     sources = {}
     for group, symbols in GROUPS.items():
         item = receipts[group].get(day, {})
-        if item.get("digest"):
+        if item.get("digest") and not watch.covered_by_primary(day, item):
             for symbol in symbols:
                 if item.get("coverage", {}).get(symbol, {}).get("missingNativeRanges"):
                     sources[symbol] = item["digest"]
@@ -378,7 +378,16 @@ def historical_status(day, sources, now, receipts, history):
     key = watch.pass_name(day, sources, True)
     if not refresh and watch.has_receipt(key, history):
         return []
-    if not refresh and (run := watch.receipt_run(key + "-incomplete", history)):
+    run = None if refresh else watch.receipt_run(key + "-incomplete", history)
+    archived = None if refresh else watch.receipt_run(key + "-archived", history)
+    if archived and archived > (run or 0):
+        message = f"{day} option history reviewed in run {archived}. Unverified bars remain excluded."
+        print(message)
+        if path := os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(path, "a", encoding="utf8") as summary:
+                print("\n"+message, file=summary)
+        return []
+    if run:
         symbols = ", ".join(sorted(set(sources).intersection(s for group in GROUPS.values() for s in group)))
         return [f"{day} historical recovery incomplete ({symbols or 'see receipt'}). "
                 "Missing bars prove neither zero trades nor missing IV. "

@@ -17,7 +17,7 @@ import zlib
 
 import requests
 
-from scripts import contract_reference, snapshot_books
+from scripts import contract_reference, snapshot_books, recovery_evidence
 from scripts.replay_capture_source import fetch_captures, session_sources
 from scripts.update_session_archive import GROUPS, IST, ROOT, exchange_windows
 from scripts.import_replay_sessions import minute_ranges
@@ -184,6 +184,9 @@ def native_inventory(group, day, directory):
     with session_sources((group,)) as sources:
         reader = sources[group]
         files = reader.inventory(day, day).get(day, [])
+        fingerprint = recovery_evidence.inventory(day, group, files)
+        for data in native.values():
+            data.inventory = fingerprint
         for i in range(0, len(files), 32):
             batch = files[i:i+32]
             try:
@@ -520,6 +523,8 @@ def isolated_gap(report, windows, *, repeat=False):
         clocks = {as_time(t).strftime("%H:%M"): t for t in allowed}
         if any(m not in clocks for m in missing):
             return None
+        if any(span[:5] <= m <= span[-5:] for m in missing for span in row.get("missingGoogleMinutes", [])):
+            return None
         if len(missing) == 2 and clocks[missing[1]] - clocks[missing[0]] <= MIN:
             return None
         gap = sym, tuple(missing) if repeat else missing[0]
@@ -536,14 +541,8 @@ def review_gap(report, archive, windows):
     if not previous or isolated_gap(previous, windows, repeat=True) != current:
         return False
     (sym, clocks), _ = current
-    if len(clocks) > 1:
-        # Distinguish a completed, byte-identical recheck from a crashed
-        # recovery. Keep the owner incident open and the minutes excluded.
-        report["repeatedFrontGaps"] = {sym: list(clocks)}
-        return False
-    clock, = clocks
-    report["recordedGaps"] = {sym: [clock]}
-    write_summary(f"::warning::{report['day']} {sym} {clock} IST front IV still unavailable on readback. "
+    report["recordedGaps"] = {sym: list(clocks)}
+    write_summary(f"::warning::{report['day']} {sym} {', '.join(clocks)} IST front IV still unavailable on readback. "
                   "Excluded from research. No replacement or further automatic retry for this observation.")
     return True
 
@@ -580,6 +579,9 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     for group, symbols in GROUPS.items():
         try:
             originals, rejected = source(group, day, root / group)
+            fingerprint = getattr(next(iter(originals.values()), None), "inventory", None)
+            if fingerprint:
+                report.setdefault("inventory", {})[group] = fingerprint
             if rejected:
                 findings.append(f'{day} {group} had {rejected} unreadable files.')
         except Exception as err:
@@ -673,6 +675,10 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
     findings.extend(market_gaps)
     report['findings'] = findings
     archive.store(day+'-report', report)
+    if primary and isinstance(archive, Archive) and os.getenv("GITHUB_OUTPUT"):
+        if mark := recovery_evidence.evidence(report):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as out:
+                print("verified="+mark, file=out)
     for msg in findings:
         write_summary('- '+msg)
     if len(report['indices']) != len(KEYS):

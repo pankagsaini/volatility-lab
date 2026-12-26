@@ -164,6 +164,17 @@ def decide(now, read_receipt, list_runs, calendar=sessions, checked=has_receipt)
     return None
 
 
+def covered_by_primary(day, row):
+    """A complete IV cross-check can retire optional candle work, never certify it."""
+    proof = row.get("ivReview") or {}
+    return (day >= "2026-12-28" and type(proof.get("run")) is int and proof["run"] > 0
+            and proof.get("digest") == row.get("digest") and bool(row.get("digest"))
+            and not any(row.get(field) for field in ("missing", "retryOn", "pendingDailyClose"))
+            and all(row.get("recoveryProof", {}).get(s, {}).get("grid")
+                    for s, cov in row.get("coverage", {}).items() if cov.get("missingNativeRanges"))
+            and not needs_proof(date.fromisoformat(day), row))
+
+
 def session_action(now, day, expected, read_receipt, list_runs, checked, *, prior=False, calendar=None):
     key = day.isoformat()
     gaps = {}
@@ -181,6 +192,8 @@ def session_action(now, day, expected, read_receipt, list_runs, checked, *, prio
             if not recent(list_runs(ARCHIVE), now - 2 * HOUR):
                 return ARCHIVE, key
             return None
+        if covered_by_primary(key, row):
+            continue
         refresh |= needs_proof(day, row)
         for symbol in required:
             if coverage[symbol]["missingNativeRanges"]:
@@ -202,7 +215,7 @@ def session_action(now, day, expected, read_receipt, list_runs, checked, *, prio
     if refresh:
         return None if recent(list_runs(ARCHIVE), now - 2 * HOUR) else (ARCHIVE, key)
     if recovery:
-        if checked(pass_name(key, gaps, True), recovery):
+        if checked(pass_name(key, gaps, True), recovery) or checked(pass_name(key, gaps, True) + "-archived", recovery):
             return None
         if checked(pass_name(key, gaps, day != now.date()) + "-incomplete", recovery):
             # Automated retries exhausted. Continuity still reports the gap.

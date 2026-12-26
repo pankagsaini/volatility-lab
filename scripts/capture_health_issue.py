@@ -37,9 +37,15 @@ def retain_candle_findings(repo, body, findings, evidence, api):
         trusted = {i for i in evidence.get("runs", []) if type(i) is int and (not previous or i > int(previous[1]))}
         if checks and trusted and re.fullmatch("upstox-checked-"+day+r"-[0-9a-f]{20}-history-v[345]", name):
             checks -= 1
-            receipt = api("GET", f"repos/{repo}/actions/artifacts?name={name}")
-            if any(a["name"] == name and not a["expired"] and a["workflow_run"]["id"] in trusted
-                   for a in receipt["artifacts"]):
+            # Both outcomes can retire the alert. Only the unsuffixed one
+            # certifies full history. Neither can hide a newer incomplete run.
+            def latest(suffix):
+                expected = name + suffix
+                receipt = api("GET", f"repos/{repo}/actions/artifacts?name={expected}")
+                return max((a["workflow_run"]["id"] for a in receipt["artifacts"]
+                            if a["name"] == expected and not a["expired"]
+                            and a["workflow_run"]["id"] in trusted), default=0)
+            if latest("") or latest("-archived") > latest("-incomplete"):
                 continue
         kept.append(line[2:])
     return kept

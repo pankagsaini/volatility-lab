@@ -77,7 +77,45 @@ def summary(receipts, issues, end):
     return "\n".join(lines)
 
 
-def deliver(now, api=gh, read=watch.receipt):
+def recovery_notes(now, end, receipts):
+    """Count successful reviews performed this week, including a prior session checked late."""
+    from scripts.recovery_evidence import recent
+
+    first = end - timedelta(days=6)
+    lines = []
+    full = recent(now, watch.api)
+    for day, row in sorted(full.items()):
+        if str(first) <= day <= str(end):
+            lines.append(f"- {day} · {row['full']}/{row['expected']} complete index-minutes, "
+                         f"{row['fallback']} Google fallback chains, "
+                         f"{row['expected']-row['full']} recorded front IV gaps. "
+                         f"[EOD run](https://github.com/{REPO}/actions/runs/{row['run']})")
+    runs = watch.api(f"actions/workflows/{watch.RECOVERY}/runs?branch=master&per_page=100")["workflow_runs"]
+    eligible = [r for r in runs if first <= datetime.fromisoformat(r["updated_at"]).astimezone(IST).date() <= end
+                and r["head_branch"] == "master" and r["head_repository"]["full_name"] == REPO]
+    for day in sorted(set().union(*receipts.values())):
+        if not str(first-timedelta(days=7)) <= day <= str(end):
+            continue
+        sources = {}
+        for group, symbols in GROUPS.items():
+            row = receipts[group].get(day, {})
+            if row.get("digest") and not watch.covered_by_primary(day, row):
+                for symbol in symbols:
+                    if row.get("coverage", {}).get(symbol, {}).get("missingNativeRanges"):
+                        sources[symbol] = row["digest"]
+        if sources and eligible:
+            key = watch.pass_name(day, sources, True)
+            archived = watch.receipt_run(key+"-archived", eligible)
+            if archived and archived > max(watch.receipt_run(key, eligible) or 0,
+                                           watch.receipt_run(key+"-incomplete", eligible) or 0):
+                lines.append(f"- {day} · Option candle review finished with gaps. Unreturned bars remain excluded. "
+                             f"[Review](https://github.com/{REPO}/actions/runs/{archived})")
+    if not full:
+        lines.append("No verified five-index EOD receipt was available for this reporting window.")
+    return lines
+
+
+def deliver(now, api=gh, read=watch.receipt, *, notes=None):
     end = friday(now)
     if not end:
         return
@@ -107,7 +145,14 @@ def deliver(now, api=gh, read=watch.receipt):
     if any(c.get("user", {}).get("login") == BOT and (c.get("body") or "").startswith(key)
            for page in pages for c in page):
         return
-    body = key + f"\n\n@{owner}\n\n" + summary({g: read(g) for g in GROUPS}, issues, end)
+    receipts = {g: read(g) for g in GROUPS}
+    body = key + f"\n\n@{owner}\n\n" + summary(receipts, issues, end)
+    if notes:
+        try:
+            extra = notes(now, end, receipts)
+        except Exception:
+            extra = ["Recovery summary could not be verified. Check the dated reports."]
+        body += "\n\n### Verified recovery\n\n" + "\n".join(extra)
     receipt = api("POST", url, {"body": body})
     if receipt.get("body") != body or receipt.get("user", {}).get("login") != BOT:
         raise ValueError("Weekly bulletin was not confirmed")
@@ -117,4 +162,4 @@ if __name__ == "__main__":
     if (os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_REF") != "refs/heads/master"
             or os.environ.get("GITHUB_ACTIONS") != "true"):
         raise SystemExit("Unexpected weekly report target")
-    deliver(datetime.now(IST))
+    deliver(datetime.now(IST), notes=recovery_notes)

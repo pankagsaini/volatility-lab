@@ -100,7 +100,7 @@ def validate_archive(data, group):
     for day, row in data.items():
         check(date.fromisoformat(day).isoformat() == day)
         check(row.keys() <= {"exchangeClosed", "coverage", "coverageVersion", "missing", "files",
-                             "pendingDailyClose", "recoveryProof", "digest", "retryOn"})
+                             "pendingDailyClose", "recoveryProof", "digest", "retryOn", "ivReview"})
         check(integer(row["files"]))
         for field in ("missing", "pendingDailyClose"):
             check(isinstance(row.get(field, []), list) and set(row.get(field, [])) <= GROUPS[group])
@@ -110,6 +110,10 @@ def validate_archive(data, group):
             check(set(row) <= {"exchangeClosed", "files", "missing", "retryOn"} and row["files"] == 0 and not row["missing"])
             continue
         check(sha(row["digest"]) and integer(row["coverageVersion"]))
+        if "ivReview" in row:
+            review = row["ivReview"]
+            check(day >= "2026-12-28" and set(review) == {"run", "digest"}
+                  and review["digest"] == row["digest"] and integer(review["run"]) and review["run"] > 0)
         check(row["coverage"].keys() <= GROUPS[group])
         for item in row["coverage"].values():
             check(item.keys() <= {"nativeMinutes", "nativePoints", "bookMinutes", "atmTradePairs", "atmBookPairs",

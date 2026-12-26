@@ -132,14 +132,16 @@ def review(tmp_path, monkeypatch):
     return tmp_path, store, tasks, proofs, NOW
 
 
-@pytest.mark.parametrize("limit,expected", [(3, 3), (job.REQUEST_LIMIT, 66)])
-def test_no_evidence_stops_and_never_rewrites(review, monkeypatch, limit, expected):
+@pytest.mark.parametrize("limit,expected", [(3, 3), (job.REQUEST_LIMIT, 102)])
+def test_no_evidence_checks_every_eligible_key_within_budget_and_never_rewrites(review, monkeypatch, limit, expected):
     fetch = Mock(side_effect=lambda key, item, *_: {TIME:ROW} if item["contract"]["kind"] == "index" else None)
     monkeypatch.setattr(job, "download", fetch)
     job.late_review(*review, limit, time.monotonic()+30)
     assert fetch.call_count == expected
     review[1].write_verified.assert_not_called()
-    assert (review[0]/"out").read_text().startswith("partial=")
+    receipt = (review[0]/"out").read_text().strip()
+    assert receipt.startswith("partial=") and receipt.endswith("-incomplete")
+    assert len({call.args[0] for call in fetch.call_args_list}) == expected
 
 
 def test_late_bar_is_additive_and_bound_to_the_original_key(review, monkeypatch):
@@ -187,3 +189,72 @@ def test_owner_only_late_review_has_no_scheduled_activation():
     assert "github.triggering_actor == github.repository_owner" in policy
     assert "github.run_attempt == '1'" in policy and "inputs.day == '2026-12-24'" in policy
     assert "default: false" in policy and "inputs.review_exhausted || false" in policy
+
+
+@pytest.mark.parametrize("mode", ["missing", "late", "fail", "empty"])
+def test_sweep_goes_beyond_the_old_sample_and_only_retires_checked_exhaustion(review, monkeypatch, mode):
+    later = "09:16"
+    seen = []
+    from threading import Lock
+    lock = Lock()
+
+    def provider(key, item, *_):
+        if item["contract"]["kind"] == "index":
+            return {TIME:ROW}
+        with lock:
+            seen.append(key)
+            pos = len(seen)
+        if mode == "fail" and pos == 75:
+            raise RuntimeError("request refused")
+        if mode == "late" and pos == 100:
+            return {TIME:ROW}
+        return None if mode == "empty" else {later:[ROW[0].replace(TIME,later), *ROW[1:]]}
+    monkeypatch.setattr(job, "download", provider)
+    if mode == "fail":
+        with pytest.raises(RuntimeError):
+            job.late_review(*review, job.REQUEST_LIMIT, time.monotonic()+30)
+        assert len(seen) <= 80 and not (review[0]/"out").exists()
+        review[1].write_verified.assert_not_called()
+        return
+    job.late_review(*review, job.REQUEST_LIMIT, time.monotonic()+30)
+    assert len(set(seen)) == len(seen) == 100
+    assert review[1].write_verified.call_count == int(mode == "late")
+    receipt = (review[0]/"out").read_text().strip()
+    assert receipt.startswith("partial=") and receipt.endswith("-incomplete" if mode == "empty" else "-archived")
+
+
+def test_verified_write_rejects_modified_source_and_readback(tmp_path):
+    path = tmp_path/"example"
+    for mode in ("changed", "bad-readback", "good"):
+        store = job.DriveCandles.__new__(job.DriveCandles)
+        previous = dict(id="item", md5Checksum="same", modifiedTime="original")
+        store.mirror = Mock()
+        store.mirror._list_children.return_value = {
+            path.name:dict(previous, modifiedTime="later" if mode=="changed" else "original")}
+        store.files = {path.name:previous}
+        store.write = Mock(side_effect=lambda p, s:p.write_bytes(b"verified"))
+        store.restore = Mock(side_effect=lambda p:p.write_bytes(b"verified" if mode=="good" else b"wrong"))
+        if mode == "good":
+            store.write_verified(path, {})
+        else:
+            with pytest.raises(ValueError):
+                store.write_verified(path, {})
+        assert store.write.call_count == int(mode != "changed")
+
+
+@pytest.mark.parametrize("limit,expected", [(102,"-incomplete"),(103,"-archived")])
+def test_transient_retry_uses_only_spare_capacity_after_every_first_attempt(review, monkeypatch, limit, expected):
+    import requests
+    seen = []
+    def provider(key, item, *_):
+        if item["contract"]["kind"] == "index":
+            return {TIME:ROW}
+        seen.append(key)
+        if len(seen) == 1:
+            raise requests.Timeout()
+        return {"09:16": [ROW[0].replace(TIME,"09:16"), *ROW[1:]]}
+    monkeypatch.setattr(job, "download", provider)
+    job.late_review(*review, limit, time.monotonic()+30)
+    assert len(seen) == limit-2 and len(set(seen[:100])) == 100
+    assert (review[0]/"out").read_text().strip().endswith(expected)
+    review[1].write_verified.assert_not_called()
