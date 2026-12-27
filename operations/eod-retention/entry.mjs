@@ -21,7 +21,12 @@ export default {
     event.noRetry();
     if(env.MODE!=='cleanup' || !target(event,Date.now()))return;
     const tick={scheduledTime:event.scheduledTime,cron:event.cron};
-    const results=await Promise.allSettled([0,1].map(lane=>ctx.exports.Maintenance.run(tick,lane)));
+    // Run lanes sequentially so both do not burst OAuth and Drive reads together.
+    const results=[];
+    for(const lane of [0,1]){
+      try{results.push({status:'fulfilled',value:await ctx.exports.Maintenance.run(tick,lane)});}
+      catch(reason){results.push({status:'rejected',reason});}
+    }
     if(results.some(r=>r.status!=='fulfilled'||r.value==='held'||r.value==='archive hold'))throw Error('Retention paused');
   },
   fetch(){return new Response(null,{status:404});}

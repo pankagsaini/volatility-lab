@@ -6,6 +6,12 @@ workers_dev = false
 preview_urls = false
 [triggers]
 crons = ["* * * * *"]
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
 [vars]
 PRIMARY_STATUS = "https://script.google.com/macros/s/AKfycbxDbTwpiRAE9ZRoGGWTyTncZhwUPmTnimv0HyejOiJilfS7lPnxZsF4mj701Fd4jdz5qQ/exec"
 SECONDARY_STATUS = "https://script.google.com/macros/s/AKfycbxcpUyR41lDOZ-DzSyNg58aA_BUNXuBfzjTGnzToH5jvglG9tUE7ox3lUC3v5EM6h8M/exec"

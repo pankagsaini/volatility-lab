@@ -10,13 +10,39 @@ import {verifyClose} from './health.mjs';
 
 import {readback,readMedia} from './readback.mjs';
 
+const safeReadbackStages=new Set([
+  'validation','deadline','content_range','content_length','size','checksum',
+  'listing','metadata','missing_file','token','folder','timeout',
+  'http_401','http_403','http_404','http_429','http_500','http_502','http_503','http_504',
+  'http_4xx','http_5xx','http_other','other'
+]);
+function readbackStage(error){
+  if(error instanceof TemporaryDriveError)return 'http_'+error.code;
+  if(error?.name==='TimeoutError' || error?.name==='AbortError')return 'timeout';
+  const msg=String(error?.message||'');
+  const tagged=msg.match(/readback_([a-z0-9_]+)/)?.[1];
+  if(tagged && safeReadbackStages.has(tagged))return tagged;
+  if(msg.startsWith('Drive renewal failed'))return 'token';
+  if(msg==='Folder privacy' || msg==='Unexpected Drive permission' || msg==='Bad folder')return 'folder';
+  if(error instanceof DriveFailure && safeReadbackStages.has(error.stage))return error.stage;
+  return 'other';
+}
+
 // Bind only this entrypoint to maintenance. It cannot upload, choose a
 // folder, return file contents or reveal the Drive session.
 export class ArchiveReadback extends WorkerEntrypoint {
   async verify(bundle){
     try{
       return await readback(this.env.DRIVE,bundle,(...args)=>this.ctx.exports.Task.media(...args));
-    }catch{return null;}
+    }catch(error){
+      console.warn(JSON.stringify({
+        event:'archive_readback_failed',
+        symbol:symbols.includes(bundle?.symbol)?bundle.symbol:'unknown',
+        t:Number.isSafeInteger(bundle?.t)?bundle.t:null,
+        stage:readbackStage(error)
+      }));
+      return null;
+    }
   }
 }
 

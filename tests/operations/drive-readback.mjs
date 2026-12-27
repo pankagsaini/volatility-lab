@@ -14,6 +14,7 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 export function driveService(files,fault=''){
   const calls=[],now=()=>t+2;
   const ids=new Map();
+  let transientHit=false;
   const fetch=async(url,init)=>{
     assert.equal(init.redirect,'manual');
     assert.equal(init.cache,'no-store');
@@ -45,6 +46,10 @@ export function driveService(files,fault=''){
     const id=u.pathname.split('/').at(-1);
     const body=ids.get(id);
     if(fault==='throttle')return new Response(null,{status:429});
+    if(fault==='transient_429' && id==='file_1' && !transientHit){
+      transientHit=true;
+      return new Response(null,{status:429});
+    }
     if(id==='file_1'){
       if(fault==='gone')return new Response(null,{status:404});
       if(fault==='short')return new Response(body.subarray(1));
@@ -94,6 +99,23 @@ export async function testReadback(){
       // A failed segment is retained without poisoning the next symbol's cursor.
       const control=JSON.parse(f.meta.prepare('SELECT data FROM daily WHERE id=?').get('retention/v2/'+day+'/0').data);
       assert(control.confirmed && control.next===1 && control.status===result);
+      assert(!Object.hasOwn(control.proofs,'NIFTY'));
+    }finally{f.close();}
+  }
+
+  // A single transient 429 retries once within the deadline without weakening verification.
+  {
+    const f=await fixture('NIFTY',4,9,32);
+    const db=database(f.meta),stage=database(f.stage,true);
+    const service=driveService(f.files,'transient_429');
+    const env={MODE:'cleanup',NIFTY:db,EOD_NIFTY:stage,ARCHIVE_READBACK:service};
+    try{
+      assert((await f.run()).snapshotMatch);
+      assert.equal(await maintain(env,{scheduledTime:t,cron},t+2),'checked');
+      assert.equal(stage.writes,76);
+      assert.equal(service.calls.length,7);
+      const control=JSON.parse(f.meta.prepare('SELECT data FROM daily WHERE id=?').get('retention/v2/'+day+'/0').data);
+      assert(!Object.hasOwn(control.proofs,'NIFTY'));
     }finally{f.close();}
   }
 

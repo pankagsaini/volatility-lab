@@ -18,6 +18,12 @@ entrypoint = "ArchiveReadback"
 # UTC. Run two disjoint symbol groups from 00:30 to 04:29 IST.
 crons = ["* 19-22 * * *"]
 
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
 [[d1_databases]]
 binding = "NIFTY"
 database_name = "vl-iv-nifty"

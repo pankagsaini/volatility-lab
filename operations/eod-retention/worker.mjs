@@ -86,19 +86,24 @@ export async function confirmArchive(service,job,receipt,parts,now){
   const {symbol,t}=job;
   const files=[receipt,...parts.map(p=>p.file)].map(({name,hash,size})=>({name,hash,size}));
   const sent=now();
-  if(!Number.isSafeInteger(sent)||sent<t||sent>=t+45000)return null;
+  const hold=reason=>{
+    console.warn(JSON.stringify({event:'archive_hold',symbol,t,reason}));
+    return null;
+  };
+  if(!Number.isSafeInteger(sent)||sent<t||sent>=t+45000)return hold('deadline');
   const nonce=crypto.randomUUID();
   try{
     const proof=await service.verify({symbol,t,files,nonce});
+    if(!proof)return hold('null_proof');
     // A matching nonce cannot vouch for an impossible clock. Retain the part on clock skew.
     const received=now();
-    if(proof?.t===t && proof.symbol===symbol && Number.isSafeInteger(proof.at) &&
-      proof.nonce===nonce && proof.at>=sent && proof.at<t+45000 &&
-      Number.isSafeInteger(received) && proof.at<=received && received<t+minute &&
-      Array.isArray(proof.hashes) && files.length===proof.hashes.length &&
-      files.every((file,i)=>file.hash===proof.hashes[i]))return proof;
-  }catch{/* A lost or unavailable service response cannot permit a delete. */}
-  return null;
+    if(proof.t!==t || proof.symbol!==symbol || proof.nonce!==nonce)return hold('identity');
+    if(!Number.isSafeInteger(proof.at) || proof.at<sent || proof.at>=t+45000 ||
+      !Number.isSafeInteger(received) || proof.at>received || received>=t+minute)return hold('clock_skew');
+    if(!Array.isArray(proof.hashes) || files.length!==proof.hashes.length ||
+      !files.every((file,i)=>file.hash===proof.hashes[i]))return hold('hash_mismatch');
+    return proof;
+  }catch{return hold('rpc_error');/* A lost or unavailable service response cannot permit a delete. */}
 }
 
 // Execute a single sealed part with its own CPU budget. The parent has
@@ -186,7 +191,10 @@ async function expire(env,job,meter,now,proofs,rpc) {
   }
   const parts=await selected(state,proofs[symbol],job,slots);
   const proof=await confirmArchive(env.ARCHIVE_READBACK,job,state.receipt,parts,now);
-  if(!proof)return 'archive hold';
+  if(!proof){
+    if(start+span>=slots.length)delete proofs[symbol];
+    return 'archive hold';
+  }
   let attempted=false;
   for(const part of parts){
     const max=span===4?164:68;
