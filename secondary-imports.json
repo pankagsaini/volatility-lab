@@ -1704,14 +1704,10 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "28b07855515f5f2c3bcf29e689f7db72899bbba199451f43ec814b0d1b221eab",
+    "digest": "ef2ae957212ad16290669fe37e91f3c4e2e4c216172d1fed3536e7a2bbf078ba",
     "files": 391,
     "missing": [],
-    "pendingDailyClose": [
-      "FINNIFTY",
-      "MIDCPNIFTY",
-      "SENSEX"
-    ],
+    "pendingDailyClose": [],
     "recoveryProof": {
       "FINNIFTY": {
         "grid": "70346a695d3951e331e0437b04bb950fe715d9af9ffaae0275c9addbda445b05",

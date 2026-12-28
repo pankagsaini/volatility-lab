@@ -1813,13 +1813,10 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "0876776402222380c39e6db5afe31b86b2feec02fee19514dcfd2da3bb7de2fb",
+    "digest": "b725b92061ee4bfc9f66e91f0b21b264f3fdb291325abcf9cf7cad996d5043c6",
     "files": 391,
     "missing": [],
-    "pendingDailyClose": [
-      "BANKNIFTY",
-      "NIFTY"
-    ],
+    "pendingDailyClose": [],
     "recoveryProof": {
       "BANKNIFTY": {
         "grid": "0939961ddbe22c21bac885a861e54fdb9822a0d73375511d63e0e843df9ff0d8",
