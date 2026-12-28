@@ -263,7 +263,15 @@ def replay_quality(expected, published, openings=None):
         unresolved = total - native - recovered
         points = data.get("nativePoints")
         trades, books = data.get("atmTradePairs"), data.get("atmBookPairs")
-        label = f"{sym} {row['date']} {row.get('expiry', '')}".rstrip()
+        expiry = data.get("pairedExpiry") or row.get("expiry")
+        if expiry is not None:
+            try:
+                if date.fromisoformat(expiry).isoformat() != expiry or expiry < row["date"]:
+                    raise ValueError
+            except (TypeError, ValueError):
+                alerts.append(f"{sym} {row['date']} invalid coverage expiry.")
+                continue
+        label = f"{sym} {row['date']} {expiry or '· expiry unrecorded'}"
         line = (f"{label} · {native}/{total} native minutes, {recovered} candle-only, "
                 f"{unresolved} unresolved in native/candle archive")
         # Count scheduled minutes, not just the observations that survived.
