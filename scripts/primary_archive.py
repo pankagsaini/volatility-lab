@@ -23,6 +23,27 @@ def enabled(day):
     return day >= START and os.environ.get("VL_CAPTURE_SOURCE") == "cloudflare"
 
 
+def check_raw_chain(doc, sym, exp, rec, reference):
+    """A failed quote request can still have a dated, unmodified Upstox chain."""
+    a.check(doc.get("provider") == "Upstox" and doc.get("mode") == "snapshot"
+            and doc.get("feed") == "index-pilot" and doc.get("status") == "partial")
+    a.check(not any(r.get("label") == rec["label"] or (r.get("label") == "quotes" and r.get("data"))
+                    for r in doc["records"]))
+    a.check(not any(r.get("label") == rec["label"] for r in (doc.get("option_only") or {}).get("records", [])))
+    a.check(rec["label"] == sym+"|"+exp and a.date.fromisoformat(exp).isoformat() == exp >= doc["day"])
+    # Require independent identity for every available leg, even away from
+    # ATM. A transport failure never supplies time-stamped order-book proof.
+    for row in rec["data"]:
+        for key, side in zip(a.SIDES, ("CE", "PE"), strict=True):
+            leg = row.get(key)
+            if leg is None:
+                continue
+            a.contract_reference.verify_leg(reference, doc["day"], leg["instrument_key"],
+                                            sym, exp, row["strike_price"], side)
+            md = leg.get("market_data") or {}
+            a.check(isinstance(md, dict) and "quote_source" not in md and "quote_timestamp" not in md)
+
+
 def include_siblings(doc, group, day):
     """Use complete private sibling chains only with independent same-day IDs.
 
@@ -43,7 +64,7 @@ def include_siblings(doc, group, day):
         if len({r["label"] for r in group_rows}) != len(group_rows):
             continue
         for rec in group_rows:
-            if rec.get("reason") != "incomplete_expiries":
+            if rec.get("reason") not in ("incomplete_expiries", "quote_transport"):
                 continue
             try:
                 exp = rec["label"].split("|")[1]
@@ -51,6 +72,8 @@ def include_siblings(doc, group, day):
                 a.check(start <= end and start//60000 == end//60000 and rec["retrieved_at"] == doc["retrieved_at"])
                 a.check(a.as_time(start).date().isoformat() == day and exp in spec["option_expiries"])
                 a.inspect_chain(sym, exp, rec["data"], day=day)
+                if rec["reason"] == "quote_transport":
+                    check_raw_chain(doc, sym, exp, rec, reference)
             except a.BAD:
                 continue
             records.append(rec)
