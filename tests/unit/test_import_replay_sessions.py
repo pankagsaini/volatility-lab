@@ -17,6 +17,26 @@ EXPIRY = "2026-12-10"
 AT = datetime.fromisoformat("2026-12-04T16:30:00+05:30")
 
 
+def test_health_uses_the_listed_front_even_when_replay_defaults_to_next_month():
+    from scripts.publish_checked_data import validate_archive
+    def counts(n):
+        return dict(nativePoints=391, atmTradePairs=n, atmBookPairs=n, atmTradePairsAt0922=int(n > 0))
+    day, front, deferred = "2026-12-28", "2026-12-29", "2027-01-25"
+    data = {deferred: counts(0), front: counts(378)}
+    result = importer.front_pair_counts(day, [deferred, front], data)
+    assert result == dict(counts(378), pairedExpiry=front)
+    assert data[deferred] == counts(0)
+    assert importer.front_pair_counts(day, [day, front], data) == dict(counts(0), nativePoints=0, pairedExpiry=day)
+    assert importer.front_pair_counts(day, [day, front], {day:counts(0), front:counts(391)})["atmBookPairs"] == 0
+    item = dict(nativeMinutes=391, expectedMinutes=391, **result)
+    archive = {day: dict(coverageVersion=1, files=391, digest="a"*64, coverage={"FINNIFTY":item})}
+    validate_archive(archive, "secondary")
+    for bad in ("2026-12-27", "2026-12-99", "20261229", None):
+        item["pairedExpiry"] = bad
+        with pytest.raises(ValueError):
+            validate_archive(archive, "secondary")
+
+
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(importer.encode(value))
@@ -106,6 +126,20 @@ def setup(tmp):
             DAY, "secondary", root, out, base, None, research, **{"now": AT, **kwargs}
         ),
     )
+
+
+def test_next_day_front_is_monitored_without_changing_replay_default(tmp_path):
+    _, out, raw, run = setup(tmp_path)
+    front = "2026-12-05"
+    snapshot(raw, "09:20:05", expiries=(front, EXPIRY))
+    first = run()
+    assert first["coverage"]["FINNIFTY"]["pairedExpiry"] == front
+    assert first["coverage"]["FINNIFTY"]["nativePoints"] == 1
+    replay = importer.read(out / ("FINNIFTY-" + DAY + ".json"))
+    assert replay["expiry"] == EXPIRY
+    assert front in replay["otherExpiries"]
+    assert "pairedExpiry" not in importer.read(out / "manifest.json")["sessions"][0]["coverage"]
+    assert run()["writtenSymbols"] == []
 
 
 def test_import_extends_each_expiry_preserves_candles_and_retries(tmp_path):

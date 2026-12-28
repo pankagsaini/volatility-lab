@@ -174,6 +174,21 @@ def expiry_coverage(contract, window):
             **paired_coverage(dict(contract, points=points))}
 
 
+def front_pair_counts(day, listed, by_expiry):
+    """Bind health counts to the session's first listed expiry, independent of replay selection."""
+    fields = ("nativePoints", "atmTradePairs", "atmBookPairs", "atmTradePairsAt0922")
+    eligible = [exp for exp in listed if date.fromisoformat(exp).isoformat() == exp and exp >= day]
+    result = dict.fromkeys(fields, 0)
+    if eligible:
+        front = min(eligible)
+        result["pairedExpiry"] = front
+        # An absent front must flag missing coverage even if a later expiry
+        # has healthy quotes. Keep each expiry's own evidence unchanged.
+        if front in by_expiry:
+            result.update({k: by_expiry[front][k] for k in fields})
+    return result
+
+
 def grid_digest(contracts, listed):
     """Fingerprint the paired strike grid, including both broker instrument keys."""
     sides = {}
@@ -577,7 +592,7 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
     rejected, empty, available, changed, updates, seen = [], [], [], [], {}, set()
     observations = {sym: {"native": set(), "books": set()} for sym in symbols}
     inventory = {sym: {"contracts": set(), "listed": set(), "strikes": set()} for sym in symbols}
-    coverage = {}
+    coverage, health_pairs = {}, {}
     closes = checked_closes(symbols, day, candles, research)
     with tempfile.TemporaryDirectory() as tmp:
         raw, result = Path(tmp) / "raw", Path(tmp) / "build"
@@ -627,6 +642,9 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
             coverage[sym] = minute_coverage(market_windows[sym], **observations[sym],
                                             candle_points=(p for book in books for p in book["points"]))
             by_expiry = {book["expiry"]: expiry_coverage(book, market_windows[sym]) for book in books}
+            # The replay manifest and its chosen contract remain unchanged.
+            # Only the separate monitor receipt measures the listed front.
+            health_pairs[sym] = front_pair_counts(day, inventory[sym]["listed"], by_expiry)
             default = by_expiry[new["expiry"]]
             for key_name in ("nativePoints", "atmTradePairs", "atmBookPairs", "atmTradePairsAt0922"):
                 coverage[sym][key_name] = default[key_name]
@@ -684,7 +702,8 @@ def import_sessions(day, group, archive, output, baseline, candles, research, *,
         "expectedSymbols": symbols,
         "availableSymbols": available,
         "recoveryProof": {sym: recovery_proof(inventory[sym], market_windows[sym]) for sym in symbols},
-        "coverage": {sym: coverage.get(sym) or minute_coverage(market_windows[sym], **observations[sym], candle_points=())
+        "coverage": {sym: ({**coverage[sym], **health_pairs[sym]} if sym in coverage else
+                           minute_coverage(market_windows[sym], **observations[sym], candle_points=()))
                      for sym in symbols},
         "writtenSymbols": changed,
         "missingSymbols": [s for s in symbols if s not in available],

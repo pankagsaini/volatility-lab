@@ -116,7 +116,7 @@ def validate_archive(data, group):
                   and review["digest"] == row["digest"] and integer(review["run"]) and review["run"] > 0)
         check(row["coverage"].keys() <= GROUPS[group])
         for item in row["coverage"].values():
-            check(item.keys() <= {"nativeMinutes", "nativePoints", "bookMinutes", "atmTradePairs", "atmBookPairs",
+            check(item.keys() <= {"pairedExpiry", "nativeMinutes", "nativePoints", "bookMinutes", "atmTradePairs", "atmBookPairs",
                                   "atmTradePairsAt0922", "expectedMinutes", "unresolvedMinutes", "nativeClose",
                                   "bookAtClose", "candleOnlyMinutes", "missingNativeRanges", "missingBookRanges",
                                   "unresolvedRanges"})
@@ -124,6 +124,8 @@ def validate_archive(data, group):
             for key, value in item.items():
                 if key.endswith("Ranges"):
                     check(isinstance(value, list) and all(re.fullmatch(r"\d\d:\d\d(?:[–-]\d\d:\d\d)?", v) for v in value))
+                elif key == "pairedExpiry":
+                    check(isinstance(value, str) and date.fromisoformat(value).isoformat() == value and value >= day)
                 elif key in ("bookAtClose", "nativeClose"):
                     check(type(value) is bool)
                 else:

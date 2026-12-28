@@ -310,6 +310,18 @@ def test_calendar_deadline_and_recovery():
     assert not ops.calendar_alerts(day, data)
 
 
+def test_daily_quality_names_the_measured_expiry_and_keeps_real_alerts():
+    coverage = dict(expectedMinutes=391, nativeMinutes=390, nativePoints=390,
+                    atmTradePairs=0, atmBookPairs=0, pairedExpiry="2026-12-15")
+    row = dict(symbol="FINNIFTY", date=NOW.date().isoformat(), coverage=coverage)
+    issues = ops.replay_quality({"NFO": NOW}, [row])
+    assert len(issues) == 2 and all("2026-12-15" in issue for issue in issues)
+    coverage.update(atmTradePairs=390, atmBookPairs=390)
+    assert not ops.replay_quality({"NFO": NOW}, [row])
+    coverage.update(pairedExpiry="2026-12-99")
+    assert "invalid coverage expiry" in ops.replay_quality({"NFO": NOW}, [row])[0]
+
+
 def test_public_recovery_and_paired_evidence_are_distinct(tmp_path, monkeypatch):
     summary = tmp_path / "report"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
