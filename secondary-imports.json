@@ -1633,5 +1633,113 @@
     "exchangeClosed": true,
     "files": 0,
     "missing": []
+  },
+  "2026-12-28": {
+    "coverage": {
+      "FINNIFTY": {
+        "atmBookPairs": 0,
+        "atmTradePairs": 0,
+        "atmTradePairsAt0922": 0,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "12:55"
+        ],
+        "missingNativeRanges": [
+          "12:55"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 390,
+        "nativePoints": 390,
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "12:55"
+        ]
+      },
+      "MIDCPNIFTY": {
+        "atmBookPairs": 358,
+        "atmTradePairs": 133,
+        "atmTradePairsAt0922": 0,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "12:55"
+        ],
+        "missingNativeRanges": [
+          "12:55"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 390,
+        "nativePoints": 390,
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "12:55"
+        ]
+      },
+      "SENSEX": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 316,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "12:55"
+        ],
+        "missingNativeRanges": [
+          "12:55"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 390,
+        "nativePoints": 390,
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "12:55"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "28b07855515f5f2c3bcf29e689f7db72899bbba199451f43ec814b0d1b221eab",
+    "files": 391,
+    "missing": [],
+    "pendingDailyClose": [
+      "FINNIFTY",
+      "MIDCPNIFTY",
+      "SENSEX"
+    ],
+    "recoveryProof": {
+      "FINNIFTY": {
+        "grid": "70346a695d3951e331e0437b04bb950fe715d9af9ffaae0275c9addbda445b05",
+        "periods": [
+          [
+            "2026-12-28T09:15:00+05:30",
+            "2026-12-28T15:30:00+05:30"
+          ]
+        ]
+      },
+      "MIDCPNIFTY": {
+        "grid": "50d65161c7ea9f75380fdaa2016b95b8dcad8a76e421fa77d735747a073e16d4",
+        "periods": [
+          [
+            "2026-12-28T09:15:00+05:30",
+            "2026-12-28T15:30:00+05:30"
+          ]
+        ]
+      },
+      "SENSEX": {
+        "grid": "535ca5a71648bfad4a8b50a82b4ec763d8b54d2198108331ecbd9d625832484e",
+        "periods": [
+          [
+            "2026-12-28T09:15:00+05:30",
+            "2026-12-28T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
