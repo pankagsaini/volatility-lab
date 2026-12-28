@@ -78,6 +78,7 @@ jobs:
           sparse-checkout: |
             /scripts/archive_watchdog.py
             /scripts/check_capture_health.py
+            /scripts/publication_monitor.py
             /scripts/snapshot_membership.py
             /volatility_lab/core/market_calendar.py
             /volatility_lab/core/annual_calendar.py
@@ -131,6 +132,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/check_capture_health.py
+            /scripts/publication_monitor.py
             /scripts/snapshot_membership.py
             /volatility_lab/core/market_calendar.py
             /volatility_lab/core/annual_calendar.py
@@ -154,6 +156,7 @@ jobs:
         id: captures
         if: ${{ !inputs.test_notification }}
         env:
+          GROUP_PUBLIC_READS: "true"
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/check_capture_health.py --report-only --report "$RUNNER_TEMP/capture-health.json"
       - name: Notify owner or close recovered incident
@@ -161,6 +164,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_OUTCOME: ${{ steps.captures.outcome }}
+          KEEP_UNVERIFIED: ${{ steps.captures.outputs.publication_interrupted }}
         run: python3 scripts/capture_health_issue.py --report "$RUNNER_TEMP/capture-health.json"
       - name: Exercise owner notification
         if: ${{ inputs.test_notification }}
@@ -178,6 +182,7 @@ jobs:
         id: continuity
         if: ${{ !cancelled() && !inputs.test_notification }}
         env:
+          GROUP_PUBLIC_READS: "true"
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_CATCHUP: ${{ needs.archive-catchup.result }}
           AFTER_PUBLICATION: ${{ github.event.workflow_run.name == 'Publish website and daily forecasts' }}
@@ -191,7 +196,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_OUTCOME: ${{ steps.continuity.outcome }}
+          KEEP_UNVERIFIED: ${{ steps.continuity.outputs.publication_interrupted }}
         run: python3 scripts/capture_health_issue.py --continuity --report "$RUNNER_TEMP/continuity.json"
+      # These mutually exclusive step names are the durable, read-only
+      # receipts for the next check. No cache, extra trigger or data branch.
+      - name: Confirm interrupted publication reads
+        if: >-
+          !cancelled() && !inputs.test_notification &&
+          (steps.captures.outputs.publication_interrupted == 'true' ||
+           steps.continuity.outputs.publication_interrupted == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.publication_monitor interrupted
+      - name: Resolve recovered publication reads
+        id: publication_clear
+        if: >-
+          !cancelled() && !inputs.test_notification &&
+          steps.captures.outcome == 'success' && steps.continuity.outcome == 'success' &&
+          steps.captures.outputs.publication_interrupted != 'true' &&
+          steps.continuity.outputs.publication_interrupted != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.publication_monitor clear
       - name: Summarize the week after the Friday closing-file deadline
         if: ${{ success() && !inputs.test_notification && github.event_name != 'workflow_run' }}
         env:
@@ -206,5 +232,5 @@ jobs:
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
-          FREEZE_CHECKS: ${{ steps.captures.outcome }}-${{ steps.continuity.outcome }}-${{ needs.archive-catchup.result }}-${{ needs.credential-check.result }}-${{ needs.d1-watch.result }}-${{ job.status }}
+          FREEZE_CHECKS: ${{ steps.captures.outcome }}-${{ steps.continuity.outcome }}-${{ needs.archive-catchup.result }}-${{ needs.credential-check.result }}-${{ needs.d1-watch.result }}-${{ steps.publication_clear.outcome == 'success' && job.status || 'failure' }}
         run: python3 -m scripts.freeze_review

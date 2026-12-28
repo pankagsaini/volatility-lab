@@ -25,7 +25,8 @@ const slot=Date.parse('2026-12-18T09:20:00+05:30');
   for(const group of ['primary','secondary']){
     const validate=get=>checkGroup(group,context,get,()=>slot+55000);
     assert.equal(await validate(serve()),'ok');
-    for(const bad of [serve(undefined,'https://example.invalid'),serve(undefined,'*',503),
+    await assert.rejects(validate(serve(undefined,'*',503)), /HTTP 503/);
+    for(const bad of [serve(undefined,'https://example.invalid'),
       serve(r=>{r.slot-=180000}),serve(r=>{r.symbol='wrong'}),serve(r=>{r.records=[]}),
       serve(r=>{r.records[0].chain_retrieved_at=view(slot-1000)})])await assert.rejects(validate(bad));
     await assert.rejects(checkGroup(group,context,serve(),()=>slot+180000));
