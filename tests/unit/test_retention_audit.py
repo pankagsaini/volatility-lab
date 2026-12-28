@@ -156,6 +156,16 @@ def test_realistic_pair_and_denied_metrics():
                    d1ReadWarning=False, d1WriteWarning=False, workerWarning=False, continuityErrors=0)
     full = dict(result, usage=metrics, baselineReads=13668)
     assert audit.evidence(full) == 'removal_and_usage_verified'
+    hot = dict(metrics, retentionCpuP99Us=10_000, continuityCpuP99Us=9999,
+               cleanup=dict(metrics['cleanup'], continuityCpuP99Us=13_820))
+    assert audit.evidence(dict(full, usage=hot)) == 'execution_unverified'
+    warnings = audit.observe(AFTER, audit.AFTER, db, snap, lambda q, day: hot, baseline)['warnings']
+    assert len(warnings) == 2
+    assert 'full day · retention CPU p99 10.000 ms' in warnings[0]
+    assert 'cleanup · continuity CPU p99 13.820 ms' in warnings[1]
+    assert audit.cpu_warnings(dict(hot, status='partial'), hot['day']) == []
+    assert audit.cpu_warnings(hot, '2026-12-23') == []
+    assert not audit.cpu_warnings(metrics, metrics['day'])
     impossible = dict(full, removed=dict(result['removed'], NIFTY=20699),
                       usage=dict(metrics, retentionRequests=1))
     assert audit.evidence(impossible) == 'execution_unverified'

@@ -74,7 +74,51 @@ export function driveService(files,fault=''){
   }};
 }
 
+// Node test doubles reproduce the workerd stream contract. Buffers here
+// are synthetic and the transport is always injected.
+async function nativeStreams(){
+  const original=globalThis.FixedLengthStream,origDigest=crypto.DigestStream;
+  let native=0;
+  try{
+    globalThis.FixedLengthStream=class extends TransformStream{
+      constructor(size){
+        let seen=0;
+        super({transform(chunk,controller){
+          seen+=chunk.length;
+          if(seen>size)throw Error('overflow');
+          controller.enqueue(chunk);
+        },flush(){if(seen!==size)throw Error('short');}});
+      }
+    };
+    crypto.DigestStream=class extends WritableStream{
+      constructor(algorithm){
+        assert.equal(algorithm,'SHA-256');
+        const hash=createHash('sha256');
+        let finish;
+        const digest=new Promise(resolve=>{finish=resolve;});
+        super({write:chunk=>hash.update(chunk),close:()=>finish(hash.digest())});
+        this.digest=digest;
+        native++;
+      }
+    };
+    const body=randomBytes(65537),file={size:body.length,hash:sha(body)};
+    const get=(b,now=()=>t)=>readMedia('test','file',file,t,now,async()=>new Response(
+      new ReadableStream({start(c){c.enqueue(b.slice(0,10));c.enqueue(b.slice(10));c.close();}})));
+    assert.equal(await get(body),file.hash);
+    await assert.rejects(get(body.slice(1)),/short/);
+    await assert.rejects(get(Buffer.concat([body,body])),/overflow/);
+    await assert.rejects(get(Buffer.alloc(body.length)),/readback_checksum/);
+    let calls=0;
+    await assert.rejects(get(body,()=>++calls>2?t+45000:t),/readback_deadline/);
+    assert.equal(native,5);
+  }finally{
+    if(original)globalThis.FixedLengthStream=original;else delete globalThis.FixedLengthStream;
+    if(origDigest)crypto.DigestStream=origDigest;else delete crypto.DigestStream;
+  }
+}
+
 export async function testReadback(){
+  await nativeStreams();
   const faults=['intact','lost_part','lost_manifest','bad_part','missing','mediaBad','shared','mismatch',
     'empty','duplicate','conflict','gone','short','overflow','redirect','throttle','more','incomplete','stale',
     'unknownFolder','nullFolder','trashedFolder','wrongTick','future','beforeRequest','fractional','swapped','incompleteProof','wrongGroup','replay'];

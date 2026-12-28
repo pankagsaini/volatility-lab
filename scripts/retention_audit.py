@@ -270,6 +270,22 @@ def evidence(report):
     return 'removal_and_usage_verified'
 
 
+def cpu_warnings(metrics, day):
+    """Identify the failing worker and period without changing the evidence gate."""
+    if metrics.get('day') != day or metrics.get('status') != 'available':
+        return []
+    messages = []
+    for label, period in (('full day', metrics), ('cleanup', metrics.get('cleanup'))):
+        if not isinstance(period, dict):
+            continue
+        for worker in ('retention', 'continuity'):
+            cpu = period.get(worker + 'CpuP99Us')
+            if type(cpu) in (int, float) and cpu >= 10_000:
+                messages.append(f'{day} UTC {label} · {worker} CPU p99 {cpu / 1000:.3f} ms '
+                                'reached the 10 ms review threshold')
+    return messages
+
+
 def observe(now, cron, reader, snapshot, usage, base=None, *, baseline_reads=None):
     phase, target = plan(now, cron)
     if phase == 'inventory':
@@ -317,7 +333,7 @@ def observe(now, cron, reader, snapshot, usage, base=None, *, baseline_reads=Non
     report['usage'] = metrics
     # Evening analytics describe the previous UTC day. Keep that incident
     # visible without discarding a valid, read-only baseline for tonight.
-    warnings = []
+    warnings = cpu_warnings(metrics, day)
     if any(metrics.get(k) for k in ('d1ReadWarning', 'd1WriteWarning', 'workerWarning', 'retentionErrors')):
         if phase == 'before' and metrics.get('day') == day:
             warnings.append(f'Previous UTC day {day} had provider usage warnings or retention errors')
