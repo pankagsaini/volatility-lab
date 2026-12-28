@@ -16,7 +16,10 @@ async function checkGroup(group, context, get = fetch, clock = Date.now,
       headers: {Origin: website}, redirect: 'error', credentials: 'omit', cache: 'no-store',
       signal: AbortSignal.timeout(minimum === null ? 12000 : 5000)
     });
-    if (!response.ok) throw new DeliveryFault('HTTP');
+    if (!response.ok) {
+      const code = response.status;
+      throw new DeliveryFault(Number.isInteger(code) && code >= 100 && code < 600 ? 'HTTP ' + code : 'HTTP');
+    }
     if (![website, '*'].includes(response.headers.get('access-control-allow-origin')))
       throw new DeliveryFault('origin');
     try { return await response.json(); }

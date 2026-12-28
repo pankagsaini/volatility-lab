@@ -52,13 +52,16 @@ def retain_candle_findings(repo, body, findings, evidence, api):
 
 
 def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False, day=None,
-              targeted=False, candles=None):
+              targeted=False, candles=None, publication=False, keep_unverified=False):
     owner = repo.split("/")[0]
     marker = "<!-- volatility-lab-capture-health" + ("-test" if test else "") + " -->"
     title = "Capture health notification test" if test else "Capture or published market data needs attention"
     if continuity:
         marker = "<!-- volatility-lab-continuity -->"
         title = "Volatility Lab automation needs attention"
+    if publication:
+        marker = "<!-- volatility-lab-publication-read -->"
+        title = "Repeated failures verifying the public Lab files"
     if recovery:
         marker = "<!-- volatility-lab-eod-recovery -->"
         title = "End-of-day option snapshots need attention"
@@ -66,6 +69,13 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplet
     pages = api("GET", collection + "?state=open&creator=github-actions%5Bbot%5D&per_page=100", paginate=True)
     existing = next((issue for page in pages for issue in page if "pull_request" not in issue
                      and marker in (issue.get("body") or "")), None)
+    # A failed file read is not evidence that an older data alert cleared.
+    # Do not withhold simultaneous live findings.
+    if keep_unverified and existing and not incomplete:
+        if not findings:
+            return
+        prior = [line[2:] for line in existing["body"].splitlines() if line.startswith("- ")]
+        findings = list(dict.fromkeys([*findings, *prior]))
     if continuity and existing and not incomplete:
         findings = retain_candle_findings(repo, existing["body"], findings, candles or {}, api)
     if recovery and day and existing and not incomplete and targeted:
@@ -140,7 +150,8 @@ def main(argv=None, *, api=gh):
             candles = json.loads(handoff.read_bytes())
     reconcile(os.environ["GITHUB_REPOSITORY"], issues, test=args.test_notification,
               continuity=args.continuity, incomplete=incomplete, api=api, recovery=args.recovery, day=day,
-              targeted=bool(requested), candles=candles)
+              targeted=bool(requested), candles=candles,
+              keep_unverified=os.environ.get("KEEP_UNVERIFIED") == "true")
     if gaps and not incomplete and day and day == os.environ.get("RECHECKED_GAP_DAY"):
         print("::warning::Repeated gaps confirmed against identical archives. Owner incident remains open.")
         return 0

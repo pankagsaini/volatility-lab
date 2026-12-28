@@ -13,6 +13,7 @@ MARK = "<!-- vl-weekly-health-v1 -->"
 INCIDENTS = {
     "<!-- volatility-lab-capture-health -->": "Capture or publication",
     "<!-- volatility-lab-continuity -->": "Automation",
+    "<!-- volatility-lab-publication-read -->": "Published files",
     "<!-- volatility-lab-eod-recovery -->": "Recovery",
     "<!-- vl-d1-budget -->": "D1",
 }

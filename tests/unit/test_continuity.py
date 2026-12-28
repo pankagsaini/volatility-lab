@@ -146,6 +146,17 @@ def test_production_check_integrates_with_watchdog(tmp_path, monkeypatch):
     assert ops.main() == 0
     assert [call.args[0] for call in called.call_args_list] == [ops.PAGES]
     assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
+    with monkeypatch.context() as scope:
+        output = tmp_path / "calendar_output"
+        scope.setenv("GITHUB_OUTPUT", str(output))
+        scope.setenv("GROUP_PUBLIC_READS", "true")
+        scope.setattr(ops, "fetch", Mock(side_effect=ops.publication.Unavailable("exchange-calendar.json")))
+        assert ops.main(report_only=True) == 0
+        assert output.read_text().strip() == "publication_interrupted=true"
+        assert json.loads((tmp_path / "continuity.json").read_bytes()) == []
+        scope.setattr(ops, "fetch", Mock(side_effect=ValueError("Invalid document")))
+        assert ops.main(report_only=True) == 1
+        assert "Exchange calendar could not be verified" in (tmp_path / "continuity.json").read_text()
     monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_run")
     monkeypatch.setenv("ARCHIVE_CATCHUP", "failure")
     called.reset_mock()

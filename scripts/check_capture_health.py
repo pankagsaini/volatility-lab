@@ -16,6 +16,8 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts import publication_monitor as publication  # noqa: E402
+from scripts.publication_monitor import PUBLIC  # noqa: E402
 from scripts.snapshot_membership import UNDERLYINGS, active_chain_times  # noqa: E402
 from volatility_lab.core.market_calendar import is_trading_day  # noqa: E402
 
@@ -24,8 +26,7 @@ MINUTE = timedelta(minutes=1)
 LIVE_GRACE = 8 * MINUTE
 GROUPS = {"primary": ("NIFTY", "BANKNIFTY"), "secondary": ("SENSEX", "FINNIFTY", "MIDCPNIFTY")}
 EXCHANGES = ("BFO", "NFO")
-PUBLIC = ("latest-snapshot.json", "secondary-latest-snapshot.json", "live_state.json",
-          "index-research.json", "eod-chains.json")
+RAW = "https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/"
 
 
 def timestamp(value):
@@ -42,17 +43,23 @@ def fetch(url):
     request = Request(url, headers={"User-Agent": "VolatilityLab/1.0", "Accept": "application/json",
                                     "Accept-Encoding": "gzip", "Cache-Control": "no-cache"})
     limit = 32_000_000
+
+    def once():
+        with urlopen(request, timeout=25) as response:
+            source = gzip.GzipFile(fileobj=response) if response.headers.get("Content-Encoding") == "gzip" else response
+            payload = source.read(limit + 1)
+        if len(payload) > limit:
+            raise ValueError("oversized JSON")
+        value = json.loads(payload)
+        if not isinstance(value, dict):
+            raise ValueError("invalid JSON document")
+        return value
+
+    if url.startswith(RAW):
+        return publication.read(url[len(RAW):], once)
     for attempt in range(2):
         try:
-            with urlopen(request, timeout=25) as response:
-                source = gzip.GzipFile(fileobj=response) if response.headers.get("Content-Encoding") == "gzip" else response
-                payload = source.read(limit + 1)
-            if len(payload) > limit:
-                raise ValueError("oversized JSON")
-            value = json.loads(payload)
-            if not isinstance(value, dict):
-                raise ValueError("invalid JSON document")
-            return value
+            return once()
         except (OSError, ValueError, EOFError):
             if attempt:
                 raise
@@ -110,7 +117,7 @@ def endpoints():
     return {**{group + " " + action: relay + "?action=" + action
                for group, relay in (("primary", primary), ("secondary", secondary))
                for action in ("status", "latest")},
-            **{name: "https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/" + name for name in PUBLIC},
+            **{name: RAW + name for name in PUBLIC},
             "repository": "https://api.github.com/repos/pankagsaini/volatility-lab"}
 
 
@@ -341,11 +348,12 @@ def delivery_checks(documents, now, live):
         raise ValueError("Invalid delivery check")
     messages = []
     for entry in failed:
-        if not isinstance(entry, list) or len(entry) != 2 or entry[0] not in GROUPS or entry[1] not in (
-            "HTTP", "origin", "payload", "overdue", "mixed", "validation", "transport"
-        ):
+        if not isinstance(entry, list) or len(entry) != 2 or entry[0] not in GROUPS:
             raise ValueError("Invalid delivery check")
         group, reason = entry
+        if reason not in ("HTTP", "origin", "payload", "overdue", "mixed", "validation", "transport"):
+            if not isinstance(reason, str) or not re.fullmatch(r"HTTP [1-5][0-9]{2}", reason):
+                raise ValueError("Invalid delivery check")
         messages.append(f"Cloudflare public feed failed for {group} ({reason}). Check Google fallback separately.")
     return messages
 
@@ -355,6 +363,7 @@ def run(*, errors=None, awaiting=None):
     urls = endpoints()
     errors = [] if errors is None else errors
     documents = {}
+    interrupted = False
     with ThreadPoolExecutor(max_workers=len(urls) + 1) as pool:
         jobs = {name: pool.submit(read_document, name, url) for name, url in urls.items()}
         timing = pool.submit(targets, now)
@@ -362,7 +371,7 @@ def run(*, errors=None, awaiting=None):
             live, published = timing.result()
         except Exception as exc:
             live, published = {}, {}
-            errors.append(f"Exchange session timings unavailable ({type(exc).__name__})")
+            errors.append(f"Exchange session timings unavailable ({publication.diagnostic(exc)})")
         if live and live["BFO"] != live["NFO"]:
             for sym in GROUPS["secondary"]:
                 if live["BFO" if sym == "SENSEX" else "NFO"] < max(live.values()):
@@ -371,7 +380,10 @@ def run(*, errors=None, awaiting=None):
             try:
                 documents[name] = job.result()
             except Exception as exc:
-                errors.append(f"{name} unreadable ({type(exc).__name__})")
+                if name in PUBLIC and publication.defer(exc):
+                    interrupted = True
+                else:
+                    errors.append(f"{name} unreadable ({publication.diagnostic(exc)})")
     try:
         delivery = delivery_checks(documents, now, live)
     except Exception as exc:
@@ -379,7 +391,7 @@ def run(*, errors=None, awaiting=None):
         delivery = []
     # A broker capture can finish while the requests are in flight.
     result = sorted(errors + delivery + assess(documents, datetime.now(IST), live, published, awaiting=awaiting))
-    if (not result and not awaiting and os.getenv("RUNNER_TEMP")
+    if (not interrupted and not result and not awaiting and os.getenv("RUNNER_TEMP")
             and now.date() == date(2026, 12, 28) and now.hour >= 22):
         # Reuse the observations already in memory. A missing review receipt
         # blocks the freeze only and cannot change collector incident handling.
@@ -422,7 +434,7 @@ def main(argv=None):
     if failures:
         print("\n".join(failures))
     elif not awaiting:
-        print("Both collectors and all five published index datasets are current.")
+        print("No other capture or publication findings.")
     return int(bool(errors) or (bool(failures) and not args.report_only))
 
 

@@ -9,7 +9,7 @@ import socket
 import ssl
 import subprocess
 
-from scripts import archive_watchdog as watch
+from scripts import archive_watchdog as watch, publication_monitor as publication
 from scripts.credential_status import status as recovery_status
 from scripts.check_capture_health import GROUPS, IST, MINUTE, PUBLIC, fetch, sessions, targets
 
@@ -505,7 +505,8 @@ def main(*, report_only=False):
         try:
             action()
         except Exception as exc:
-            errors.append(f"{label} could not be verified ({type(exc).__name__}).")
+            if label != "Exchange calendar" or not publication.defer(exc):
+                errors.append(f"{label} could not be verified ({publication.diagnostic(exc)}).")
 
     def storage():
         used = watch.api("actions/cache/usage")["active_caches_size_in_bytes"]
@@ -610,7 +611,7 @@ def main(*, report_only=False):
     guard("GitHub API allowance", lambda: alerts.extend(api_budget()))
     alerts.extend(errors)
     Path(os.environ["RUNNER_TEMP"], "continuity.json").write_text(json.dumps(sorted(set(alerts))))
-    print("\n".join(alerts) if alerts else "Production schedule, session and storage checks passed.")
+    print("\n".join(alerts) if alerts else "No other schedule, session or storage findings.")
     return int(bool(errors) or (bool(alerts) and not report_only))
 
 
