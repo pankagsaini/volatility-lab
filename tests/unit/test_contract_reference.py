@@ -119,13 +119,14 @@ def test_full_and_compact_recovery_veto_thinned_atm_but_allow_a_listed_coarser_g
         ref.current.reset(token)
 
 
-def test_partial_secondary_archive_is_private_and_bound_to_correct_minute(tmp_path):
+@pytest.mark.parametrize("reason", ["incomplete_expiries", "quote_transport"])
+def test_partial_secondary_archive_is_private_and_bound_to_correct_minute(tmp_path, reason):
     def leg(k):
         return dict(instrument_key='BSE_FO|'+k, option_greeks={'iv':12.3}, market_data={})
     chain = [dict(underlying_key='BSE_INDEX|SENSEX', expiry=EXP, strike_price=100, underlying_spot_price=100,
                   call_options=leg('200'), put_options=leg('201'))]
     rec = dict(label='SENSEX|'+EXP, data=chain, chain_retrieved_at=NOW,
-               retrieved_at=NOW, reason='incomplete_expiries')
+               retrieved_at=NOW, reason=reason)
     extra = dict(indices={'SENSEX':dict(option_expiries=[EXP,NEXT])}, records=[rec])
     doc = dict(day=DAY, provider='Upstox', mode='snapshot', feed='index-pilot', status='partial',
                records=[], catalogue=dict(indices={},day=DAY), retrieved_at=NOW, archive_only=extra)
@@ -143,6 +144,29 @@ def test_partial_secondary_archive_is_private_and_bound_to_correct_minute(tmp_pa
         for change in (dict(reason='stale_or_missing_index'), dict(chain_retrieved_at=DAY+'T10:04:59+05:30')):
             bad = dict(doc, archive_only=dict(extra, records=[dict(rec, **change)]))
             assert not primary.include_siblings(bad, 'secondary', DAY)['records']
+        if reason == "quote_transport":
+            # A transport-only chain can restore an IV pair, never a full quote.
+            info = native['SENSEX'][key]
+            assert primary.observation(rec, info[0]) == [primary.books.millis(NOW), 100, 12.3]
+            assert primary.choose(None, info) == "Google" and primary.choose(info, info) == "D1"
+            for patch in (dict(status="complete"), dict(records=[rec]),
+                          dict(records=[{"label":"quotes","data":{"made_up":{}}}]),
+                          dict(option_only={"records":[rec]})):
+                assert primary.include_siblings(dict(doc, **patch), "secondary", DAY)["records"] == patch.get("records", [])
+            for value in ("broker_authorization", "expiry_cutoff", "session_boundary"):
+                bad = dict(doc, archive_only=dict(extra, records=[dict(rec, reason=value)]))
+                assert not primary.include_siblings(bad, "secondary", DAY)["records"]
+            for key_name in ("quote_source", "quote_timestamp"):
+                changed = deepcopy(rec)
+                changed["data"][0]["put_options"]["market_data"][key_name] = "untrusted"
+                bad = dict(doc, archive_only=dict(extra, records=[changed]))
+                assert not primary.include_siblings(bad, "secondary", DAY)["records"]
+            off_atm = dict(chain[0], strike_price=200, call_options=leg("210"), put_options=leg("211"))
+            bad = dict(doc, archive_only=dict(extra, records=[dict(rec, data=chain+[off_atm])]))
+            assert not primary.include_siblings(bad, "secondary", DAY)["records"]
+            zero = deepcopy(rec)
+            zero["data"][0]["call_options"]["option_greeks"]["iv"] = 0
+            assert primary.observation(zero, info[0])[-1] is None
         chain[0]['call_options'] = leg('210')
         assert not primary.include_siblings(doc, 'secondary', DAY)['records']
         with pytest.raises(ValueError):
