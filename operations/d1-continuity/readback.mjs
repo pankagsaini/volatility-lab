@@ -1,5 +1,6 @@
 // Private read-only cross-check of a single retention visit. Drive credentials
 // and media never leave this Worker. No D1 query, writes or network retries.
+import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
 import {authorize} from './drive.mjs';
 import {check,dateIST,minute,symbols} from './archive.mjs';
@@ -40,6 +41,18 @@ export async function readMedia(token,id,file,t,now=Date.now,send=fetch,sleep=pa
   check(response.body && !response.headers.has('content-range'),'readback_content_range');
   const length=response.headers.get('content-length');
   check(length===null||length===String(file.size),'readback_content_length');
+  // Let workerd enforce the exact length and hash the stream in native
+  // code. Never trust Content-Length or buffer a whole Drive response.
+  if(typeof FixedLengthStream==='function' && typeof crypto.DigestStream==='function'){
+    check(Number.isSafeInteger(file.size) && now()<t+45000,'readback_deadline');
+    const limit=new FixedLengthStream(file.size);
+    const sink=new crypto.DigestStream('SHA-256');
+    const [, ,sum]=await Promise.all([response.body.pipeTo(limit.writable),
+      limit.readable.pipeTo(sink),sink.digest]);
+    check(now()<t+45000,'readback_deadline');
+    check(Buffer.from(sum).toString('hex')===file.hash,'readback_checksum');
+    return file.hash;
+  }
   const hash=createHash('sha256');
   let bytes=0;
   for await(const chunk of response.body){
@@ -48,6 +61,7 @@ export async function readMedia(token,id,file,t,now=Date.now,send=fetch,sleep=pa
     check(now()<t+45000,'readback_deadline');
     hash.update(chunk);
   }
+  check(now()<t+45000,'readback_deadline');
   check(bytes===file.size && hash.digest('hex')===file.hash,'readback_checksum');
   return file.hash;
 }

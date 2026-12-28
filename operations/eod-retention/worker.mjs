@@ -1,6 +1,8 @@
 // Private overnight maintenance only. No HTTP, broker or Drive credentials.
 import {check,clock,dateIST,digest,minute,schedule,symbols} from '../d1-continuity/archive.mjs';
 
+import {gzipSync,gunzipSync} from 'node:zlib';
+import {Buffer} from 'node:buffer';
 import {sealedBatch} from './guarded.mjs';
 
 const dayMs=86400000;
@@ -37,10 +39,11 @@ function charge(meter,result,reads,writes=0) {
   return result.results;
 }
 
-async function read(db,key,meter) {
+async function read(db,key,meter,raw=false) {
   const rows=charge(meter,await db.prepare('SELECT data FROM daily WHERE id=?').bind(key).all(),2);
   check(rows.length<=1);
-  return rows.length?JSON.parse(rows[0].data):null;
+  if(!rows.length)return null;
+  return raw?rows[0].data:JSON.parse(rows[0].data);
 }
 
 // Only the first eligible visit of each symbol can request this read-only
@@ -55,7 +58,12 @@ export async function loadProof(env,symbol,day) {
   check(rows.length>0 && rows.length<=240);
   const raw=JSON.stringify(rows.map(r=>JSON.parse(r.data)));
   check(raw.length<120000);
-  return {raw,reads:meter.reads};
+  // Compress once, in the read-only call. The lane's lock, pending and
+  // confirmation writes otherwise carry up to three escaped manifests.
+  const bytes=Buffer.from(raw);
+  check(bytes.length<120000);
+  const packed='gz1:'+gzipSync(bytes,{level:1}).toString('base64');
+  return {raw:packed.length<raw.length?packed:raw,reads:meter.reads};
 }
 
 async function selected(state,raw,job,slots){
@@ -64,10 +72,19 @@ async function selected(state,raw,job,slots){
   check(state.done===true && state.next===slots.length && state.expected===slots.length &&
     sha.test(receipt?.hash) && receipt.name===day+'-'+symbol+'-manifest-'+receipt.hash+'.json');
   check(typeof raw==='string' && raw.length<120000);
+  // Old v2 cursors carry plain JSON. Neither representation grants a
+  // permit. Recheck the exact complete manifest on every visit.
+  if(raw.startsWith('gz1:')){
+    const packed=raw.slice(4),bytes=Buffer.from(packed,'base64');
+    check(bytes.toString('base64')===packed);
+    raw=gunzipSync(bytes,{maxOutputLength:119999}).toString('utf8');
+    check(raw.length<120000);
+  }
+  const prefix=JSON.stringify({day,symbol,source:'Upstox via Cloudflare',slots});
+  const body=new TextEncoder().encode(prefix.slice(0,-1)+',"files":'+raw+'}');
+  check(body.length===receipt.size && await digest(body)===receipt.hash);
   const files=JSON.parse(raw);
   check(Array.isArray(files) && files.length===Math.ceil(slots.length/2) && files.length<=240);
-  const body=new TextEncoder().encode(JSON.stringify({day,symbol,source:'Upstox via Cloudflare',slots,files}));
-  check(body.length===receipt.size && await digest(body)===receipt.hash);
   const parts=[];
   for(let i=start;i<Math.min(slots.length,start+span);i+=2){
     const file=files[i/2],times=slots.slice(i,i+2);
@@ -221,7 +238,9 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   if(!job)return 'outside';
   const control=env.NIFTY,key='retention/v2/'+job.day+'/'+lane;
   const meter={reads:0,writes:0};
-  const previous=await read(control,key,meter);
+  const stored=await read(control,key,meter,true);
+  const previous=stored===null?null:JSON.parse(stored);
+  check(stored===null || (previous && typeof previous==='object' && !Array.isArray(previous)),'Invalid maintenance cursor');
   if(previous?.locked || previous?.locked===null || previous?.tick>=job.t)return 'held';
   // Advance once per *completed* visit, never once per elapsed minute.
   // Spare ticks can absorb missed starts. Never change the target date,
@@ -243,7 +262,7 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   const locked=JSON.stringify({tick:job.t,locked:true});
   const claim=previous===null?
     control.prepare('INSERT OR IGNORE INTO daily(id,data) VALUES(?,?)').bind(key,locked):
-    control.prepare('UPDATE daily SET data=? WHERE id=? AND data=?').bind(locked,key,JSON.stringify(previous));
+    control.prepare('UPDATE daily SET data=? WHERE id=? AND data=?').bind(locked,key,stored);
   const result=await claim.run();
   charge(meter,result,2,1);
   if(result.meta.changes!==1)return 'held';

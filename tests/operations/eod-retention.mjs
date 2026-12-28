@@ -1,5 +1,6 @@
 // In-memory SQLite only, no remote bindings or broker requests.
 import assert from 'node:assert/strict';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
 import {fixture} from './retention-fixture.mjs';
 import {database} from './retention-db.mjs';
@@ -91,6 +92,13 @@ for(const [n,skip] of [[391,0],[391,42],[480,0]]){
       const status=await run(env,i,lane);
       assert(['checked','finished'].includes(status));
       const last=JSON.parse(env.NIFTY.sql.prepare('SELECT data FROM daily WHERE id=?').get(control.slice(0,-1)+lane).data);
+      if(i===4 && lane===1 && !skip){
+        assert.equal(Object.keys(last.proofs).length,3);
+        for(const raw of Object.values(last.proofs)){
+          assert(raw.startsWith('gz1:'));
+          assert(raw.length*2<gunzipSync(Buffer.from(raw.slice(4),'base64')).length);
+        }
+      }
       peak=Math.max(peak,last.reads+2);
       assert(last.confirmed===true && last.reads+2<=390 && last.writes+1<=79 && last.proofReads<=245);
       if(i===0 && lane===0)assert.equal(env.EOD_SENSEX.writes,0);
@@ -157,6 +165,9 @@ for(const change of broken)await scenario(async(env,f,get)=>{
 });
 for(const change of [
   (f,get)=>f.put(control,{...get(control),proofs:{NIFTY:'[]'}}),
+  (f,get)=>f.put(control,{...get(control),proofs:{NIFTY:'gz1:corrupt'}}),
+  (f,get)=>f.put(control,{...get(control),proofs:{NIFTY:'gz1:'+gzipSync(' '.repeat(120000)).toString('base64')}}),
+  (f,get)=>f.put(control,{...get(control),proofs:{NIFTY:'gz1:'+gzipSync('[]').toString('base64')}}),
   (f,get)=>f.put(id,{...get(id),receipt:{...get(id).receipt,hash:'0'.repeat(64)}}),
   f=>f.put(id+'/0919',{})
 ])await scenario(async(env,f,get)=>{
@@ -174,6 +185,15 @@ await scenario(async(env,f)=>{
   assert.equal(f.stage.prepare('SELECT count(*) n FROM books WHERE minute<?').get(first+4*minute).n,19);
   assert.equal(f.stage.prepare('SELECT count(*) n FROM chains WHERE minute<?').get(first+4*minute).n,0);
 },true);
+// A confirmed legacy cursor still requires the complete, unmodified seal.
+await scenario(async(env,f,get)=>{
+  await run(env);
+  const prev=get(control),raw=prev.proofs.NIFTY;
+  assert(raw.startsWith('gz1:'));
+  const plain=gunzipSync(Buffer.from(raw.slice(4),'base64')).toString();
+  f.put(control,{...prev,tick:night+minute,next:2,proofs:{NIFTY:plain}});
+  assert.equal(await run(env,2),'checked');
+});
 await scenario(async(env,f)=>{
   const old=count(f.stage);
   env.EOD_NIFTY.beforeBatch=()=>f.stage.exec('UPDATE books SET usable=0');
