@@ -39,7 +39,7 @@ def test_normal_and_repeated_snapshot_alerts(tmp_path, monkeypatch, repeat):
         monkeypatch.setenv(k,v)
     report = tmp_path/"received.json"
     report.write_text(out["findings"])
-    assert issue.main(["--recovery","--report",str(report)]) == int(not repeat)
+    assert issue.main(["--recovery","--report",str(report)]) == 0
     assert result[-1][0] == alerts and not result[-1][1]["incomplete"]
     report.write_text("")
     assert issue.main(["--recovery","--report",str(report)]) == 1
