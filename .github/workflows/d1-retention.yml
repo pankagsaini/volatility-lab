@@ -71,3 +71,6 @@ jobs:
           path: ${{ runner.temp }}/report.json
           if-no-files-found: error
           retention-days: 30
+      - name: Verified 24 December preservation and resource limits
+        if: success() && steps.plan.outputs.phase == 'after' && steps.plan.outputs.target == '2026-12-24' && steps.measure.outputs.december == 'verified'
+        run: echo "Unattended comparison verified for all five indices." >> "$GITHUB_STEP_SUMMARY"

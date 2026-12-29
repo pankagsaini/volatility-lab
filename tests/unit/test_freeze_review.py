@@ -460,3 +460,58 @@ def test_late_mirror_catchup_requires_the_original_evening_health(tmp_path, monk
     expected = f.READY if case in ("verified","superseded") else f.HOLD
     assert expected in comments[-1]["body"]
     assert sum(f.READY in m["body"] for m in comments) <= 1
+
+
+def december_cleanup():
+    before, after = cleanup()
+    for report, t in ((before, "29T22:23"), (after, "30T06:14")):
+        report.update(target="2026-12-24", started=clock(t).isoformat(),
+                      finished=clock(t).isoformat(), warnings=[])
+        report["probe"]["rowsRead"] = 27000
+    after["baselineReads"] = 27000
+    after["usage"]["day"] = "2026-12-29"
+    after["usage"]["cleanup"].update(open="2026-12-29T19:00:00Z", close="2026-12-29T23:00:00Z")
+    for sym, (chains, books, iv) in f.audit.DECEMBER_COUNTS.items():
+        for report in (before, after):
+            cell = report["indices"][sym]
+            cell["ivRows"] = iv
+            cell["chains"].update(eligible=chains-1 if report is before else 0, protected=1)
+            cell["books"].update(eligible=books if report is before else 0, protected=0)
+        after["removed"][sym] = chains+books-1
+    return before, after
+
+
+def test_december_evidence_applies_only_to_exact_session():
+    assert proof.content_review("2026-12-21") and proof.content_review("2026-12-24")
+    assert not proof.content_review("2026-12-23")
+    assert f.audit.verified_december_pair(*december_cleanup())
+
+
+@pytest.mark.parametrize("field", ["date", "payload", "leftover", "probe_write", "id", "capacity", "late",
+                                   "iv", "baseline", "threshold", "partial", "errors", "missing_worker", "cpu",
+                                   "counts", "wrong_window", "early", "missing", "warning"])
+def test_december_cleanup_does_not_pass_incomplete_observations(field):
+    a, b = december_cleanup()
+    row = b["indices"]["FINNIFTY"]
+    m = b["usage"]
+    if field == "date": a["target"] = "2026-12-21"
+    if field == "payload": row["books"]["protectedHash"] = "8"*64
+    if field == "leftover": row["chains"]["eligible"] = 1
+    if field == "probe_write": b["probe"]["rowsWritten"] = 1
+    if field == "id": b["baselineRun"] += 1
+    if field == "capacity": b["storage"]["largestBytes"] = 400_000_000
+    if field == "late": b["finished"] = clock("30T08:26").isoformat()
+    if field == "iv": row["ivHash"] = "a"*64
+    if field == "baseline": a["probe"]["rowsRead"] += 1
+    if field == "threshold": m["cleanup"]["retentionCpuP99Us"] = 10000
+    if field == "partial": m["status"] = "partial"
+    if field == "errors": m["continuityErrors"] = 1
+    if field == "missing_worker": m["cleanup"].pop("continuityCpuP99Us")
+    if field == "cpu": m["cleanup"]["continuityCpuP99Us"] = 11001
+    if field == "counts": a["indices"]["NIFTY"]["chains"]["eligible"] -= 1
+    if field == "wrong_window": m["cleanup"]["open"] = "2026-12-29T20:00:00Z"
+    if field == "early": a["started"] = clock("29T21:59").isoformat()
+    if field == "missing": b["indices"].pop("SENSEX")
+    if field == "warning": m["workerWarning"] = True
+    with pytest.raises(ValueError):
+        f.audit.verified_december_pair(a, b)

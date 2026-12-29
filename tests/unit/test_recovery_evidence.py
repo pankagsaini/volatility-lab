@@ -165,3 +165,28 @@ def test_owner_exception_requires_exact_immutable_pack_and_findings(monkeypatch,
             name = changed["indices"][symbol][field]
             changed["indices"][symbol][field] = name.rsplit("-", 1)[0] + "-" + "a"*64 + ".json.gz"
             assert not link.accepted_incident(changed)
+
+
+@pytest.mark.parametrize("label", ["candle check is overdue.", "candles pending.", "candle recovery pending."])
+def test_old_candle_status_requires_newer_dated_evidence(label):
+    body = f"- {DAY} historical {label} No matching completion receipt."
+    key = "upstox-checked-2026-12-28-6489c7bc277b472b1cf6-history-v5"
+    evidence = dict(candidates={DAY: key}, runs=[2, 3, 4])
+    stamps = {key+"-progress": 3, key+"-archived": 2}
+
+    def api(method, url):
+        assert method == "GET"
+        name = url.split("=")[-1]
+        rows = [dict(name=name, expired=False, workflow_run=dict(id=stamps[name]))] if name in stamps else []
+        return dict(artifacts=rows)
+
+    def verify():
+        return issue.retain_candle_findings(link.REPO, body, ["fresh alert"], evidence, api)
+
+    assert verify() == ["fresh alert", body[2:]]
+    stamps[key+"-archived"] = 5  # Untrusted or unfinished run.
+    assert verify() == ["fresh alert", body[2:]]
+    stamps[key+"-archived"] = 4
+    assert verify() == ["fresh alert"]
+    evidence["candidates"][DAY] = key.replace("6489", "6488")
+    assert verify() == ["fresh alert", body[2:]]

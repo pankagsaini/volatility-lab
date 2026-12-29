@@ -506,6 +506,57 @@ class DriveCandles:
         self.upload(self.index, "application/json")
 
 
+# Owner accepted only the 28 December plans and the 459 already expired
+# option minutes. Never certify full coverage from an archival disposition.
+REVIEW_DAY = "2026-12-28"
+REVIEW_NAME = "upstox-checked-2026-12-28-6489c7bc277b472b1cf6-history-v5"
+# Planned minutes, minimum original bars, expired skips, digest of the
+# exact plan, index window, contracts, minutes and per-contract skips.
+REVIEW_PLANS = {
+    "SENSEX": (2589, 411, 0, "e39fe68361ddb6846d7e74d4ee00ecedde29d7315695f7bc9382fe82144af21e"),
+    "FINNIFTY": (673, 96, 244, "22bcbce498374ed4853bc57f648558cbdc60aa5e5b7fedbf5514050e6036eb1b"),
+    "MIDCPNIFTY": (987, 214, 215, "a7204e970d3d8ce03f0647f0070942db9f215cd5ac7f8a6d664cecc4f68d4713"),
+}
+
+
+def reviewed_checkpoint(state, symbol):
+    size, original, skips, digest = REVIEW_PLANS[symbol]
+    totals = verify_checkpoint(state, f"{symbol}-{REVIEW_DAY}.json.gz")
+    items = state["instruments"]
+    locked = [[key, v["contract"], v["wanted"], v.get("skippedExpired", [])]
+              for key, v in sorted(items.items())]
+    proof = json.dumps([state["plan"], state["indexWindow"], locked], sort_keys=True, separators=(",", ":"))
+    if (hashlib.sha256(proof.encode()).hexdigest() != digest
+            or state.get("historyReady") is not True or state.get("truncatedIndex")
+            or state.get("minutesWithoutContractMap") or not state["indexWindow"]
+            or totals["planned"] != size or totals["validated"] < original or totals["expired"] != skips
+            or totals["empty"] or totals["pending"] or any(v.get("retryEmptyAfter") for v in items.values())):
+        return False
+    wanted = set(state["plan"][0])
+    spot = items[SPOT_TOKENS[symbol]]
+    return (bool(wanted) and wanted <= set(state["indexWindow"]) and set(spot["bars"]) == wanted
+            and spot["contract"]["kind"] == "index"
+            and all(not v.get("skippedExpired") or (v["contract"]["kind"] in ("CE", "PE")
+                    and v["contract"]["expiry"] == "2026-12-29") for v in items.values()))
+
+
+def reviewed_december(store, directory, name):
+    """Read back at most three persisted files, after all pending work ended."""
+    if name != REVIEW_NAME or not isinstance(store, DriveCandles):
+        return False
+    for symbol in REVIEW_PLANS:
+        path = directory / "gap-candles" / f"{symbol}-{REVIEW_DAY}.json.gz"
+        if path.name not in store.files or not path.is_file():
+            return False
+        expected = hashlib.sha256(path.read_bytes()).digest()
+        store.restore(path)
+        raw = path.read_bytes()
+        if expected != hashlib.sha256(raw).digest() or not reviewed_checkpoint(
+                json.loads(gzip.decompress(raw)), symbol):
+            return False
+    return True
+
+
 def review_candidates(state, filename, signature, proof, today, directory):
     """Consider only previously unresolved bars with two independent identity checks."""
     totals = verify_checkpoint(state, filename)
@@ -904,8 +955,14 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
         if output and not problems:
             with open(output, "a", encoding="utf8") as out:
                 terminal = all((day, sym) in exhausted_options for day, sym in incomplete if day == latest)
+                name = pass_name(latest, sources, latest != today)
+                if latest == REVIEW_DAY and latest < today:
+                    terminal = reviewed_december(store, directory, name)
+                    if terminal:
+                        print("december=verified", file=out)
+                        report += " Verified the dated archive including 459 expired skips. No full coverage claim."
                 suffix = "-archived" if terminal else "-incomplete"
-                print("partial=" + pass_name(latest, sources, latest != today) + suffix, file=out)
+                print("partial=" + name + suffix, file=out)
     elif latest and output and not problems:
         name = pass_name(latest, sources, latest != today)
         with open(output, "a", encoding="utf8") as out:

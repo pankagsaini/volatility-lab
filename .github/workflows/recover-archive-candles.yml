@@ -100,6 +100,9 @@ jobs:
           path: ${{ runner.temp }}/checked.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Verified 28 December candle disposition
+        if: success() && steps.candles.outputs.december == 'verified' && steps.candles.outputs.partial == 'upstox-checked-2026-12-28-6489c7bc277b472b1cf6-history-v5-archived'
+        run: echo "Archived verified gaps separately from broker bars. No IV change." >> "$GITHUB_STEP_SUMMARY"
       - name: Record whether older sessions need another pass
         if: ${{ !cancelled() && steps.candles.outputs.backlog }}
         env:

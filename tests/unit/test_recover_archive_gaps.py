@@ -982,3 +982,38 @@ def test_mixed_checkpoint_reports_only_real_progress(tmp_path, monkeypatch, cloc
     assert calls == ["NSE_FO|321"]
     assert run("19:00") == ["partial=" + name + "-incomplete"]
     assert calls == ["NSE_FO|321", "NIFTY", "NSE_FO|321"]
+
+
+def test_accepted_expiry_disposition_is_limited_to_verified_plan(monkeypatch):
+    from copy import deepcopy
+    import hashlib
+
+    day, sym = job.REVIEW_DAY, "FINNIFTY"
+    bar = [day+"T10:38:00+05:30", 100, 101, 99, 100, 4, 0]
+    minute = ["10:38"]
+    items = {job.SPOT_TOKENS[sym]: dict(contract={"kind": "index"}, wanted=minute, bars={"10:38": bar}, empty=[]),
+             "NSE_FO|321": dict(contract=dict(kind="CE", strike=100, expiry="2026-12-29"),
+                                wanted=minute, bars={}, skippedExpired=minute, empty=[]),
+             "NSE_FO|322": dict(contract=dict(kind="PE", strike=100, expiry="2027-01-25"),
+                                wanted=minute, bars={}, unverifiedMinutes=minute, empty=[])}
+    state = dict(day=day, symbol=sym, plan=[minute, "a", "b"], indexWindow=minute, instruments=items,
+                 historyReady=True, timeBasis="bar start IST", source="Upstox", interval="1 minute", fields=job.FIELDS)
+    rows = [[k, v["contract"], minute, v.get("skippedExpired", [])] for k, v in sorted(items.items())]
+    pin = hashlib.sha256(json.dumps([state["plan"], minute, rows], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert not job.reviewed_checkpoint(state, sym)
+    monkeypatch.setitem(job.REVIEW_PLANS, sym, (3, 1, 1, pin))
+    assert job.reviewed_checkpoint(state, sym)
+    for field in ("pending", "stale", "moved", "gap", "control", "plan", "unmapped", "expiry"):
+        copy = deepcopy(state)
+        options = copy["instruments"]
+        if field == "pending": options["NSE_FO|322"].pop("unverifiedMinutes")
+        if field == "stale": options["NSE_FO|322"]["retryEmptyAfter"] = "later"
+        if field == "moved":
+            options["NSE_FO|321"]["unverifiedMinutes"] = options["NSE_FO|321"].pop("skippedExpired")
+            options["NSE_FO|322"]["skippedExpired"] = options["NSE_FO|322"].pop("unverifiedMinutes")
+        if field == "gap": options[job.SPOT_TOKENS[sym]]["bars"] = {}
+        if field == "control": copy["historyReady"] = False
+        if field == "plan": copy["plan"][1] = "changed"
+        if field == "unmapped": copy["minutesWithoutContractMap"] = minute
+        if field == "expiry": options["NSE_FO|321"]["contract"]["expiry"] = "2026-12-30"
+        assert not job.reviewed_checkpoint(copy, sym)
