@@ -337,7 +337,17 @@ def delivery_checks(documents, now, live):
             if group == "secondary":
                 published = documents.get("index-research.json", {}).get("indices", {}).get(symbol, {})
                 research[symbol] = {key: published[key] for key in ("contracts", "listing_day") if key in published}
-    context = {"listing": listing, "research": {"indices": research},
+    # Check both paths in the same invocation. Only an independently fresh,
+    # complete Google sample can justify waiting for a static asset switch.
+    backup = {}
+    for group, symbols in GROUPS.items():
+        snapshot = documents.get(group + " latest") or {}
+        flags = []
+        limits = {s: (live["BFO" if s == "SENSEX" else "NFO"] + LIVE_GRACE - 2 * MINUTE)
+                  .replace(second=0, microsecond=0) for s in symbols}
+        check_snapshot(group, snapshot, limits, now, flags, live=True)
+        backup[group] = not flags and all(s in snapshot.get("catalogue", {}).get("indices", {}) for s in symbols)
+    context = {"listing": listing, "research": {"indices": research}, "backup": backup, "verifyPairs": True,
                "due": {k: int((v + LIVE_GRACE).timestamp() * 1000) for k, v in live.items()}}
     result = subprocess.check_output(
         ["node", str(ROOT / "scripts/check_static_feed.cjs")], input=json.dumps(context).encode(),
@@ -351,10 +361,14 @@ def delivery_checks(documents, now, live):
         if not isinstance(entry, list) or len(entry) != 2 or entry[0] not in GROUPS:
             raise ValueError("Invalid delivery check")
         group, reason = entry
-        if reason not in ("HTTP", "origin", "payload", "overdue", "mixed", "validation", "transport"):
+        if reason not in ("HTTP", "origin", "payload", "overdue", "mixed", "validation", "transport", "IV"):
             if not isinstance(reason, str) or not re.fullmatch(r"HTTP [1-5][0-9]{2}", reason):
                 raise ValueError("Invalid delivery check")
-        messages.append(f"Cloudflare public feed failed for {group} ({reason}). Check Google fallback separately.")
+        if backup[group]:
+            messages.append(f"Cloudflare public feed failed for {group} ({reason}). Google backup verified.")
+        else:
+            messages.append(f"Urgent · Cloudflare public feed failed for {group} ({reason}) "
+                            "and a current Google backup could not be verified. Check both capture paths now.")
     return messages
 
 
@@ -385,7 +399,7 @@ def run(*, errors=None, awaiting=None):
                 else:
                     errors.append(f"{name} unreadable ({publication.diagnostic(exc)})")
     try:
-        delivery = delivery_checks(documents, now, live)
+        delivery = delivery_checks(documents, datetime.now(IST), live)
     except Exception as exc:
         errors.append(f"Public feed validation could not run ({type(exc).__name__})")
         delivery = []

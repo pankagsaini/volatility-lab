@@ -30,6 +30,26 @@ const slot=Date.parse('2026-12-18T09:20:00+05:30');
       serve(r=>{r.slot-=180000}),serve(r=>{r.symbol='wrong'}),serve(r=>{r.records=[]}),
       serve(r=>{r.records[0].chain_retrieved_at=view(slot-1000)})])await assert.rejects(validate(bad));
     await assert.rejects(checkGroup(group,context,serve(),()=>slot+180000));
+    for(const mode of ['boundary','late','permanent','dual','missingIV','zeroIV','duplicate','valid']){
+      const count=group==='primary'?2:3;
+      const measured={...context,backup:{[group]:mode!=='dual'},verifyPairs:true};
+      let calls=0, pauses=0, now=slot+62000;
+      const read=serve(row=>{
+        const attempt=Math.floor(calls/count);
+        const first=calls++%count===0;
+        const leg=(id,iv)=>({instrument_key:id,option_greeks:{iv}});
+        Object.assign(row.records[0].data[0],{strike_price:100,underlying_spot_price:100,
+          call_options:leg('call',13),put_options:leg(mode==='duplicate'?'call':'put',
+            mode==='missingIV'?undefined:mode==='zeroIV'?0:16)});
+        if(!attempt && first && ['dual','boundary'].includes(mode))row.slot-=60000;
+        if((mode==='late'&&!attempt)||mode==='permanent')row.slot-=180000;
+      });
+      const result=checkGroup(group,measured,read,()=>now,async delay=>{pauses++;now+=delay;});
+      if(['late','valid','boundary'].includes(mode))assert.equal(await result,'ok');
+      else await assert.rejects(result,mode==='dual'?/mixed/:mode==='permanent'?/overdue/:/IV/);
+      assert.equal(pauses,Number(['boundary','late','permanent'].includes(mode)));
+      assert.equal(calls,(1+pauses)*count);
+    }
     for(const mode of ['recovered','repeated','rollback','invalid','far','aborted','tooSlow']){
       let calls=0,waits=0,now=slot+55000;
       const count=group==='primary'?2:3;

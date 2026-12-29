@@ -782,4 +782,97 @@ async function testPilotRecovery() {
   assert.equal(applied.SENSEX,published.retrieved_at,'Equal-time live response restores the missing minute history');
   assert(pilot.statusFor(names[0]).verified,'An equal direct observation can confirm the published receipt');
 }
-testPilotRecovery().catch(error=>{console.error(error);process.exitCode=1;});
+testPilotRecovery().then(testPilotResilience).catch(error=>{console.error(error);process.exitCode=1;});
+
+// All retries run under the original minute claim. No live URL or Drive access.
+function testPilotResilience(){
+  const day='2026-12-29', open=Date.parse(day+'T09:15:00+05:30'), key='NSE_INDEX|Nifty Fin Service';
+  const window={start:open,end:open+390*60000};
+  const session={day,...window,exchanges:{NFO:window}};
+  const p=context.PropertiesService.getScriptProperties(), chains=[{sym:'FINNIFTY',expiry:day}];
+  function reset(ms=29000){
+    now=open+ms;
+    props.set('PILOT_CLAIM_MINUTE',String(Math.floor(now/60000)));
+    for(const k of ['PILOT_RETRY_ADDRESS','PILOT_RETRY_FIN_OPEN','MINUTE_RUNTIME','LATEST_FINNIFTY','LATEST_PILOT'])props.delete(k);
+  }
+  const mock=(iv=0,call=29.27)=>[28350,28400,28450].map((strike,i)=>({
+    expiry:day,underlying_key:key,strike_price:strike,underlying_spot_price:28414,
+    call_options:{instrument_key:'NSE_FO|'+(21+i),market_data:{},option_greeks:{iv:call}},
+    put_options:{instrument_key:'NSE_FO|'+(41+i),market_data:{},option_greeks:{iv}}
+  }));
+  const sleep=ms=>{assert(!stateLocked);now+=ms;};
+  context.Utilities.sleep=sleep;
+  for(const mode of ['good','later','duplicate','differentATM','differentID','wrongExpiry','noPut',
+    'noCall','partial','swapped','timeout','late','budget','alreadyGood','noClaim','wrongDay']){
+    reset(mode==='late'?48000:mode==='later'?88000:29000);
+    const old=mock(mode==='alreadyGood'?19:0), rows=[old], fresh=mock(24.6,33.26);
+    if(mode==='duplicate')fresh[2].strike_price=28400;
+    if(mode==='differentATM')fresh.forEach(x=>x.underlying_spot_price=28432);
+    if(mode==='differentID')fresh[1].call_options.instrument_key='NSE_FO|888';
+    if(mode==='swapped')fresh.reverse().forEach(r=>[r.put_options.instrument_key,r.call_options.instrument_key]=[r.call_options.instrument_key,r.put_options.instrument_key]);
+    if(mode==='wrongExpiry')fresh[1].expiry='2027-01-25';
+    if(mode==='noPut')fresh[1].put_options.option_greeks.iv=0;
+    if(mode==='noCall')fresh[1].call_options.option_greeks.iv=null;
+    if(mode==='partial')fresh.pop();
+    if(mode==='budget')props.set('MINUTE_RUNTIME',JSON.stringify({start:open,ms:79*60000}));
+    if(mode==='noClaim')props.delete('PILOT_CLAIM_MINUTE');
+    if(mode==='wrongDay')session.exchanges.NFO.start+=60000;
+    let calls=0;
+    context.UrlFetchApp.fetchAll=req=>{
+      assert.equal(req.length,1);assert.equal(req[0].timeoutSeconds,4);assert(!stateLocked);
+      calls++;if(mode==='timeout')throw Error('timeout');
+      now+=600;
+      return [{getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'success',data:fresh})}];
+    };
+    const start=now, run=()=>context.pilotOpeningRetry_(session,start,p,chains,rows,new Date(start).toISOString());
+    const value=run();
+    assert.equal(!!value,mode==='good',mode);
+    if(value){
+      assert.equal(value.data[1].call_options.option_greeks.iv,33.26);
+      assert.equal(value.data[1].put_options.option_greeks.iv,24.6);
+      assert.equal(Date.parse(value.stamp),start+5100);
+    }
+    assert.equal(old[1].call_options.option_greeks.iv,29.27);
+    assert.equal(run(),null);
+    assert.equal(calls,Number(!['late','later','budget','alreadyGood','noClaim','wrongDay'].includes(mode)),mode);
+    session.exchanges.NFO.start=open;
+  }
+  reset();
+  const problem='Address unavailable: https://api.upstox.com/v2/option/chain?instrument_key=fixture';
+  for(const message of ['Broker HTTP 429','Broker HTTP 401','timeout',problem.replace('upstox','example'),problem]){
+    let attempts=0;
+    context.UrlFetchApp.fetchAll=items=>{
+      assert(!stateLocked);
+      if(++attempts===1)throw new Error(message);
+      assert.equal(items[0].timeoutSeconds,4);
+      return [{getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'success',data:mock()})}];
+    };
+    if(message===problem)assert.equal(context.pilotChains_(chains,p,session,now)[0].length,3);
+    else assert.throws(()=>context.pilotChains_(chains,p,session,now));
+    assert.equal(attempts,message===problem?2:1);
+  }
+  context.UrlFetchApp.fetchAll=()=>{throw Error(problem);};
+  const before=now;
+  assert.throws(()=>context.pilotChains_(chains,p,session,now));
+  assert.equal(now,before);
+  reset();
+  const state=new Map(), epoch=new Date(now).toISOString();
+  const entry={label:'FINNIFTY|'+day,straddle_anchor_strike:28400,straddle_history:[[now,1]],dual_straddle_history:[[now,2]]};
+  context.Utilities.DigestAlgorithm={SHA_256:1};context.Utilities.Charset={UTF_8:1};
+  context.Utilities.computeDigest=(_,txt)=>require('node:crypto').createHash('sha256').update(txt).digest();
+  context.Utilities.base64EncodeWebSafe=buf=>buf.toString('base64url');
+  context.CacheService={getScriptCache:()=>({put:(k,v,n)=>{assert.equal(n,180);state.set(k,v);},get:k=>state.get(k)})};
+  const keep=()=>context.rememberPilotHistory_({day,retrieved_at:epoch,records:[entry]},'fixture');
+  const latest={id:'fixture',stamp:epoch,history:keep()};
+  const read=arg=>context.recalledPilotHistory_(arg,entry.label);
+  assert.equal(read(latest).straddle_anchor_strike,28400);
+  assert.equal(read({...latest,id:'other'}),null);
+  assert.equal(read({...latest,stamp:'old'}),null);
+  for(const [k,v] of state)state.set(k,v.replace('28400','28450'));
+  assert.equal(read(latest),null);
+  state.clear();assert.equal(read(latest),null);
+  entry.straddle_history=['x'.repeat(98000)];assert.equal(keep(),undefined);
+  context.CacheService.getScriptCache=()=>{throw Error('unavailable');};
+  assert.equal(read(latest),null);
+  console.log('Opening chain, address failure, minute budget and receipt-bound history passed');
+}
