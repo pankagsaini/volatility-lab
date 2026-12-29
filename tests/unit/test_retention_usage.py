@@ -191,3 +191,31 @@ def test_duplicate_missing_truncated_or_wrong_day_rows_are_rejected(rows):
     report = usage(Mock(side_effect=[result(D1, [first, first]), result(WORKERS, rows)]), DAY)
     assert report["status"] == "unavailable"
     assert report["workerRequests"] is None and report["d1RowsRead"] is None
+
+
+def test_release_intervals_same_two_requests(monkeypatch):
+    from scripts import retention_usage as meter
+    reviewed = "2026-12-29"
+    monkeypatch.setitem(globals(), "DAY", reviewed)
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 30, 4, tzinfo=UTC)
+
+    monkeypatch.setattr(meter, "datetime", Later)
+    payload = workers()
+    obj = payload["data"]["viewer"]["accounts"][0]
+    obj["previous"] = [worker("vl-d1-continuity", 4200, 52)]
+    obj["released"] = [worker("vl-d1-continuity", 810), worker("vl-eod-retention", 240)]
+    query = Mock(side_effect=[d1(), payload])
+    output = meter.usage(query, reviewed)
+    assert query.call_count == 2
+    gql, variables = query.call_args.args
+    assert gql.count("workersInvocationsAdaptive(") == 4 and gql.count("$change") == 3
+    assert variables["change"] == "2026-12-29T14:55:00Z"
+    assert output["releaseReview"]["before"]["continuityErrors"] == 52
+    assert output["releaseReview"]["after"]["continuityErrors"] == 0
+    obj.pop("released")
+    missing = meter.usage(Mock(side_effect=[d1(), payload]), reviewed)
+    assert missing["releaseReview"]["after"]["continuityErrors"] is None

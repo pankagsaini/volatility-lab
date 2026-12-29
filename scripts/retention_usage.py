@@ -27,6 +27,22 @@ _WORKERS = """query($acct: string!, $start: Time!, $end: Time!, $open: Time!, $c
 }"""
 
 
+# A single dated split reuses the existing Workers analytics request.
+# Start at the beginning of the deployment minute, including its first 17 seconds.
+CHANGE_DAY = "2026-12-29"
+CHANGE_TIME = CHANGE_DAY + "T14:55:00Z"
+_SPLIT = """
+    previous: workersInvocationsAdaptive(limit:200, filter:{datetime_geq:$start, datetime_lt:$change}) {
+      dimensions { date scriptName } sum { requests errors }
+    }
+    released: workersInvocationsAdaptive(limit:200, filter:{datetime_geq:$change, datetime_lt:$end}) {
+      dimensions { date scriptName } sum { requests errors } quantiles { cpuTimeP99 }
+    }
+"""
+_CHANGE_WORKERS = _WORKERS.replace("$open: Time!", "$change: Time!, $open: Time!").replace(
+    "    cleanup:", _SPLIT + "    cleanup:")
+
+
 def _account(query, document, variables):
     try:
         response = query(document, dict(variables))
@@ -97,7 +113,10 @@ def usage(query, day: str) -> dict:
     d1 = _rows(_account(query, _D1, window), "d1AnalyticsAdaptiveGroups", day, 2)
     # Both intervals share the same request. A daily p99 can hide a slower readback window.
     interval = {"open": day + "T19:00:00Z", "close": day + "T23:00:00Z"}
-    workers = _account(query, _WORKERS, {**window, **interval})
+    variables = {**window, **interval}
+    if day == CHANGE_DAY:
+        variables["change"] = CHANGE_TIME
+    workers = _account(query, _CHANGE_WORKERS if day == CHANGE_DAY else _WORKERS, variables)
     metrics = {
         "d1RowsRead": _metric(d1[0], "rowsRead") if d1 else None,
         "d1RowsWritten": _metric(d1[0], "rowsWritten") if d1 else None,
@@ -107,6 +126,13 @@ def usage(query, day: str) -> dict:
     values = [*metrics.values(), *cleanup.values()]
     count = sum(value is not None for value in values)
     status = "available" if count == len(values) else "partial" if count else "unavailable"
+    if day == CHANGE_DAY:
+        previous = _workers(workers, "previous", day)
+        metrics["releaseReview"] = {
+            "change": CHANGE_TIME,
+            "before": {k: previous[k] for k in ("workerRequests", "continuityRequests", "continuityErrors")},
+            "after": _workers(workers, "released", day),
+        }
     return {
         "day": day,
         "status": status,
