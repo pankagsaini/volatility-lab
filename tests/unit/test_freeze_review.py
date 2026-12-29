@@ -469,7 +469,12 @@ def december_cleanup():
                       finished=clock(t).isoformat(), warnings=[])
         report["probe"]["rowsRead"] = 27000
     after["baselineReads"] = 27000
-    after["usage"]["day"] = "2026-12-29"
+    after.update(alerts=[f.audit.PREVIOUS_ALERT], evidence="review_required")
+    after["usage"].update(day="2026-12-29", continuityErrors=52,
+        releaseReview=dict(change="2026-12-29T14:55:00Z",
+            before=dict(workerRequests=44000, continuityRequests=4500, continuityErrors=52),
+            after=dict(workerRequests=1000, continuityRequests=500, retentionRequests=240,
+                       retentionErrors=0, continuityErrors=0, retentionCpuP99Us=7200, continuityCpuP99Us=6500)))
     after["usage"]["cleanup"].update(open="2026-12-29T19:00:00Z", close="2026-12-29T23:00:00Z")
     for sym, (chains, books, iv) in f.audit.DECEMBER_COUNTS.items():
         for report in (before, after):
@@ -513,5 +518,34 @@ def test_december_cleanup_does_not_pass_incomplete_observations(field):
     if field == "early": a["started"] = clock("29T21:59").isoformat()
     if field == "missing": b["indices"].pop("SENSEX")
     if field == "warning": m["workerWarning"] = True
+    with pytest.raises(ValueError):
+        f.audit.verified_december_pair(a, b)
+
+
+@pytest.mark.parametrize("bad", ["date", "change", "earlier", "after", "errors", "prior", "account",
+                                  "zero", "day_cpu", "live_cpu", "live_count", "alert", "wrong_worker",
+                                  "cleanup", "duplicate", "missing"])
+def test_release_cannot_mask_daily_or_new_errors(bad):
+    a, b = december_cleanup()
+    m = b["usage"]
+    assert f.audit.evidence(b) == "review_required"
+    assert f.audit.verified_december_pair(a, b) and b["alerts"] == [f.audit.PREVIOUS_ALERT]
+    split = m["releaseReview"]
+    if bad == "date": b["target"] = "2026-12-23"
+    if bad == "change": split["change"] = "2026-12-29T15:00:00Z"
+    if bad == "earlier": split["before"]["continuityErrors"] = 51
+    if bad == "after": split["after"]["continuityErrors"] = 1
+    if bad == "errors": m["continuityErrors"] = 53
+    if bad == "prior": split["before"]["continuityRequests"] += 1
+    if bad == "account": split["after"]["workerRequests"] -= 1
+    if bad == "zero": m["continuityErrors"] = 0
+    if bad == "day_cpu": m["continuityCpuP99Us"] = 10000
+    if bad == "live_cpu": split["after"]["retentionCpuP99Us"] = 10000
+    if bad == "live_count": split["after"]["continuityRequests"] = 0
+    if bad == "alert": b["alerts"] = []
+    if bad == "wrong_worker": split["after"]["retentionErrors"] = 52
+    if bad == "cleanup": m["cleanup"]["continuityErrors"] = 1
+    if bad == "duplicate": b["alerts"] *= 2
+    if bad == "missing": m.pop("releaseReview")
     with pytest.raises(ValueError):
         f.audit.verified_december_pair(a, b)

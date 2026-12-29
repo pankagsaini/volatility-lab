@@ -214,13 +214,49 @@ def predecessor(path, target, prior):
     return doc
 
 
-def evidence(report):
+# The earlier observation recorded exactly these exceptions. Keep the original
+# daily result and alert intact. Neither a missing reading nor zero is a match.
+PREVIOUS_ALERT = "Continuity Worker reported 52 errors on 2026-12-29 UTC"
+
+
+def release_intervals(metrics):
+    """Corroborate the old incident and require clean measurements since rollout."""
+    from .retention_usage import CHANGE_DAY, CHANGE_TIME
+    if metrics.get("day") != CHANGE_DAY or metrics.get("status") != "available":
+        return False
+    try:
+        split = metrics["releaseReview"]
+        prior, live, cleanup = split["before"], split["after"], metrics["cleanup"]
+        check(split["change"] == CHANGE_TIME)
+        check(count(metrics["continuityErrors"]) == count(prior["continuityErrors"]) == 52)
+        check(count(prior["workerRequests"]) >= count(prior["continuityRequests"]) >= 52)
+        for k in ("workerRequests", "continuityRequests"):
+            check(count(metrics[k]) == count(prior[k]) + count(live[k]))
+        check(count(metrics["retentionRequests"]) >= count(live["retentionRequests"]))
+        for k in ("workerRequests", "continuityRequests", "retentionRequests"):
+            check(count(live[k]) >= count(cleanup[k]) > 0)
+        check(live["workerRequests"] - cleanup["workerRequests"] >=
+              sum(live[k] - cleanup[k] for k in ("continuityRequests", "retentionRequests")))
+        for worker in ("retention", "continuity"):
+            check(count(live[worker+"Errors"]) == 0)
+            cpu = live[worker+"CpuP99Us"]
+            check(type(cpu) in (int, float) and 0 <= cpu < 10_000)
+        return True
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+def evidence(report, *, deployment=False):
     """Separate the row comparison from complete account and execution evidence."""
     outcomes = report['outcomes']
     metrics = report['usage']
     if report['phase'] != 'after':
         return 'observation_only'
-    if report['alerts'] or set(outcomes) != set(SYMBOLS):
+    if deployment:
+        if (report["target"] != DECEMBER_TARGET or report["alerts"] != [PREVIOUS_ALERT]
+                or not release_intervals(metrics)):
+            return "review_required"
+    if (report['alerts'] and not deployment) or set(outcomes) != set(SYMBOLS):
         return 'review_required'
     if any(s not in ('already_empty', 'removed') for s in outcomes.values()):
         return 'incomplete_comparison'
@@ -246,7 +282,8 @@ def evidence(report):
         for worker in ('retention', 'continuity'):
             errors = period.get(worker+'Errors')
             cpu = period.get(worker+'CpuP99Us')
-            if type(errors) is not int or errors != 0 or type(cpu) not in (int, float) or not 0 <= cpu < 10_000:
+            expected_errors = 52 if deployment and period is metrics and worker == "continuity" else 0
+            if type(errors) is not int or errors != expected_errors or type(cpu) not in (int, float) or not 0 <= cpu < 10_000:
                 return 'execution_unverified'
     # Requests belonging to all other Workers must also fit the daily total.
     if (any(cleanup[k] > metrics[k] for k in counters)
@@ -392,7 +429,8 @@ def verified_december_pair(before, after):
     """Re-evaluate the exact unattended comparison with no further provider reads."""
     check(count(before["run"]) > 0 and before["run"] == count(after["baselineRun"]) < count(after["run"]))
     for report, phase, cron in ((before, "before", BEFORE), (after, "after", AFTER)):
-        check(report["schema"] == 1 and report["phase"] == phase and report["alerts"] == []
+        required_alerts = [] if phase == "before" else [PREVIOUS_ALERT]
+        check(report["schema"] == 1 and report["phase"] == phase and report["alerts"] == required_alerts
               and report["target"] == DECEMBER_TARGET and report["protectedContent"] == "row-sha256-v1")
         check(set(report["indices"]) == set(SYMBOLS))
         start, end = (datetime.fromisoformat(report[field]) for field in ("started", "finished"))
@@ -409,7 +447,8 @@ def verified_december_pair(before, after):
         check(old["ivRows"] == iv and all(old[k]["eligible"] + old[k]["protected"] == n
               for k, n in (("chains", chains), ("books", books))))
         check(compare(old, new) == ("removed", after["removed"][sym]))
-    check(after["evidence"] == evidence(after) == "removal_and_usage_verified")
+    check(after["evidence"] == evidence(after) == "review_required")
+    check(evidence(after, deployment=True) == "removal_and_usage_verified")
     check(after["warnings"] == [] and not cpu_warnings(after["usage"], after["usage"]["day"]))
     return True
 
@@ -472,6 +511,9 @@ def run():
     end = datetime.now(IST)
     check(plan(end, cron) == (phase, target))
     result.update(finished=end.isoformat(), run=int(os.environ['GITHUB_RUN_ID']))
+    dated = phase == "after" and result["target"] == DECEMBER_TARGET
+    if dated:
+        result["deploymentEvidence"] = evidence(result, deployment=True)
     (folder/'report.json').write_text(json.dumps(result, indent=2)+'\n', encoding='utf8')
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
         print(f'## D1 retention · {phase} · {target} IST\n', file=out)
@@ -500,9 +542,17 @@ def run():
         for warning in result['warnings']:
             print(f'- {warning}', file=out)
             print('::warning::'+warning)
-    if (phase == 'after' and result['target'] == DECEMBER_TARGET and base
-            and result['evidence'] == 'removal_and_usage_verified'):
-        verified_december_pair(base, result)
+    qualified = False
+    if dated:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as out:
+            print("Release evidence · " + result["deploymentEvidence"].replace("_", " "), file=out)
+            split = result["usage"].get("releaseReview") or {}
+            for label in ("before", "after"):
+                section = split.get(label) or {}
+                print(f"- {label} deployment · continuity errors {section.get('continuityErrors')}", file=out)
+        if base and result["deploymentEvidence"] == "removal_and_usage_verified":
+            qualified = verified_december_pair(base, result)
+    if qualified:
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf8') as out:
             print('december=verified', file=out)
     if result['phase'] == 'after' and result['evidence'] != 'removal_and_usage_verified':
@@ -511,7 +561,9 @@ def run():
         print('::warning::Incomplete account analytics. Missing metrics are unknown, never zero.')
     if result['alerts']:
         print('::error::'+assessment(result))
-        raise ValueError('Review retention evidence')
+        if not qualified:
+            raise ValueError('Review retention evidence')
+        print("::notice::Daily alert retained. Verified the earlier errors and zero new errors after rollout.")
 
 
 if __name__ == '__main__':
