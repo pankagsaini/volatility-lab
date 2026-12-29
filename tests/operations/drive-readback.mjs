@@ -143,7 +143,8 @@ export async function testReadback(){
       // A failed segment is retained without poisoning the next symbol's cursor.
       const control=JSON.parse(f.meta.prepare('SELECT data FROM daily WHERE id=?').get('retention/v2/'+day+'/0').data);
       assert(control.confirmed && control.next===1 && control.status===result);
-      assert(!Object.hasOwn(control.proofs,'NIFTY'));
+      assert.equal(Object.hasOwn(control.proofs,'NIFTY'),!healthy);
+      assert.deepEqual(control.holds,healthy?undefined:{NIFTY:[0]});
     }finally{f.close();}
   }
 

@@ -119,6 +119,108 @@ for(const [n,skip] of [[391,0],[391,42],[480,0]]){
   assert(reads<=188425 && writes<=(n===391?24509:29760));
   console.log({n,skip,reads,writes,peak});
 }
+// Both lanes advanced past visit 33 on the 23 December archive. Reproduce
+// both held segments with the original widths. No work may crowd out another
+// symbol or reuse the proof from the original minute.
+for(const mode of ['fresh','second-hold','payload-drift','stale-proof']){
+  const env={MODE:'cleanup'},sources={},calls=[],first=new Map();
+  for(const s of symbols){
+    const f=await fixture(s,74,s==='SENSEX'?8:s==='NIFTY'?7:3,80);
+    sources[s]=f;
+    Object.assign(env,group(f,s));
+  }
+  const held={SENSEX:68,BANKNIFTY:42};
+  env.ARCHIVE_READBACK={verify(request){
+    const {symbol,t,files,nonce}=request;
+    calls.push({symbol,t,nonce});
+    if(t===night+33*minute){
+      first.set(symbol,request);
+      return null;
+    }
+    if(t>=night+39*minute){
+      const prior=first.get(symbol);
+      assert(prior);
+      assert.deepEqual(files,prior.files);
+      assert.notEqual(nonce,prior.nonce);
+      if(mode==='second-hold')return null;
+      if(mode==='stale-proof')return {...prior,at:prior.t+20,hashes:files.map(x=>x.hash)};
+    }
+    return {t,at:t+20,nonce,symbol,hashes:files.map(x=>x.hash)};
+  }};
+  try{
+    for(let i=0;i<46;i++){
+      if(i===38){
+        for(const [s,n] of Object.entries(held)){
+          assert.equal(count(sources[s].stage),n);
+          if(mode==='payload-drift')sources[s].stage.exec('UPDATE chains SET payload=zeroblob(length(payload))');
+        }
+      }
+      for(const lane of [0,1]){
+        const action=()=>maintain(env,event(i),event(i).scheduledTime+20,lane);
+        if(mode==='payload-drift' && i===39){
+          await assert.rejects(action());
+          assert.equal(await action(),'held');
+          continue;
+        }
+        const result=await action();
+        if(i===33)assert.equal(result,'archive hold');
+        if(mode==='payload-drift' && i>39)assert.equal(result,'held');
+        if(i===39 && mode!=='payload-drift')assert.equal(result,mode==='fresh'?'checked':'archive hold');
+      }
+    }
+    for(const s of symbols){
+      assert.equal(count(sources[s].stage),mode==='fresh'?0:held[s]??0);
+      assert.equal(env[s].proofLoads,1);
+      assert.equal(sources[s].meta.prepare('SELECT count(*) AS n FROM iv').get().n,148);
+    }
+    assert.equal(calls.filter(c=>c.t>=night+39*minute).length,2);
+    assert.equal(new Set(calls.map(c=>c.symbol+':'+c.t)).size,calls.length);
+  }finally{for(const f of Object.values(sources))f.close();}
+}
+// A full 480-slot session has no spare visits. A denied proof stays denied.
+{
+  const f=await fixture('NIFTY',480,9,64);
+  const env={MODE:'cleanup',...group(f,'NIFTY'),ARCHIVE_READBACK:{verify:()=>null}};
+  try{
+    const initial=count(f.stage);
+    assert.equal(await maintain(env,event(0),night+20),'archive hold');
+    const row=JSON.parse(f.meta.prepare('SELECT data FROM daily WHERE id=?').get(control).data);
+    assert.equal(row.holds,undefined);
+    assert.equal(count(f.stage),initial);
+  }finally{f.close();}
+}
+// First and last held groups retain the original manifest only. Consume them
+// in order on that symbol's idle visits. A duplicate tick never runs twice.
+{
+  const n=await fixture('NIFTY',8,9,60),s=await fixture('SENSEX',8,9,60);
+  const env={MODE:'cleanup',...group(n,'NIFTY'),...group(s,'SENSEX')};
+  const get=()=>JSON.parse(n.meta.prepare('SELECT data FROM daily WHERE id=?').get(control).data);
+  try{
+    for(const i of [0,2]){
+      assert.equal(await maintain({...env,ARCHIVE_READBACK:{verify:()=>null}},event(i),night+i*minute+20),'archive hold');
+      assert.equal(await run(env,i+1),'checked');
+    }
+    assert.deepEqual(get().holds,{NIFTY:[0,4]});
+    const good=get();
+    for(const holds of [null,{NIFTY:[]},{BANKNIFTY:[0]},{NIFTY:[0,0]},{NIFTY:[4,0]},
+                        {NIFTY:[-4]},{NIFTY:[2]},{NIFTY:[8]},{NIFTY:['0']}]){
+      n.put(control,{...good,holds});
+      await assert.rejects(run(env,4),/Invalid hold state|Invalid deferred segment/);
+      assert.equal(env.EOD_NIFTY.writes,0);
+    }
+    n.put(control,good);
+    assert.equal(await run(env,4),'checked');
+    assert.equal(await run(env,4),'held');
+    assert.deepEqual(get().holds,{NIFTY:[4]});
+    assert.equal(count(n.stage),76);
+    assert.equal(await run(env,5),'finished');
+    assert.equal(await run(env,6),'checked');
+    assert.equal(count(n.stage),0);
+    assert.equal(get().holds,undefined);
+    assert.equal(get().proofs.NIFTY,undefined);
+    assert.equal(env.NIFTY.proofLoads,1);
+  }finally{n.close();s.close();}
+}
 async function scenario(test,missing=false){
   const f=await fixture('NIFTY',10,9,40,missing),env={MODE:'cleanup',...group(f,'NIFTY')};
   const get=k=>JSON.parse(f.meta.prepare('SELECT data FROM daily WHERE id=?').get(k).data);
