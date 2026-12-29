@@ -34,6 +34,7 @@ def test_public_mirror_only_rewrites_metadata(tmp_path):
     assert index.split(b"</head>", 1)[1] == source.split(b"</head>", 1)[1]
     assert mirror.BASE.encode() in index and b'href="./favicon-192.png"' in index
     assert not (path / "CNAME").exists() and not (path / "drive-downloader").exists()
+    assert not (path / "backup-writer").exists()
     for line in (path / "release.sha256").read_text().splitlines():
         digest, filename = line.split("  ")
         assert mirror.digest((path / filename).read_bytes()) == digest
@@ -47,6 +48,19 @@ def test_no_partial_or_unsealed_copy(tmp_path, extra):
     with pytest.raises(ValueError):
         mirror.prepare(*package(tmp_path, extra), path)
     assert not path.exists()
+
+
+def test_writer_information_is_sealed_only_on_main_site():
+    docs = ROOT / "docs"
+    names = {"backup-writer/" + name for name in ("index.html", "privacy.html", "terms.html")}
+    assert names <= mirror.RELEASE_ONLY and names.isdisjoint(mirror.FILES)
+    assert {p.relative_to(docs).as_posix() for p in (docs / "backup-writer").iterdir()} == names
+    assert "backup-writer/*.html" in (ROOT / ".github/workflows/pages.yml").read_text()
+    for name in names:
+        page = (docs / name).read_text(encoding="utf-8")
+        assert "Volatility Lab Backup Writer" in page
+        assert 'href="privacy.html"' in page and 'href="terms.html"' in page
+        assert all(x not in page.lower() for x in ("<form", "<script", "drive.google.com", "@gmail.com"))
 
 
 def test_domain_free_inputs_and_release_boundary():
