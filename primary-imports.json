@@ -1876,13 +1876,10 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "99eaf0d80d19c864068f8514f491229a0e6e14ba5fca1e2f91f428568e8233e3",
+    "digest": "355f7737477105897c451c7812167ef0e7dedea4a62ae4311fa4a0ff5fe97263",
     "files": 391,
     "missing": [],
-    "pendingDailyClose": [
-      "BANKNIFTY",
-      "NIFTY"
-    ],
+    "pendingDailyClose": [],
     "recoveryProof": {
       "BANKNIFTY": {
         "grid": "0939961ddbe22c21bac885a861e54fdb9822a0d73375511d63e0e843df9ff0d8",
