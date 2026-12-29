@@ -135,26 +135,33 @@ def test_weekly_uses_dated_evidence_and_keeps_interrupted_work_separate(monkeypa
     assert "Unreturned bars" in output
 
 
-def test_owner_exception_requires_exact_immutable_pack_and_findings(monkeypatch):
+@pytest.mark.parametrize("day", ["2026-12-28", "2026-12-29"])
+def test_owner_exception_requires_exact_immutable_pack_and_findings(monkeypatch, day):
     from hashlib import sha256
 
     report = snapshot()
-    report["findings"] = [DAY+" FINNIFTY missingFrontIV 09:15", DAY+" MIDCPNIFTY missingOptionBookMinutes 12:55"]
+    assert day in link._ACCEPTED
+    report["day"] = day
+    for row in report["indices"].values():
+        for key in ("verifiedArchive", "primaryPack"):
+            row[key] = row[key].replace(DAY, day)
+    report["findings"] = [day+" FINNIFTY missingFrontIV 09:15", day+" MIDCPNIFTY missingOptionBookMinutes 12:55"]
     packs = sorted(row[k] for row in report["indices"].values() for k in ("verifiedArchive", "primaryPack"))
     signature = sha256("\n".join(packs + report["findings"]).encode()).hexdigest()
     assert not link.accepted_incident(report)
-    monkeypatch.setattr(link, "_ACCEPTED", {DAY: signature})
+    monkeypatch.setitem(link._ACCEPTED, day, signature)
     report["findings"].reverse()
     assert link.accepted_incident(report)
     assert link.evidence(report) is None
     assert report["findings"]
-    for change in (dict(source="other"), dict(through="14:22"), dict(day="2026-12-29"),
+    for change in (dict(source="other"), dict(through="14:22"), dict(day="2026-12-30"),
                    dict(primaryMarks={}), dict(findings=report["findings"][:1]),
-                   dict(findings=report["findings"] + [DAY+" source missing"]),
+                   dict(findings=report["findings"] + [day+" source missing"]),
                    dict(findings=report["findings"] * 2)):
         assert not link.accepted_incident(dict(report, **change))
     for symbol in link.SYMBOLS:
         for field in ("verifiedArchive", "primaryPack"):
             changed = deepcopy(report)
-            changed["indices"][symbol][field] = packs[0].replace("d"*64, "a"*64)
+            name = changed["indices"][symbol][field]
+            changed["indices"][symbol][field] = name.rsplit("-", 1)[0] + "-" + "a"*64 + ".json.gz"
             assert not link.accepted_incident(changed)

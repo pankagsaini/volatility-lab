@@ -111,7 +111,10 @@ def test_friday_retry_checks_owner_and_does_not_mistake_a_marker_for_delivery():
     weekly.deliver(first, inbox, source)
     bulletin = inbox.comments[0]["body"]
     assert "1,954 of 1,955" in bulletin and "#351" in bulletin
-    assert "#351" not in weekly.summary({g:{} for g in weekly.GROUPS}, [], (first+timedelta(days=7)).date())
+    assert "#367" in bulletin and "1,894 of 1,955" in bulletin
+    assert "27 missing calls and 34 missing puts" in bulletin
+    following = weekly.summary({g:{} for g in weekly.GROUPS}, [], (first+timedelta(days=7)).date())
+    assert "#351" not in following and "#367" not in following
     weekly.deliver(first + timedelta(hours=11), inbox, source)
     assert len(inbox.comments) == 1
     for body in (bulletin.splitlines()[0], bulletin.replace("@pankagsaini", "@other")):

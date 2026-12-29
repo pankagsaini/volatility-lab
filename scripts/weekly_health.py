@@ -85,6 +85,9 @@ def summary(receipts, issues, end):
     if str(start) <= "2026-12-28" <= str(end):
         lines.append("28 December · #351 closed with documented gaps. At acceptance, 1,954 of 1,955 "
                      "front IV pairs were verified. One separate option book was missing.")
+    if str(start) <= "2026-12-29" <= str(end):
+        lines.append("29 December · #367 documented 1,894 of 1,955 complete front IV pairs. "
+                     "The 61 gaps remain blank (27 missing calls and 34 missing puts).")
     lines += ["", "Open monitoring issues include " + ", ".join(sorted(set(opened))) + "."
               if opened else "No open monitoring issues were found in the tracked categories."]
     return "\n".join(lines)
