@@ -158,6 +158,12 @@ def main(env):
     except Exception:
         print("Credential routing could not be verified.")
         return 1
+    # A copied ID would test one folder twice and leave the other untested.
+    roots = [env.get(k) for k in ("SECONDARY_CAPTURE_DRIVE_FOLDER_ID", "VL_D1_ARCHIVE_FOLDER",
+                                   "DHAN_STAGING_FOLDER_ID")]
+    if not all(isinstance(k, str) and re.fullmatch(r"[A-Za-z0-9_-]{10,200}", k) for k in roots) or len(set(roots)) != 3:
+        print("Distinct archive destinations could not be verified.")
+        return 1
     ok = True
     for i, suffix in enumerate(("readonly", "file")):
         try:

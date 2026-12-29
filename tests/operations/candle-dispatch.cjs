@@ -33,3 +33,24 @@ const invalid = source.replace(/^      review_exhausted:\r?\n(?:        .*\r?\n)
                                block => block.replace(/^(?= +)/gm, '  '))
 assert.throws(() => validate(invalid))
 console.log('Recovery dispatch schema and nested-input rejection verified.')
+
+// Proposed grants must be testable before the scheduled readers and writers switch.
+const drive = parse(readFileSync(resolve(__dirname, '../../.github/workflows/drive-preflight.yml'), 'utf8'))
+const candidate = drive.on.workflow_dispatch.inputs.candidate_only
+assert.equal(candidate.type, 'boolean')
+assert.equal(candidate.default, false)
+const [probe, restore] = drive.jobs.verify.steps.slice(-2)
+assert.equal(probe.if, '${{ inputs.candidate_only || !inputs.restore_dec24 }}')
+assert.equal(restore.if, 'inputs.restore_dec24')
+assert.equal(restore.env.VL_ARCHIVE_WRITER, undefined)
+for (const step of [probe, restore]) {
+  assert.equal(step['continue-on-error'], undefined)
+  assert.equal(step.env.VL_DRIVE_MODE, "${{ inputs.candidate_only && 'isolated' || vars.VL_DRIVE_MODE }}")
+  for (const name of ['CLIENT_ID', 'CLIENT_SECRET', 'REFRESH_TOKEN']) {
+    assert.equal(step.env['DHAN_DRIVE_' + name], "${{ !inputs.candidate_only && (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_" + name + " || '' }}")
+  }
+  for (const role of step === probe ? ['READER','WRITER'] : ['READER']) {
+    assert.equal(step.env['VL_ARCHIVE_' + role], "${{ (inputs.candidate_only || vars.VL_DRIVE_MODE == 'isolated') && secrets.VL_ARCHIVE_" + role + " || '' }}")
+  }
+}
+console.log('Proposed Drive grants isolated from live credentials, backup writer excluded from restore.')

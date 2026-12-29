@@ -2,6 +2,10 @@ name: Verify archive permissions
 on:
   workflow_dispatch:
     inputs:
+      candidate_only:
+        type: boolean
+        description: Test proposed separate grants before switching any scheduled job. No fallback to existing access
+        default: false
       restore_dec24:
         type: boolean
         description: Verify the 24 December 2026 recovery report and ten linked files in memory
@@ -26,14 +30,14 @@ jobs:
             /scripts/archive_identity.py
             /scripts/restore_check.py
       - name: Check temporary scopes and existing folder visibility without file contents
-        if: ${{ !inputs.restore_dec24 }}
+        if: ${{ inputs.candidate_only || !inputs.restore_dec24 }}
         env:
-          VL_DRIVE_MODE: ${{ vars.VL_DRIVE_MODE }}
-          VL_ARCHIVE_READER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_READER || '' }}
-          VL_ARCHIVE_WRITER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_WRITER || '' }}
-          DHAN_DRIVE_CLIENT_ID: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
-          DHAN_DRIVE_CLIENT_SECRET: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
-          DHAN_DRIVE_REFRESH_TOKEN: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
+          VL_DRIVE_MODE: ${{ inputs.candidate_only && 'isolated' || vars.VL_DRIVE_MODE }}
+          VL_ARCHIVE_READER: ${{ (inputs.candidate_only || vars.VL_DRIVE_MODE == 'isolated') && secrets.VL_ARCHIVE_READER || '' }}
+          VL_ARCHIVE_WRITER: ${{ (inputs.candidate_only || vars.VL_DRIVE_MODE == 'isolated') && secrets.VL_ARCHIVE_WRITER || '' }}
+          DHAN_DRIVE_CLIENT_ID: ${{ !inputs.candidate_only && (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ !inputs.candidate_only && (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ !inputs.candidate_only && (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
           SECONDARY_CAPTURE_DRIVE_FOLDER_ID: ${{ secrets.SECONDARY_CAPTURE_DRIVE_FOLDER_ID }}
           VL_D1_ARCHIVE_FOLDER: ${{ vars.VL_D1_ARCHIVE_FOLDER }}
@@ -41,10 +45,10 @@ jobs:
       - name: Restore one dated session in memory without changing Drive
         if: inputs.restore_dec24
         env:
-          VL_DRIVE_MODE: ${{ vars.VL_DRIVE_MODE }}
-          VL_ARCHIVE_READER: ${{ vars.VL_DRIVE_MODE == 'isolated' && secrets.VL_ARCHIVE_READER || '' }}
-          DHAN_DRIVE_CLIENT_ID: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
-          DHAN_DRIVE_CLIENT_SECRET: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
-          DHAN_DRIVE_REFRESH_TOKEN: ${{ (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
+          VL_DRIVE_MODE: ${{ inputs.candidate_only && 'isolated' || vars.VL_DRIVE_MODE }}
+          VL_ARCHIVE_READER: ${{ (inputs.candidate_only || vars.VL_DRIVE_MODE == 'isolated') && secrets.VL_ARCHIVE_READER || '' }}
+          DHAN_DRIVE_CLIENT_ID: ${{ !inputs.candidate_only && (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_ID || '' }}
+          DHAN_DRIVE_CLIENT_SECRET: ${{ !inputs.candidate_only && (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_CLIENT_SECRET || '' }}
+          DHAN_DRIVE_REFRESH_TOKEN: ${{ !inputs.candidate_only && (vars.VL_DRIVE_MODE == '' || vars.VL_DRIVE_MODE == 'legacy') && secrets.DHAN_DRIVE_REFRESH_TOKEN || '' }}
           DHAN_STAGING_FOLDER_ID: ${{ vars.DHAN_STAGING_FOLDER_ID || '1sauTXWOxaVR-Rxssv5cwGzYcnwJOsJiy' }}
         run: python3 -I -B scripts/restore_check.py

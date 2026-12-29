@@ -308,3 +308,40 @@ await scenario(async(env,f)=>{
 });
 await scenario(async env=>assert.deepEqual((await Promise.all([run(env),run(env)])).sort(),['checked','held']));
 console.log('Sealed parts, expiry, budgets, missed starts, cache corruption, races and atomic rollback passed');
+
+// Byte-for-byte compatibility with a previously sealed export independent of
+// the current exporter. Neither scope nor row guards may depend on payload size.
+{
+  const {createHash} = await import('node:crypto');
+  const {sealedBatch} = await import('../../operations/eod-retention/guarded.mjs');
+  const {frameParts,frame} = await import('../../operations/d1-continuity/archive.mjs');
+  const time=Date.parse(day+'T09:15:00+05:30');
+  const symbol='FINNIFTY',dates=[day],times=[time],cutoff=time+375*minute;
+  const quote={minute:time,expiry:day,symbol,requested_ms:time+10,received_ms:time+20};
+  const iv=[{...quote,spot:101,atm:100,call_key:'C',put_key:'P',call_iv:12,put_iv:11}];
+  const body=gzipSync(Buffer.alloc(420000,11),{level:0});
+  const chains=[{...quote,body:body.toString('hex').toUpperCase()}];
+  const stats={expected:1,chains:1,books:0,front:1,full:0,missing:[['0915',false,false,true]]};
+  const header={schema:1,broker:'Upstox',via:'Cloudflare',symbol,day,times,dates,cutoff,stats,iv,
+    entries:[{...quote,kind:'chain',offset:0,size:body.length}]};
+  const expected=Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),body]);
+  const hash=createHash('sha256').update(expected).digest('hex');
+  const file={hash,size:expected.length,stats,name:day+'-'+symbol+'-0915-'+hash+'.vl1'};
+  const info={symbol,day,dates,times,expiryCutoff:cutoff,cutoff:night-5*86400000,file};
+  const args=[symbol,day,dates,times,cutoff,iv,chains,[]];
+  const framed=frameParts(...args);
+  assert.equal(framed.size,expected.length);
+  assert.deepEqual(Buffer.concat(framed.segments),expected);
+  assert.deepEqual((await frame(...args)).bytes,expected);
+  const db={prepare:sql=>({bind:(...params)=>({sql,params})})};
+  const plan=await sealedBatch(db,info,iv,chains,[]);
+  assert.equal(plan.length,2);
+  assert.match(plan[0].sql,/hex\(payload\)/);
+  assert.equal(plan[0].params.at(-2),chains[0].body);
+  for(const i of [6,Math.floor(body.length/2),body.length-1]){
+    const changed=Buffer.from(body);
+    changed[i]^=1;
+    await assert.rejects(sealedBatch(db,info,iv,[{...quote,body:changed.toString('hex')}],[]),/differ/);
+  }
+  await assert.rejects(sealedBatch(db,info,[{...iv[0],call_iv:0}],chains,[]),/differ/);
+}
