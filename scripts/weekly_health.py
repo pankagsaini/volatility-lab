@@ -55,15 +55,22 @@ def totals(receipts, end):
 def summary(receipts, issues, end):
     """Only numeric totals and allowlisted issue types. Never relay arbitrary text."""
     native, count, absent = totals(receipts, end)
-    opened = []
+    opened, resolved = [], set()
+    start = end - timedelta(days=6)
     for row in issues:
         body = row.get("body") or ""
-        if row.get("state") != "open" or "pull_request" in row or row.get("user", {}).get("login") != BOT:
+        if "pull_request" in row or row.get("user", {}).get("login") != BOT:
+            continue
+        if row.get("state") == "closed" and row.get("closed_at") and type(row.get("number")) is int:
+            closed = datetime.fromisoformat(row["closed_at"])
+            if (closed.tzinfo and start <= closed.astimezone(IST).date() <= end
+                    and any(body.startswith(marker) for marker in INCIDENTS)):
+                resolved.add(row["number"])
+        if row.get("state") != "open":
             continue
         for marker, category in INCIDENTS.items():
             if body.startswith(marker) and type(row.get("number")) is int and row["number"] > 0:
                 opened.append(f"{category} #{row['number']}")
-    start = end - timedelta(days=6)
     lines = [f"### Volatility Lab · {start} to {end} IST", ""]
     if count:
         lines.append(f"Google captured {native:,} of {count:,} expected index-minutes in the verified reports. "
@@ -73,6 +80,8 @@ def summary(receipts, issues, end):
     if absent:
         lines.append(f"{absent} index-session reports need verification and are excluded from the totals.")
     lines.append("D1 recovery and paired IV require separate evidence.")
+    lines.append(f"Weekly review · Monitoring tickets closed this week · {len(resolved)}. "
+                 "Closure alone does not confirm missing quotes were recovered.")
     if str(start) <= "2026-12-28" <= str(end):
         lines.append("28 December · #351 closed with documented gaps. At acceptance, 1,954 of 1,955 "
                      "front IV pairs were verified. One separate option book was missing.")

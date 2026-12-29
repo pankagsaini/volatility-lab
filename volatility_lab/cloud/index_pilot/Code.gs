@@ -12,14 +12,14 @@ function pilotDay_(millis) {
   return Utilities.formatDate(new Date(millis), 'Asia/Kolkata', 'yyyy-MM-dd');
 }
 
-function brokerBatch_(requests, allowMissing = false, props = PropertiesService.getScriptProperties()) {
+function brokerBatch_(requests, allowMissing = false, props = PropertiesService.getScriptProperties(), timeoutSeconds = 15) {
   const token = props.getProperty('UPSTOX_TOKEN')?.trim();
   if (!token) throw new Error('Set UPSTOX_TOKEN in this project');
   const responses = UrlFetchApp.fetchAll(requests.map(({path, params}) => {
     const query = Object.entries(params || {}).map(([k,v]) => k + '=' + encodeURIComponent(v)).join('&');
     return {url:'https://api.upstox.com/v2/' + path + (query ? '?' + query : ''),
       headers:{Accept:'application/json', Authorization:'Bearer ' + token},
-      muteHttpExceptions:true, followRedirects:false, timeoutSeconds:15};
+      muteHttpExceptions:true, followRedirects:false, timeoutSeconds};
   }));
   if (responses.length && responses.every(r => [401,403].includes(r.getResponseCode())))
     throw new Error('Broker HTTP ' + responses[0].getResponseCode());
@@ -333,7 +333,8 @@ function saveSessionCapture_(props, session, started) {
   // An archive with only raw evidence cannot advance a public pointer or a research mark.
   if (!symbols.length) throw new Error('No complete index with a fresh index quote or option quote');
   const slot = Math.floor(started/60000);
-  const pointer = JSON.stringify({id:receipt.id, stamp:report.retrieved_at, slot, symbols});
+  const history = rememberPilotHistory_(report, receipt.id);
+  const pointer = JSON.stringify({id:receipt.id, stamp:report.retrieved_at, slot, symbols, history});
   const missing = Object.keys(PILOT_INDEX).filter(sym => {
     const w = session.exchanges?.[sym==='SENSEX'?'BFO':'NFO'] || (!session.exchanges && session);
     return pilotPeriod_(w,started) && !symbols.includes(sym);
@@ -676,6 +677,133 @@ function pilotTrade_(quote, stamp) {
   return {ltp:quote.last_price, last_trade_time:quote.last_trade_time};
 }
 
+// No second trigger. Reserve at most one of each exceptional read per IST
+// day, outside the capture lock, before the 80 minute warning threshold.
+function reservePilotRetry_(props, day, invocation, kind, secondsLeft) {
+  try {
+    return pilotState_(props, () => {
+      const now = Date.now(), minute = Math.floor(invocation/60000);
+      const key = 'PILOT_RETRY_'+kind;
+      if (now < invocation || now+secondsLeft*1000 >= (minute+1)*60000 ||
+          now-invocation > 12000 || !Number.isFinite(minute) || pilotDay_(now) !== day ||
+          Number(props.getProperty('PILOT_CLAIM_MINUTE')) !== minute ||
+          props.getProperty(key) === day) return false;
+      const budget = runtimeWindow_(props,now).ms;
+      if (!(budget >= 0 && budget + 60000 < 80*60000)) return false;
+      props.setProperty(key,day);
+      return true;
+    });
+  } catch (_) { return false; }
+}
+
+// fetchAll loses every result on a thrown DNS/address failure. Never retry
+// HTTP refusals, throttling, malformed payloads, quotes or a stale minute.
+function pilotChains_(chains, props, session, invocation) {
+  const batch = chains.map(({sym,expiry}) => ({path:'option/chain',
+    params:{instrument_key:PILOT_INDEX[sym],expiry_date:expiry}}));
+  try { return brokerBatch_(batch,true,props); }
+  catch (error) {
+    if (!/^Address unavailable:\s*https:\/\/api\.upstox\.com\/v2\/option\/chain\?/.test(String(error?.message || '')) ||
+        batch.length > 16 || invocation+60000 >= session.end ||
+        !reservePilotRetry_(props,session.day,invocation,'ADDRESS',25)) throw error;
+    Utilities.sleep(1100);
+    if (Date.now()+23000 >= (Math.floor(invocation/60000)+1)*60000) throw error;
+    return brokerBatch_(batch,true,props,4);
+  }
+}
+
+function pilotOpeningGrid_(data, expiry) {
+  if (!Array.isArray(data) || !data.length) return null;
+  const spot = data[0]?.underlying_spot_price, grid = new Map(), ids = new Set();
+  let atm;
+  if (!(Number.isFinite(spot) && spot > 0)) return null;
+  for (const r of data) {
+    const k = r?.strike_price;
+    if (!Number.isFinite(k) || k <= 0 || grid.has(k) || r.expiry !== expiry ||
+        r.underlying_key !== PILOT_INDEX.FINNIFTY || r.underlying_spot_price !== spot) return null;
+    const pair = [r.call_options?.instrument_key, r.put_options?.instrument_key];
+    for (const id of pair) {
+      if (typeof id !== 'string' || !/^NSE_FO\|\d+$/.test(id) || ids.has(id)) return null;
+      ids.add(id);
+    }
+    grid.set(k,pair);
+    const distance = atm && Math.abs(k-spot)-Math.abs(atm.strike_price-spot);
+    if (!atm || distance < 0 || (distance === 0 && k < atm.strike_price)) atm = r;
+  }
+  const strikes = [...grid.keys()].sort((a,b)=>a-b);
+  const hi = strikes.findIndex(k=>k>=spot);
+  if (hi < 0 || (strikes[hi] !== spot && (!hi || strikes.some((k,i)=>
+      i && k-strikes[i-1] < strikes[hi]-strikes[hi-1])))) return null;
+  return {grid, strike:atm.strike_price, valid:[atm.call_options,atm.put_options].every(leg=>
+    Number.isFinite(leg.option_greeks?.iv) && leg.option_greeks.iv > 0)};
+}
+
+function pilotOpeningRetry_(session, invocation, props, chains, rows, chainStamp) {
+  const open = Date.parse(session.day+'T09:15:00+05:30');
+  if (session.exchanges?.NFO?.start !== open || invocation < open || invocation >= open+60000 ||
+      Date.parse(chainStamp) < invocation || Date.parse(chainStamp) >= open+60000) return null;
+  const i = chains.findIndex(c=>c.sym === 'FINNIFTY');
+  if (i < 0) return null;
+  const expiry = chains[i].expiry;
+  if (chains.some(c=>c.sym === 'FINNIFTY' && c.expiry < expiry)) return null;
+  const original = pilotOpeningGrid_(rows[i],expiry);
+  if (!original || original.valid || !reservePilotRetry_(props,session.day,invocation,'FIN_OPEN',26)) return null;
+  try {
+    // Allow the broker's first Greeks to arrive. Keep the full time reserve
+    // for the normal quote request and never assign a later slot to 09:15.
+    const delay = Date.parse(chainStamp)+4500-Date.now();
+    if (delay > 0 && delay <= 4500) Utilities.sleep(delay);
+    if (Date.now()+21000 >= open+60000) return null;
+    const [fresh] = brokerBatch_([{path:'option/chain',params:{
+      instrument_key:PILOT_INDEX.FINNIFTY,expiry_date:expiry}}],true,props,4);
+    const received = Date.now(), next = pilotOpeningGrid_(fresh,expiry);
+    if (received <= Date.parse(chainStamp) || received+16000 >= open+60000 ||
+        !next?.valid || original.strike !== next.strike || original.grid.size !== next.grid.size) return null;
+    for (const [strike,pair] of original.grid) {
+      const keys = next.grid.get(strike);
+      if (!keys || keys[0] !== pair[0] || keys[1] !== pair[1]) return null;
+    }
+    return {i, data:fresh, stamp:new Date(received).toISOString()};
+  } catch (_) { return null; }
+}
+
+// Only a previously committed history can satisfy the next expiry read.
+// Tie its bytes to the Drive receipt, not to a mutable "latest" cache key.
+function pilotHistoryDigest_(text) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,
+    text,Utilities.Charset.UTF_8));
+}
+
+function rememberPilotHistory_(report, id) {
+  const hashes = {};
+  try {
+    for (const r of report.records) {
+      if (!r.label.endsWith('|'+report.day) || !r.straddle_anchor_strike || r.anchor_history_unavailable) continue;
+      const text = JSON.stringify({id,stamp:report.retrieved_at,label:r.label,
+        straddle_anchor_strike:r.straddle_anchor_strike,straddle_history:r.straddle_history,
+        dual_straddle_history:r.dual_straddle_history});
+      if (text.length > 94000 || /[^\x20-\x7e]/.test(text)) continue;
+      const digest = pilotHistoryDigest_(text);
+      CacheService.getScriptCache().put('history:'+digest,text,180);
+      hashes[r.label] = digest;
+    }
+  } catch (_) { /* Optional. Drive is the authority. */ }
+  return Object.keys(hashes).length ? hashes : undefined;
+}
+
+function recalledPilotHistory_(latest,label) {
+  try {
+    const digest = latest.history?.[label];
+    if (!digest) return null;
+    const text = CacheService.getScriptCache().get('history:'+digest);
+    if (!text || pilotHistoryDigest_(text) !== digest) return null;
+    const row = JSON.parse(text);
+    if (row.id === latest.id && row.stamp === latest.stamp && row.label === label &&
+        Array.isArray(row.straddle_history) && Array.isArray(row.dual_straddle_history)) return row;
+  } catch (_) { /* Recover the original archive below. */ }
+  return null;
+}
+
 function pilotSnapshot_(session, props = PropertiesService.getScriptProperties(), invocation = Date.now()) {
   const indices = {}, chains = [], cutoffs = {}, started = Date.now();
   for (const [sym, scope] of Object.entries(pilotCatalogue_(session.day,props).indices)) {
@@ -692,8 +820,7 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
     for (const expiry of dates) chains.push({sym, expiry});
   }
   if (!chains.length) throw new Error('No trading index contracts');
-  const rows = brokerBatch_(chains.map(({sym,expiry}) => ({path:'option/chain',
-    params:{instrument_key:PILOT_INDEX[sym],expiry_date:expiry}})), true, props);
+  const rows = pilotChains_(chains, props, session, invocation);
   const chainStamp = new Date().toISOString();
   const keys = new Set([...Object.values(PILOT_INDEX), 'NSE_INDEX|India VIX']);
   const previous = {};
@@ -703,21 +830,24 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
     try {
       const latest = JSON.parse(props.getProperty('LATEST_'+sym) || props.getProperty('LATEST_PILOT') || 'null');
       if (!latest || pilotDay_(Date.parse(latest.stamp)) !== session.day) continue;
+      const label = sym+'|'+expiry;
+      const cached = recalledPilotHistory_(latest,label);
+      if (cached) { previous[label] = cached; continue; }
       if (!archives.has(latest.id)) {
         const saved = JSON.parse(Utilities.ungzip(DriveApp.getFileById(latest.id).getBlob()).getDataAsString());
         archives.set(latest.id, saved.records);
       }
-      const label = sym+'|'+expiry;
       previous[label] = archives.get(latest.id).find(r => r.label === label);
       if (previous[label]?.anchor_history_unavailable) previous[label] = {unavailable:true};
     } catch (_) {
       previous[sym+'|'+expiry] = {unavailable:true};
     }
   }
+  const retry = pilotOpeningRetry_(session,invocation,props,chains,rows,chainStamp);
   const invalid = new Map();
   for (const scope of Object.values(indices)) scope.futures.forEach(f => keys.add(f.instrument_key));
   let records = chains.map(({sym,expiry},i) => {
-    const data = rows[i];
+    const data = retry?.i === i ? retry.data : rows[i];
     if (!Array.isArray(data) || !data.length || data.some(r => !r || r.underlying_key !== PILOT_INDEX[sym] || r.expiry !== expiry
       || !Number.isFinite(r.strike_price) || r.strike_price <= 0 ||
       !Number.isFinite(r.underlying_spot_price) || r.underlying_spot_price <= 0 ||
@@ -754,7 +884,7 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
     for (const row of sorted) if (selected.has(row.strike_price)) {
       for (const side of ['call_options','put_options']) if (row[side]?.instrument_key) keys.add(row[side].instrument_key);
     }
-    return {label, chain_retrieved_at:chainStamp, straddle_anchor_strike:anchor, anchor_history_unavailable:!!previous[label]?.unavailable, data};
+    return {label, chain_retrieved_at:retry?.i === i ? retry.stamp : chainStamp, straddle_anchor_strike:anchor, anchor_history_unavailable:!!previous[label]?.unavailable, data};
   });
   const batches = [];
   let batch = [];
@@ -781,6 +911,8 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
   const now = Date.parse(stamp);
   const optionOnly = {indices:{}, records:[]};
   const raw = {indices:{}, records:[]};
+  if (retry) raw.opening_original = {label:'FINNIFTY|'+chains[retry.i].expiry,
+    chain_retrieved_at:chainStamp, data:rows[retry.i]};
   // Enforce the same cutoff by actual receipt time, including the exact millisecond.
   // Keep any later expiries eligible without exposing the expired contract.
   records = records.filter(rec => {
@@ -881,7 +1013,7 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
       if (row) {
         const c = row.call_options, p = row.put_options;
         const iv = c?.option_greeks?.iv > 0 && p?.option_greeks?.iv > 0 ? (c.option_greeks.iv+p.option_greeks.iv)/2 : null;
-        rec.straddle_history.push([Date.parse(chainStamp),now,iv,point?.anchorStrad ?? null,
+        rec.straddle_history.push([Date.parse(rec.chain_retrieved_at),now,iv,point?.anchorStrad ?? null,
           timestampMillis_(c?.market_data?.quote_timestamp),timestampMillis_(p?.market_data?.quote_timestamp)]);
       }
     }
@@ -889,7 +1021,7 @@ function pilotSnapshot_(session, props = PropertiesService.getScriptProperties()
   records.push({label:'quotes', retrieved_at:stamp, data:quotes});
   return {schema:1, provider:'Upstox', feed:'index-pilot', mode:'snapshot', status:Object.keys(indices).length === 3 ? 'complete' : 'partial', day:session.day,
     retrieved_at:stamp, exchange_session:session, catalogue, records, ...(optionOnly.records.length ? {option_only:optionOnly} : {}),
-    ...(archiveOnly.records.length ? {archive_only:archiveOnly} : {})};
+    ...(archiveOnly.records.length || retry ? {archive_only:archiveOnly} : {})};
 }
 
 // Called only on a decoded web response. Never touch the stored archive.

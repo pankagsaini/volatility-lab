@@ -1,7 +1,7 @@
 """Manage the single owner-assigned GitHub incident for the capture health workflow."""
 
 import argparse
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import re
@@ -50,6 +50,29 @@ def retain_candle_findings(repo, body, findings, evidence, api):
                 continue
         kept.append(line[2:])
     return kept
+
+
+def recent_capture(collection, marker, title, body, api, now):
+    """Reuse a resolved, identical feed incident on the same IST day only."""
+    today = now.astimezone(timezone(timedelta(hours=5, minutes=30))).date()
+    # One page only, and only when we already have an actionable incident.
+    # A lookup failure must never prevent a new alert from being raised.
+    try:
+        rows = api("GET", collection + "?state=closed&creator=github-actions%5Bbot%5D"
+                   "&sort=updated&direction=desc&per_page=30")
+        for item in rows:
+            if (item.get("state") != "closed" or item.get("state_reason") != "completed"
+                    or "pull_request" in item or item.get("locked") or item.get("title") != title
+                    or item.get("user", {}).get("login") != "github-actions[bot]"
+                    or not body.startswith(marker) or item.get("body") != body):
+                continue
+            closed = datetime.fromisoformat(item["closed_at"])
+            if (closed.tzinfo and closed <= now
+                    and closed.astimezone(timezone(timedelta(hours=5, minutes=30))).date() == today):
+                return item["number"]
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        print("::warning::Unable to verify prior incident. Preserving new notification.")
+    return None
 
 
 def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplete=False, recovery=False, day=None,
@@ -103,8 +126,27 @@ def reconcile(repo, findings, test=False, api=gh, *, continuity=False, incomplet
         workflow = "snapshot-recovery" if recovery else "capture-health"
         body += f"\n\n[Capture health workflow](https://github.com/{repo}/actions/workflows/{workflow}.yml)"
         if not existing:
-            existing = api("POST", collection, {"title": title, "body": body, "assignees": [owner]})
+            repeat = None
+            if (not (test or continuity or publication or recovery or incomplete)
+                    and all(line.startswith("Cloudflare public feed failed for ") for line in findings)):
+                repeat = recent_capture(collection, marker, title, body, api, datetime.now(timezone.utc))
+            if repeat:
+                existing = api("PATCH", f"{collection}/{repeat}", {"state": "open", "assignees": [owner]})
+            else:
+                existing = api("POST", collection, {"title": title, "body": body, "assignees": [owner]})
         elif existing["body"] != body or owner not in [a["login"] for a in existing["assignees"]]:
+            # Editing an existing body alone may not alert the assignee. Escalate
+            # each newly affected group or date once, without copying report text.
+            def urgent(text):
+                groups = set(re.findall(r"(?m)^- Urgent · Cloudflare public feed failed for (primary|secondary) ", text))
+                dates = set(re.findall(r"(?m)^- (\d{4}-\d\d-\d\d) (?:NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY) incomplete evidence\. Front IV ", text))
+                return groups | dates
+            if (repo == "pankagsaini/volatility-lab" and not incomplete and
+                    urgent(body) - urgent(existing["body"])):
+                notice = f"@{owner} New unresolved IV coverage or a simultaneous feed and backup warning. Review this incident now."
+                posted = api("POST", f"{collection}/{existing['number']}/comments", {"body": notice})
+                if posted.get("body") != notice:
+                    raise RuntimeError("Could not verify incident escalation")
             existing = api("PATCH", collection + "/" + str(existing["number"]), {"body": body, "assignees": [owner]})
         if owner not in [a["login"] for a in existing["assignees"]]:
             raise RuntimeError("GitHub did not assign the monitoring issue to the owner")
@@ -143,6 +185,19 @@ def main(argv=None, *, api=gh):
     if requested and day != requested:
         incomplete = True
         issues.append("No matching dated snapshot report was verified.")
+    if args.recovery and not incomplete:
+        # Losing a day or a gap receipt during the inter-job handoff cannot
+        # turn a broken check into a healthy empty report.
+        repeated = os.environ.get("RECHECKED_GAP_DAY")
+        try:
+            if not day or date.fromisoformat(day).isoformat() != day:
+                raise ValueError
+        except ValueError:
+            incomplete = True
+            issues.append("No valid dated recovery receipt was supplied.")
+        if repeated and (repeated != day or not any(" incomplete evidence. Front IV " in x for x in issues)):
+            incomplete = True
+            issues.append("The repeated gap receipt could not be matched to its report.")
     gaps = [line for line in issues if args.recovery and " incomplete evidence. Front IV " in line]
     if gaps:
         # A processed day with missing observations must keep the owner issue.
