@@ -173,6 +173,10 @@ def validate(x):
     check(all(re.fullmatch('[a-f0-9]{64}', v) for v in hashes))
 
 
+class PendingRows(ValueError):
+    """Only raised once all protected fingerprints match."""
+
+
 def compare(before, after):
     """Only a non-empty reduction with all protected evidence intact is a witnessed removal."""
     validate(before)
@@ -187,10 +191,13 @@ def compare(before, after):
     for name in ('chains', 'books'):
         a, b = before[name], after[name]
         check((a['protected'], a['protectedHash']) == (b['protected'], b['protectedHash']))
-        # A leftover can represent a missed tick, a late arrival, or a guard refusal.
-        # Do not count partial disappearance as a completed cleanup.
-        check(b['eligible'] == 0)
         removed += a['eligible']
+    # Check every protected table first, even when the first table has leftovers.
+    chains = after['chains']['eligible']
+    books = after['books']['eligible']
+    if chains or books:
+        raise PendingRows(f'{chains + books} eligible rows remain ({chains} chains, {books} books). '
+                          'Permanent IV, sealed evidence and protected rows match the baseline.')
     return ('removed' if removed else 'already_empty'), removed
 
 
@@ -275,7 +282,7 @@ def evidence(report):
 
 def cpu_warnings(metrics, day):
     """Identify the failing worker and period without changing the evidence gate."""
-    if metrics.get('day') != day or metrics.get('status') != 'available':
+    if metrics.get('day') != day or metrics.get('status') not in ('available', 'partial'):
         return []
     messages = []
     for label, period in (('full day', metrics), ('cleanup', metrics.get('cleanup'))):
@@ -325,9 +332,12 @@ def observe(now, cron, reader, snapshot, usage, base=None, *, baseline_reads=Non
                 # A day without any evidence cannot certify a successful purge.
                 result = 'no_evidence'
             report['outcomes'][symbol] = result
+        except PendingRows as remaining:
+            report['outcomes'][symbol] = 'unverified'
+            errors.append(f'{symbol} {remaining}')
         except Exception:
             report['outcomes'][symbol] = 'unverified'
-            errors.append(symbol+' missing evidence, changed protected data or pending rows')
+            errors.append(symbol+' missing or changed evidence. Verify IV, export and protected fingerprints.')
     check(not reader.writes)
     report['probe'] = dict(queries=reader.calls, rowsRead=reader.reads, rowsWritten=reader.writes)
     # The prior full UTC date includes the entire 19:00 to 22:59 UTC cleanup window on the morning pass.
@@ -353,6 +363,16 @@ def observe(now, cron, reader, snapshot, usage, base=None, *, baseline_reads=Non
             warnings.append(f'{message}. Review separately from the {target} inventory.')
         else:
             (warnings if phase == 'before' else errors).append(message)
+    # A partial daily aggregate can omit a known cleanup-window failure.
+    # Use the same query, with an exact UTC interval, and never double count.
+    window = metrics.get('cleanup')
+    if (phase == 'after' and isinstance(window, dict) and metrics.get('day') == day
+            and window.get('open') == day+'T19:00:00Z' and window.get('close') == day+'T23:00:00Z'):
+        for worker in ('retention', 'continuity'):
+            total = metrics.get(worker+'Errors')
+            count = window.get(worker+'Errors')
+            if type(count) is int and count > 0 and (type(total) is not int or total < count):
+                errors.append(f'{worker} cleanup error count {count}. Full-day count missing or inconsistent.')
     report['warnings'] = warnings
     report['alerts'] = errors
     report['evidence'] = evidence(report)
@@ -375,8 +395,16 @@ def assessment(report):
     def errors(field):
         count = usage.get(field)
         return str(count) if type(count) is int and count >= 0 else 'unknown'
-    return (f"Row comparison · {rows}. Retention Worker errors · {errors('retentionErrors')}. "
-            f"Continuity Worker errors · {errors('continuityErrors')}.")
+    message = (f"Row comparison · {rows}. Retention Worker errors · {errors('retentionErrors')}. "
+               f"Continuity Worker errors · {errors('continuityErrors')}.")
+    window = usage.get("cleanup")
+    if isinstance(window, dict):
+        def observed(worker):
+            count = window.get(worker+'Errors')
+            return str(count) if type(count) is int and count >= 0 else "unknown"
+        message += (f" Cleanup window alone · retention {observed('retention')}, "
+                    f"continuity {observed('continuity')}.")
+    return message
 
 
 def run():

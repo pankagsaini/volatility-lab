@@ -9,7 +9,13 @@ import re
 import ssl
 import sys
 from http.client import HTTPSConnection
+from pathlib import Path
 from urllib.parse import urlencode
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.archive_identity import PINS, permission_pin
 
 DRIVE = "https://www.googleapis.com/auth/drive."
 FIELDS = ("client_id", "client_secret", "refresh_token")
@@ -107,19 +113,23 @@ def check(scope, credentials, env):
             route = "/" + folder + "?fields=id,mimeType,trashed,capabilities(canListChildren)"
         else:
             query = f"'{folder}' in parents and trashed=false and name='{name}'"
-            route = "?" + urlencode(dict(q=query, pageSize=2, fields="incompleteSearch,nextPageToken,files(id,mimeType)"))
+            fields = ("incompleteSearch,nextPageToken,files(id,name,mimeType,parents,trashed,"
+                      "capabilities(canEdit,canListChildren),permissions(id,type,role,deleted))")
+            route = "?" + urlencode(dict(q=query, pageSize=2, fields=fields))
         row = request("www.googleapis.com", "/drive/v3/files"+route, access=grant["access_token"])
         if name is None:
             if (row["id"] != folder or row["mimeType"] != FOLDER or row["trashed"] is not False
                     or row["capabilities"]["canListChildren"] is not True):
                 raise ValueError("Folder unavailable")
         else:
-            if row.get("incompleteSearch") or row.get("nextPageToken"):
+            if row.get("incompleteSearch") is not False or row.get("nextPageToken"):
                 raise ValueError("Incomplete search")
             item, = row["files"]
-            if item["mimeType"] != FOLDER:
-                raise ValueError("Unexpected file")
-            metadata(item["id"])
+            if (item["name"] != name or item["mimeType"] != FOLDER
+                    or item["capabilities"]["canListChildren"] is not True
+                    or permission_pin(folder, name, item["id"], item, folder,
+                                      writing=scope == DRIVE + "file") != PINS[name]):
+                raise ValueError("Unexpected backup folder or access")
 
     root = env["DHAN_STAGING_FOLDER_ID"]
     if scope == DRIVE + "readonly":
@@ -132,11 +142,13 @@ def check(scope, credentials, env):
     if scope == DRIVE + "file":
         # The reader must see this exact archive, but a backup writer must
         # not see the raw minute collector. The combined result requires both.
-        try:
-            metadata(env["SECONDARY_CAPTURE_DRIVE_FOLDER_ID"])
-        except FolderInvisible:
-            return "scope-folders-and-exclusion-verified"
-        return "writer-sees-capture-folder"
+        for key in ("SECONDARY_CAPTURE_DRIVE_FOLDER_ID", "VL_D1_ARCHIVE_FOLDER"):
+            try:
+                metadata(env[key])
+            except FolderInvisible:
+                continue
+            return "writer-sees-capture-folder"
+        return "scope-folders-and-exclusion-verified"
     return "scope-and-folders-verified"
 
 

@@ -386,3 +386,17 @@ def test_finnifty_stale_trades_do_not_imply_a_book_outage(capsys):
     coverage.update(atmTradePairs=389, atmBookPairs=90)
     issues = ops.replay_quality({"NFO": NOW}, [row])
     assert len(issues) == 1 and "fresh sized ATM books" in issues[0]
+
+
+def test_after_migration_missing_quote_identity_or_counts_are_actionable():
+    close = NOW.replace(year=2026, month=12, day=29)
+    coverage = dict(expectedMinutes=391, nativeMinutes=391, nativePoints=375, atmTradePairs=360,
+                    atmBookPairs=375, atmTradePairsAt0922=1, pairedExpiry="2026-12-29")
+    for symbol in ("NIFTY", "BANKNIFTY", "SENSEX", "FINNIFTY", "MIDCPNIFTY"):
+        row = dict(symbol=symbol, date=str(close.date()), coverage=coverage)
+        expected = dict(BFO=close, NFO=close)
+        assert not ops.replay_quality(expected, [row])
+        for change in (dict(pairedExpiry=None), dict(pairedExpiry="2026-12-28"),
+                       dict(nativePoints=None), dict(nativePoints=392), dict(atmTradePairsAt0922=2),
+                       dict(atmTradePairsAt0922=True), dict(atmBookPairs=10)):
+            assert ops.replay_quality(expected, [dict(row, coverage=dict(coverage, **change))])

@@ -264,6 +264,17 @@ def replay_quality(expected, published, openings=None):
         points = data.get("nativePoints")
         trades, books = data.get("atmTradePairs"), data.get("atmBookPairs")
         expiry = data.get("pairedExpiry") or row.get("expiry")
+        # From the first session after the receipt change, a later replay
+        # contract must never stand in for an unidentified front contract.
+        if row["date"] >= "2026-12-29":
+            if not expiry or ("pairedExpiry" in data and data["pairedExpiry"] != expiry):
+                alerts.append(f"{sym} {row['date']} missing measured quote expiry.")
+            if points is None:
+                alerts.append(f"{sym} {row['date']} missing paired quote counts.")
+            elif (type(points) is not int or points > total
+                  or type(data.get("atmTradePairsAt0922")) is not int
+                  or type(trades) is not int or not 0 <= data["atmTradePairsAt0922"] <= min(1, trades)):
+                alerts.append(f"{sym} {row['date']} inconsistent paired quote evidence.")
         if expiry is not None:
             try:
                 if date.fromisoformat(expiry).isoformat() != expiry or expiry < row["date"]:

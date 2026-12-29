@@ -133,3 +133,28 @@ def test_weekly_uses_dated_evidence_and_keeps_interrupted_work_separate(monkeypa
     output = " ".join(weekly.recovery_notes(NOW,NOW.date(),sources))
     assert "1953/1955" in output and "11 Google" in output and "2 recorded" in output
     assert "Unreturned bars" in output
+
+
+def test_owner_exception_requires_exact_immutable_pack_and_findings(monkeypatch):
+    from hashlib import sha256
+
+    report = snapshot()
+    report["findings"] = [DAY+" FINNIFTY missingFrontIV 09:15", DAY+" MIDCPNIFTY missingOptionBookMinutes 12:55"]
+    packs = sorted(row[k] for row in report["indices"].values() for k in ("verifiedArchive", "primaryPack"))
+    signature = sha256("\n".join(packs + report["findings"]).encode()).hexdigest()
+    assert not link.accepted_incident(report)
+    monkeypatch.setattr(link, "_ACCEPTED", {DAY: signature})
+    report["findings"].reverse()
+    assert link.accepted_incident(report)
+    assert link.evidence(report) is None
+    assert report["findings"]
+    for change in (dict(source="other"), dict(through="14:22"), dict(day="2026-12-29"),
+                   dict(primaryMarks={}), dict(findings=report["findings"][:1]),
+                   dict(findings=report["findings"] + [DAY+" source missing"]),
+                   dict(findings=report["findings"] * 2)):
+        assert not link.accepted_incident(dict(report, **change))
+    for symbol in link.SYMBOLS:
+        for field in ("verifiedArchive", "primaryPack"):
+            changed = deepcopy(report)
+            changed["indices"][symbol][field] = packs[0].replace("d"*64, "a"*64)
+            assert not link.accepted_incident(changed)
