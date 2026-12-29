@@ -875,6 +875,68 @@ const server = http.createServer((request,response) => {
         assert.deepEqual(errors,[]);
       } finally { await client.close(); }
     }
+    // Exercise real controls against deterministic snapshots with all network
+    // calls confined to this fixture server. The second capture moves the ATM.
+    const {fixture,indices}=require('./test_positions.cjs');
+    const positionPage=await offlinePage(browser,{...devices['iPhone 14']});
+    try {
+      const page=positionPage;
+      const errors=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      const url='http://127.0.0.1:'+server.address().port;
+      const show=async (row,open=false)=>{
+        await page.clock.setFixedTime(new Date(row.snapshotId+500));
+        await page.evaluate(({row,open})=>{
+          let host=document.getElementById('positionTest');
+          if (!host) {
+            host=document.createElement('section');
+            host.className='position-study';host.id='positionTest';
+            document.body.prepend(host);
+          }
+          PositionPanel.show(host,row,row.atm,window.black76Greeks);
+          if (open) host.querySelector('.ps-toggle').click();
+        },{row,open});
+      };
+      const host=page.locator('#positionTest');
+      await page.clock.setFixedTime(new Date(fixture('NIFTY').snapshotId+500));
+      await page.goto(url);
+      assert.equal(await page.locator('#positionSmile,#positionExpiry').count(),2);
+      for(const [i,symbol] of indices.entries()){
+        await show(fixture(symbol),i===0);
+        assert.match(await host.locator('.ps-name').innerText(),new RegExp('^'+symbol+' '));
+        assert.match(await host.locator('.ps-stats').innerText(),/23\.50/);
+        assert.equal(await host.locator('[name=when]').inputValue(),String(Date.parse('2026-12-28T09:15:00+05:30')));
+        if (i===0) {
+          await host.locator('[data-act=add]').click();
+          assert.equal(await host.locator('[data-leg]').count(),3);
+          await host.locator('[data-act=pair]').click();
+          await host.locator('[name=mode]').selectOption('flat');
+          await host.locator('[name=iv]').fill('13');
+          await host.locator('[name=fees]').fill('50');
+          assert.match(await host.locator('.ps-outcome').innerText(),/14,077/);
+          await host.locator('[name=fees]').fill('0');
+        }
+        await host.locator('[data-act=pin]').click({timeout:3000});
+        assert(await host.locator('[data-field=k]').first().isDisabled());
+      }
+      await page.reload();
+      for(const [i,symbol] of indices.entries()){
+        const row=fixture(symbol,true);
+        await show(row,i===0);
+        assert.equal(await host.locator('[data-field=k]').first().inputValue(),'25300');
+        assert.match(await host.locator('.ps-change').innerText(),/4,520\.75/);
+        assert.equal(await host.locator('.ps-bar').count(),8);
+        assert(await host.evaluate(h=>h.scrollWidth<=h.clientWidth+1));
+        row.chain[1].pKey+='changed';
+        await show(row);
+        assert.equal(await host.locator('.ps-bar').count(),0);
+        assert.match(await host.locator('.ps-warning').innerText(),/changed/);
+        await host.locator('[data-act=clear]').click();
+        assert(await host.locator('[data-field=k]').first().isEnabled());
+      }
+      assert.deepEqual(errors,[]);
+    } finally {await positionPage.close();}
+
     console.log('DOM passed: four research tabs, 10 expiries, real Chart.js reuse, captured smile points, expiry-day curves and mobile layouts, zero missing IDs or JS errors.');
   } finally { await browser.close(); server.close(); }
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

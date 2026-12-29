@@ -211,7 +211,12 @@ function createEodDesk(math) {
       return closingRow(sym,item) || item;
     return item;
   }
-  return {setChains,withContractMonths,setHistory,history,closingRow,closingQuality,displayRow,isClose,comparison,forecastAt,
+  // Only the dated exchange listing may resolve a missing weekly flag.
+  function weeklyAt(symbol,day,expiry) {
+    const entry=files[symbol];
+    return entry?.day===day && entry.contracts?.[expiry]?.weekly===true;
+  }
+  return {weeklyAt,setChains,withContractMonths,setHistory,history,closingRow,closingQuality,displayRow,isClose,comparison,forecastAt,
     get dividendObservations() { return dividendObservations; },
     get rateObservations() { return rateObservations; }};
 }

@@ -502,3 +502,461 @@ const ExpiryChain = (() => {
   }
   return {atmIndex,legCounts,validLegKey,matchesContract,checkedLeg,datedIds,activeIds,listedStrikes,capture,smileSnapshot,createTable,minuteSeries,sessionMinutes,basisQuote,archiveFile,createDesk,keys};
 })();
+
+// Fixed contracts only. All inputs are local copies of the same normalized Upstox
+// capture. No sampling, price history or portfolio state is sent to a service.
+const PositionStudy = (() => {
+  const year = 365 * 86400000, finite = Number.isFinite;
+  const pos = n => finite(n) && n > 0;
+  const instant = value => typeof value === 'number' ? value :
+    /^\d{13}$/.test(value) ? Number(value) : Date.parse(value);
+  const ist = time => new Date(time + 19800000).toISOString();
+  const total = (legs, fn) => legs.reduce((sum,l) => sum + l.qty * fn(l), 0);
+  const mid = l => (l.bid+l.ask)/2;
+  const width = s => s.legs.reduce((n,l)=>n+Math.abs(l.qty)*(l.ask-l.bid)/2,0);
+  const debit = s => total(s.legs,l=>l.qty>0 ? l.ask : l.bid);
+  const liquidation = s => total(s.legs,l=>l.qty>0 ? l.bid : l.ask);
+  const contract = (s,i) => [s.symbol,s.expiry,s.lot,s.legs[i].k,s.legs[i].side,
+    s.legs[i].qty,s.legs[i].key].join('/');
+  const supported = ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY'];
+  const fail = text => { throw new Error(text); };
+  const validQty = n => Number.isSafeInteger(n) && Math.abs(n)>=1 && Math.abs(n)<=100;
+  function identified(symbol, key) {
+    return typeof key==='string' && key.startsWith(symbol==='SENSEX'?'BSE_FO|':'NSE_FO|') &&
+      /^(NSE|BSE)_FO\|[A-Za-z0-9_-]+$/.test(key);
+  }
+  function valid(s) {
+    return !!s && s.schema===1 && supported.includes(s.symbol) && Number.isSafeInteger(s.lot) &&
+      s.lot>0 && s.lot<=100000 && Number.isSafeInteger(s.at) && s.at>=1e12 && s.at<1e13 &&
+      Number.isSafeInteger(s.end) && s.end>s.at && /^\d{4}-\d\d-\d\d$/.test(s.expiry) &&
+      ist(s.end).slice(0,10)===s.expiry && typeof s.closed==='boolean' &&
+      pos(s.f) && pos(s.rate) && s.rate<0.3 &&
+      ((s.source==='Future' && identified(s.symbol,s.future)) || (s.source==='Parity' && s.future===null)) &&
+      Array.isArray(s.legs) && s.legs.length>0 && s.legs.length<=6 &&
+      s.legs.every(l=>l && pos(l.k) && ['c','p'].includes(l.side) && validQty(l.qty) &&
+        identified(s.symbol,l.key) && l.key!==s.future && pos(l.iv) && l.iv<=500 &&
+        pos(l.bid) && pos(l.ask) && l.ask>l.bid && 200*(l.ask-l.bid)/(l.ask+l.bid)<3 &&
+        Number.isSafeInteger(l.book) && Math.abs(l.book-s.at)<=5000 &&
+        Number.isSafeInteger(l.size) && l.size>=Math.abs(l.qty)*s.lot) &&
+      new Set(s.legs.map(l=>l.key)).size===s.legs.length &&
+      new Set(s.legs.map(l=>l.k+l.side)).size===s.legs.length &&
+      Math.max(s.at,...s.legs.map(l=>l.book))-Math.min(s.at,...s.legs.map(l=>l.book))<=5000;
+  }
+  function capture(row, choices, now) {
+    if (!row?.chain?.length || row.eod || row.catalogueOnly || !supported.includes(row.symbol))
+      fail('Waiting for a dated Upstox snapshot.');
+    const {symbol,expiry,lotSize:lot,rate} = row;
+    const at=instant(row.greeksAt), stamp=instant(row.snapshotId);
+    const session=TradingSessions.expirySession(expiry,symbol,row.exchangeWindow);
+    const end=session?.end, close=DeskSurface.closeWindow(row,now);
+    if (!finite(at) || !finite(stamp) || at>stamp || stamp>now || stamp-at>5000 ||
+        at!==instant(row.ivCapturedAt) || ist(at).slice(0,10)!==row.sessionDate ||
+        (close ? !close.eligible : now-at>=60000)) fail('Waiting for a fresh or verified closing snapshot.');
+    const hours=TradingSessions.session(row.sessionDate);
+    const m=(at-Date.parse(row.sessionDate+'T00:00:00+05:30'))/60000;
+    if (!hours || m<hours.startMins || m>=hours.endMins+1 ||
+        (hours.breakStart!=null && m>=hours.breakStart && m<hours.breakEnd))
+      fail('Outside the verified session.');
+    if (!Number.isSafeInteger(lot) || lot<1) fail('Lot size unavailable.');
+    if (!choices.length || choices.length>6) fail('Select one to six legs.');
+    const unique = new Set();
+    let quoteIssue='';
+    const legs=choices.map(({k,side,qty,key})=>{
+      if (!pos(k) || !['c','p'].includes(side) || !validQty(qty)) fail('Check strikes and whole lots.');
+      const node=row.chain.find(n=>n.k===k), id=node?.[side+'Key'];
+      const label=side==='c'?'Call':'Put';
+      if (!identified(symbol,id) || (key && key!==id) ||
+          row.chain.filter(n=>n.cKey===id || n.pKey===id).length!==1 || node.cKey===node.pKey ||
+          (node.expiry!=null && node.expiry!==expiry) ||
+          (node.snapshotId!=null && instant(node.snapshotId)!==stamp))
+        fail('Contract missing or changed. No substitution.');
+      if (unique.has(id)) fail('Combine duplicate contracts using lots.');
+      unique.add(id);
+      const iv=node['u'+label+'Iv'], bid=node[side+'Bid'], ask=node[side+'Ask'];
+      const book=instant(node[side+'QuoteAt']);
+      const sizes=[node[side+'BidQty'],node[side+'AskQty']];
+      const size=sizes.every(Number.isSafeInteger) ? Math.min(...sizes) : 0;
+      if (node[side+'BookSource']!=='Upstox /v2/market-quote/quotes' ||
+          !finite(book) || book>stamp || stamp-book>5000 || !(pos(bid)&&pos(ask)&&ask>bid) ||
+          200*(ask-bid)/(ask+bid)>=3 || size<lot*Math.abs(qty))
+        quoteIssue='Need synchronized, two-sided depth for every lot and spreads below 3%.';
+      return {k,side,qty,key:id,iv,bid,ask,book,size,delta:node['u'+label+'Delta'],
+        gamma:node['broker'+label+'Gamma'],vega:node['broker'+label+'Vega'],
+        theta:node['broker'+label+'Theta'],flag:node[side+'SmileIssue'] || node[side+'Wide']};
+    });
+    const base={schema:1,symbol,expiry,lot,at,end,rate,closed:!!close,legs};
+    const missing=reason=>({...base,reason});
+    if (!legs.every(l=>pos(l.iv)&&l.iv<=500)) return missing('Missing or invalid broker IV.');
+    if (quoteIssue) return missing(quoteIssue);
+    if (!(end>stamp)) return missing('Verified expiry clock unavailable or contract expired.');
+    if (!(pos(rate)&&rate<.3)) return missing('Waiting for the RBI rate available at capture.');
+    const mark=DeskSurface.forwardMark({...row,tCal:(end-at)/year});
+    if (!mark?.value || (row.kind==='Weekly' && mark.source!=='Parity') ||
+        (row.kind==='Monthly' && mark.source!=='Future'))
+      return missing(row.kind==='Weekly'?'Need consistent weekly put–call parity.':'Need a fresh expiry-matched future.');
+    const oldest=Math.min(at,mark.oldest,instant(row.spotQuoteAt),...legs.map(l=>l.book));
+    if (!close && !(now-oldest<60000)) return missing('Quote expired. Waiting for the next snapshot.');
+    const s={...base,oldest,f:mark.value,source:mark.source,estimated:!!mark.estimated,
+      future:mark.source==='Future'?row.futureBook?.key:null};
+    return valid(s) ? s : missing('Check contract identity and synchronized inputs.');
+  }
+
+  function greeks(legs) {
+    const clean=legs.every(l=>pos(l.iv) && [l.delta,l.gamma,l.theta,l.vega].every(finite) &&
+      l.gamma>=0 && l.vega>=0 && Math.abs(l.delta)<=1 && (l.side==='c'?l.delta>=0:l.delta<=0) &&
+      [l.delta,l.gamma,l.theta,l.vega].some(v=>v!==0));
+    return clean ? ['delta','gamma','theta','vega'].map(k=>total(legs,l=>l[k])) : null;
+  }
+  function payoff(s,f) {
+    return total(s.legs,l=>Math.max(0,(l.side==='c'?1:-1)*(f-l.k)));
+  }
+  function maxLoss(s,fees) {
+    if (total(s.legs,l=>l.side==='c'?1:0)<0) return Infinity;
+    const worst = Math.min(...[0,...s.legs.map(l=>l.k)].map(f=>payoff(s,f)));
+    return Math.max(0,(debit(s)-worst)*s.lot+fees);
+  }
+  // Model on the entry rate. A change of rate or forward basis is left in
+  // the measured residual. Never use the midpoint as a simulated fill.
+  function value(s,black,f,at,vols) {
+    if (at===s.end) return payoff(s,f);
+    const t=(s.end-at)/year;
+    if (!(pos(f)&&t>0)) fail('Invalid forward or horizon.');
+    return s.legs.reduce((sum,l,i)=>{
+      const v=vols[i];
+      if (!pos(v) || v>500) fail('Each exit IV must be above 0% and at most 500%.');
+      const price=black(f,l.k,t,s.rate,v/100,l.side==='c').price;
+      if (!(finite(price)&&price>=0)) fail('No reliable model price.');
+      return sum+l.qty*price;
+    },0);
+  }
+  function scenarios(s,black,{at,move,iv,shift,fees}) {
+    const f=s.f+move;
+    if (!valid(s) || !finite(move) || !pos(f) || !(finite(fees)&&fees>=0) ||
+        !(at>s.at && at<=s.end)) fail('Check the exit time, forward move and costs.');
+    const settlement=at===s.end;
+    if (!settlement) {
+      const day=ist(at).slice(0,10), clock=TradingSessions.expirySession(day,s.symbol);
+      const m=(at-Date.parse(day+'T00:00:00+05:30'))/60000;
+      const h=clock?.hours;
+      if (!h || !(clock.start<=at && at<clock.segmentEnd) ||
+          (h.windows && !h.windows.some(w=>m>=w.startMins && m<w.endMins)) ||
+          (h.breakStart!=null && m>=h.breakStart && m<h.breakEnd))
+        fail('Choose an exit inside an exchange session.');
+    }
+    const vols=s.legs.map(l=>shift?l.iv+iv:iv);
+    const cost=debit(s)+(settlement?0:width(s))+fees/s.lot;
+    const pnl=(level,volatilities=vols)=>value(s,black,level,at,volatilities)-cost;
+    const net=pnl(f);
+    if (!finite(net*s.lot)) fail('Scenario outside the supported range.');
+    // Sign-changing roots only. Do not assume monotonicity for spreads.
+    function crossings(fn,grid) {
+      let a=grid[0], last=fn(a);
+      const roots=[];
+      for (const x of grid.slice(1)) {
+        const v=fn(x);
+        if (v*last<0) {
+          let lo=a,hi=x;
+          for (let i=0;i<36;i++) {
+            const m=(lo+hi)/2;
+            if (fn(m)*last>0) lo=m;
+            else hi=m;
+          }
+          roots.push((lo+hi)/2);
+        } else if (v===0 && last!==0) roots.push(x);
+        a=x;last=v;
+      }
+      return roots;
+    }
+    const ivRoots=settlement?[]:crossings(v=>pnl(f,s.legs.map(()=>v)),
+      [.01,...Array.from({length:200},(_,i)=>i+1)]);
+    const grid=Array.from({length:241},(_,i)=>s.f*(.70+.0025*i));
+    for (const l of s.legs) if (l.k>=.7*s.f && l.k<=1.3*s.f) grid.push(l.k);
+    const moves=crossings(x=>pnl(x),[...new Set(grid)].sort((a,b)=>a-b)).map(x=>x-s.f);
+    return {net,rupees:net*s.lot,ivRoots,moves,settlement,f};
+  }
+  function explain(s,x,black,fees) {
+    if (!valid(s) || !valid(x) || x.at<=s.at || x.end!==s.end || x.source!==s.source ||
+        s.future!==x.future || x.legs.length!==s.legs.length ||
+        !s.legs.every((l,i)=>contract(s,i)===contract(x,i) && x.legs[i].book>l.book) ||
+        !finite(fees) || fees<0) fail('Waiting for a later matching capture of every saved contract.');
+    const iv=s.legs.map(l=>l.iv), d=x.f-s.f;
+    const start=value(s,black,s.f,s.at,iv), moved=value(s,black,x.f,s.at,iv);
+    const rolled=value(s,black,x.f,x.at,iv), end=value(s,black,x.f,x.at,x.legs.map(l=>l.iv));
+    const model=l=>black(s.f,l.k,(s.end-s.at)/year,s.rate,l.iv/100,l.side==='c');
+    const delta=total(s.legs,l=>model(l).delta)*d;
+    const gamma=total(s.legs,l=>model(l).gamma)*d*d/2;
+    const result={delta,gamma,time:rolled-moved,iv:end-rolled,higher:moved-start-delta-gamma,
+      residual:total(x.legs,mid)-total(s.legs,mid)-(end-start),
+      spread:-width(s)-width(x),fees:-fees/s.lot};
+    const net=liquidation(x)-debit(s)-fees/s.lot;
+    if (!(Math.abs(Object.values(result).reduce((a,b)=>a+b,0)-net)<1e-6)) fail('Attribution does not reconcile.');
+    return {result,net,rupees:net*s.lot};
+  }
+  return {capture,valid,greeks,debit,liquidation,width,maxLoss,scenarios,explain,ist};
+})();
+
+// One editable draft and at most one pinned, immutable entry per symbol/expiry.
+// Panels are lazy. A disabled browser store only affects persistence.
+const PositionPanel = (() => {
+  const P=PositionStudy, panels=new WeakMap(), drafts=new Map();
+  const fmt=(v,n=2)=>Number.isFinite(v)?v.toLocaleString('en-IN',{minimumFractionDigits:n,maximumFractionDigits:n}):'—';
+  const signed=(v,n=2)=>Number.isFinite(v)?(v>0?'+':v<0?'−':'')+fmt(Math.abs(v),n):'—';
+  const money=v=>!Number.isFinite(v)?'—':(v<0?'−':'')+'₹'+fmt(Math.abs(v));
+  const time=t=>P.ist(t).slice(0,19).replace('T',' ')+' IST';
+  const pair=k=>['c','p'].map(side=>({k,side,qty:1}));
+  function choices(s) {return s.legs.map(({key,k,qty,side})=>({key,k,qty,side}));}
+  function initial(key,row,k) {
+    if (!drafts.has(key)) {
+      let pin=null,notice='';
+      try {
+        const raw=localStorage.getItem(key);
+        if (raw) {
+          const p=JSON.parse(raw);
+          if (!P.valid(p) || p.symbol!==row.symbol || p.expiry!==row.expiry) notice='Saved entry unavailable.';
+          else pin=p;
+        }
+      } catch {notice='Session only · browser storage unavailable';}
+      drafts.set(key,{pin,legs:pin?choices(pin):pair(k),notice,fees:'0',move:'0',iv:'0',mode:'shift'});
+    }
+    return drafts.get(key);
+  }
+  function windows(day,s) {
+    const clock=TradingSessions.expirySession(day,s.symbol);
+    if (!clock || day>s.expiry) return [];
+    const base=Date.parse(day+'T00:00:00+05:30'), h=clock.hours;
+    const spans=h.windows || (h.breakStart!=null ?
+      [{startMins:h.startMins,endMins:h.breakStart},{startMins:h.breakEnd,endMins:h.endMins}] : [h]);
+    return spans.map(w=>[base+w.startMins*60000,Math.min(base+w.endMins*60000,s.end)]);
+  }
+  function exits(s) {
+    const options=[];
+    for (let i=0;i<=370;i++) {
+      const d=P.ist(s.at+i*86400000).slice(0,10);
+      if (d>s.expiry) break;
+      for (const [start,end] of windows(d,s)) {
+        if (i===0) for (const minutes of [15,60]) {
+          const t=s.at+minutes*60000;
+          if (t>=start && t<end) options.push([t,'+'+minutes+' min']);
+        }
+        if (start>s.at) options.push([start,d.slice(5)+' · '+P.ist(start).slice(11,16)]);
+        const near=end-60000;
+        if (near>s.at && near>start) options.push([near,d.slice(5)+' · '+P.ist(near).slice(11,16)]);
+      }
+    }
+    options.push([s.end,'Expiry payoff']);
+    return options;
+  }
+  function attach(host,black) {
+    host.innerHTML=`
+      <button type="button" class="ps-toggle" aria-expanded="false">
+        <strong>Position lab</strong><span>Greeks · Scenarios · P&amp;L</span><b aria-hidden="true">＋</b>
+      </button>
+      <div class="ps-body" hidden>
+        <div class="ps-line"><strong class="ps-name"></strong><span class="ps-clock"></span></div>
+        <div class="ps-legs"></div>
+        <div class="ps-line ps-actions">
+          <button type="button" data-act="pair">ATM straddle</button>
+          <button type="button" data-act="add">+ Leg</button>
+          <button type="button" data-act="pin">Save entry</button>
+          <button type="button" data-act="clear" hidden>Clear entry</button>
+        </div>
+        <p class="ps-warning" role="status"></p>
+        <div class="ps-stats"></div>
+        <div class="ps-quote"></div>
+        <div class="ps-plan" hidden>
+          <div class="ps-line"><strong>Exit scenario</strong><span>Black-76 · IST</span></div>
+          <div class="ps-inputs">
+            <label>Exit time<select name="when"></select></label>
+            <label>Forward Δ, pts<input type="number" step="any" name="move"></label>
+            <label>IV assumption<select name="mode"><option value="shift">Shift each, pp</option><option value="flat">Flat IV, %</option></select></label>
+            <label>IV input<input type="number" step="any" name="iv"></label>
+            <label>Total costs, ₹<input name="fees" type="number" min="0" step="any"></label>
+          </div>
+          <div class="ps-outcome" aria-live="polite"></div>
+          <div class="ps-change"></div>
+          <p class="ps-note">Quotes only · Buy at ask, sell at bid. Scenario uses the entry half-spread again on exit, zero at settlement. Include fees and extra slippage in total costs. No orders.</p>
+          <p class="ps-note">Save one entry per expiry on this browser and site. Reopen the same expiry for the latest comparison. No missing quotes are filled.</p>
+        </div>
+      </div>`;
+    const el=q=>host.querySelector(q), control=n=>el('[name="'+n+'"]'), act=n=>el('[data-act="'+n+'"]');
+    const text=(q,v)=>{el(q).textContent=v};
+    const line=(a,b)=>'<div><span>'+a+'</span><b>'+b+'</b></div>';
+    const tile=(label,v)=>'<div><span>'+label+'</span><strong>'+v+'</strong></div>';
+    const num=name=>control(name).valueAsNumber;
+    let row,k,key,draft,observed,anchor,timer,open=false,layout='',optionsId='';
+    function message(msg) {text('.ps-warning',msg);}
+    function inputs() {
+      const locked=!!draft.pin;
+      const strikes=[...new Set(row.chain.map(n=>n.k).filter(n=>Number.isFinite(n)&&n>0))].sort((a,b)=>a-b);
+      const signature=JSON.stringify([key,locked,draft.legs,strikes]);
+      if (signature===layout) return;
+      layout=signature;
+      const disabled=locked?' disabled':'';
+      const menu=(field,name,i,items,value)=>'<select aria-label="'+name+' '+(i+1)+'" data-field="'+field+'"'+disabled+'>'+
+        items.map(([x,l])=>'<option value="'+x+'"'+(x===value?' selected':'')+'>'+l+'</option>').join('')+'</select>';
+      el('.ps-legs').innerHTML=draft.legs.map((l,i)=>
+        '<div data-leg="'+i+'">'+menu('direction','Action',i,[[1,'Buy'],[-1,'Sell']],Math.sign(l.qty))+
+        menu('k','Strike',i,(strikes.includes(l.k)?strikes:[l.k,...strikes]).map(x=>[x,fmt(x,0)]),l.k)+
+        menu('side','Option',i,[['c','Call'],['p','Put']],l.side)+
+        '<input data-field="qty" type="number" min="1" max="100" step="1" aria-label="Lots '+(i+1)+'" value="'+Math.abs(l.qty)+'"'+disabled+'>'+
+        '<button type="button" aria-label="Remove leg '+(i+1)+'" data-act="remove"'+(locked||draft.legs.length===1?' disabled':'')+'>×</button>'+
+        '<small></small></div>').join('');
+      act('add').disabled=locked || draft.legs.length>=6;
+      act('pair').disabled=locked || !Number.isFinite(k);
+      act('pin').hidden=locked;
+      act('clear').hidden=!locked;
+      for (const name of ['fees','move','iv','mode']) control(name).value=draft[name];
+    }
+    function plan() {
+      if (!anchor) return;
+      const id=[key,anchor.at,anchor.end].join('/');
+      if (id!==optionsId) {
+        optionsId=id;
+        const list=exits(anchor);
+        control('when').replaceChildren(...list.map(([t,label])=>new Option(label,String(t))));
+        if (list.some(([t])=>t===draft.when)) control('when').value=String(draft.when);
+      }
+      const at=Number(control('when').value), fees=num('fees'), box=el('.ps-outcome');
+      const expires=at===anchor.end;
+      control('iv').disabled=control('mode').disabled=expires;
+      const change=el('.ps-change');
+      change.textContent='';
+      if (!(fees>=0 && Number.isFinite(fees))) {box.textContent='Enter total non-negative costs in rupees.';return;}
+      if (draft.pin) {
+        change.textContent='Entry saved locally · waiting for a later matching quote.';
+        if (observed && observed.at>anchor.at) {
+          try {
+            const result=P.explain(anchor,observed,black,fees);
+            const labels={delta:'Direction · Δ',gamma:'Curvature · Γ',time:'Time · Θ',iv:'IV · Vega',higher:'Higher order',residual:'Model gap',spread:'Spread',fees:'Costs'};
+            const scale=Math.max(.0001,...Object.values(result.result).map(Math.abs));
+            change.innerHTML='<div class="ps-line"><strong>Quoted P&amp;L · '+money(result.rupees)+'</strong><span>'+signed(result.net)+' pts</span></div>'+
+              '<p>'+time(anchor.at)+' → '+time(observed.at)+'</p>'+
+              '<p>Entry '+fmt(P.debit(anchor))+' → Exit '+fmt(P.liquidation(observed))+' pts · Forward '+fmt(anchor.f)+' → '+fmt(observed.f)+'</p>'+
+              Object.entries(result.result).map(([name,v])=>'<div class="ps-bar"><span>'+labels[name]+'</span><i><em class="'+(v<0?'ps-down':'ps-up')+'" style="width:'+Math.abs(v)/scale*50+'%"></em></i><b>'+signed(v,3)+'</b></div>').join('')+
+              '<p>Entry rate held fixed. Repriced in order of forward, time and IV. Model gap reconciles book midpoints. Includes spread and costs.</p>';
+          } catch(e) {change.textContent=e.message;}
+        }
+      }
+      try {
+        const r=P.scenarios(anchor,black,{at,fees,move:num('move'),iv:num('iv'),shift:draft.mode==='shift'});
+        const roots=(vs,suffix,format)=>vs.length?vs.map(x=>format(x,2)+suffix).join(' / '):'None found';
+        const loss=P.maxLoss(anchor,fees);
+        box.innerHTML='<div class="ps-summary">'+tile('Scenario P&amp;L',money(r.rupees))+tile('Net points',signed(r.net))+
+          tile('Max expiry loss',loss===Infinity?'Unlimited':money(loss))+'</div>'+
+          line('Exit forward · '+time(at).slice(0,16),fmt(r.f))+
+          (expires?'':line('Break-even flat IV',roots(r.ivRoots,'%',fmt)))+
+          line('Break-even move',roots(r.moves,' pts',signed))+
+          '<p>Estimated crossings within ±30% of the entry forward'+(expires?'.':' and 0.01–200% flat IV.')+' Narrow or touching levels can be missed.</p>';
+      } catch(e) {box.textContent=e.message;}
+    }
+    function render() {
+      clearTimeout(timer);
+      if (!open) return;
+      observed=anchor=null;
+      const has=!!row?.chain?.length && (Number.isFinite(k) && k>0 || drafts.get('vl.position.1.'+row.symbol+'.'+row.expiry)?.pin);
+      el('.ps-plan').hidden=true;
+      act('pin').disabled=true;
+      for(const q of ['.ps-legs','.ps-actions']) el(q).hidden=!has;
+      for(const q of ['.ps-name','.ps-clock','.ps-stats','.ps-quote']) text(q,'');
+      if (!has) {message('Waiting for an identified option chain.');return;}
+      key='vl.position.1.'+row.symbol+'.'+row.expiry;
+      draft=initial(key,row,k);
+      text('.ps-name',row.symbol+' · '+row.expiry+' · Lots');
+      inputs();
+      for(const small of host.querySelectorAll('[data-leg] small')) small.textContent='';
+      let mark,issue='';
+      try {
+        mark=P.capture(row,draft.legs,Date.now());
+        issue=mark.reason || '';
+        if (!issue) observed=mark;
+        text('.ps-clock','Upstox · '+(mark.closed?'Close · indicative · ':'')+time(mark.at));
+        if (!mark.closed && (mark.oldest??mark.at)+60000>Date.now())
+          timer=setTimeout(render,Math.max(1,(mark.oldest??mark.at)+60000-Date.now()));
+        mark.legs.forEach((l,i)=>{
+          const info='IV '+(l.iv>0?fmt(l.iv)+'%':'—')+'   ·   Bid '+(l.bid>0?fmt(l.bid):'—')+'   Ask '+(l.ask>0?fmt(l.ask):'—')+
+            '   ·   Δ '+fmt(l.delta,4)+'   Γ '+fmt(l.gamma,5)+'   Θ '+fmt(l.theta)+'   Vega '+fmt(l.vega);
+          text('[data-leg="'+i+'"] small',info);
+        });
+        const g=P.greeks(mark.legs);
+        el('.ps-stats').innerHTML=['Delta','Gamma','Theta / day','Vega / pp'].map((l,i)=>tile(l,fmt(g?.[i],[4,5,2,2][i]))).join('');
+        if (!g) issue+=' Incomplete Upstox Greeks.';
+        if (mark.legs.some(l=>l.flag)) issue+=' Indicative broker marks.';
+      } catch(e) {issue=e.message;}
+      anchor=draft.pin || observed;
+      message([draft.notice,issue].filter(Boolean).join(' · '));
+      act('pin').disabled=!observed;
+      if (!anchor) return;
+      const cost=P.debit(anchor);
+      text('.ps-quote',(draft.pin?'Saved '+time(anchor.at)+(anchor.closed?' · close':'')+' · ':'')+
+        (cost>=0?'Debit ':'Credit ')+fmt(Math.abs(cost))+' pts · '+money(Math.abs(cost)*anchor.lot)+
+        ' · '+anchor.source+' '+fmt(anchor.f)+(anchor.estimated?' (one pair)':'')+
+        ' · '+anchor.lot+' units/lot');
+      el('.ps-plan').hidden=false;
+      plan();
+    }
+    el('.ps-toggle').onclick=()=>{
+      open=!open;
+      el('.ps-toggle').setAttribute('aria-expanded',String(open));
+      text('.ps-toggle b',open?'−':'＋');
+      el('.ps-body').hidden=!open;
+      render();
+    };
+    host.addEventListener('click',e=>{
+      const a=e.target.dataset.act;
+      if (!a || !draft) return;
+      if (a==='clear') {
+        try {localStorage.removeItem(key);draft.notice='';}
+        catch {draft.notice='Unable to clear browser storage.';}
+        draft.pin=null;
+        draft.legs=draft.legs.map(({side,k,qty})=>({side,k,qty}));
+      } else if (!draft.pin) {
+        if (a==='pin') {
+          render();
+          if (!observed) return;
+          draft.pin=observed;draft.legs=choices(observed);
+          try {localStorage.setItem(key,JSON.stringify(observed));draft.notice='';}
+          catch {draft.notice='Session only · browser storage unavailable';}
+        } else if (a==='pair') draft.legs=pair(k);
+        else if (a==='remove') draft.legs.splice(Number(e.target.closest('[data-leg]').dataset.leg),1);
+        else if (a==='add') {
+          const strikes=row.chain.map(n=>n.k).filter(n=>Number.isFinite(n)&&n>0).sort((a,b)=>Math.abs(a-k)-Math.abs(b-k));
+          const next=strikes.flatMap(pair).find(n=>!draft.legs.some(l=>l.side===n.side && l.k===n.k));
+          if (next) draft.legs.push(next);
+        }
+      }
+      render();
+    });
+    host.addEventListener('change',e=>{
+      const field=e.target.dataset.field;
+      if (field && !draft.pin) {
+        if (field==='qty' && (!e.target.value || !e.target.validity.valid)) {layout='';render();message('Use 1–100 whole lots per leg. Restored the previous size.');return;}
+        const l=draft.legs[Number(e.target.closest('[data-leg]').dataset.leg)], v=e.target.value;
+        if (field==='direction') l.qty=Number(v)*Math.abs(l.qty);
+        else if (field==='qty') l.qty=(l.qty<0?-1:1)*Number(v);
+        else if (field==='k') l.k=Number(v);
+        else l.side=v;
+        render();
+      }
+      if (e.target.name==='mode') {
+        draft.mode=e.target.value;
+        control('iv').value=draft.iv=draft.mode==='shift'?'0':String(anchor.legs[0].iv);
+        plan();
+      }
+      if (e.target.name==='when') {draft.when=Number(e.target.value);plan();}
+    });
+    host.addEventListener('input',e=>{
+      if (['move','iv','fees'].includes(e.target.name)) {draft[e.target.name]=e.target.value;plan();}
+    });
+    return (next,strike)=>{row=next;k=strike;render();};
+  }
+  return {show(host,row,k,black) {
+    if (!host?.querySelector || !host.addEventListener) return;
+    try {
+      if (!panels.has(host)) panels.set(host,attach(host,black));
+      panels.get(host)(row,k);
+    } catch {
+      panels.delete(host);
+      host.textContent='Position analysis unavailable.';
+    }
+  }};
+})();
