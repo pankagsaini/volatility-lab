@@ -453,3 +453,63 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   #panel-regime #distributionPanel td:not(:first-child) { white-space:normal }
   #panel-regime #regimeRankTableBody td:first-child { min-width:0 }
 }
+
+/* A local, optional position study beside each chain. */
+.position-study { background:#0c1624; border:1px solid #27374d; border-radius:12px; color:#e2e8f0; font-size:13px; font-variant-numeric:tabular-nums; min-width:0 }
+.position-study [hidden] { display:none!important }
+.position-study .ps-toggle,.position-study .ps-line { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+.position-study .ps-toggle { padding:14px 17px; width:100%; text-align:left; color:#e6f2ff; border-radius:12px }
+.position-study .ps-toggle strong {font-size:15px}
+.ps-toggle span,.ps-line>span,.ps-body small,.ps-body p,.ps-quote,.ps-body label,.ps-outcome span,.ps-stats span { color:#9fbed7; font-size:12px }
+.ps-toggle b { color:#71d4ff; margin-left:auto; font-size:18px; line-height:1 }
+.ps-body { padding:0 17px 15px; min-width:0 }
+.ps-line { justify-content:space-between }
+.ps-legs>div { display:grid; grid-template-columns:90px 122px 85px 72px 32px; align-items:center; gap:7px; margin:11px 0 }
+.ps-legs small { grid-column:1/-1; white-space:pre-wrap; overflow-wrap:anywhere }
+.ps-body :is(select,input,button) { box-sizing:border-box; font:inherit; font-size:13px; line-height:20px; min-width:0; max-width:100%; min-height:34px; color:#dce9f9; background:#111f31; padding:5px 8px; border:1px solid #324762; border-radius:7px; color-scheme:dark }
+.ps-body :is(select,input) {width:100%}
+.position-study :is(select,input,button):focus-visible { outline:2px solid #68ceff; outline-offset:2px }
+.ps-body :is(button,select,input):disabled { opacity:.7;cursor:default }
+.ps-body button:hover:not(:disabled),.position-study .ps-toggle:hover { background:#192d43 }
+.ps-actions button[data-act="pin"]:enabled { color:#071927;background:#79dcff;border-color:#79dcff;font-weight:700 }
+.position-study .ps-actions { justify-content:start;gap:7px }
+.ps-body .ps-warning { color:#ffce89 }
+.ps-body p:not(:empty),.ps-quote {margin-top:9px}
+.ps-stats,.ps-summary,.ps-inputs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; margin-top:12px }
+.ps-stats:empty,.ps-change:empty,.ps-quote:empty {display:none}
+.ps-summary{grid-template-columns:repeat(3,minmax(0,1fr)); margin:12px 0}
+.ps-stats>div,.ps-summary>div {padding:9px 11px;border-radius:8px;background:#132338}
+.ps-body strong { display:block; font-weight:650; font-size:15px; overflow-wrap:anywhere }
+.ps-summary strong,.ps-stats strong { font:600 16px/1.65 'JetBrains Mono',monospace;color:#b7ecff }
+.ps-plan,.ps-change { border-top:1px solid #27374d;padding-top:14px;margin-top:14px }
+.ps-inputs { grid-template-columns:1.45fr 1fr 1.2fr 1fr 1fr }
+.ps-inputs :is(input,select) {display:block; margin-top:5px}
+.ps-outcome { margin-top:9px }
+.ps-outcome>div:not(.ps-summary) {display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:4px}
+.ps-bar {display:grid;grid-template-columns:120px minmax(0,1fr) 90px; gap:10px;align-items:center;margin:7px 0 }
+.ps-bar b {text-align:right;font-family:'JetBrains Mono',monospace;font-weight:500}
+.ps-bar i {display:block;height:9px;position:relative;background:linear-gradient(90deg,transparent 49.85%,#5780a6 50%,transparent 50.15%)}
+.ps-bar em {position:absolute;height:100%;border-radius:3px}
+.ps-bar .ps-down {right:50%;background:#fc8994}
+.ps-bar .ps-up {left:50%;background:#5bddbb}
+@media(max-width:760px) {
+ .ps-stats,.ps-inputs,.ps-summary { grid-template-columns:repeat(2,minmax(0,1fr)) }
+ .position-study .ps-toggle {gap:7px;padding:12px}
+ .ps-toggle span {font-size:11px}
+ .ps-body {padding:0 11px 12px}
+ .ps-legs>div {grid-template-columns:1fr 1.5fr 1fr .72fr 29px;gap:5px}
+ .ps-body :is(select,button,input) {padding:5px 3px;font-size:12px}
+ .ps-bar {grid-template-columns:90px minmax(0,1fr) 69px;gap:4px;font-size:12px}
+ .ps-summary strong,.ps-stats strong {font-size:14px}
+ .ps-body .ps-line {gap:6px}
+ .ps-inputs label:first-child {grid-column:1/-1}
+}
+
+@media(min-width:920px) {
+ .ps-legs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:20px }
+ .ps-legs>div {grid-template-columns:1fr 1.35fr 1fr .8fr 32px}
+ .ps-body .ps-note {display:inline;line-height:1.8}
+}
+.ps-outcome {margin-bottom:10px}
+.ps-body .ps-change {margin:8px 0}
+.ps-change .ps-line strong {color:#e9f4ff}
