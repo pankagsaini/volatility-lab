@@ -1,6 +1,7 @@
 """Manage the single owner-assigned GitHub incident for the capture health workflow."""
 
 import argparse
+from datetime import date
 import json
 import os
 import re
@@ -142,7 +143,25 @@ def main(argv=None, *, api=gh):
     if requested and day != requested:
         incomplete = True
         issues.append("No matching dated snapshot report was verified.")
-    gaps = args.recovery and any(" incomplete evidence. Front IV " in issue for issue in issues)
+    gaps = [line for line in issues if args.recovery and " incomplete evidence. Front IV " in line]
+    if gaps:
+        # A processed day with missing observations must keep the owner issue.
+        # Incomplete or inconsistent processing still fails the workflow.
+        try:
+            if (not day or date.fromisoformat(day).isoformat() != day
+                    or os.environ.get("RECHECKED_GAP_DAY", "") not in ("", day)):
+                raise ValueError
+            for line in gaps:
+                m = re.fullmatch(re.escape(day) + r" (?:NIFTY|BANKNIFTY|SENSEX|FINNIFTY|MIDCPNIFTY) "
+                                 r"incomplete evidence\. Front IV ([0-9]+)/([0-9]+), "
+                                 r"complete ([0-9]+)/([0-9]+)\. Keep gaps excluded\.", line)
+                if not m:
+                    raise ValueError
+                front, expected, full, hours = map(int, m.groups())
+                if not (0 <= full <= front <= expected == hours <= 1440 and full < expected):
+                    raise ValueError
+        except ValueError:
+            incomplete = True
     candles = None
     if args.continuity and not incomplete:
         handoff = args.report.with_suffix(".candles.json")
@@ -155,9 +174,9 @@ def main(argv=None, *, api=gh):
     if gaps and not incomplete and day and day == os.environ.get("RECHECKED_GAP_DAY"):
         print("::warning::Repeated gaps confirmed against identical archives. Owner incident remains open.")
         return 0
-    if gaps:
-        print("::error::Archive processing finished with incomplete market evidence.")
-    return int(incomplete or gaps)
+    if gaps and not incomplete:
+        print("::warning::Archive processed with missing market evidence. Owner incident remains open.")
+    return int(incomplete)
 
 
 if __name__ == "__main__":

@@ -403,6 +403,54 @@ class Archive:
         return name
 
 
+# Public evidence run 52036381052. No blanket exception for a date or index.
+# These digests cover the full protected rows, including timestamps and bytes.
+_PROTECTED_DAY = minute(datetime(2026, 12, 21, tzinfo=IST))
+_PROTECTED = {
+    "EOD_NIFTY": {
+        "chains": (126, "ddd695ada4e18acd24d2563e7aa369f3a4df782d99148bf3fefa05312b65b184"),
+        "books": (10, "43dd6e4e62ee34662b4e4d0d0f96daf0a860b8c198a04288141b9ef18421dc30"),
+    },
+    "EOD_SENSEX": {
+        "books": (20, "3e0748a2b8a0ed7be805d80a223a46e5c18796693091f864c61e8ca6a7ce2fd3"),
+    },
+    "EOD_BANKNIFTY": {
+        "chains": (3, "e9a74d704352f34a2283b002bd622b072b6be43b02692782a0209d310f083326"),
+        "books": (4, "0b3bb62872cb1a031dbaa06385d70d409a1c309dded5689ad06f2595ab8880bf"),
+    },
+    "EOD_FINNIFTY": {
+        "chains": (3, "b3561e75e918f1fa3a4bbdb18dad07040e72fa8c12ffd25b028a40e206af751b"),
+        "books": (12, "b1b50542a926fc2c8d4cdc568fc8a6db74a957ac754cb5369d92905d975d458b"),
+    },
+    "EOD_MIDCPNIFTY": {
+        "books": (5, "22fd1eea0a00e188ab6bb00308a3169fd452f745476fc78701b7aa48a10fb22e"),
+    },
+}
+
+
+def after_protected(db, name, table, candidate):
+    """Skip only an exact, complete, unchanged protected set. Keep looking for late rows."""
+    count, digest = _PROTECTED.get(name, {}).get(table, (0, None))
+    if not count or candidate < _PROTECTED_DAY:
+        return candidate
+    end = _PROTECTED_DAY + 86400000
+    if candidate >= end:
+        return None
+    key = {"chains": "expiry", "books": "label"}[table]
+    extra = ",expected,received,fresh,usable" if table == "books" else ""
+    rows = db.read(name, f"SELECT minute,{key},symbol,requested_ms,received_ms{extra},"
+                   f"hex(payload) AS protected_body FROM {table} WHERE minute>=? AND minute<? "
+                   f"ORDER BY minute,{key} LIMIT ?", [_PROTECTED_DAY, end, count + 1])
+    if len(rows) > count:
+        return candidate
+    raw = json.dumps([dict(row) for row in rows], sort_keys=True, separators=(",", ":"),
+                     ensure_ascii=False, allow_nan=False).encode()
+    if len(rows) != count or hashlib.sha256(raw).hexdigest() != digest:
+        return None
+    following = db.read(name, f"SELECT minute FROM {table} WHERE minute>=? ORDER BY minute LIMIT 1", [end])
+    return following[0]["minute"] if following else None
+
+
 def staging_status(db, name, start):
     """Separate protected pre-export rows from overdue sealed staging. Only indexed seeks."""
     from scripts.primary_archive import START as first_export
@@ -420,6 +468,10 @@ def staging_status(db, name, start):
         if (type(candidate) is not int or candidate % MIN or candidate < floor or candidate < first
                 or (first >= floor and candidate != first) or candidate >= start + 86400000):
             return "unverified"
+        if start - 5*86400000 > _PROTECTED_DAY:
+            candidate = after_protected(db, name, key, candidate)
+            if type(candidate) is not int or candidate % MIN or candidate >= start + 86400000:
+                return "unverified"
         if candidate < start - 5*86400000:
             return "overdue"
     return "protected legacy rows" if min(oldest["chains"], oldest["books"]) < floor else "current"

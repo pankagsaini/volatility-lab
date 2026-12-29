@@ -95,7 +95,16 @@ def test_local_failure_and_non_github_routes_cannot_be_deferred(delays, monkeypa
     assert raw.call_count == 2
 
 
-def test_simultaneous_live_fault_and_publication_interruption(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stamp,extra", [
+    ("2026-12-29T07:45:00+05:30", ["freeze_review=due"]),
+    ("2026-12-30T07:45:00+05:30", []),
+])
+def test_simultaneous_live_fault_and_publication_interruption(tmp_path, monkeypatch, stamp, extra):
+    # A scheduled review can share the output file. Don't depend on the runner's clock.
+    instant = health.datetime.fromisoformat(stamp)
+    clock = Mock(wraps=health.datetime)
+    clock.now.return_value = instant
+    monkeypatch.setattr(health, "datetime", clock)
     name = "index-research.json"
     output = tmp_path / "output"
     monkeypatch.setenv("GROUP_PUBLIC_READS", "true")
@@ -112,7 +121,7 @@ def test_simultaneous_live_fault_and_publication_interruption(tmp_path, monkeypa
     monkeypatch.setattr(health, "read_document", read)
     report = tmp_path / "capture-health.json"
     assert health.main(["--report-only", "--report", str(report)]) == 1
-    assert output.read_text().strip() == "publication_interrupted=true"
+    assert output.read_text().splitlines() == ["publication_interrupted=true", *extra]
     assert json.loads(report.read_text()) == ["Cloudflare public feed overdue", "primary latest unreadable (HTTP 503)"]
     monkeypatch.setattr(health, "endpoints", lambda: {name: "file"})
     monkeypatch.setattr(health, "delivery_checks", lambda *a: [])

@@ -79,12 +79,15 @@ def catchup(now, token, send=request):
             continue
         if row['event'] == 'workflow_dispatch' and row['display_title'] == 'D1 observation '+window:
             return
-        if row['event'] == 'schedule' and (row['status'] != 'completed' or row['conclusion'] == 'success'):
+        if row['event'] != 'schedule':
+            continue
+        if row['status'] != 'completed':
             return
-        if row['event'] == 'schedule' and window == 'after':
-            # A completed morning report showing a real incident cannot be
-            # repaired by dispatching a no-op that would mask the failure.
-            name = 'd1-after-' + plan(now, cron)[1].isoformat()
+        if row['conclusion'] == 'success' or window == 'after':
+            # A delayed evening cron can start in the morning, skip every probe
+            # and finish green. Only the requested phase's dated artifact counts.
+            # Never repeat a morning measurement that captured an incident.
+            name = f'd1-{window}-{plan(now, cron)[1].isoformat()}'
             url = f'https://api.github.com/repos/{REPO}/actions/artifacts?name={name}'
             artifacts = send(url, token)['artifacts']
             if any(not a['expired'] and a['name'] == name and a['workflow_run']['id'] == row['id']
