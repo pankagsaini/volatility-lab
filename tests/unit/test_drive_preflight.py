@@ -169,3 +169,9 @@ def test_negative_control_requires_specific_drive_error(status, reason, invisibl
     monkeypatch.setattr(probe, "HTTPSConnection", Mock(return_value=connection))
     with pytest.raises(probe.FolderInvisible if invisible else ValueError):
         probe.request("www.googleapis.com", "/drive/v3/files/folder_secondary?fields=id", access="test")
+
+
+@pytest.mark.parametrize("alias",["folder_secondary","folder_checkpoint","",None])
+def test_distinct_archive_targets_before_contact(monkeypatch,alias):
+    monkeypatch.setattr(probe,"request",lambda *a,**kw: pytest.fail("No grant exchange expected"))
+    assert probe.main(dict(ENV,VL_D1_ARCHIVE_FOLDER=alias)) == 1

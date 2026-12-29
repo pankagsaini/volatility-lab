@@ -149,6 +149,8 @@ def main(env):
     except Exception:
         print(f"Restore verification held at {step} after {loaded} downloads. No files published or changed.")
         return 1
+    print("Independent reader scope verified." if env.get("VL_DRIVE_MODE") == "isolated" else
+          "Existing grant only. This does not establish restricted access.")
     print(f"{DAY} verified {count} linked files for five indices, {full}/1955 complete minutes, "
           f"{backups} Google fallback chains. Two original gaps preserved.")
     return 0

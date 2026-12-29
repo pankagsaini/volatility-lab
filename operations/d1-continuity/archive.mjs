@@ -60,7 +60,7 @@ export async function digest(bytes) {
 }
 // One JSON header line, followed by the original gzip members in header order.
 // Offsets are relative to the first byte following the newline.
-export async function frame(symbol,day,dates,times,cutoff,iv,chains,books) {
+export function frameParts(symbol,day,dates,times,cutoff,iv,chains,books) {
   const parts=[],entries=[];
   let offset=0;
   for (const [kind,rows] of [['chain',chains],['book',books]]) {
@@ -77,8 +77,16 @@ export async function frame(symbol,day,dates,times,cutoff,iv,chains,books) {
   check(iv.every(r=>r.symbol===symbol && times.includes(r.minute)),'Invalid IV');
   const stats=quality(symbol,day,dates,times,cutoff,iv,chains,books);
   const header={schema:1,broker:'Upstox',via:'Cloudflare',symbol,day,times,dates,cutoff,stats,iv,entries};
-  const bytes=Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),...parts]);
-  check(bytes.length<4900000,'Oversized archive');
+  const first=Buffer.from(JSON.stringify(header)+'\n');
+  const size=first.length+offset;
+  check(size<4900000,'Oversized archive');
+  return {segments:[first,...parts],size,stats};
+}
+
+// The exporter needs the complete file. Retention only needs its exact digest.
+export async function frame(symbol,day,dates,times,cutoff,iv,chains,books) {
+  const {segments,size,stats}=frameParts(symbol,day,dates,times,cutoff,iv,chains,books);
+  const bytes=Buffer.concat(segments,size);
   return {bytes,hash:await digest(bytes),stats};
 }
 export async function block(env,symbol,day,dates,times,cutoff) {

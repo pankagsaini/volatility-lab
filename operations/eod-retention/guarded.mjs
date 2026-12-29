@@ -1,6 +1,7 @@
 // Byte comparison for a sealed two-minute part. The caller must first verify
 // the complete manifest, day, segment, expiry catalogue, age and visit limits.
-import {check,clock,dateIST,frame,minute,symbols} from '../d1-continuity/archive.mjs';
+import {createHash} from 'node:crypto';
+import {check,clock,dateIST,frameParts,minute,symbols} from '../d1-continuity/archive.mjs';
 
 const fields={
   chains:['minute','expiry','symbol','requested_ms','received_ms'],
@@ -27,9 +28,14 @@ export async function sealedBatch(db,{symbol,day,dates,times,expiryCutoff,cutoff
     times.every((t,i)=>dateIST(t)===day && Number.isSafeInteger(t) && t%minute===0 &&
       t<cutoff && (!i || t>times[i-1])) && Number.isSafeInteger(cutoff) &&
     Number.isSafeInteger(expiryCutoff) && dates.length<= (['NIFTY','SENSEX'].includes(symbol)?9:3));
-  const rebuilt=await frame(symbol,day,dates,times,expiryCutoff,iv,chains,books);
-  check(file.name===day+'-'+symbol+'-'+clock(times[0])+'-'+rebuilt.hash+'.vl1' &&
-    file.hash===rebuilt.hash && file.size===rebuilt.bytes.length &&
+  // Hash the exporter's header and gzip members in order. This path never
+  // uploads a file. Avoid a second full allocation and the async digest copy.
+  const rebuilt=frameParts(symbol,day,dates,times,expiryCutoff,iv,chains,books);
+  const hasher=createHash('sha256');
+  for(const segment of rebuilt.segments)hasher.update(segment);
+  const hash=hasher.digest('hex');
+  check(file.name===day+'-'+symbol+'-'+clock(times[0])+'-'+hash+'.vl1' &&
+    file.hash===hash && file.size===rebuilt.size &&
     JSON.stringify(file.stats)===JSON.stringify(rebuilt.stats),'Staged bytes differ from export');
   const active=t=>dates.filter(d=>d>day || t<expiryCutoff);
   const keys=(rows,field)=>rows.map(r=>r.minute+'/'+r[field]);
