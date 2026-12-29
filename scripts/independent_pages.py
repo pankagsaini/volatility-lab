@@ -24,7 +24,8 @@ vendor/plus-jakarta-sans.woff2
 """.split())
 RELEASE_ONLY = {"CNAME", "sitemap.xml", "google0258b4594fe21199.html",
                 "drive-downloader/index.html", "drive-downloader/privacy.html",
-                "drive-downloader/terms.html", "drive-downloader/app.css"}
+                "drive-downloader/terms.html", "drive-downloader/app.css",
+                "backup-writer/index.html", "backup-writer/privacy.html", "backup-writer/terms.html"}
 
 
 def digest(data):
@@ -53,7 +54,7 @@ def prepare(archive, expected, output):
         for member in package:
             name = member.name.removeprefix("./")
             if member.isdir():
-                required(name in {".", "vendor", "drive-downloader", "scripts"})
+                required(name in {".", "vendor", "drive-downloader", "backup-writer", "scripts"})
                 continue
             size += member.size
             required(member.isfile() and name in allowed and name not in data
