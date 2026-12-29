@@ -16,6 +16,10 @@ HEX = re.compile("[0-9a-f]{64}")
 REVIEW_DATE = "2026-12-21"
 
 
+def content_review(day):
+    return day in (REVIEW_DATE, "2026-12-24")
+
+
 def _protected_columns(label, disposable, cutoff):
     """Only project protected payloads in the existing, indexed day query."""
     _check(label in ("expiry", "label") and type(cutoff) is int)
@@ -164,7 +168,7 @@ def _snapshot(read, symbol, day, before=False):
     proof = dict(status="sealed", ivRows=len(iv), ivHash=_hash(iv),
                  evidenceHash=_hash([digest, hours, dates]))
     for table, label in (("chains", "expiry"), ("books", "label")):
-        verify_bytes = day == REVIEW_DATE
+        verify_bytes = content_review(day)
         columns = _protected_columns(label, allowed[table], cutoff) if verify_bytes else ""
         rows = read(tmp, f"SELECT minute,{label},symbol{columns} FROM {table} WHERE minute>=? AND minute<? "
                          f"ORDER BY minute,{label} LIMIT 4801", (day, *bounds) if verify_bytes else bounds)

@@ -27,11 +27,11 @@ def retain_candle_findings(repo, body, findings, evidence, api):
     # incidents. No broker, Drive, D1 or workflow request is made here.
     checks = 2
     for line in body.splitlines():
-        match = re.match(r"^- (\d{4}-\d\d-\d\d) historical recovery incomplete ", line)
+        match = re.match(r"^- (\d{4}-\d\d-\d\d) historical (?:recovery incomplete |candle check is overdue|candle recovery pending|candles pending)", line)
         if not match:
             continue
         day = match[1]
-        if any(f.startswith(day+" historical recovery incomplete ") for f in findings):
+        if any(f.startswith(day+" historical ") for f in findings):
             continue
         name = evidence.get("candidates", {}).get(day, "")
         previous = re.search(r"/actions/runs/(\d+)\)", line)
@@ -46,7 +46,7 @@ def retain_candle_findings(repo, body, findings, evidence, api):
                 return max((a["workflow_run"]["id"] for a in receipt["artifacts"]
                             if a["name"] == expected and not a["expired"]
                             and a["workflow_run"]["id"] in trusted), default=0)
-            if latest("") or latest("-archived") > latest("-incomplete"):
+            if max(latest(""), latest("-archived")) > max(latest("-incomplete"), latest("-progress")):
                 continue
         kept.append(line[2:])
     return kept

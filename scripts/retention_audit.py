@@ -379,6 +379,41 @@ def observe(now, cron, reader, snapshot, usage, base=None, *, baseline_reads=Non
     return report
 
 
+# Temporary rows and permanent IV counts from the independently reconstructed
+# 24 December archive. An empty holiday or a partial pass cannot satisfy this.
+DECEMBER_TARGET = "2026-12-24"
+DECEMBER_COUNTS = {
+    "NIFTY": (2737, 3128, 782), "SENSEX": (3112, 3503, 782),
+    "BANKNIFTY": (1173, 1564, 782), "FINNIFTY": (1173, 1564, 782), "MIDCPNIFTY": (1173, 1564, 782),
+}
+
+
+def verified_december_pair(before, after):
+    """Re-evaluate the exact unattended comparison with no further provider reads."""
+    check(count(before["run"]) > 0 and before["run"] == count(after["baselineRun"]) < count(after["run"]))
+    for report, phase, cron in ((before, "before", BEFORE), (after, "after", AFTER)):
+        check(report["schema"] == 1 and report["phase"] == phase and report["alerts"] == []
+              and report["target"] == DECEMBER_TARGET and report["protectedContent"] == "row-sha256-v1")
+        check(set(report["indices"]) == set(SYMBOLS))
+        start, end = (datetime.fromisoformat(report[field]) for field in ("started", "finished"))
+        check(start <= end and all(t.tzinfo and plan(t.astimezone(IST), cron) ==
+                                   (phase, date.fromisoformat(DECEMBER_TARGET)) for t in (start, end)))
+        probe, sizes = report["probe"], report["storage"]
+        check(0 < count(probe["rowsRead"]) <= 50_000 and 0 < count(probe["queries"]) <= 80
+              and count(probe["rowsWritten"]) == 0)
+        check(0 < count(sizes["largestBytes"]) < 400_000_000
+              and sizes["largestBytes"] <= count(sizes["allocatedBytes"]) < 4_000_000_000)
+    check(before["probe"]["rowsRead"] == after["baselineReads"])
+    for sym, (chains, books, iv) in DECEMBER_COUNTS.items():
+        old, new = before["indices"][sym], after["indices"][sym]
+        check(old["ivRows"] == iv and all(old[k]["eligible"] + old[k]["protected"] == n
+              for k, n in (("chains", chains), ("books", books))))
+        check(compare(old, new) == ("removed", after["removed"][sym]))
+    check(after["evidence"] == evidence(after) == "removal_and_usage_verified")
+    check(after["warnings"] == [] and not cpu_warnings(after["usage"], after["usage"]["day"]))
+    return True
+
+
 def assessment(report):
     # Keep separate facts visible even when the combined release gate fails.
     outcomes, usage = report['outcomes'], report['usage']
@@ -410,7 +445,7 @@ def assessment(report):
 def run():
     if sys.argv[1] == 'catchup':
         return catchup(datetime.now(IST), os.environ['GH_TOKEN'])
-    from .retention_proof import REVIEW_DATE, snapshot
+    from .retention_proof import content_review, snapshot
     from .retention_usage import usage
 
     cron = os.environ['AUDIT_CRON']
@@ -430,7 +465,7 @@ def run():
 
     result = observe(now, cron, Reader(), inspect, usage, base['indices'] if base else None,
                      baseline_reads=base.get('probe', {}).get('rowsRead') if base else None)
-    if target.isoformat() == REVIEW_DATE:
+    if content_review(target.isoformat()):
         result['protectedContent'] = 'row-sha256-v1'
         if phase == 'after':
             result['baselineRun'] = int(prior) if prior else None
@@ -465,6 +500,11 @@ def run():
         for warning in result['warnings']:
             print(f'- {warning}', file=out)
             print('::warning::'+warning)
+    if (phase == 'after' and result['target'] == DECEMBER_TARGET and base
+            and result['evidence'] == 'removal_and_usage_verified'):
+        verified_december_pair(base, result)
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf8') as out:
+            print('december=verified', file=out)
     if result['phase'] == 'after' and result['evidence'] != 'removal_and_usage_verified':
         print('::warning::No joint confirmation of removal and usage. Review the evidence summary.')
     if result['usage']['status'] != 'available':
