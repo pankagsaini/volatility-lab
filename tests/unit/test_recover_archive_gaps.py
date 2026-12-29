@@ -935,3 +935,50 @@ def test_candle_store_rejects_unrelated_files_before_drive_access(tmp_path):
             store.restore(other)
         with pytest.raises(ValueError):
             store.upload(other, "application/gzip")
+
+
+@pytest.mark.parametrize("peer", ["exhausted", "expired"])
+@pytest.mark.parametrize("missing_index", [True, False])
+def test_mixed_checkpoint_reports_only_real_progress(tmp_path, monkeypatch, clock, peer, missing_index):
+    """Previously unresolved options cannot certify or erase work on another expiry."""
+    day, minute = "2026-12-28", "10:38"
+    expiry = "2027-01-25"
+    output, calls = historical_queue(tmp_path, monkeypatch, clock, {day: (expiry, {})})
+    path = tmp_path / "gap-candles" / f"NIFTY-{day}.json.gz"
+    state = json.loads(gzip.decompress(path.read_bytes()))
+    items = state["instruments"]
+    if missing_index:
+        items["NIFTY"].update(bars={}, unverifiedMinutes=[minute])
+    previous = "2026-12-29" if peer == "expired" else "2027-01-05"
+    for key, kind in (("NSE_FO|411", "CE"), ("NSE_FO|412", "PE")):
+        items[key] = dict(contract=dict(kind=kind, expiry=previous, strike=100), bars={}, wanted=[minute], empty=[])
+        if peer == "exhausted":
+            items[key]["unverifiedMinutes"] = [minute]
+    manifest = tmp_path / "primary-imports.json"
+    receipts = json.loads(manifest.read_bytes())
+    proof = receipts[day]["recoveryProof"]["NIFTY"]
+    proof["grid"] = job.grid_digest(
+        {(c["expiry"], c["strike"], c["kind"], key) for key, v in items.items()
+         if (c := v["contract"])["kind"] != "index"}, {expiry, previous})
+    state["plan"] = signature([minute], "v", proof)
+    job.save(path, state)
+    manifest.write_text(json.dumps(receipts))
+
+    def download(key, *args):
+        calls.append(key)
+        return {minute: [1]} if key == "NIFTY" else {}
+
+    def run(at):
+        clock.instant = datetime.fromisoformat(f"2026-12-29T{at}:00+05:30")
+        output.write_text("")
+        job.run(tmp_path, explicit_day=day)
+        return output.read_text().splitlines()
+
+    monkeypatch.setattr(job, "download", download)
+    name = job.pass_name(day, {"NIFTY": "v"}, True)
+    expected = [] if missing_index else ["progress=" + name + "-progress"]
+    assert run("18:20") == expected
+    assert run("18:30") == []
+    assert calls == ["NSE_FO|321"]
+    assert run("19:00") == ["partial=" + name + "-incomplete"]
+    assert calls == ["NSE_FO|321", "NIFTY", "NSE_FO|321"]

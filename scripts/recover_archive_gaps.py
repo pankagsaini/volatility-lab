@@ -855,12 +855,14 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
                 prepared.pop((day, sym), None)
             if budget[0] != before:
                 latest_requested |= day == latest
-                # An uncapped first pass can legitimately stop after saving
-                # option retries. Require dated index evidence and a persisted
-                # delay for every remaining instrument on this symbol.
+                # Expired and exhausted options still block completion. They
+                # cannot erase a saved retry on another contract. Require the
+                # full dated index control and a delay on every pending option.
+                control = checkpoints[day, sym][2]
                 if (day == latest and day != today and phase != "index"
                         and (day, sym) in unfinished and state.get("historyReady") is True
-                        and not (unmapped or unknown or excluded or failures)):
+                        and control["validated"] == control["planned"] == len(wanted)
+                        and not (unmapped or failures)):
                     waiting = [v for v in values if pending(v, False)]
                     if waiting and all(
                             v["contract"].get("kind") in ("CE", "PE") and v.get("retryEmptyAfter")
@@ -891,7 +893,7 @@ def run(directory, explicit_day=None, request_limit=REQUEST_LIMIT, store=None, *
             report += f" Incomplete for {latest}: {', '.join(exhausted)}. No history certification."
         confirming = remaining == waiting_for_confirmation and not exhausted
         if confirming:
-            report += " Saved the first historical pass. Waiting for an independent retry. No history certification."
+            report += " Saved historical progress. Waiting for an independent retry. No history certification."
         if (latest and latest != today and output and not problems
                 and latest_requested and (confirming or budget[0] <= 0 or "window" in blocked
                                           or time.monotonic() >= deadline)):
