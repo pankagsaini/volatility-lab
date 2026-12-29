@@ -14,9 +14,12 @@ START = "2026-12-28"
 STAMP = re.compile(r"IV reconciliation (\d{4}-\d\d-\d\d) (\d{1,4}) (\d{1,4}) (\d{1,6}) ([a-f0-9]{32}) ([a-f0-9]{32})")
 
 
-# Owner acceptance in #351 applies only to these ten immutable files and
-# ten findings together. A new archive or even one changed finding alerts.
-_ACCEPTED = {"2026-12-28": "36af98ac5b83fdd59caa8b6690df14584100355250aea5fda5c475141ef4fcfa"}
+# Owner-approved notification exceptions (#351 and #367). Each date binds
+# all ten immutable files and every finding. Any change must alert again.
+_ACCEPTED = {
+    "2026-12-28": "36af98ac5b83fdd59caa8b6690df14584100355250aea5fda5c475141ef4fcfa",
+    "2026-12-29": "b0150e2bf0efdf5a4e79673923d5973e6b8897152027bbc941671117d933a763",
+}
 
 
 def accepted_incident(report):
