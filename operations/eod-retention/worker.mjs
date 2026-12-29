@@ -180,7 +180,7 @@ export async function comparePart(env,info,now=Date.now){
   return meter;
 }
 
-async function expire(env,job,meter,now,proofs,rpc) {
+async function expire(env,job,meter,now,proofs,rpc,holds) {
   const {symbol,day,start,span}=job;
   const db=env[symbol],cache=env['EOD_'+symbol];
   check(db && cache && symbols.every(s=>cache!==env[s]));
@@ -195,7 +195,17 @@ async function expire(env,job,meter,now,proofs,rpc) {
   const hours=await read(env.NIFTY,'hours/'+day,meter);
   const {slots,cutoff:expiryCutoff}=schedule(hours,day,symbol);
   check(slots.length<=480);
-  if(start>=slots.length)return 'finished';
+  // Only reuse an otherwise idle visit of this same symbol. The queue contains
+  // offsets, never permissions. Consume before checking, without re-enqueuing.
+  const spare=start>=slots.length;
+  const queue=holds[symbol]??[];
+  if(spare){
+    if(!queue.length)return 'finished';
+    const offset=queue.shift();
+    check(offset<slots.length && typeof proofs[symbol]==='string','Invalid deferred segment');
+    job={...job,start:offset};
+    if(!queue.length)delete holds[symbol];
+  }
   const dates=await read(db,'listed/'+day,meter);
   check(Array.isArray(dates) && dates.length>0 && dates.length<=(span===4?9:3) &&
     dates.every((d,i)=>typeof d==='string' && /^\d{4}-\d\d-\d\d$/.test(d) && d>=day && (!i||dates[i-1]<d)));
@@ -209,7 +219,14 @@ async function expire(env,job,meter,now,proofs,rpc) {
   const parts=await selected(state,proofs[symbol],job,slots);
   const proof=await confirmArchive(env.ARCHIVE_READBACK,job,state.receipt,parts,now);
   if(!proof){
-    if(start+span>=slots.length)delete proofs[symbol];
+    // No compare or delete has run. Never defer a missing seal, failed
+    // comparison, unknown write outcome or a second failed readback.
+    const idle=Math.floor(480/span)-Math.ceil(slots.length/span);
+    if(!spare && queue.length<idle){
+      queue.push(start);
+      holds[symbol]=queue;
+    }
+    if(start+span>=slots.length && !queue.length)delete proofs[symbol];
     return 'archive hold';
   }
   let attempted=false;
@@ -223,7 +240,7 @@ async function expire(env,job,meter,now,proofs,rpc) {
     meter.writes+=cost.writes;
     attempted ||= cost.writes>0;
   }
-  if(start+span>=slots.length)delete proofs[symbol];
+  if(start+span>=slots.length && !queue.length)delete proofs[symbol];
   return attempted?'checked':'unverified block';
 }
 
@@ -244,7 +261,7 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   if(previous?.locked || previous?.locked===null || previous?.tick>=job.t)return 'held';
   // Advance once per *completed* visit, never once per elapsed minute.
   // Spare ticks can absorb missed starts. Never change the target date,
-  // issue a second visit or retry a locked, invalid or unsealed segment.
+  // retry a locked, invalid or unsealed segment or reuse a prior permit.
   const offset=(job.t%dayMs)/minute-19*60;
   const cursor=previous===null?0:previous.next;
   if(previous!==null){
@@ -259,6 +276,15 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
       cursor>=1 && cursor<=elapsed+1,'Invalid maintenance cursor');
   }
   const visit=segment(job.day,job.t,lane,cursor);
+  const holds=previous && Object.hasOwn(previous,'holds')?previous.holds:{};
+  check(holds && typeof holds==='object' && !Array.isArray(holds),'Invalid hold state');
+  for(const [symbol,queue] of Object.entries(holds)){
+    const group=lanes[lane],index=group.indexOf(symbol),span=2*group.length;
+    check(index>=0 && typeof previous?.proofs?.[symbol]==='string' &&
+      Array.isArray(queue) && queue.length>0 && queue.length<=240/span &&
+      queue.every((n,i)=>Number.isSafeInteger(n) && n>=0 && n%span===0 &&
+        n/2+index<cursor && (!i || queue[i-1]<n)),'Invalid deferred segment');
+  }
   const locked=JSON.stringify({tick:job.t,locked:true});
   const claim=previous===null?
     control.prepare('INSERT OR IGNORE INTO daily(id,data) VALUES(?,?)').bind(key,locked):
@@ -269,11 +295,12 @@ export async function maintain(env,event,now=Date.now(),lane=0,wall=()=>now,rpc=
   const proofs=previous===null?{}:previous.proofs;
   check(proofs && typeof proofs==='object' && !Array.isArray(proofs) &&
     Object.keys(proofs).every(s=>lanes[lane].includes(s)),'Invalid proof cache');
-  const status=await expire(env,visit,meter,wall,proofs,rpc);
+  const status=await expire(env,visit,meter,wall,proofs,rpc,holds);
   // A pending result is never a permit. An ambiguous response must require
   // no compensating write, even when the process dies or D1 goes offline.
   const record={tick:job.t,locked:null,next:cursor+1,status,proofs,proofReads:meter.proof??0,
     reads:meter.reads,writes:meter.writes};
+  if(Object.keys(holds).length)record.holds=holds;
   const pending=JSON.stringify(record);
   const update='UPDATE daily SET data=? WHERE id=? AND data=?';
   const saved=await control.prepare(update).bind(pending,key,locked).run();
