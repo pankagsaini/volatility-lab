@@ -73,6 +73,9 @@ def summary(receipts, issues, end):
     if absent:
         lines.append(f"{absent} index-session reports need verification and are excluded from the totals.")
     lines.append("D1 recovery and paired IV require separate evidence.")
+    if str(start) <= "2026-12-28" <= str(end):
+        lines.append("28 December · #351 closed with documented gaps. At acceptance, 1,954 of 1,955 "
+                     "front IV pairs were verified. One separate option book was missing.")
     lines += ["", "Open monitoring issues include " + ", ".join(sorted(set(opened))) + "."
               if opened else "No open monitoring issues were found in the tracked categories."]
     return "\n".join(lines)
@@ -143,8 +146,12 @@ def deliver(now, api=gh, read=watch.receipt, *, notes=None):
             raise ValueError("Summary thread is still open")
     url += "/comments"
     pages = api("GET", url + "?per_page=100&since=" + since.replace("+", "%2B"), paginate=True)
-    if any(c.get("user", {}).get("login") == BOT and (c.get("body") or "").startswith(key)
-           for page in pages for c in page):
+    prior = [c["body"] for page in pages for c in page if c.get("user", {}).get("login") == BOT
+             and (c.get("body") or "").startswith(key)]
+    if prior:
+        prefix = key + f"\n\n@{owner}\n\n### Volatility Lab · {end - timedelta(days=6)} to {end} IST\n"
+        if len(prior) != 1 or not prior[0].startswith(prefix) or "D1 recovery and paired IV" not in prior[0]:
+            raise ValueError("Existing weekly notification incomplete or duplicated")
         return
     receipts = {g: read(g) for g in GROUPS}
     body = key + f"\n\n@{owner}\n\n" + summary(receipts, issues, end)

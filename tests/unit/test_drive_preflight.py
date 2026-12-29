@@ -17,7 +17,21 @@ ENV = dict(DHAN_DRIVE_CLIENT_ID="mock-login", DHAN_DRIVE_CLIENT_SECRET="mock-sec
 
 def test_exact_grants_are_needed_before_metadata(monkeypatch, capsys):
     calls = []
-    allow_raw = False
+    allow_raw = ""
+    from urllib.parse import parse_qs, urlsplit
+
+    def fixture(name):
+        return dict(mimeType=probe.FOLDER, id="folder_" + name, name=name,
+                    parents=["folder_checkpoint"], trashed=False,
+                    permissions=[dict(type="user", role=role, id=role) for role in ("owner", "writer")],
+                    capabilities=dict(canListChildren=True, canEdit=True))
+
+    def pin(name):
+        item = fixture(name)
+        return probe.permission_pin("folder_checkpoint", name, item["id"], item, "folder_checkpoint")
+
+    monkeypatch.setattr(probe, "PINS", {name: pin(name) for name in probe.PINS})
+    change = {}
 
     def exchange(host, path, *, fields=None, access=None):
         calls.append((host, path))
@@ -25,19 +39,31 @@ def test_exact_grants_are_needed_before_metadata(monkeypatch, capsys):
             assert host == "oauth2.googleapis.com" and path == "/token"
             return {"token_type":"Bearer", "access_token":fields["scope"], "scope":fields["scope"]}
         assert host == "www.googleapis.com" and "alt=media" not in path
-        if access == probe.DRIVE+"file" and "folder_secondary?" in path and not allow_raw:
-            raise probe.FolderInvisible
         if path.startswith("/drive/v3/files?"):
-            return {"files":[dict(mimeType=probe.FOLDER, id="folder_existing")]}
+            query = parse_qs(urlsplit(path).query)
+            name = query["q"][0].split("name='")[1].split("'")[0]
+            assert "permissions(" in query["fields"][0]
+            item = fixture(name)
+            if access == probe.DRIVE + "file":
+                item.update(change)
+            return {"incompleteSearch": False, "files": [item]}
+        if access == probe.DRIVE+"file" and (not allow_raw or allow_raw not in path):
+            raise probe.FolderInvisible
         return dict(id=path.split("?")[0].split("/")[-1], mimeType=probe.FOLDER,
                     trashed=False, capabilities=dict(canListChildren=True))
 
     monkeypatch.setattr(probe, "request", exchange)
     assert probe.main(ENV) == 0
-    assert len(calls) == 13  # two OAuth exchanges and eleven bounded metadata reads
+    assert len(calls) == 10  # two OAuth exchanges and eight bounded metadata reads
     assert sum(path == "/token" for _, path in calls) == 2
     assert "scope-folders-and-exclusion-verified" in capsys.readouterr().out
-    allow_raw = True
+    for change in (dict(id="folder_replaced"), dict(parents=["other"]), dict(permissions=[]),
+                   dict(capabilities=dict(canListChildren=True, canEdit=False))):
+        assert probe.main(ENV) != 0
+    change = {}
+    allow_raw = "folder_archive?"
+    assert probe.main(ENV) != 0
+    allow_raw = "folder_secondary?"
     assert probe.main(ENV) == 1
     assert "writer-sees-capture-folder" in capsys.readouterr().out
     for granted in ("", probe.DRIVE[:-1], access.READ_SCOPE + " " + access.WRITE_SCOPE):

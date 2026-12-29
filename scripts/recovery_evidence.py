@@ -14,6 +14,32 @@ START = "2026-12-28"
 STAMP = re.compile(r"IV reconciliation (\d{4}-\d\d-\d\d) (\d{1,4}) (\d{1,4}) (\d{1,6}) ([a-f0-9]{32}) ([a-f0-9]{32})")
 
 
+# Owner acceptance in #351 applies only to these ten immutable files and
+# ten findings together. A new archive or even one changed finding alerts.
+_ACCEPTED = {"2026-12-28": "36af98ac5b83fdd59caa8b6690df14584100355250aea5fda5c475141ef4fcfa"}
+
+
+def accepted_incident(report):
+    """Match notifications only. Never issue a complete IV or recovery receipt."""
+    day = report.get("day")
+    rows = report.get("indices", {})
+    findings = report.get("findings")
+    if (day not in _ACCEPTED or report.get("source") != "cloudflare" or report.get("through") is not None
+            or set(rows) != SYMBOLS or set(report.get("primaryMarks", {})) != SYMBOLS
+            or not findings or not all(isinstance(line, str) and line.startswith(day + " ")
+                                       and line.isprintable() for line in findings)):
+        return False
+    packs = []
+    for symbol, row in rows.items():
+        for key, label in (("verifiedArchive", "verified"), ("primaryPack", "desk")):
+            name = row.get(key)
+            if not isinstance(name, str) or not re.fullmatch(rf"{day}-{symbol}-{label}-[a-f0-9]{{64}}\.json\.gz", name):
+                return False
+            packs.append(name)
+    stamp = "\n".join(sorted(packs) + sorted(findings))
+    return sha256(stamp.encode()).hexdigest() == _ACCEPTED[day]
+
+
 def inventory(day, group, files):
     if not files:
         return None

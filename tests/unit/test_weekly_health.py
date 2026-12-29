@@ -103,3 +103,23 @@ def test_late_half_allowance_only_is_quiet():
     d1.reconcile(api, "2026-12-25", half, now=DUE - timedelta(hours=1))
     d1.reconcile(api, "2026-12-25", half, now=DUE)
     assert api.issues[0]["state"] == "open"
+
+
+def test_friday_retry_checks_owner_and_does_not_mistake_a_marker_for_delivery():
+    inbox = Inbox()
+    first = DUE + timedelta(days=7)
+    weekly.deliver(first, inbox, source)
+    bulletin = inbox.comments[0]["body"]
+    assert "1,954 of 1,955" in bulletin and "#351" in bulletin
+    assert "#351" not in weekly.summary({g:{} for g in weekly.GROUPS}, [], (first+timedelta(days=7)).date())
+    weekly.deliver(first + timedelta(hours=11), inbox, source)
+    assert len(inbox.comments) == 1
+    for body in (bulletin.splitlines()[0], bulletin.replace("@pankagsaini", "@other")):
+        inbox.comments[0]["body"] = body
+        with pytest.raises(ValueError, match="incomplete"):
+            weekly.deliver(first, inbox, source)
+        assert len(inbox.comments) == 1
+    inbox.comments[0]["body"] = bulletin
+    inbox.comments.append(dict(inbox.comments[0]))
+    with pytest.raises(ValueError, match="duplicated"):
+        weekly.deliver(first, inbox, source)

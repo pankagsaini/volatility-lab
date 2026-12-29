@@ -735,6 +735,11 @@ def run(day, now, root, *, through=None, db=None, archive=None, source=native_in
         write_summary('- '+msg)
     if len(report['indices']) != len(KEYS):
         raise RuntimeError('Not all five indices verified. See summary.')
+    # Only the notification can be retired. The report stored and read back
+    # above, the actual gaps and the separate complete-recovery test stand.
+    if primary and isinstance(archive, Archive) and recovery_evidence.accepted_incident(report):
+        write_summary("Previously accepted findings match the sealed archives. Kept in the dated report.")
+        return []
     if report.get("repeatedFrontGaps") and os.getenv("GITHUB_ENV"):
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as stream:
             print("RECHECKED_GAP_DAY="+day, file=stream)

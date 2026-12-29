@@ -163,7 +163,8 @@ def test_realistic_pair_and_denied_metrics():
     assert len(warnings) == 2
     assert 'full day · retention CPU p99 10.000 ms' in warnings[0]
     assert 'cleanup · continuity CPU p99 13.820 ms' in warnings[1]
-    assert audit.cpu_warnings(dict(hot, status='partial'), hot['day']) == []
+    # A missing provider counter cannot erase a separately measured CPU overrun.
+    assert audit.cpu_warnings(dict(hot, status='partial', d1RowsRead=None), hot['day']) == warnings
     assert audit.cpu_warnings(hot, '2026-12-23') == []
     assert not audit.cpu_warnings(metrics, metrics['day'])
     impossible = dict(full, removed=dict(result['removed'], NIFTY=20699),
@@ -265,3 +266,27 @@ def test_no_session_separates_execution_errors_and_keeps_gate_closed():
     assert audit.evidence(report) == 'review_required'
     report['usage'].clear()
     assert audit.assessment(report).count('unknown') == 2
+
+
+def test_partial_provider_evidence_and_held_block_keep_distinct_findings():
+    db = SimpleNamespace(storage={'largestBytes':204439552, 'allocatedBytes':648404992},
+                         calls=22, reads=13668, writes=0, read=None, query=None)
+    base = {s:sealed(80) for s in audit.SYMBOLS}
+    left = sealed(0)
+    left['chains']['eligible'], left['books']['eligible'] = 32, 36
+    def usage(q, day):
+        return dict(day=day, status='partial', continuityErrors=6, retentionErrors=None,
+                    cleanup=dict(open=day+'T19:00:00Z', close=day+'T23:00:00Z',
+                                 retentionErrors=1, continuityErrors=0, retentionCpuP99Us=15841))
+    def observe():
+        return audit.observe(AFTER, audit.AFTER, db,
+                             lambda _,s,d:left if s == 'SENSEX' else sealed(0), usage, base)
+    report = observe()
+    assert 'SENSEX 68 eligible rows remain (32 chains, 36 books)' in report['alerts'][0]
+    assert 'SENSEX' not in report['removed'] and report['evidence'] == 'review_required'
+    assert any('cleanup error count 1' in line for line in report['alerts'])
+    assert '15.841 ms' in report['warnings'][0]
+    assert 'retention 1, continuity 0' in audit.assessment(report)
+    left['books']['protectedHash'] = 'f'*64
+    changed = observe()
+    assert 'changed evidence' in changed['alerts'][0] and 'match the baseline' not in changed['alerts'][0]
