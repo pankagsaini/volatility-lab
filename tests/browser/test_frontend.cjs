@@ -113,6 +113,16 @@ web.window.VL_PUBLIC_STATE.forecasts.BANKNIFTY.closing_risk = {...bankClose,unit
 assert.deepEqual(display('BANKNIFTY',{catalogueOnly:true}), {});
 web.window._simulatedNowIST = '2026-12-05T12:00:00+05:30';
 assert.equal(web.missingAtmIv({catalogueOnly:true}),'Awaiting broker capture');
+assert.equal(web.missingAtmIv({catalogueOnly:true},null,true),'Awaiting capture');
+{
+  const node={k:28150,cKey:'c',pKey:'p',uCallIv:0,uPutIv:13.47,cNoTradeReported:true};
+  const gap=change=>web.missingAtmIv({atm:28150,chain:[{...node,...change}]},28150,true);
+  assert.equal(gap({}),'No CE trade');
+  for(const change of [{cKey:''},{pKey:'c'},{uCallIv:null},{uCallIv:NaN},{uPutIv:null},
+    {uPutIv:0},{cNoTradeReported:false},{cNoTradeReported:undefined}])
+    assert.equal(gap(change),'IV unavailable');
+  assert.equal(web.missingAtmIv({atm:28150,chain:[{...node,uCallIv:12.9}]}),'');
+}
 assert.equal(web.missingAtmIv({atm:50000,chain:[{k:50000,uPutIv:21.17,uCallIv:0}]}),'ATM call IV unavailable');
 assert.equal(web.missingAtmIv({atm:50000,chain:[{k:50000}]}),'No positive ATM call or put IV');
 // Pair one selected expiry with completed HV and anchor both means at that close.
