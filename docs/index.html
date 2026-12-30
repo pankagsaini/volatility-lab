@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yu2BhYJOxDKG/iloDAYN1biOKvXwmzHaPsI1Q+aCYuI='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-XrnGv2hypH48qQxy7D9pu0cGvMxCQuED1VHiGgCPyBs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -340,14 +340,12 @@
                   aria-label="Expected move and skew">Move &amp; skew</button>
         </div>
 
-        <div class="kpi-card border-t-2 border-t-sky-400">
-          <div class="atm-heading">Spot ATM <span id="spotQuality"></span></div>
-          <div class="atm-quote text-lg mono"><span id="kpiSpotStrike">—</span><span id="kpiAtmIv">—</span></div>
-          <div id="kpiIvRankSub" class="atm-level mono">—</div>
-          <div class="atm-reference">
-            <div class="atm-heading">Options ATM <span id="optionsQuality"></span></div>
-            <div class="atm-quote"><span id="kpiForwardStrike">—</span><span id="kpiForwardIv"></span></div>
-            <div id="kpiForwardSub" class="atm-level mono">—</div>
+        <div class="kpi-card atm-prices border-t-2 border-t-sky-400">
+          <div class="atm-heading">Spot <span id="spotQuality"></span></div>
+          <div class="atm-quote"><span id="kpiSpotPrice">—</span><span id="kpiAtmIv">—</span></div>
+          <div class="atm-reference" hidden>
+            <div class="atm-heading"><span id="kpiForwardLabel"></span><span id="optionsQuality"></span></div>
+            <div class="atm-quote"><span id="kpiForwardPrice">—</span><span id="kpiForwardIv"></span></div>
           </div>
         </div>
 
@@ -1720,7 +1718,7 @@
           document.getElementById('kpiForwardIv').textContent = '';
           for (const id of ['buyerCallDelta','buyerPutDelta','optionsQuality','spotQuality','vrpBasis','moveBasis'])
             document.getElementById(id).textContent = '';
-          document.getElementById('kpiForwardSub').style.color = '';
+          document.querySelector('#optionsKpis .atm-reference').hidden = true;
           document.getElementById('kpiSkewDetail').textContent = '';
           return;
         }
@@ -1759,41 +1757,38 @@
           new Date(buyer.at+19800000).toISOString().slice(11,19)+' IST' : 'Awaiting chain';
         clock.style.color=buyer?.delayed ? '#fbbf24' : '';
         clock.title='Spot at capture · '+level(r.chainSpot)+' · Closest to |Δ| 0.50 · Check live bid and ask';
-        const showIv = (id,quote) => {
+        const showIv = (id,quote,anchor) => {
           const el = document.getElementById(id);
           el.textContent = quote ? formatIv(quote.iv) : '';
-          el.title = !quote ? '' : quote.iv > 0 ? 'IV · mean of broker call and put IV at this strike'
+          el.title = !quote ? '' : quote.iv > 0 ? 'ATM IV · mean of broker call and put IV nearest '+anchor
             + (quote.flag ? ' · Indicative quotes' : '') : 'IV pair unavailable';
         };
-        document.getElementById('kpiForwardStrike').textContent = option?.strike.toLocaleString('en-IN') ?? '—';
-        showIv('kpiForwardIv',option);
-        document.getElementById('optionsQuality').textContent = option && buyer?.delayed ? 'Last' :
-          option?.estimated || option?.flag ? 'Indicative' : '';
-        const basis = document.getElementById('kpiForwardSub');
+        const basis = document.getElementById('kpiForwardPrice');
+        const forwardLabel = option?.source==='Future' ? 'Future' : 'Synthetic future';
+        document.getElementById('kpiForwardLabel').textContent = option ? forwardLabel : '';
+        basis.textContent = level(option?.level);
         const reason = surface.optionsReason || surface.forwardReason;
-        basis.textContent = surface.stale ? 'Outside close window' :
-          option ? (option.source==='Future' ? 'Future ' : 'Synthetic ')+level(option.level) :
-          surface.gridGap ? 'Strike gap · spot only' : reason || 'Forward unavailable';
-        basis.style.color = option ? '' : '#fbbf24';
         basis.title = option ? (option.rounded ? 'Indicative nearest strike · range spans two strikes' :
-          option.source==='Future' ? 'Expiry-matched future' :
+          option.source==='Future' ? 'Expiry-matched future · bid/ask midpoint' :
           option.consensus ? 'Indicative median · '+option.pairs+' pairs agree on strike only' :
           option.pairs===1 ? 'Put–call parity estimate · one valid pair' :
           'Put–call parity · '+option.pairs+' paired strikes · common range') +
-          ' · '+level(option.low)+' – '+level(option.high) : basis.textContent;
+          ' · '+level(option.low)+' – '+level(option.high) :
+          surface.stale ? 'Outside close window' : surface.gridGap ? 'Strike gap · spot only' : reason || 'Forward unavailable';
         const reference=basis.closest?.('.atm-reference');
         if(reference) reference.hidden=!option;
-        document.getElementById('kpiSpotStrike').textContent = spot.strike?.toLocaleString('en-IN') ?? '—';
-        showIv('kpiAtmIv',spot);
+        showIv('kpiForwardIv',option,forwardLabel.toLowerCase());
+        document.getElementById('optionsQuality').textContent = option && buyer?.delayed ? 'Last' :
+          option?.estimated || option?.flag ? 'Indicative' : '';
+        // Keep the chain spot paired with the recorded ATM IV, even if cash has moved.
+        document.getElementById('kpiSpotPrice').textContent = level(r.chainSpot ?? r.spot);
+        showIv('kpiAtmIv',spot,'spot');
         const warning = spot.iv == null ? missingAtmIv(r) : r.modelDecision?.atmWarning ||
           r.streamQuality?.quality || (spot.flag ? 'Indicative' : '');
         const spotQuality = document.getElementById('spotQuality');
-        spotQuality.textContent = surface.stale || surface.expiredCapture || buyer?.delayed ? 'Last IV only' :
+        spotQuality.textContent = surface.stale || surface.expiredCapture || buyer?.delayed ? 'Last' :
           spot.iv == null ? 'IV unavailable' : warning ? 'Indicative' : '';
         spotQuality.title = warning || '';
-        const ivCaption = document.getElementById('kpiIvRankSub');
-        ivCaption.textContent = spot.strike ? 'Spot '+level(r.chainSpot ?? r.spot) : warning || 'Strike unavailable';
-        ivCaption.title = warning || 'Spot used to select the recorded strike';
         document.getElementById('kpiHvGarch').textContent = formatLiveNumber(completed.h30, 2, '%');
         document.getElementById('kpiHv10').textContent = 'HV10 '+formatLiveNumber(completed.h10, 2, '%');
         const hvDate = document.getElementById('kpiHvAsOf');

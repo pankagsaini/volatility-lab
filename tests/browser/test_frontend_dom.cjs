@@ -142,11 +142,15 @@ const server = http.createServer((request,response) => {
       assert((await page.locator('#regimeMainCanvas').boundingBox()).y < 700,'Chart must start in the first phone viewport');
       assert(await page.locator('#snapshotAsOf').isVisible());
       assert(await page.locator('.data-status-bar #kpiSpot').isVisible());
-      for(const id of ['buyerCall','buyerPut','buyerTime','kpiSpotStrike','kpiAtmIv'])
+      for(const id of ['buyerCall','buyerPut','buyerTime','kpiSpotPrice','kpiAtmIv'])
         assert(await page.locator('#'+id).isVisible(),id+' must be available without expanding more metrics');
-      assert.deepEqual(await page.locator('.atm-heading').evaluateAll(nodes=>
-        nodes.map(el=>el.firstChild.textContent.trim())),['Spot ATM','Options ATM']);
+      assert.equal(await page.locator('.atm-heading').first().evaluate(el=>el.firstChild.textContent.trim()),'Spot');
+      assert.equal(await page.locator('#kpiSpotStrike,#kpiForwardStrike,#kpiIvRankSub,#kpiForwardSub').count(),0);
       assert(await page.locator('.atm-quote').evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth+1)));
+      assert.equal(await page.locator('#kpiSpotPrice').textContent(),await page.evaluate(()=>{
+        const r=window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)];
+        return (r.chainSpot??r.spot).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+      }));
       assert(!/pilot|last recorded/i.test(await page.locator('.data-status-bar').innerText()));
       assert(await page.locator('#regimeCoverage').isHidden());
       await checkPhoneTable(page.locator('#distributionPanel table'),4);
@@ -184,8 +188,8 @@ const server = http.createServer((request,response) => {
       assert(await page.locator('#buyerTime').isVisible());
       assert(await page.locator('.buyer-leg').evaluateAll(nodes=>nodes.length===2 &&
         nodes.every(el=>el.scrollWidth<=el.clientWidth+1)));
-      assert.equal(await page.locator('#kpiForwardSub').isVisible(),
-        await page.locator('#kpiForwardStrike').textContent()!=='—');
+      assert.equal(await page.locator('.atm-reference').isVisible(),
+        await page.locator('#kpiForwardPrice').textContent()!=='—');
       assert(await page.locator('#kpiSkewDetail').isHidden());
       await page.locator('#kpiSkewSub').click();
       assert(await page.locator('#kpiSkewDetail').isVisible());
@@ -212,7 +216,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#syncDesk').getAttribute('aria-label'),'Refresh market data');
     assert.equal(await page.locator('#kpiHv10Sub').count(),0);
     assert.equal(await page.locator('#smileKpiStrip').count(),0);
-    assert(!/Black-76|Broker/.test(await page.locator('#kpiIvRankSub').textContent()));
+    assert(!/Black-76|Broker|strike/i.test(await page.locator('.atm-prices').innerText()));
     assert(!/IV below|IV above/.test(await page.locator('#kpiGarchGapSub').textContent()));
     assert(await page.evaluate(()=>Chart.getChart('regimeMainCanvas').data.datasets.every(ds=>!ds.fill && !ds.label.includes('Estimated'))));
 
