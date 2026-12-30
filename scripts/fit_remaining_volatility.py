@@ -98,20 +98,51 @@ def calibrate(symbol, dates, returns, expiry):
     return out
 
 
+def movement_profile(symbol, dates, returns, expiry):
+    """Signed spot returns at equal clock minutes. No individual paths leave the study."""
+    if (returns.shape != (len(dates), MINUTES) or dates.shape != expiry.shape
+            or expiry.dtype != bool or not np.isfinite(returns).all()
+            or not np.all(dates[1:] > dates[:-1])):
+        raise ValueError("Invalid expiry history")
+    # Avoid the former weekly contracts on today's monthly-only indices.
+    keep = np.flatnonzero(expiry & (dates >= "2024-12-01"))[-52:]
+    if len(keep) < 12:
+        raise ValueError("Need at least twelve complete regular expiries")
+    for day in dates[keep]:
+        if date.fromisoformat(str(day)).weekday() >= 5:
+            raise ValueError("Unexpected weekend expiry")
+    paths = np.c_[np.zeros(len(keep)), np.cumsum(returns[keep], axis=1)] / 10000
+    stats_by_horizon = {}
+    for horizon in (5, 15, 30):
+        windows = np.lib.stride_tricks.sliding_window_view(paths, horizon + 1, axis=1)
+        moves = np.expm1(windows - windows[:, :, :1])
+        quantiles = np.quantile(moves[:, :, -1], [.10, .25, .50, .75, .90], axis=0)
+        # Include the starting zero in both excursions. Unit = one millionth of spot.
+        summary = np.vstack([quantiles, np.median(moves.max(axis=2), axis=0),
+                             np.median(-moves.min(axis=2), axis=0)])
+        if not np.isfinite(summary).all() or np.abs(summary).max() > 1:
+            raise ValueError("Invalid spot path")
+        stats_by_horizon[str(horizon)] = np.rint(summary.T * 1_000_000).astype(int).tolist()
+    return {"symbol": symbol, "first": str(dates[keep[0]]), "through": str(dates[keep[-1]]),
+            "sessions": len(keep), "ppm": stats_by_horizon}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("research_dir", type=Path, help="Directory with the five verified <symbol>.npz files")
     parser.add_argument("--through", type=date.fromisoformat, required=True, help="Last completed input date")
     parser.add_argument("--output", type=Path, default=Path("docs/expiry-volatility-models.json"))
     args = parser.parse_args()
-    indices = {}
+    indices, movements = {}, {}
     for symbol in METHODS:
         with np.load(args.research_dir / f"{symbol}.npz", allow_pickle=False) as data:
             dates = data["dates"]
             include = dates <= str(args.through)
             indices[symbol] = calibrate(symbol, dates[include], data["r"][include], data["exp"][include])
+            movements[symbol] = movement_profile(symbol, dates[include], data["r"][include], data["exp"][include])
     output = args.output.with_suffix(".tmp")
-    output.write_text(json.dumps({"schema": 1, "indices": indices}, separators=(",", ":"), allow_nan=False) + "\n",
+    output.write_text(json.dumps({"schema": 1, "indices": indices, "movements": movements},
+                                 separators=(",", ":"), allow_nan=False) + "\n",
                       encoding="utf-8")
     output.replace(args.output)
 

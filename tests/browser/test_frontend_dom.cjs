@@ -974,6 +974,11 @@ const server = http.createServer((request,response) => {
       assert.deepEqual(errors,[]);
     } finally {await positionPage.close();}
 
+    const buyerPage=await offlinePage(browser,{...devices['iPhone 14']});
+    try {
+      await require('./expiry_buyer_controls.cjs')(buyerPage,'http://127.0.0.1:'+server.address().port);
+    } finally {await buyerPage.close();}
+
     console.log('DOM passed: four research tabs, 10 expiries, real Chart.js reuse, captured smile points, expiry-day curves and mobile layouts, zero missing IDs or JS errors.');
   } finally { await browser.close(); server.close(); }
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

@@ -69,7 +69,7 @@ const RemainingVolatility = (() => {
 
   function createDesk(doc, keys, request = fetch, now = Date.now) {
     const value = doc.getElementById('remainingVolValue'), note = doc.getElementById('remainingVolNote');
-    let active, models, modelRequest, modelRetry = 0;
+    let active, models, movements, modelRequest, modelRetry = 0;
     const display = (v, text) => { value.textContent=v; note.textContent=text; };
     function loadModels() {
       if (modelRequest || now() < modelRetry) return;
@@ -80,6 +80,7 @@ const RemainingVolatility = (() => {
           const file=await response.json();
           if (file.schema!==1 || !Object.keys(modes).every(s=>validModel(s,file.indices?.[s]))) throw Error('Invalid calibration');
           models=file.indices;
+          movements=file.movements;
         }).catch(()=>{}).finally(()=>{ modelRequest=null; if (active) tick(); });
     }
     function fetchCandles(state, count) {
@@ -132,7 +133,12 @@ const RemainingVolatility = (() => {
       tick();
     }
     function clear() { active=null; display('—','Awaiting a listed expiry session.'); }
-    return {show,clear,tick};
+    function history(symbol) {
+      if (active?.symbol!==symbol || !active.regular) return null;
+      if (!models) loadModels();
+      return movements?.[symbol];
+    }
+    return {show,clear,tick,history};
   }
   return {validModel,completedReturns,estimate,createDesk};
 })();
