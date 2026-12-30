@@ -303,9 +303,9 @@ function buyerFixture(symbol='NIFTY') {
 for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   const sample=buyerFixture(symbol), saved=JSON.stringify(sample);
   const v=display(sample,at+500);
-  assert.equal(v.buyer.call.strike,9950);
-  assert.equal(v.buyer.put.strike,10100);
-  assert.equal(v.buyer.put.delta,-.5639);
+  assert.equal(v.buyer.call.strike,10000);
+  assert.equal(v.buyer.put.strike,10050);
+  assert.equal(v.buyer.put.delta,-.5053);
   assert.equal(v.referenceAtm.strike,10050);
   assert(v.referenceAtm.rounded);
   assert.equal(v.optionsAtm,null);
@@ -314,16 +314,36 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.equal(v.raw,16);
   assert.equal(v.buyer.delayed,false);
   assert.equal(display(sample,at+60000).buyer.delayed,true);
-  assert.equal(display(sample,at+60000).buyer.put.strike,10100);
+  assert.equal(display(sample,at+60000).buyer.put.strike,10050);
   assert.equal(display(sample,at-1).buyer,null);
   assert.equal(JSON.stringify(sample),saved);
   const noFuture=display({...sample,kind:'Monthly'},at+500);
   assert.equal(noFuture.optionsAtm,null);
-  assert.equal(noFuture.buyer.call.strike,9950);
-  assert.equal(noFuture.buyer.put.strike,10100);
+  assert.equal(noFuture.buyer.call.strike,10000);
+  assert.equal(noFuture.buyer.put.strike,10050);
 }
 {
   const sample=buyerFixture(), check=()=>display(sample,at+1000).buyer;
+  // A farther strike can be closer to 50 delta. Never rely on chain order,
+  // rounded text, or proximity to spot in place of the primary ranking.
+  const exact=buyerFixture();
+  exact.chain[4].uCallDelta=.50;
+  exact.chain[7].uPutDelta=-.50;
+  exact.chain[5].uCallDelta=.50001;
+  exact.chain[6].uPutDelta=-.50001;
+  exact.chain.reverse();
+  const chosen=display(exact,at+500).buyer;
+  assert.equal(chosen.call.strike,9950);
+  assert.equal(chosen.put.strike,10100);
+  assert.equal(chosen.call.delta,.50);
+  assert.equal(chosen.put.delta,-.50);
+  const guarded=buyerFixture();
+  guarded.chain[6].uCallDelta=.50;
+  guarded.chain[5].uPutDelta=-.50;
+  guarded.chain[4].uCallDelta=-.50;
+  guarded.chain[7].uPutDelta=.50;
+  assert.equal(display(guarded,at+500).buyer.call.delta,.501);
+  assert.equal(display(guarded,at+500).buyer.put.delta,-.5053);
   for(const change of [{chainSpot:null},{greeksAt:at-1000},{catalogueDay:'2026-12-17'},
       {snapshotId:at-1},{atm:null},{catalogueOnly:true},{expiry:'2026-12-17'}])
     assert.equal(display({...sample,...change},at+1000).buyer,null);
@@ -347,7 +367,7 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   sample.listedStrikes=sample.listedStrikes.filter(k=>k!==10050);
   assert.equal(check().put,null);
   assert.equal(check().call.strike,10000,'No requirement for the opposite leg');
-  sample.chain[4].uCallIv=15;sample.chain[4].uCallDelta=.56;
+  sample.chain[4].uCallIv=15;sample.chain[4].uCallDelta=.54;
   assert.equal(check().call.strike,10000,'Equal distances prefer the strike nearer spot');
 }
 // Exercise the actual strip with the same verified book before/after close.
@@ -366,11 +386,12 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   const example=buyerFixture();
   surface=display(example,at+500);
   render();
-  assert.equal(el.buyerCall.textContent,'9,950');
-  assert.equal(el.buyerCallDelta.textContent,'+0.5599');
-  assert.equal(el.buyerPut.textContent,'10,100');
-  assert.equal(el.buyerPutDelta.textContent,'−0.5639');
+  assert.equal(el.buyerCall.textContent,'10,000');
+  assert.equal(el.buyerCallDelta.textContent,'+0.5010');
+  assert.equal(el.buyerPut.textContent,'10,050');
+  assert.equal(el.buyerPutDelta.textContent,'−0.5053');
   assert.equal(el.buyerTime.textContent,'10:00:10 IST');
+  assert.match(el.buyerTime.title,/Closest to .Δ. 0\.50/);
   assert.equal(el.optionsQuality.textContent,'Indicative');
   assert.equal(el.vrpBasis.textContent,'Spot');
   assert.match(el.kpiForwardSub.title,/range spans two strikes/);
@@ -383,7 +404,7 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   render();
   assert.equal(el.buyerCall.textContent,'No match');
   assert.equal(el.buyerCallDelta.textContent,'');
-  assert.equal(el.buyerPut.textContent,'10,100');
+  assert.equal(el.buyerPut.textContent,'10,050');
   surface=asClose(-162,closeMs-1);
   render();
   assert.equal(el.kpiForwardStrike.textContent,'10,050');
