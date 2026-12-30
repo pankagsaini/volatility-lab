@@ -137,6 +137,69 @@ class TestData(unittest.TestCase):
     def assess(self):
         return health.assess(self.docs, self.now, self.live, self.due)
 
+    def test_same_minute_untraded_finnifty_needs_two_receipts_and_real_books(self):
+        record = self.docs["secondary latest"]["records"][1]
+        atm = record["data"][0]
+        atm["call_options"].update(instrument_key="NSE_FO|1", option_greeks={"iv": 0},
+                                   market_data=dict(atm["call_options"]["market_data"], volume=0, ltp=0))
+        atm["put_options"]["instrument_key"] = "NSE_FO|2"
+        record["data"].append(dict(atm, strike_price=150,
+            call_options=dict(atm["call_options"], instrument_key="NSE_FO|3", option_greeks={"iv": 12}),
+            put_options=dict(atm["put_options"], instrument_key="NSE_FO|4")))
+        # The cash quote has moved. The strike still follows the option chain.
+        self.docs["secondary latest"]["records"][-1]["data"]["FINNIFTY"]["last_price"] = 149
+        self.assertEqual(self.assess(), [health.FIN_NOTICE])
+        confirmed = set()
+        with patch.object(health.subprocess, "check_output", return_value=b'[["secondary","untraded"]]') as probe:
+            self.assertEqual(health.delivery_checks(self.docs, self.now, self.live, confirmed), [])
+            self.assertEqual(confirmed, {health.FIN_NOTICE})
+            context = json.loads(probe.call_args.kwargs["input"])
+            self.assertFalse(context["backup"]["secondary"])
+            self.assertEqual(context["noTrade"]["missing"], [True, False])
+            self.assertEqual(context["noTrade"]["strike"], 100)
+            # Exercise the full decision that supplies the issue reporter.
+            with (patch.object(health, "datetime", wraps=datetime) as clock,
+                  patch.object(health, "endpoints", return_value={k: k for k in self.docs}),
+                  patch.object(health, "read_document", side_effect=lambda name, url: self.docs[name]),
+                  patch.object(health, "targets", return_value=(self.live, self.due))):
+                clock.now.return_value = self.now
+                self.assertEqual(health.run(), [])
+                copy = json.loads(json.dumps(self.docs["secondary latest"]))
+                with patch.dict(self.docs, {health.PUBLIC[1]: copy}):
+                    self.assertEqual(health.run(), [])
+                    other = copy["records"][1]["data"][0]["call_options"]
+                    with patch.dict(other, instrument_key="NSE_FO|99"):
+                        self.assertEqual(health.run(), [health.PUBLIC[1] + " FINNIFTY " + health.UNTRADED_IV])
+                    with patch.dict(copy, retrieved_at=(self.now - timedelta(days=2)).isoformat()):
+                        self.assertTrue(any(health.PUBLIC[1] in msg for msg in health.run()))
+                    with patch.dict(copy["records"][0]["data"][0]["put_options"], option_greeks={"iv": 0}):
+                        self.assertTrue(any("SENSEX" in msg for msg in health.run()))
+                with patch.dict(self.docs["primary status"], runtime_used_ms=81 * 60000):
+                    self.assertEqual(health.run(), ["primary collector has reached the five-minute runtime reserve"])
+                with patch.dict(self.docs["secondary status"], watchdog_installed=False):
+                    self.assertEqual(health.run(), ["secondary minute capture or recovery trigger is unavailable"])
+                probe.return_value = b'[["secondary","IV"]]'
+                failure = health.run()
+                self.assertIn(health.FIN_NOTICE, failure)
+                self.assertTrue(any("Urgent" in msg for msg in failure))
+                probe.return_value = b'[["secondary","untraded"],["primary","unknown"]]'
+                self.assertIn(health.FIN_NOTICE, health.run())
+        with patch.object(health.subprocess, "check_output", return_value=b'[["secondary","IV"]]'):
+            confirmed.clear()
+            self.assertIn("Urgent", health.delivery_checks(self.docs, self.now, self.live, confirmed)[0])
+            self.assertFalse(confirmed)
+        for value in [1, None, "0", False]:
+            with patch.dict(atm["call_options"]["market_data"], volume=value):
+                self.assertIn("invalid ATM", self.assess()[0])
+        with patch.dict(atm["call_options"]["market_data"], ltp=50):
+            self.assertIn("invalid ATM", self.assess()[0])
+        with patch.dict(self.docs["secondary latest"], enrichment_status="failed"):
+            self.assertIn("no usable timestamped", self.assess()[0])
+        with patch.dict(record["data"][1], underlying_spot_price=150):
+            self.assertIn("inconsistent chain", self.assess()[0])
+        record["data"].pop()
+        self.assertIn("invalid ATM", self.assess()[0])
+
     def test_healthy_market(self):
         self.assertEqual(self.assess(), [])
 

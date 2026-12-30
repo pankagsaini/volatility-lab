@@ -121,7 +121,50 @@ def endpoints():
             "repository": "https://api.github.com/repos/pankagsaini/volatility-lab"}
 
 
-def quote_issue(report, symbol, expiry, stamp):
+UNTRADED_IV = "has unavailable ATM IV on an untraded leg"
+FIN_NOTICE = "secondary latest FINNIFTY " + UNTRADED_IV
+
+
+def untraded_receipt(record, atm, expiry):
+    """Only an intact, quoted FINNIFTY chain may explain an absent ATM Greek."""
+    sides = ("call_options", "put_options")
+    stamp = timestamp(record["chain_retrieved_at"])
+    keys, missing = [], []
+    for side in sides:
+        leg = atm[side]
+        key = leg.get("instrument_key")
+        if not isinstance(key, str) or not re.fullmatch(r"NSE_FO\|[0-9]+", key):
+            return None
+        keys.append(key)
+        iv = (leg.get("option_greeks") or {}).get("iv")
+        md = leg.get("market_data") or {}
+        if type(iv) in (float, int) and isfinite(iv) and iv > 0:
+            missing.append(False)
+        elif all(type(x) in (int, float) and x == 0 for x in (iv, md.get("ltp"), md.get("volume"))):
+            missing.append(True)
+        else:
+            return None
+    if not stamp or not any(missing) or len(set(keys)) != 2:
+        return None
+    # Do not classify a chain-wide outage, or reused contract IDs, as illiquidity.
+    legs = [row.get(side) or {} for row in record["data"] for side in sides]
+    if any(sum(leg.get("instrument_key") == key for leg in legs) != 1 for key in keys):
+        return None
+    for row in record["data"]:
+        if row == atm:
+            continue
+        controls = [row.get(side) or {} for side in sides]
+        values = [(leg.get("option_greeks") or {}).get("iv") for leg in controls]
+        ids = [leg.get("instrument_key") for leg in controls]
+        if (all(type(iv) in (int, float) and isfinite(iv) and iv > 0 for iv in values)
+                and all(isinstance(k, str) and re.fullmatch(r"NSE_FO\|[0-9]+", k) for k in ids)
+                and ids[0] != ids[1]):
+            return {"slot": int(stamp.timestamp() // 60) * 60000, "expiry": expiry,
+                    "strike": atm["strike_price"], "keys": keys, "missing": missing}
+    return None
+
+
+def quote_issue(report, symbol, expiry, stamp, evidence=None):
     """A fresh envelope does not prove that the spot or the option books advanced."""
     if symbol not in report["catalogue"]["indices"]:
         # Deliberate cash halt. The independently validated option-only receipt
@@ -146,7 +189,9 @@ def quote_issue(report, symbol, expiry, stamp):
     rec = next(r for r in records if r["label"] == f"{symbol}|{expiry}")
     # Match ExpiryChain.atmIndex. Infer spacing from this expiry's own grid,
     # since even the same index can list different steps in later months.
-    level = spot[0]["last_price"]
+    level = rec["data"][0].get("underlying_spot_price")
+    if not positive(level) or any(r.get("underlying_spot_price") != level for r in rec["data"]):
+        return "has inconsistent chain spot prices"
     strikes = sorted(row["strike_price"] for row in rec["data"])
     if level not in strikes:
         if not strikes[0] < level < strikes[-1]:
@@ -162,13 +207,18 @@ def quote_issue(report, symbol, expiry, stamp):
         return "is missing an ATM option leg or has duplicate contract IDs"
     # Broker ATM IV is a two-sided observation. A book at another strike, or a
     # model estimate from this strike, cannot fill an absent broker observation.
+    gap = None
     if not all(positive((atm[side].get("option_greeks") or {}).get("iv")) for side in sides):
-        return "has missing or invalid ATM option leg IV"
+        if symbol == "FINNIFTY":
+            gap = untraded_receipt(rec, atm, expiry)
+        if not gap:
+            return "has missing or invalid ATM option leg IV"
     receipt = timestamp(rec["retrieved_at"])
 
     def usable(md):
         return (md.get("quote_source") == "Upstox /v2/market-quote/quotes"
                 and recent(md.get("quote_timestamp"), receipt)
+                and (not gap or int(timestamp(md["quote_timestamp"]).timestamp() // 60) * 60000 == gap["slot"])
                 and all(positive(md.get(k)) for k in ("bid_price", "ask_price", "bid_qty", "ask_qty"))
                 and md["ask_price"] > md["bid_price"])
 
@@ -176,10 +226,14 @@ def quote_issue(report, symbol, expiry, stamp):
             or (report.get("option_book_coverage") or {}).get(symbol, {}).get("usable_legs") == 0
             or not any(usable((row.get(k) or {}).get("market_data") or {}) for row in rec["data"] for k in sides)):
         return "has no usable timestamped option books on the front expiry"
+    if gap:
+        if evidence is not None:
+            evidence.append(gap)
+        return UNTRADED_IV
     return None
 
 
-def check_snapshot(label, report, cutoffs, now, alerts, live=False):
+def check_snapshot(label, report, cutoffs, now, alerts, live=False, evidence=None):
     stamp = timestamp(report.get("retrieved_at"))
     secondary = report.get("feed") == "index-pilot"
     if (report.get("provider") != "Upstox" or report.get("mode") != "snapshot" or report.get("schema") != 1
@@ -193,7 +247,7 @@ def check_snapshot(label, report, cutoffs, now, alerts, live=False):
         try:
             times = active_chain_times(report, symbol, stamp, allow_option_only=live and secondary)
             oldest = min(times.values())
-            issue = quote_issue(report, symbol, min(times), stamp)
+            issue = quote_issue(report, symbol, min(times), stamp, evidence)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             oldest = None
         if not oldest or oldest < cutoff:
@@ -324,7 +378,7 @@ def read_document(name, url):
     return fetch(url)
 
 
-def delivery_checks(documents, now, live):
+def delivery_checks(documents, now, live, confirmed=None):
     """Check public files. Only a minute boundary may require a second group read."""
     if not all(ex in live and live[ex].date() == now.date() for ex in EXCHANGES):
         return []
@@ -339,15 +393,20 @@ def delivery_checks(documents, now, live):
                 research[symbol] = {key: published[key] for key in ("contracts", "listing_day") if key in published}
     # Check both paths in the same invocation. Only an independently fresh,
     # complete Google sample can justify waiting for a static asset switch.
-    backup = {}
+    backup, no_trade = {}, None
     for group, symbols in GROUPS.items():
         snapshot = documents.get(group + " latest") or {}
         flags = []
         limits = {s: (live["BFO" if s == "SENSEX" else "NFO"] + LIVE_GRACE - 2 * MINUTE)
                   .replace(second=0, microsecond=0) for s in symbols}
-        check_snapshot(group, snapshot, limits, now, flags, live=True)
+        evidence = []
+        check_snapshot(group, snapshot, limits, now, flags, live=True, evidence=evidence)
+        if (confirmed is not None and group == "secondary" and len(evidence) == 1
+                and flags == ["secondary FINNIFTY " + UNTRADED_IV]
+                and snapshot.get("status") == "complete" and all(s in snapshot["catalogue"]["indices"] for s in symbols)):
+            no_trade = evidence[0]
         backup[group] = not flags and all(s in snapshot.get("catalogue", {}).get("indices", {}) for s in symbols)
-    context = {"listing": listing, "research": {"indices": research}, "backup": backup, "verifyPairs": True,
+    context = {"listing": listing, "research": {"indices": research}, "backup": backup, "verifyPairs": True, "noTrade": no_trade,
                "due": {k: int((v + LIVE_GRACE).timestamp() * 1000) for k, v in live.items()}}
     result = subprocess.check_output(
         ["node", str(ROOT / "scripts/check_static_feed.cjs")], input=json.dumps(context).encode(),
@@ -361,6 +420,9 @@ def delivery_checks(documents, now, live):
         if not isinstance(entry, list) or len(entry) != 2 or entry[0] not in GROUPS:
             raise ValueError("Invalid delivery check")
         group, reason = entry
+        if group == "secondary" and reason == "untraded" and no_trade and confirmed is not None:
+            confirmed.add(FIN_NOTICE)
+            continue
         if reason not in ("HTTP", "origin", "payload", "overdue", "mixed", "validation", "transport", "IV"):
             if not isinstance(reason, str) or not re.fullmatch(r"HTTP [1-5][0-9]{2}", reason):
                 raise ValueError("Invalid delivery check")
@@ -398,13 +460,26 @@ def run(*, errors=None, awaiting=None):
                     interrupted = True
                 else:
                     errors.append(f"{name} unreadable ({publication.diagnostic(exc)})")
+    confirmed = set()
     try:
-        delivery = delivery_checks(documents, datetime.now(IST), live)
+        delivery = delivery_checks(documents, datetime.now(IST), live, confirmed)
     except Exception as exc:
+        confirmed.clear()
         errors.append(f"Public feed validation could not run ({type(exc).__name__})")
         delivery = []
     # A broker capture can finish while the requests are in flight.
-    result = sorted(errors + delivery + assess(documents, datetime.now(IST), live, published, awaiting=awaiting))
+    findings = assess(documents, datetime.now(IST), live, published, awaiting=awaiting)
+    if confirmed and FIN_NOTICE in findings:
+        print("::notice::FINNIFTY ATM IV unavailable. Both feeds report the same untraded contract. Gap preserved.")
+        findings.remove(FIN_NOTICE)
+        # Pages can republish the very same closing observation. Validate it
+        # independently above, then deduplicate only its exact untraded notice.
+        copied = PUBLIC[1] + " FINNIFTY " + UNTRADED_IV
+        if copied in findings:
+            latest, fallback = documents["secondary latest"], documents[PUBLIC[1]]
+            if all(latest[key] == fallback[key] for key in ("retrieved_at", "catalogue", "records")):
+                findings.remove(copied)
+    result = sorted(errors + delivery + findings)
     if (not interrupted and not result and not awaiting and os.getenv("RUNNER_TEMP")
             and now.date() == date(2026, 12, 28) and now.hour >= 22):
         # Reuse the observations already in memory. A missing review receipt

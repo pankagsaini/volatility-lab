@@ -57,12 +57,17 @@ async function checkGroup(group, context, get = fetch, clock = Date.now,
     feed.combine(group, rows, spec, now, closed);
   } catch { throw new DeliveryFault('validation'); }
   // Check the broker legs themselves, even if the web envelope is valid.
-  if (context.verifyPairs && rows.some(row => !frontPair(row.records[0].data)))
-    throw new DeliveryFault('IV');
-  return 'ok';
+  let notice=false;
+  if(context.verifyPairs) for(const row of rows){
+    const receipt=row.symbol==='FINNIFTY' && context.noTrade;
+    const status=frontPair(row.records[0].data,row,receipt);
+    if (!status) throw new DeliveryFault('IV');
+    if (status==='untraded') notice=true;
+  }
+  return notice ? 'untraded' : 'ok';
 }
 
-function frontPair(chain) {
+function frontPair(chain,row,receipt) {
   const spot = chain[0]?.underlying_spot_price;
   if (!Number.isFinite(spot) || spot <= 0 || chain.some(r => r.underlying_spot_price !== spot ||
       !Number.isFinite(r.strike_price) || r.strike_price <= 0)) return false;
@@ -75,16 +80,37 @@ function frontPair(chain) {
     return distance < 0 || (distance === 0 && a.strike_price < b.strike_price) ? a : b;
   });
   const legs = [atm.call_options,atm.put_options];
-  return chain.filter(r => r.strike_price === atm.strike_price).length === 1 &&
-    legs.every(leg => typeof leg?.instrument_key === 'string' && leg.instrument_key.trim() &&
-      Number.isFinite(leg.option_greeks?.iv) && leg.option_greeks.iv > 0) &&
-    legs[0].instrument_key.trim() !== legs[1].instrument_key.trim();
+  if(!legs.every(l=>typeof l?.instrument_key==='string' && l.instrument_key.trim()) ||
+      legs[0].instrument_key.trim()===legs[1].instrument_key.trim())return false;
+  const priced=l=>Number.isFinite(l?.option_greeks?.iv) && l.option_greeks.iv>0;
+  if(legs.every(priced))return true;
+  // Match both contract IDs, expiry, minute, ATM and the precise unavailable sides.
+  if(!receipt || row.slot!==receipt.slot || atm.expiry!==receipt.expiry ||
+      atm.strike_price!==receipt.strike || !legs.every((l,i)=>l.instrument_key===receipt.keys[i] &&
+        (receipt.missing[i] ? l.option_greeks?.iv===0 && l.market_data?.volume===0 && l.market_data?.ltp===0 :
+          priced(l))))return false;
+  const all=chain.flatMap(n=>[n.call_options,n.put_options]);
+  if(legs.some(l=>all.filter(x=>x?.instrument_key===l.instrument_key).length!==1))return false;
+  const control=chain.some(n=>n!==atm && priced(n.call_options) && priced(n.put_options) &&
+    [n.call_options,n.put_options].every(l=>/^NSE_FO\|[0-9]+$/.test(l.instrument_key)) &&
+    n.call_options.instrument_key!==n.put_options.instrument_key);
+  const book=all.some(l=>{
+    const md=l?.market_data, time=md?.quote_timestamp;
+    const at=/^[0-9]{13}$/.test(time) ? Number(time) :
+      typeof time==='string' && /(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(time) ? Date.parse(time) : NaN;
+    return md?.quote_source==='Upstox /v2/market-quote/quotes' && at>=row.slot && at<row.slot+60000 &&
+      at<=Date.parse(row.records[0].retrieved_at) && md.ask_price>md.bid_price &&
+      [md.bid_price,md.ask_price,md.bid_qty,md.ask_qty].every(x=>Number.isFinite(x)&&x>0);
+  });
+  return control && book && 'untraded';
 }
 
 async function inspect(context) {
   const issues = [];
   await Promise.all(Object.keys(feed.groups).map(async group => {
-    try { await checkGroup(group, context); }
+    try {
+      if(await checkGroup(group, context)==='untraded')issues.push([group,'untraded']);
+    }
     catch (error) { issues.push([group, error instanceof DeliveryFault ? error.message : 'transport']); }
   }));
   return issues.sort();
