@@ -275,6 +275,55 @@ const DeskSurface = (() => {
     return same(times,stamp,maxLag(row)) && now-Math.min(...times)<60000;
   }
 
+  // A directional strike screen is independent of the two-leg parity
+  // model. Each leg uses its own signed broker delta and the spot embedded
+  // in that same chain. No premium, missing IV or other expiry can fill it.
+  function buyerStrikes(row,grid,now,window) {
+    const at=ms(row.ivCapturedAt), stamp=ms(row.snapshotId), spot=row.chainSpot;
+    if (row.eod || row.catalogueOnly || row.closeLabel || row.streamQuality ||
+        !positive(spot) || !positive(row.atm) || !grid.some(n=>n.k===row.atm) ||
+        !Number.isFinite(at) || !Number.isFinite(stamp) || stamp>now || at>stamp ||
+        stamp-at>120000 || day(at)!==row.sessionDate || day(stamp)!==row.sessionDate ||
+        ms(row.greeksAt)!==at || row.catalogueDay!==row.sessionDate ||
+        !(row.expiry>=row.sessionDate) || (window ? !window.eligible : day(now)!==row.sessionDate)) return null;
+    const strikes=row.listedStrikes ? new Set(row.listedStrikes) : null;
+    const pick=(prefix,side,sign)=>{
+      let best=null;
+      for(const n of grid){
+        const delta=n['u'+side+'Delta'], key=n[prefix+'Key'];
+        if (!key || n.cKey===n.pKey || (strikes && !strikes.has(n.k)) ||
+            (n.snapshotId!=null && ms(n.snapshotId)!==stamp) ||
+            !positive(n['u'+side+'Iv']) || !Number.isFinite(delta) ||
+            sign*delta<.5 || sign*delta>.6 || sign*(spot-n.k)<0 ||
+            (positive(row.cashSpot) && sign*(row.cashSpot-n.k)<0)) continue;
+        const distance=Math.abs(sign*delta-.55);
+        if (!best || distance<best.distance-1e-10 ||
+            (Math.abs(distance-best.distance)<1e-10 && Math.abs(n.k-spot)<Math.abs(best.strike-spot)))
+          best={strike:n.k,delta,distance,wide:!!n[prefix+'Wide']};
+      }
+      return best;
+    };
+    const until=at+60000;
+    return {call:pick('c','Call',1),put:pick('p','Put',-1),at,
+      delayed:!window && now>=until,until:!window && now<until ? until : Infinity};
+  }
+
+  // Only the reference label may round a usable midpoint at a boundary.
+  // A gap, an exact tie or a wider disagreement leaves just the spot guide.
+  function referenceStrike(row,grid,price) {
+    const band=price?.envelope || price;
+    if (!band || band.reason) return null;
+    const full=anchor(row,grid,band);
+    if (full.forward) return full;
+    if (full.forwardReason!=='Ambiguous ATM strike') return null;
+    const at=x=>anchor(row,grid,{...band,low:x,high:x,estimated:true});
+    const left=at(band.low), right=at(band.high), middle=at(band.value);
+    if (!left.forward || !right.forward || !middle.forward ||
+        grid.indexOf(right.node)!==grid.indexOf(left.node)+1 ||
+        band.high-band.low>right.node.k-left.node.k) return null;
+    return {...middle,rounded:true};
+  }
+
   function display(row,now=Date.now()) {
     const window=closeWindow(row,now);
     const grid=strikeGrid(row);
@@ -313,9 +362,16 @@ const DeskSurface = (() => {
       level:option.level,source:option.source,estimated:!!option.forward.estimated,
       pairs:option.forward.pairs,low:option.forward.low,high:option.forward.high,
       consensus:!!price.envelope} : null;
-    const validUntil=expiredCapture ? Infinity : Math.min(deadline,now<headerDeadline ? headerDeadline : Infinity);
+    const buyer=buyerStrikes(row,grid,now,window);
+    const hint=buyer && !optionsAtm ? referenceStrike(row,grid,price) : null;
+    const hintMark=hint && center(row,hint);
+    const referenceAtm=hint ? {strike:hint.node.k,iv:hintMark?.iv??null,estimated:true,
+      rounded:!!hint.rounded,level:hint.level,source:hint.source,pairs:hint.forward.pairs,
+      low:(price.envelope||price).low,high:(price.envelope||price).high} : null;
+    const validUntil=Math.min(buyer?.until??Infinity,
+      expiredCapture ? Infinity : Math.min(deadline,now<headerDeadline ? headerDeadline : Infinity));
     const meta={window,stale,note,raw,oiCount,expiredCapture,validUntil,
-      spotAtm,optionsAtm,optionsReason:now>=headerDeadline ? 'Stale capture' : option?.forwardReason,
+      buyer,referenceAtm,spotAtm,optionsAtm,optionsReason:now>=headerDeadline ? 'Stale capture' : option?.forwardReason,
       verifiedForward:stale || validated?.estimated ? null : validated ?? null,
       estimatedForward:!stale && validated?.estimated ? validated : null,
       forwardReason:expiredCapture ? 'Stale capture' : (alternative || view).forwardReason,
