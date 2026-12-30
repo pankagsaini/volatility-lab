@@ -164,6 +164,16 @@ class TestData(unittest.TestCase):
                   patch.object(health, "targets", return_value=(self.live, self.due))):
                 clock.now.return_value = self.now
                 self.assertEqual(health.run(), [])
+                copy = json.loads(json.dumps(self.docs["secondary latest"]))
+                with patch.dict(self.docs, {health.PUBLIC[1]: copy}):
+                    self.assertEqual(health.run(), [])
+                    other = copy["records"][1]["data"][0]["call_options"]
+                    with patch.dict(other, instrument_key="NSE_FO|99"):
+                        self.assertEqual(health.run(), [health.PUBLIC[1] + " FINNIFTY " + health.UNTRADED_IV])
+                    with patch.dict(copy, retrieved_at=(self.now - timedelta(days=2)).isoformat()):
+                        self.assertTrue(any(health.PUBLIC[1] in msg for msg in health.run()))
+                    with patch.dict(copy["records"][0]["data"][0]["put_options"], option_greeks={"iv": 0}):
+                        self.assertTrue(any("SENSEX" in msg for msg in health.run()))
                 with patch.dict(self.docs["primary status"], runtime_used_ms=81 * 60000):
                     self.assertEqual(health.run(), ["primary collector has reached the five-minute runtime reserve"])
                 with patch.dict(self.docs["secondary status"], watchdog_installed=False):

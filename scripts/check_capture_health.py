@@ -472,6 +472,13 @@ def run(*, errors=None, awaiting=None):
     if confirmed and FIN_NOTICE in findings:
         print("::notice::FINNIFTY ATM IV unavailable. Both feeds report the same untraded contract. Gap preserved.")
         findings.remove(FIN_NOTICE)
+        # Pages can republish the very same closing observation. Validate it
+        # independently above, then deduplicate only its exact untraded notice.
+        copied = PUBLIC[1] + " FINNIFTY " + UNTRADED_IV
+        if copied in findings:
+            latest, fallback = documents["secondary latest"], documents[PUBLIC[1]]
+            if all(latest[key] == fallback[key] for key in ("retrieved_at", "catalogue", "records")):
+                findings.remove(copied)
     result = sorted(errors + delivery + findings)
     if (not interrupted and not result and not awaiting and os.getenv("RUNNER_TEMP")
             and now.date() == date(2026, 12, 28) and now.hour >= 22):
