@@ -13,11 +13,8 @@ body{font-size:16px;line-height:1.65;color:#e7edf6;background:var(--bg)}
 .data-status-bar{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;padding:9px 0 12px;font-size:13px;color:#a6b4c8}
 .data-status-bar .mono{font-family:var(--font-sans)}
 .data-status-bar strong{margin-left:3px;color:#e1ebf7;font-variant-numeric:tabular-nums;font-weight:600}
-.spot-quote{margin-left:auto}
-.spot-quote+span{border-left:1px solid var(--border);padding-left:16px}
+.data-status-bar .vix-quote { margin-left:auto }
 /* The spot belongs to the selected research expiry, just like the cards. */
-body:has(#panel-zerodte:not(.hidden), #workspaceOptions.no-research-expiry) .spot-quote{display:none}
-body:has(#panel-zerodte:not(.hidden), #workspaceOptions.no-research-expiry) .spot-quote+span{border:0;margin-left:auto;padding:0;grid-column:1 / -1}
 #liveCaptureIntegrity:empty{display:none}
 #refreshStatus{color:#9eafc4;font-size:13px;flex-basis:100%}
 #refreshStatus:empty{display:none}
@@ -172,8 +169,7 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
     line-height: 1.45;
   }
   #snapshotAsOf { grid-column: 1 / -1; }
-  .spot-quote { margin-left: 0; grid-column: 1; }
-  .spot-quote+span { border: 0; padding: 0; }
+  .data-status-bar .vix-quote { margin-left:0; grid-column:1 / -1 }
   #liveCaptureIntegrity, #refreshStatus { grid-column: 1 / -1; font-size: 12px; }
 
   #workspaceOptions > #optionsKpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 0; }
@@ -474,8 +470,8 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   #expiryComparisonTable.merged-term { width:calc(700% / 3); min-width:0; table-layout:fixed }
   #expiryComparisonTable.merged-term th:nth-child(n) { width:auto }
   #expiryComparisonTable.merged-term td:nth-child(n+4) { white-space:normal; overflow-wrap:normal }
-  #distributionPanel > div:first-child > span:first-child::after,
-  #expiryComparisonHeading::after { content:' ↔'; color:#8ba5c1; font-weight:400 }
+  #distributionPanel:has(#distributionDetails[open]) > div:first-child > span:first-child::after,
+  #termComparison:has(#termDetails[open]) #expiryComparisonHeading::after { content:' ↔'; color:#8ba5c1; font-weight:400 }
   #panel-regime #distributionPanel tr > :is(th,td) { padding-inline:5px!important }
   #panel-regime #distributionPanel td:not(:first-child) { white-space:normal }
   #panel-regime #regimeRankTableBody td:first-child { min-width:0 }
@@ -540,3 +536,39 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .ps-outcome {margin-bottom:10px}
 .ps-body .ps-change {margin:8px 0}
 .ps-change .ps-line strong {color:#e9f4ff}
+
+/* Keep the comparison in the first view, with full evidence on demand. */
+#distributionDetails { padding:0 12px 8px; font-size:12px; color:#abbbcf }
+#distributionDetails summary,.ps-method summary { width:fit-content; color:#85ccfc; cursor:pointer; padding-block:6px }
+#regimeSampleDetail { margin-top:5px; line-height:1.55 }
+#distributionDetails:not([open]) ~ table { width:100%; min-width:0 }
+#distributionDetails:not([open]) ~ table tr > :is(:nth-child(4),:nth-child(6),:nth-child(7)) { display:none }
+#positionSmile { margin:14px 0; background:#101c2b }
+#skewSummary thead { flex-basis:142px }
+#buyerTime[hidden] { display:none }
+:is(#expiryChainControls,#smileChainControls) .all-columns { display:none }
+@media (max-width:760px) {
+  #termDetails:not([open]) ~ div #expiryComparisonTable { min-width:0; width:100%; table-layout:fixed }
+  #termDetails:not([open]) ~ div #expiryComparisonTable tr > :nth-child(n+5),
+  #termDetails:not([open]) ~ div #expiryComparisonTable .term-pair { display:none }
+  #termDetails:not([open]) ~ div #expiryComparisonTable :is(th,td) {
+    width:auto; padding-inline:4px!important; white-space:normal; overflow-wrap:anywhere;
+  }
+  #termDetails:not([open]) ~ div #expiryComparisonTable th:first-child { width:29% }
+  #termDetails:not([open]) ~ div #expiryComparisonTable .term-note { overflow-wrap:anywhere }
+  #termDetails:not([open]) ~ div #expiryComparisonTable .expiry-link { font-size:clamp(11px,3vw,13px) }
+  #distributionDetails:not([open]) ~ table tr > * { white-space:normal; overflow-wrap:anywhere }
+  #regimeSample { padding-bottom:0 }
+  #distributionDetails summary,.ps-method summary { line-height:32px }
+  :is(#expiryChainControls,#smileChainControls) .all-columns { display:inline-flex; gap:5px }
+  :is(#expiryChainPanel,#smileChainPanel):has(.all-columns input:not(:checked)) table {
+    width:100%; min-width:0; white-space:normal; font-size:12px;
+  }
+  :is(#expiryChainPanel,#smileChainPanel):has(.all-columns input:not(:checked)) table :is(th,td) {
+    padding-inline:4px!important; overflow-wrap:anywhere;
+  }
+  :is(#expiryChainPanel,#smileChainPanel):has(.all-columns input:not(:checked)) :is(
+    thead th:has([data-order$="-2"],[data-order$="-3"],[data-order$="-5"]),
+    tbody td:nth-child(6n+4),tbody td:nth-child(6n+5),tbody td:nth-child(6n+7)
+  ) { display:none }
+}

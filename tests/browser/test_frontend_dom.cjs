@@ -111,7 +111,7 @@ const server = http.createServer((request,response) => {
       assert.equal(response.status,200,asset+' must be served');
       assert((await response.arrayBuffer()).byteLength>0,asset+' must not be empty');
     }
-    assert((await page.locator('#kpiSpot').textContent()).includes('25,116'));
+    assert.equal(await page.locator('#kpiSpot').count(),0);
     assert.equal(await page.locator('#shareDesk').count(),0);
     assert.equal(await page.locator('#workspaceTitle').textContent(),'Research');
     assert.equal(await page.locator('.workspace-nav,#workspaceBacktest,.chart-help,#forwardNote,#regimeExplanation').count(),0);
@@ -141,8 +141,8 @@ const server = http.createServer((request,response) => {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       assert((await page.locator('#regimeMainCanvas').boundingBox()).y < 700,'Chart must start in the first phone viewport');
       assert(await page.locator('#snapshotAsOf').isVisible());
-      assert(await page.locator('.data-status-bar #kpiSpot').isVisible());
-      for(const id of ['buyerCall','buyerPut','buyerTime','kpiSpotPrice','kpiAtmIv'])
+      assert(await page.locator('.data-status-bar #headerVixVal').isVisible());
+      for(const id of ['buyerCall','buyerPut','kpiSpotPrice','kpiAtmIv'])
         assert(await page.locator('#'+id).isVisible(),id+' must be available without expanding more metrics');
       assert.equal(await page.locator('.atm-heading').first().evaluate(el=>el.firstChild.textContent.trim()),'Spot');
       assert.equal(await page.locator('#kpiSpotStrike,#kpiForwardStrike,#kpiIvRankSub,#kpiForwardSub').count(),0);
@@ -153,7 +153,12 @@ const server = http.createServer((request,response) => {
       }));
       assert(!/pilot|last recorded/i.test(await page.locator('.data-status-bar').innerText()));
       assert(await page.locator('#regimeCoverage').isHidden());
+      assert.equal(await page.locator('#distributionPanel th:visible').count(),4);
+      assert(await page.locator('#distributionPanel table').evaluate(t=>t.scrollWidth<=t.parentElement.clientWidth+1));
+      await page.locator('#distributionDetails summary').click();
+      assert.equal(await page.locator('#distributionPanel th:visible').count(),7);
       await checkPhoneTable(page.locator('#distributionPanel table'),4);
+      await page.locator('#distributionDetails summary').click();
       assert(await page.locator('#kpiExpMove').isHidden());
       if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-regime-'+width+'.png'),fullPage:true});
       if (width===390) {
@@ -161,14 +166,14 @@ const server = http.createServer((request,response) => {
         assert(await page.evaluate(()=>Chart.getChart('regimeMainCanvas').scales.x.ticks.length <= 4));
         assert(chart.y + chart.height < 810, 'Full volatility chart must fit the phone fixture');
         await page.selectOption('#phoneMetric','spread');
-        assert.match(await page.locator('#regimeGraphHeading').innerText(),/risk premium/);
+        assert.match(await page.locator('#regimeGraphHeading').innerText(),/IV − HV/);
         await page.context().setOffline(true);
         try {
           for (const [w,h] of [[844,390],[390,844]]) {
             await page.setViewportSize({width:w,height:h});
             await page.waitForFunction(()=>Chart.getChart('regimeMainCanvas')?.width<=innerWidth);
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),w);
-            assert.match(await page.locator('#regimeGraphHeading').innerText(),/risk premium/);
+            assert.match(await page.locator('#regimeGraphHeading').innerText(),/IV − HV/);
           }
         } finally { await page.context().setOffline(false); }
         await page.selectOption('#phoneMetric','levels');
@@ -185,7 +190,7 @@ const server = http.createServer((request,response) => {
       }),'The spot quote must not intercept the 44px touch target');
       await toggle.click({position:{x:20,y:2}});
       assert(await page.locator('#kpiExpMove').isVisible());
-      assert(await page.locator('#buyerTime').isVisible());
+      assert(await page.locator('#buyerTime').evaluate(el=>!el.hidden || !!document.getElementById('snapshotAsOf').textContent));
       assert(await page.locator('.buyer-leg').evaluateAll(nodes=>nodes.length===2 &&
         nodes.every(el=>el.scrollWidth<=el.clientWidth+1)));
       assert.equal(await page.locator('.atm-reference').isVisible(),
@@ -207,7 +212,7 @@ const server = http.createServer((request,response) => {
       ?.getAttribute('label') === null, null, {timeout:3000});
     assert.equal(await page.locator('#activeExpirySelect option:checked').getAttribute('label'),null);
     const captured=await page.evaluate(()=>window.marketCatalog.NIFTY[Number(document.getElementById('activeExpirySelect').value)].brokerAtmIv);
-    assert.equal(await page.locator('#kpiAtmIv').textContent(),captured.toFixed(2)+'%','Headline IV matches captured chart source');
+    assert.equal(await page.locator('#kpiAtmIv').textContent(),(Math.round(captured*1e6)/1e6).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})+'%','Headline IV matches captured chart source');
     await page.locator('#syncDesk').click();
     await page.waitForFunction(()=>document.getElementById('syncDesk').getAttribute('aria-busy')==='false');
     assert.match(await page.locator('#liveCaptureIntegrity').textContent(),/Market refresh failed/,'Offline refresh is visibly reported');
@@ -249,7 +254,7 @@ const server = http.createServer((request,response) => {
       return {labels:chart.data.datasets.map(ds=>ds.label),
         hv10Dashes:chart.getDatasetMeta(1).dataset.segments.map(s=>s.style.borderDash)};
     });
-    assert.deepEqual(vrp.labels,['VRP(30) · pp','VRP(10) · pp']);
+    assert.deepEqual(vrp.labels,['IV − HV30 · pp','IV − HV10 · pp']);
     assert(vrp.hv10Dashes.some(dash=>String(dash)==='2,4'));
     assert.deepEqual(vrp.hv10Dashes.at(-1),[]);
     await page.locator('[data-metric="levels"]').click();
@@ -279,7 +284,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await front.locator('option[value="0"]').count(),0);
     assert.match(await page.locator('[data-tab="zerodte"]').innerText(),/17 Nov/);
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
-    assert(await page.locator('#kpiSpot').isHidden(),'Do not attach the general spot to the 0DTE clock');
+    assert(await page.locator('#kpiSpotPrice').isHidden(),'Do not attach the general spot to the 0DTE clock');
     assert(await page.locator('#zerodtePreview').isVisible());
     assert.match(await page.locator('#zerodteSessionHours').innerText(),/09:15–15:40 IST/);
     await page.locator('[data-tab="term"]').click();
@@ -310,6 +315,9 @@ const server = http.createServer((request,response) => {
     assert(await page.locator('#optionsKpis').isHidden());
     await page.waitForFunction(()=>document.querySelector('#expiryIvCoverage').textContent.includes('2 recorded minutes'));
     assert.deepEqual(await page.evaluate(()=>Chart.getChart('expiryIvCanvas').data.datasets[0].data.map(p=>p.y)),[17,20]);
+    assert.equal(await page.locator('#expiryWidth').inputValue(),'5');
+    assert.equal(await page.locator('#expiryChainRows tr').count(),11);
+    await page.locator('#expiryWidth').selectOption('10');
     assert.equal(await page.locator('#expiryChainRows tr').count(),21);
     const originalSize=page.viewportSize();
     for (const width of [390,originalSize.width]) {
@@ -330,6 +338,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await rows.first().locator('.call').nth(2).textContent(),'100k');
     await page.locator('#expiryWidth').selectOption('3');
     assert.equal(await rows.count(),7);
+    if (await page.locator('#expiryColumns').isVisible()) await page.locator('#expiryColumns').check();
     const oiSort = panel.getByRole('button',{name:'Sort calls by open interest'});
     await oiSort.click();
     assert.match(await rows.first().locator('th').innerText(),/25,200/);
@@ -398,7 +407,7 @@ const server = http.createServer((request,response) => {
     const termHeaders = await page.locator('#expiryComparisonTable thead th').allTextContents();
     assert.match(termHeaders[5],/^(Spot ATM|ATM strike)$/);
     assert.deepEqual(termHeaders,
-      ['Expiry / DTE','ATM IV','EGARCH','Fwd IV / Fwd EGARCH','VRP(30)',termHeaders[5],'Forward mark']);
+      ['Expiry / DTE','ATM IV','EGARCH','Fwd IV / Fwd EGARCH','IV − HV30',termHeaders[5],'Forward mark']);
     const checkTermDetails = async () => {
       const toggle = page.locator('#termDetails summary');
       const extra = page.locator('#expiryComparisonBody .term-extra');
@@ -413,13 +422,13 @@ const server = http.createServer((request,response) => {
     };
     await checkTermDetails();
     assert.deepEqual(await page.locator('#regimeRankTableBody td:first-child').allTextContents(),
-      ['ATM IV','HV10','HV30','VRP(30)']);
+      ['ATM IV','HV10','HV30','IV − HV30']);
     assert.doesNotMatch(await page.locator('#regimeRankTableBody').textContent(),/\d{4}-\d{2}-\d{2}|\d{2}:\d{2} IST/);
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
     assert.equal(await page.locator('#panel-smile details[open]').count(),1);
-    assert.equal(await page.locator('#panel-smile details').count(),2);
+    assert.equal(await page.locator('#panel-smile details').count(),3);
     assert(await page.locator('#skewNote').isHidden());
     await page.locator('#smileMethod summary').click();
     assert(await page.locator('#skewNote').isVisible());
@@ -457,7 +466,13 @@ const server = http.createServer((request,response) => {
         return {chart:box('smileMainCanvas'),table:box('skewSummary'),scrollWidth:document.documentElement.scrollWidth};
       });
       assert.equal(scrollWidth,width);
-      assert(Math.abs(table.y-chart.y-chart.height)<12,'Changes sit directly under the smile');
+      const position=await page.locator('#positionSmile').boundingBox();
+      assert(position.y>=chart.y+chart.height-1 && position.y+position.height<=table.y+1);
+      assert.equal(await page.locator('#smileWidth').inputValue(),'5');
+      if(width<=760) {
+        assert(await page.locator('#smileTable').evaluate(t=>t.scrollWidth<=t.parentElement.clientWidth+1));
+        assert.equal(await page.locator('#smileTable thead tr:nth-child(2) th:visible').count(),3);
+      }
       if(width===1366 || width===390) assert(chart.y+chart.height<height,'Full smile visible without scrolling');
       assert(await page.evaluate(()=>{
         const {chartArea:a,scales}=Chart.getChart('smileMainCanvas');
@@ -475,7 +490,7 @@ const server = http.createServer((request,response) => {
     await page.locator('#smileWidth').selectOption('20');
     assert(await page.evaluate(()=>{
       const c=Chart.getChart('smileMainCanvas');
-      return c.options.plugins.tooltip.callbacks.label({dataset:c.data.datasets[0],parsed:{y:12.34}})==='Actual IV: 12.34%';
+      return c.options.plugins.tooltip.callbacks.label({dataset:c.data.datasets[0],parsed:{y:12.34}})==='Current IV: 12.34%';
     }));
     assert(await page.evaluate(()=>{
       const c=Chart.getChart('termMainCanvas');
@@ -515,10 +530,14 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-tab="term"]').click();
     await page.setViewportSize({width:390,height:844});
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'Expiry comparison must scroll inside its panel on mobile');
+    assert.equal(await page.locator('#expiryComparisonTable th:visible').count(),4);
+    assert(await page.locator('#expiryComparisonTable').evaluate(t=>t.scrollWidth<=t.parentElement.clientWidth+1));
+    await page.locator('#termDetails summary').click();
     await checkPhoneTable(page.locator('#expiryComparisonTable'),3);
     const forwardHeading = page.getByRole('columnheader',{name:'Fwd IV / Fwd EGARCH',exact:true});
     assert.equal((await forwardHeading.innerText()).replace(/\s+/g,' '),'Fwd IV Fwd EGARCH');
     assert(await forwardHeading.evaluate(el=>el.scrollWidth <= el.clientWidth + 1));
+    await page.locator('#termDetails summary').click();
     await checkTermDetails();
     await page.waitForFunction(()=>Chart.getChart('termMainCanvas').width < innerWidth);
     assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets[0].data.length),7,
@@ -530,14 +549,17 @@ const server = http.createServer((request,response) => {
     await page.locator('[data-tab="term"]').click();
     assert(await page.locator('#expiryComparisonBody').isVisible());
     assert(await page.locator('#expiryComparisonTable').evaluate(table =>
-      table.parentElement.scrollWidth > table.parentElement.clientWidth &&
+      table.parentElement.scrollWidth <= table.parentElement.clientWidth+1 &&
       [...table.querySelectorAll('th,td')].every(cell=>cell.scrollWidth <= cell.clientWidth + 1)),
-    'Expiry columns stay readable inside the mobile scroll area');
+    'Expiry columns stay readable in the compact mobile view');
     await page.locator('[data-tab="smile"]').click();
     assert(await page.locator('#smileCalls').isVisible());
     await page.locator('#smilePuts').check();
     assert(await page.locator('#smileTable thead .call').first().isHidden());
     assert(await page.locator('#smileTable thead .put').first().isVisible());
+    assert.equal(await page.locator('#smileTable thead tr:nth-child(2) th.put:visible').count(),3);
+    await page.locator('#smileColumns').check();
+    assert.equal(await page.locator('#smileTable thead tr:nth-child(2) th.put:visible').count(),6);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390));
     await page.locator('#smileChainPanel summary').click();
     assert(await page.locator('#smileTable').isHidden());

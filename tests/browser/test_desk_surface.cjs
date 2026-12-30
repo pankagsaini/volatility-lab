@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const at = Date.parse('2026-12-18T10:00:10+05:30');
 const clock = class extends Date { static now(){return at+3600000;} };
-const {reading,plot,forwardMark,smileView} = vm.runInNewContext(fs.readFileSync(
+const {reading,plot,forwardMark,smileView,fixed,pricingStamp} = vm.runInNewContext(fs.readFileSync(
   path.join(__dirname,'../../docs/scripts/desk-surface.js'),'utf8')+'; DeskSurface',{Date:clock});
 const row = {symbol:'TEST',spot:10000,atm:10000,expiry:'2026-12-22',kind:'Weekly',
   sessionDate:'2026-12-18',rate:.06,tCal:4/365,lotSize:10,ivCapturedAt:at,
@@ -28,6 +28,21 @@ assert.equal(v.forward.pairs,7);
 assert.equal(forwardMark(row).value,v.forward.value);
 assert(Math.abs(v.forward.value-10055)<1e-8);
 assert.equal(v.strike,10050);
+// A different expiry can finish last without ageing this index's books.
+// A late tick, future-dated receipt or mixed snapshot still fails closed.
+{
+  const later={...row,snapshotId:at+6500,pricingReceiptAt:at+400};
+  assert.equal(pricingStamp(later),at+400);
+  assert.equal(forwardMark(later).value,v.forward.value);
+  assert.equal(forwardMark({...later,pricingReceiptAt:undefined}),null);
+  for(const receipt of [at+4501,at-1,at+6501,at-122000,NaN])
+    assert.equal(forwardMark({...later,pricingReceiptAt:receipt}),null);
+  assert.equal(forwardMark({...later,chain:later.chain.map(n=>({...n,snapshotId:at}))}),null);
+  assert.equal(fixed((15.63+15.64)/2),'15.64');
+  assert.equal(fixed(-15.635),'-15.64');
+  assert.equal(fixed(15.634999),'15.63');
+  assert.equal(fixed(-.001),'0.00');
+}
 // Six quotes agree on a strike. A seventh disjoint range must still block the price.
 {
   const mixed=structuredClone(row);
@@ -378,7 +393,7 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   const el={},getElementById=k=>el[k]??={style:{}};
   let surface, activeRow=row;
   const render=vm.runInNewContext(program+';renderTopKpiStrip',{
-    document:{getElementById},currentRow:()=>activeRow,activeSymbol:row.symbol,DeskSurface:{display:()=>surface},
+    document:{getElementById},currentRow:()=>activeRow,activeSymbol:row.symbol,liveTimestamp:t=>typeof t==='number'?t:Date.parse(t),DeskSurface:{fixed,display:()=>surface},
     displayedClosingRisk:()=>({h10:10,h30:12}),enrichItemWithBlack76(){},
     observedSpread:(iv,h)=>iv==null?null:iv-h,
     formatLiveNumber:(n,d,u='')=>n==null?'—':n.toFixed(d)+u,formatIv:n=>n==null?'—':n.toFixed(2)+'%'
@@ -391,6 +406,7 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.equal(el.buyerPut.textContent,'10,050');
   assert.equal(el.buyerPutDelta.textContent,'−0.5053');
   assert.equal(el.buyerTime.textContent,'10:00:10 IST');
+  assert.equal(el.buyerTime.hidden,true);
   assert.match(el.buyerTime.title,/Closest to .Δ. 0\.50/);
   assert.equal(el.optionsQuality.textContent,'Indicative');
   assert.equal(el.vrpBasis.textContent,'Spot');
@@ -398,6 +414,7 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   surface=display(example,at+60001);
   render();
   assert.equal(el.buyerTime.textContent,'Last 10:00:10 IST');
+  assert.equal(el.buyerTime.hidden,false);
   assert.equal(el.optionsQuality.textContent,'Last');
   example.chain[4].uCallDelta=example.chain[5].uCallDelta=.6001;
   surface=display(example,at+500);
@@ -421,7 +438,7 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   activeRow={...row,chainSpot:10012.45,spot:10023.78};
   render();
   assert.equal(el.kpiSpotPrice.textContent,'10,012.45');
-  assert.equal(el.kpiSpot.textContent,'10,023.78');
+  assert.equal(el.kpiSpot,undefined,'Only one spot price belongs in the header');
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   activeRow=row;
   surface=display(conflicting(row),at+500);
@@ -551,7 +568,7 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   const key=d=>[r.symbol,r.expiry,d].join('|');
   const history=new Map([[key(days[1]),old]]);
   const graph=api.plot(r,r.symbol,view,opts,history,'Test');
-  assert.equal(graph.data.datasets[0].label,'Actual IV');
+  assert.equal(graph.data.datasets[0].label,'Current IV');
   assert.equal(graph.data.datasets.length,1);
   // Exercise chart label separation, including a deliberately absent wing.
   graph.data.datasets.push({label:'Reference',data:old.values});
@@ -759,17 +776,21 @@ assert.equal(display({...row,chain:openInterest.map((n,i)=>i===5?{...n,pOi:null}
   assert.deepEqual([...tie.progress],[9,9,0,9,9]);
   assert.match(tie.caption,/Upstox median pending/);
   const early=desk(nine);
-  assert.equal(early.data.datasets[1].label,'Upstox paired median');
+  assert.equal(early.baseline.label,'Upstox paired median');
+  assert.equal(early.data.datasets[1].label,'Typical shape');
+  assert.match(early.baseline.shortNote,/20 paired closes · .* DTE/);
+  assert(!early.baseline.shortNote.includes('unknown'));
+  assert.match(early.baseline.caption,/unknown/);
   assert.deepEqual([...early.progress],[9,20,0,20,9]);
   assert.deepEqual([...early.data.datasets[1].data],[null,17,16,15,null]);
   const own=desk(observations.slice(0,10));
-  assert.equal(own.data.datasets[1].label,'Nubra paired median');
+  assert.equal(own.baseline.label,'Nubra paired median');
   assert.deepEqual([...own.data.datasets[1].data],[null,17,16,15,null]);
   assert.deepEqual([...own.data.datasets[0].data],[...early.data.datasets[0].data]);
   assert.equal(api.plot(r,r.symbol,view,opts,native(nine),'Nubra',mapOf(nine)).data.datasets.length,1);
   assert.equal(api.plot(r,r.symbol,{...view,stale:true},opts,native(nine),'Nubra',mapOf(observations)).baseline,null);
   const chart=api.plot(r,r.symbol,view,opts,mapOf([fallback,...observations]),broker);
-  assert.match(chart.data.datasets[1].label,/median/);
+  assert.match(chart.data.datasets[1].label,/Typical shape/);
   assert.deepEqual([...chart.data.datasets[1].data],[null,17,16,15,null]);
   assert.equal(chart.data.datasets[0].data[2],chart.data.datasets[1].data[2]);
   assert.equal(chart.opts.plugins.tooltip.callbacks.afterLabel({datasetIndex:1,dataIndex:1}),'Derived from 20 paired closes');

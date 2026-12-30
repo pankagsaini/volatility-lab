@@ -48,6 +48,14 @@ const ExpiryChain = (() => {
     return !!match && match[0]===symbol && match[1]===expiry && match[2]===strike && match[3]===side;
   }
 
+  // Unpriced legs sometimes contain sentinel Greeks, including a unit
+  // delta. Suppress only the sentinel pattern when rendering the tables.
+  function shownGreeks(iv,theta,delta,gamma) {
+    if (!positive(iv) && !theta && !gamma && (!delta || Math.abs(delta)===1))
+      return [null,null,null];
+    return [theta,delta,gamma].map(field);
+  }
+
   function legValues(option) {
     const g = option?.option_greeks || {}, md = option?.chain_market_data || option?.market_data || {};
     return [positive(g.iv) ? g.iv : null, positive(md.ltp) ? md.ltp : null,
@@ -322,8 +330,6 @@ const ExpiryChain = (() => {
         const identified = !['Missing leg','Duplicate leg'].includes(issue);
         const observed = identified && positive(iv);
         const greeks = [n['broker'+label+'Theta'], n['u'+label+'Delta'], n['broker'+label+'Gamma']];
-        // Some unpriced legs carry a full all-zero placeholder triple.
-        const blank = !observed && greeks.every(v => v === 0);
         const stamp = n[p+'TradeAt'];
         const trade = /^\d{10}$/.test(String(stamp)) ? Number(stamp)*1000 : quoteTime(stamp);
         const asOf = quoteTime(n.snapshotId ?? item.snapshotId);
@@ -333,7 +339,7 @@ const ExpiryChain = (() => {
         row[side+'Flag'] = observed && (issue || n[p+'Wide']) ? issue || 'Wide spread' : '';
         row[side] = [observed ? iv : null, dated ? price : null,
           Number.isFinite(oi) && oi >= 0 && identified ? Math.round(oi*1000) : null,
-          ...greeks.map(v => identified && !blank ? field(v) : null)];
+          ...shownGreeks(iv,...greeks).map(v => identified ? v : null)];
         row[side+'Note'] = issue || (positive(price) ? [
           dated ? '' : 'undated', n[p+'Wide'] ? 'wide' : ''
         ].filter(Boolean).join(' · ') : '');
@@ -341,12 +347,22 @@ const ExpiryChain = (() => {
       }
       return row;
     }).sort((a,b) => a.k-b.k);
-    return {atm,rows};
+    return {atm,rows,symbol:item.symbol,expiry:item.expiry};
   }
 
   function createTable(doc, prefix) {
     const el = id => doc.getElementById(id);
-    let current;
+    let current, viewportKey, contract;
+    function focusAtm(snap) {
+      const key=snap && [contract,width.value].join('/');
+      if (viewportKey===key) return;
+      const wrap=table.parentElement, atm=body.querySelector?.('.atm-row');
+      if (!snap) { viewportKey=null; return; }
+      if (!atm || !wrap?.clientHeight) return;
+      viewportKey=key;
+      const box=atm.getBoundingClientRect(), head=table.tHead?.offsetHeight || 0;
+      wrap.scrollTop+=box.top-wrap.getBoundingClientRect().top+(box.height-wrap.clientHeight-head)/2;
+    }
     let order = 'strike', ascending = true;
     const width = el(prefix+'Width'), table = el(prefix+'Table');
     const body = table.tBodies[0];
@@ -380,7 +396,11 @@ const ExpiryChain = (() => {
         th.textContent = row.k.toLocaleString('en-IN') + (row.k === snap.atm ? ' ATM' : '');
         if (row.k === snap.atm) tr.className = 'atm-row';
         tr.appendChild(th);
-        for (const side of ['call','put']) row[side].forEach((v,i) => {
+        const values=side=>{
+          const raw=row[side];
+          return [...raw.slice(0,3),...shownGreeks(raw[0],...raw.slice(3))];
+        };
+        for (const side of ['call','put']) values(side).forEach((v,i) => {
           const td = doc.createElement('td');
           td.className = side;
           td.textContent = '—';
@@ -403,8 +423,13 @@ const ExpiryChain = (() => {
         fragment.appendChild(tr);
       }
       body.replaceChildren(fragment);
+      focusAtm(snap);
     }
-    return {show(snap) { if (snap !== current) render(snap); }, clear() { render(null); }};
+    return {show(snap, key=[snap?.symbol,snap?.expiry].join('/')) {
+      if (snap===current && contract===key) return;
+      contract=key;
+      render(snap);
+    }, clear() { render(null); }};
   }
 
   function createDesk(doc, ChartClass, now = Date.now) {
@@ -424,7 +449,7 @@ const ExpiryChain = (() => {
       if (state.failed) el('expiryIvCoverage').textContent += ' · Earlier captures unavailable';
       el('expiryChainTime').textContent = snap ? 'Chain ' + ist(snap.at) + ' IST' +
         (time-snap.at > 120000 || time>=range.end ? ' · Last recorded capture' : '') : 'Awaiting expiry-session chain.';
-      chainTable.show(snap);
+      chainTable.show(snap,range.key);
       if (!ChartClass) return;
       const data = {datasets:[{label:symbol+' ATM IV (%)',data:points,borderColor:'#38bdf8',borderWidth:2,
         pointRadius:2,pointHoverRadius:4,spanGaps:false,tension:0}]};
@@ -446,7 +471,7 @@ const ExpiryChain = (() => {
             y:{ticks:{color:'#cbd5e1'},title:{display:true,color:'#cbd5e1',text:'ATM IV (%)'}}},
           plugins:{legend:{display:false},tooltip:{callbacks:{
             title:items => items.length ? ist(items[0].raw.at)+' IST' : '',
-            label:ctx => ctx.raw.y.toFixed(2)+'% · ATM '+ctx.raw.k.toLocaleString('en-IN')
+            label:ctx => DeskSurface.fixed(ctx.raw.y)+'% · ATM '+ctx.raw.k.toLocaleString('en-IN')
           }}}
         }});
       }
@@ -546,10 +571,10 @@ const PositionStudy = (() => {
     if (!row?.chain?.length || row.eod || row.catalogueOnly || !supported.includes(row.symbol))
       fail('Waiting for a dated Upstox snapshot.');
     const {symbol,expiry,lotSize:lot,rate} = row;
-    const at=instant(row.greeksAt), stamp=instant(row.snapshotId);
+    const at=instant(row.greeksAt), stamp=instant(row.snapshotId), receipt=DeskSurface.pricingStamp(row);
     const session=TradingSessions.expirySession(expiry,symbol,row.exchangeWindow);
     const end=session?.end, close=DeskSurface.closeWindow(row,now);
-    if (!finite(at) || !finite(stamp) || at>stamp || stamp>now || stamp-at>5000 ||
+    if (!finite(at) || !finite(stamp) || !finite(receipt) || at>receipt || stamp>now || receipt-at>5000 ||
         at!==instant(row.ivCapturedAt) || ist(at).slice(0,10)!==row.sessionDate ||
         (close ? !close.eligible : now-at>=60000)) fail('Waiting for a fresh or verified closing snapshot.');
     const hours=TradingSessions.session(row.sessionDate);
@@ -577,7 +602,7 @@ const PositionStudy = (() => {
       const sizes=[node[side+'BidQty'],node[side+'AskQty']];
       const size=sizes.every(Number.isSafeInteger) ? Math.min(...sizes) : 0;
       if (node[side+'BookSource']!=='Upstox /v2/market-quote/quotes' ||
-          !finite(book) || book>stamp || stamp-book>5000 || !(pos(bid)&&pos(ask)&&ask>bid) ||
+          !finite(book) || book>receipt || receipt-book>5000 || !(pos(bid)&&pos(ask)&&ask>bid) ||
           200*(ask-bid)/(ask+bid)>=3 || size<lot*Math.abs(qty))
         quoteIssue='Need synchronized, two-sided depth for every lot and spreads below 3%.';
       return {k,side,qty,key:id,iv,bid,ask,book,size,delta:node['u'+label+'Delta'],
@@ -761,8 +786,8 @@ const PositionPanel = (() => {
           <button type="button" data-act="clear" hidden>Clear entry</button>
         </div>
         <p class="ps-warning" role="status"></p>
-        <div class="ps-stats"></div>
         <div class="ps-quote"></div>
+        <div class="ps-stats"></div>
         <div class="ps-plan" hidden>
           <div class="ps-line"><strong>Exit scenario</strong><span>Black-76 · IST</span></div>
           <div class="ps-inputs">
@@ -774,8 +799,11 @@ const PositionPanel = (() => {
           </div>
           <div class="ps-outcome" aria-live="polite"></div>
           <div class="ps-change"></div>
-          <p class="ps-note">Quotes only · Buy at ask, sell at bid. Scenario uses the entry half-spread again on exit, zero at settlement. Include fees and extra slippage in total costs. No orders.</p>
-          <p class="ps-note">Save one entry per expiry on this browser and site. Reopen the same expiry for the latest comparison. No missing quotes are filled.</p>
+          <p class="ps-note">Buy at ask · Sell at bid · Include fees and slippage. No orders.</p>
+          <details class="ps-method"><summary>Exit assumptions &amp; saved entries</summary>
+            <p class="ps-note">Exit uses the entry half-spread, zero at settlement.</p>
+            <p class="ps-note">Save one entry per expiry on this browser and site. Reopen the same expiry for the latest comparison. No missing quotes are filled.</p>
+          </details>
         </div>
       </div>`;
     const el=q=>host.querySelector(q), control=n=>el('[name="'+n+'"]'), act=n=>el('[data-act="'+n+'"]');
@@ -841,8 +869,8 @@ const PositionPanel = (() => {
         const r=P.scenarios(anchor,black,{at,fees,move:num('move'),iv:num('iv'),shift:draft.mode==='shift'});
         const roots=(vs,suffix,format)=>vs.length?vs.map(x=>format(x,2)+suffix).join(' / '):'None found';
         const loss=P.maxLoss(anchor,fees);
-        box.innerHTML='<div class="ps-summary">'+tile('Scenario P&amp;L',money(r.rupees))+tile('Net points',signed(r.net))+
-          tile('Max expiry loss',loss===Infinity?'Unlimited':money(loss))+'</div>'+
+        box.innerHTML='<div class="ps-summary">'+tile('Estimated P&amp;L',money(r.rupees))+
+          tile('Max expiry loss',loss===Infinity?'Unlimited':money(loss))+tile('Net points',signed(r.net))+'</div>'+
           line('Exit forward · '+time(at).slice(0,16),fmt(r.f))+
           (expires?'':line('Break-even flat IV',roots(r.ivRoots,'%',fmt)))+
           line('Break-even move',roots(r.moves,' pts',signed))+
@@ -874,7 +902,7 @@ const PositionPanel = (() => {
           timer=setTimeout(render,Math.max(1,(mark.oldest??mark.at)+60000-Date.now()));
         mark.legs.forEach((l,i)=>{
           const info='IV '+(l.iv>0?fmt(l.iv)+'%':'—')+'   ·   Bid '+(l.bid>0?fmt(l.bid):'—')+'   Ask '+(l.ask>0?fmt(l.ask):'—')+
-            '   ·   Δ '+fmt(l.delta,4)+'   Γ '+fmt(l.gamma,5)+'   Θ '+fmt(l.theta)+'   Vega '+fmt(l.vega);
+            (P.greeks([l]) ? '   ·   Δ '+fmt(l.delta,4)+'   Γ '+fmt(l.gamma,5)+'   Θ '+fmt(l.theta)+'   Vega '+fmt(l.vega) : ' · Greeks unavailable');
           text('[data-leg="'+i+'"] small',info);
         });
         const g=P.greeks(mark.legs);

@@ -37,6 +37,13 @@ assert.equal(route(new Request('https://example.com/v1/NIFTY',{method:'POST'})),
 for(const [group,names] of Object.entries(reader.groups)){
   const rows=names.map(row);
   const doc=reader.combine(group,rows,spec,slot+1000);
+  const staggered=structuredClone(rows);
+  staggered.at(-1).quotes.retrieved_at=time(6100);
+  const mixed=reader.combine(group,staggered,spec,slot+6500);
+  const batchQuotes=mixed.records.find(r=>r.label==='quotes');
+  assert.equal(mixed.retrieved_at,time(6100));
+  assert.equal(batchQuotes.receivedBySymbol[names[0]],rows[0].quotes.retrieved_at);
+  assert.equal(batchQuotes.receivedBySymbol[names.at(-1)],time(6100));
   assert.equal(doc.capture_source,'Cloudflare');
   assert.equal(doc.records.length,names.length+1);
   const partial=structuredClone(spec);
