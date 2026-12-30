@@ -50,6 +50,38 @@ const slot=Date.parse('2026-12-18T09:20:00+05:30');
       assert.equal(pauses,Number(['boundary','late','permanent'].includes(mode)));
       assert.equal(calls,(1+pauses)*count);
     }
+    if(group==='secondary') for(const mode of ['verified','put only','both','slot','expiry','strike','ids','mask','no book',
+        'no other pair','volume','ltp','incomplete','other index','repeated ID','stale book']) {
+      const proof={slot,expiry,strike:100,keys:['NSE_FO|1','NSE_FO|2'],missing:[true,false]};
+      if(mode==='slot')proof.slot-=60000;
+      if(mode==='expiry')proof.expiry='2027-01-25';
+      if(mode==='strike')proof.strike=150;
+      if(mode==='ids')proof.keys[0]='NSE_FO|11';
+      if(mode==='mask'||mode==='put only')proof.missing.reverse();
+      if(mode==='both')proof.missing[1]=true;
+      const read=serve(row=>{
+        const leg=(id,iv)=>({instrument_key:'NSE_FO|'+id,option_greeks:{iv}});
+        const data=row.records[0].data;
+        Object.assign(data[0],{strike_price:100,underlying_spot_price:100,call_options:leg(1,14),put_options:leg(2,15)});
+        if(row.symbol!=='FINNIFTY'){
+          if(mode==='other index'&&row.symbol==='MIDCPNIFTY')data[0].put_options.option_greeks.iv=0;
+          return;
+        }
+        if(mode!=='put only')data[0].call_options.option_greeks.iv=0;
+        data[0].call_options.market_data={ltp:mode==='ltp'?13:0,volume:mode==='volume'?60:mode==='incomplete'?null:0};
+        if(mode!=='no book')data[0].put_options.market_data={bid_price:11,ask_price:12,bid_qty:60,ask_qty:60,
+          quote_timestamp:view(slot+(mode==='stale book'?-7000:1000)),quote_source:'Upstox /v2/market-quote/quotes'};
+        if(mode==='both'||mode==='put only'){
+          data[0].put_options.option_greeks.iv=0;
+          Object.assign(data[0].put_options.market_data,{volume:0,ltp:0});
+        }
+        data.push({...data[0],strike_price:150,call_options:leg(mode==='repeated ID'?1:3,mode==='no other pair'?0:15),
+          put_options:leg(4,14)});
+      });
+      const r=checkGroup(group,{...context,noTrade:proof,verifyPairs:true},read,()=>slot+55000);
+      if(['verified','put only','both'].includes(mode))assert.equal(await r,'untraded');
+      else await assert.rejects(r,/IV/,mode);
+    }
     for(const mode of ['recovered','repeated','rollback','invalid','far','aborted','tooSlow']){
       let calls=0,waits=0,now=slot+55000;
       const count=group==='primary'?2:3;
