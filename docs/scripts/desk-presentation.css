@@ -338,7 +338,6 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 #expiryComparisonTable .term-note { font-family:var(--font-sans); font-weight:500; color:#abbbcf }
 #regimeRankTableBody td:nth-child(3) { color:#d3c4ff; background:rgba(181,162,238,.06) }
 #regimeRankTableBody td:first-child { font-weight:600; font-family:var(--font-sans) }
-#regimeRankTableBody td:nth-child(7) { color:#b6c6d9 }
 
 /* Shared chart headings and quote annotations. */
 .plot-heading {
@@ -466,11 +465,10 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 
 /* Keep complete columns in view on phones. The first column stays pinned. */
 @media (max-width: 540px) {
-  #distributionPanel table { width:175%; min-width:0; table-layout:fixed }
+  #distributionPanel table { table-layout:fixed }
   #expiryComparisonTable.merged-term { width:calc(700% / 3); min-width:0; table-layout:fixed }
   #expiryComparisonTable.merged-term th:nth-child(n) { width:auto }
   #expiryComparisonTable.merged-term td:nth-child(n+4) { white-space:normal; overflow-wrap:normal }
-  #distributionPanel:has(#distributionDetails[open]) > div:first-child > span:first-child::after,
   #termComparison:has(#termDetails[open]) #expiryComparisonHeading::after { content:' ↔'; color:#8ba5c1; font-weight:400 }
   #panel-regime #distributionPanel tr > :is(th,td) { padding-inline:5px!important }
   #panel-regime #distributionPanel td:not(:first-child) { white-space:normal }
@@ -538,11 +536,8 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 .ps-change .ps-line strong {color:#e9f4ff}
 
 /* Keep the comparison in the first view, with full evidence on demand. */
-#distributionDetails { padding:0 12px 8px; font-size:12px; color:#abbbcf }
-#distributionDetails summary,.ps-method summary { width:fit-content; color:#85ccfc; cursor:pointer; padding-block:6px }
-#regimeSampleDetail { margin-top:5px; line-height:1.55 }
-#distributionDetails:not([open]) ~ table { width:100%; min-width:0 }
-#distributionDetails:not([open]) ~ table tr > :is(:nth-child(4),:nth-child(6),:nth-child(7)) { display:none }
+.ps-method summary { width:fit-content; color:#85ccfc; cursor:pointer; padding-block:6px }
+#distributionPanel table { width:100%; min-width:0 }
 #positionSmile { margin:14px 0; background:#101c2b }
 #skewSummary thead { flex-basis:142px }
 #buyerTime[hidden] { display:none }
@@ -557,9 +552,8 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
   #termDetails:not([open]) ~ div #expiryComparisonTable th:first-child { width:29% }
   #termDetails:not([open]) ~ div #expiryComparisonTable .term-note { overflow-wrap:anywhere }
   #termDetails:not([open]) ~ div #expiryComparisonTable .expiry-link { font-size:clamp(11px,3vw,13px) }
-  #distributionDetails:not([open]) ~ table tr > * { white-space:normal; overflow-wrap:anywhere }
-  #regimeSample { padding-bottom:0 }
-  #distributionDetails summary,.ps-method summary { line-height:32px }
+  #distributionPanel table tr > * { white-space:normal; overflow-wrap:anywhere }
+  .ps-method summary { line-height:32px }
   :is(#expiryChainControls,#smileChainControls) .all-columns { display:inline-flex; gap:5px }
   :is(#expiryChainPanel,#smileChainPanel):has(.all-columns input:not(:checked)) table {
     width:100%; min-width:0; white-space:normal; font-size:12px;
