@@ -53,6 +53,21 @@ const DeskSurface = (() => {
   }
 
   const maxLag=r=>r.streamQuality?3000:5000;
+  // The envelope identifies the batch. Its last expiry can arrive seconds
+  // after this expiry's chain and its own index quote were both in hand.
+  function pricingStamp(row) {
+    const batch=ms(row.snapshotId);
+    if (row.streamQuality || row.pricingReceiptAt===undefined) return batch;
+    const local=ms(row.pricingReceiptAt);
+    return same([local],batch,120000) && day(local)===day(batch) ? local : NaN;
+  }
+
+  // Decimal half-up for display only, including the mean of two broker IVs.
+  function fixed(value,digits=2) {
+    const scale=10**digits, n=Math.abs(value);
+    const result=Math.round((n+Number.EPSILON*n)*scale)/scale;
+    return (value<0 && result ? '-' : '')+result.toFixed(digits);
+  }
   function signalTimes(r) {
     const times=[ms(r.spotQuoteAt),ms(r.ivCapturedAt)];
     if (r.greeksAt!=null) times.push(ms(r.greeksAt));
@@ -64,14 +79,14 @@ const DeskSurface = (() => {
     return n.cKey && n.pKey && n.cKey!==n.pKey &&
       (n.snapshotId==null || ms(n.snapshotId)===ms(r.snapshotId)) &&
       (r.streamQuality || (n.cBookSource===fullQuote && n.pBookSource===fullQuote)) &&
-      same([ms(n.cQuoteAt),ms(n.pQuoteAt)],ms(r.snapshotId),maxLag(r)) &&
+      same([ms(n.cQuoteAt),ms(n.pQuoteAt)],pricingStamp(r),maxLag(r)) &&
       book(n,'c',r.lotSize,3) && book(n,'p',r.lotSize,3);
   }
 
   // Price the selected expiry only. The normalizer validates the underlying,
   // expiry, strike and unique leg IDs before assigning event times and depth.
   function forward(r,grid) {
-    const stamp=ms(r.snapshotId), lag=maxLag(r);
+    const stamp=pricingStamp(r), lag=maxLag(r);
     if (r.eod || r.closeLabel || r.catalogueOnly || !positive(r.spot) || !same(signalTimes(r),stamp,lag) ||
         day(stamp)!==r.sessionDate) return {reason:'Missing or stale capture'};
     if ((r.catalogueDay!=null && r.catalogueDay!==r.sessionDate) ||
@@ -262,9 +277,9 @@ const DeskSurface = (() => {
   // Live status additionally requires every contributing event clock,
   // including the recorded spot pair when a forward selects another strike.
   function aligned(row,grid,selected,forward,now) {
-    const stamp=ms(row.snapshotId), times=signalTimes(row);
+    const stamp=pricingStamp(row), times=signalTimes(row);
     if (!positive(row.spot) || row.atmEvidence!==true || !Number.isFinite(stamp) ||
-        stamp>now || day(stamp)!==row.sessionDate) return false;
+        ms(row.snapshotId)>now || day(stamp)!==row.sessionDate) return false;
     for (const strike of new Set([row.atm,selected])) {
       const node=grid.find(n=>n.k===strike);
       if (!center(row,{node})) return false;
@@ -456,7 +471,10 @@ const DeskSurface = (() => {
     const centers=closes.slice(0,20);
     samples.unshift('ATM '+centers.length+' closes · '+coverage(centers,[2]));
     const range=lo===hi?String(lo):lo+'–'+hi;
-    return {mean,counts,broker,metrics,label:broker+' paired median',adjusted:true,
+    const sizes=[counts[0],counts[1]].filter(n=>n>=10);
+    const low=Math.min(...sizes), high=Math.max(...sizes);
+    const shortNote=(low===high?low:low+'–'+high)+' paired closes · '+range+' DTE';
+    return {mean,counts,broker,metrics,shortNote,label:broker+' paired median',adjusted:true,
       caption:['Curve from paired skew and BF medians','Spot ATM',range+' calendar DTE',...samples].join(' · ')};
   }
 
@@ -552,7 +570,7 @@ const DeskSurface = (() => {
         if (!chart.isDatasetVisible(j) || !positive(ds.data[i])) return;
         const p=chart.getDatasetMeta(j).data[i];
         if (p && !p.skip && Number.isFinite(p.x) && Number.isFinite(p.y))
-          points.push({x:p.x,y:p.y,text:ds.data[i].toFixed(2)+'%',color:ds.borderColor});
+          points.push({x:p.x,y:p.y,text:fixed(ds.data[i])+'%',color:ds.borderColor});
       });
       // The adjusted reference is anchored to today's ATM. Draw it once.
       if (i===2 && points.length===2 && data.datasets[0].data[i]===data.datasets[1].data[i]) points.pop();
@@ -731,8 +749,8 @@ const DeskSurface = (() => {
     const actual=skewMetrics(view?.marks.map(m=>m?.iv??null));
     const ref=result?.metrics || [];
     const fmt=(n,unit,sign=false)=>!Number.isFinite(n)?'—':
-      (sign && n>=.005?'+':'')+(Math.abs(n)<.005?0:n).toFixed(2)+unit;
-    document.getElementById('skewColumn').textContent=isMedian?'Median':result?.label?.split(' · ').pop() || 'Reference';
+      (sign && n>=.005?'+':'')+fixed(n)+unit;
+    document.getElementById('skewColumn').textContent=isMedian?'Historical median':result?.label?.split(' · ').pop() || 'Reference';
     document.getElementById('skewNote').textContent=[
       !isMedian && actualBroker==='Nubra' && 'Nubra − Upstox',
       !isMedian && (view?.source==='Future'||view?.source==='Parity') && 'Forward vs spot ATM',
@@ -752,11 +770,11 @@ const DeskSurface = (() => {
       timeComparison(r,symbol,view,broker==='Upstox'?history:upstox,period);
     const baseline=result?.mean ? result : null;
     const blue='#65d9ff', gold='#ffbf59';
-    const datasets=[{label:period==='median'?'Actual IV':broker+' IV',data:view.marks.map(m=>m?.iv??null),borderColor:blue,
+    const datasets=[{label:period==='median'?'Current IV':broker+' IV',data:view.marks.map(m=>m?.iv??null),borderColor:blue,
       pointBackgroundColor:view.marks.map(m=>m?.flag?'#0c1322':blue),
       pointBorderColor:blue,pointBorderWidth:2,pointRadius:4,order:0,
       borderWidth:2.5,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true}];
-    if (baseline) datasets.push({label:baseline.label,data:baseline.mean,
+    if (baseline) datasets.push({label:period==='median'?'Typical shape':baseline.label,data:baseline.mean,
       borderColor:gold,pointBackgroundColor:gold,pointStyle:'rectRot',pointRadius:4,order:1,
       borderDash:[6,4],borderWidth:2,spanGaps:false,cubicInterpolationMode:'monotone',hidePointValues:true});
     opts.plugins.legend.display=true;
@@ -777,7 +795,7 @@ const DeskSurface = (() => {
         if (baseline.raw) {
           const n=baseline.raw[it.dataIndex];
           const q=baseline.quality?.[it.dataIndex];
-          return [timeLabel(baseline.at)+' IST',baseline.adjusted && positive(n) && 'raw '+n.toFixed(2)+'%',
+          return [timeLabel(baseline.at)+' IST',baseline.adjusted && positive(n) && 'raw '+fixed(n)+'%',
             q?.interpolated && 'Interpolated',q?.indicative && 'Indicative',
             period==='close' && !q && positive(n) && 'Quality unknown'].filter(Boolean).join(' · ');
         }
@@ -803,6 +821,6 @@ const DeskSurface = (() => {
     // an estimated parity price when the strike itself is unambiguous.
     return f.estimated ? anchor(r,grid,f).forward : f;
   }
-  return {reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,validPair,display,closeWindow,
+  return {pricingStamp,fixed,reading,labels,typical,plot,upstoxHistory,drawValues,drawAnchor,forwardMark,validPair,display,closeWindow,
     parseMinutes,loadMinutes,skewMetrics,timeComparison,showChanges,smileView,validEvent,legQuality,closeQuality};
 })();

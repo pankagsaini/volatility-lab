@@ -125,19 +125,19 @@ assert.match(quality({cBid:90,cLtp:103}),/Wide spread >3% · LTP outside book/);
 assert.match(quality({pSmileIssue:'Outside book',pTradeAt:null}),/LTP time unverified/);
 
 const elements={};
-const display=new Function('OptionsCharts','state','elements','Date',
+const display=new Function('OptionsCharts','state','elements','Date','fixed',
   ['escapeHtml','shortDeskDate','formatLiveNumber','chartNumber','formatIv','fmtIstClockMin','istDayAndMinute',
     'liveTimestamp','comparisonDay','displayExpiryDays','forwardInterval','termNote','termForwardMark','renderTab2Term'].map(inline).join('\n')+`
   const window={innerWidth:390,VL_PUBLIC_STATE:state},activeSymbol='NIFTY',eod=null;
   const document={getElementById:id=>elements[id]??={}};
-  const DeskSurface={display:r=>({strike:r.atm,raw:r.brokerAtmIv,forward:r.forward}),forwardMark:r=>r.verified};
+  const DeskSurface={fixed,display:r=>({strike:r.atm,raw:r.brokerAtmIv,forward:r.forward}),forwardMark:r=>r.verified};
   const currentRow=()=>rows[0],researchExpiries=()=>rows,snapshotRow=r=>r;
   const displayedClosingRisk=()=>({}), observedSpread=()=>null;
   const chartOpts=()=>({scales:{x:{ticks:{}},y:{}},plugins:{tooltip:{}}}),updateOrCreateChart=()=>null;
   const missingAtmIv=()=>'IV pair unavailable';
   let termChart,rows;
   return {mark:termForwardMark,render(items){rows=items;renderTab2Term();return elements.expiryComparisonBody.innerHTML;}};`
-)(charts,state,elements,class extends Date {static now(){return currentTime;}});
+)(charts,state,elements,class extends Date {static now(){return currentTime;}},new Function(script("desk-surface")+";return DeskSurface.fixed")());
 const rows=expires.map((expiry,i)=>({expiry,ivCapturedAt:captured,sessionDate:asOf,snapshotId:captured,
   atm:node.k,chain:[{...node}],brokerAtmIv:[9.93,11.22,11.845][i],dte:[6,13,20][i]-.010852083333333}));
 const table=()=>Array.from(display.render(rows).matchAll(/<tr[^>]*>(.*?)<\/tr>/g),

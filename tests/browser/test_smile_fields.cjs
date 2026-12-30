@@ -30,3 +30,10 @@ assert.deepEqual([...view({uCallIv:null,cSmileIssue:'No trade'}).call],[null,nul
 assert.deepEqual([...view({uPutDelta:0,brokerPutGamma:0,brokerPutTheta:0}).put],Array(6).fill(null));
 assert.equal(view({pClose:11,closePutIv:12}).put[1],null);
 assert.equal(smileSnapshot({atm:101,chain:[node]}),null);
+
+for (const delta of [1,-1,0]) {
+  const fields={uCallIv:0,uCallDelta:delta,brokerCallTheta:0,brokerCallGamma:0};
+  assert.deepEqual([...view(fields).call.slice(3)],[null,null,null]);
+  assert.deepEqual([...view({...fields,uCallIv:14}).call.slice(3)],[0,delta,0]);
+  assert.equal(fields.uCallDelta,delta);
+}

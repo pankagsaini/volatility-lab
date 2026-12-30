@@ -107,3 +107,14 @@ const weekly=mark(week);
 assert.equal(weekly.source,'Parity');near(weekly.f,25300);
 console.log('Five-index positions, held contracts, holiday clock, IV and move roots, spreads and P&L passed.');
 module.exports={fixture,indices};
+
+for (const symbol of indices) {
+  const local=fixture(symbol);
+  const batch={...local,snapshotId:local.snapshotId+6000,pricingReceiptAt:local.snapshotId};
+  assert.equal(mark(batch).f,mark(local).f);
+  assert(mark(batch).f>0);
+  assert.throws(()=>mark({...batch,pricingReceiptAt:local.greeksAt+5001}),/fresh/);
+  const late=structuredClone(batch);
+  late.chain[1].cQuoteAt=late.pricingReceiptAt-5001;
+  assert.match(mark(late).reason,/synchronized/);
+}

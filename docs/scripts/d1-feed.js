@@ -35,6 +35,7 @@ const D1Feed = (() => {
     const inside = ms=>Number.isFinite(ms) && ms>=slot && ms<slot+60000 && ms<=now;
     check(rows.length===names.length && Number.isSafeInteger(slot) && slot%60000===0 &&
       day===iso(slot+19800000).slice(0,10));
+    const receivedBySymbol={};
     let quoteAt=0, captured=0, start=Infinity, end=0;
     for(const [i,row] of rows.entries()){
       const s=names[i], exchange=s==='SENSEX'?'BFO':'NFO',w=row.session;
@@ -60,6 +61,7 @@ const D1Feed = (() => {
       check(inside(at) && spot?.last_price>0 && spot.instrument_token===keys[s] && inside(stamp(spot.timestamp)) &&
         stamp(spot.timestamp)<=at);
       quoteAt=Math.max(quoteAt,at);
+      receivedBySymbol[s]=iso(at);
       for(const [key,q] of Object.entries(row.quotes.data)){
         check(q.instrument_token===key && inside(stamp(q.timestamp)) && stamp(q.timestamp)<=at);
         if(!quotes[key] || stamp(q.timestamp)>stamp(quotes[key].timestamp)) quotes[key]=q;
@@ -107,7 +109,7 @@ const D1Feed = (() => {
     }
     captured=Math.max(captured,quoteAt);
     check(allowClosed ? slot===end : now-captured<=120000);
-    records.unshift({label:'quotes',data:quotes,retrieved_at:iso(quoteAt)});
+    records.unshift({label:'quotes',data:quotes,retrieved_at:iso(quoteAt),receivedBySymbol});
     const nfo=exchanges.NFO, midnight=Date.parse(day+'T00:00:00+05:30');
     const mins=w=>({startMins:(w.start-midnight)/60000,endMins:(w.end-midnight)/60000});
     const report={schema:1,provider:'Upstox',mode:'snapshot',day,status:'complete',capture_source:'Cloudflare',

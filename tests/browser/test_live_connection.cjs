@@ -83,7 +83,7 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
   clock.currentRow=()=>synced;
   clock.updateMarketClock(new Date(now+59000));
   assert.equal(elements.marketClockText.textContent,'Live quotes');
-  assert.match(elements.snapshotAsOf.textContent,/^Live · /);
+  assert.match(elements.snapshotAsOf.textContent,/^Captured · /);
   clock.updateMarketClock(new Date(now+60000));
   assert.match(elements.marketClockText.textContent,/quotes not live/);
   assert.match(elements.snapshotAsOf.textContent,/^Snapshot · /);
@@ -630,6 +630,19 @@ async function main() {
   assert.deepEqual(clone(web.REAL_HISTORICAL_1Y.NIFTY[0]), oldHistory);
   const previous = web.marketCatalog.NIFTY[0];
   assert.equal(previous.snapshotId, report.retrieved_at);
+  // A slow sibling must not change this contract's five-second pricing window.
+  {
+    const late=clone(report);
+    const chain=late.records.find(r=>r.label==='NIFTY|'+previous.expiry);
+    const quotes=late.records.find(r=>r.label==='quotes');
+    const original=quotes.retrieved_at;
+    quotes.receivedBySymbol={NIFTY:original};
+    quotes.retrieved_at=late.retrieved_at=new Date(Date.parse(late.retrieved_at)+6200).toISOString();
+    const item=web.normalizeLiveSnapshot(late).catalog.NIFTY[0];
+    assert.equal(item.snapshotId,late.retrieved_at);
+    assert.equal(item.pricingReceiptAt,Math.max(Date.parse(original),Date.parse(chain.retrieved_at)));
+    assert(item.pricingReceiptAt<Date.parse(item.snapshotId)-5000);
+  }
   assert.equal(previous.lotSize,null);
   assert.equal(previous.b76AtmIv,null,'No pricing from a book with unknown executable lot size');
   assert.equal(previous.brokerAtmIv, 20);
