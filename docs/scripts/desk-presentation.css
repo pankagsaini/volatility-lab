@@ -38,6 +38,23 @@ body:has(#panel-zerodte:not(.hidden), #workspaceOptions.no-research-expiry) .spo
 .kpi-card>:last-child:not(.text-lg){font-size:12px;margin-top:4px;line-height:1.45;color:#a5b6ca}
 #kpiSkew25,#kpiExpMove{font-size:clamp(16px,1.3vw,20px)}.kpi-card .text-rose-400{color:#f18a9a}.kpi-card .text-emerald-400{color:#78cfb0}
 #kpiForwardStrike{color:#80dfff}
+.buyer-heading,.buyer-leg{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 6px;font-variant-numeric:tabular-nums}
+.buyer-heading span{margin-left:auto;letter-spacing:0;font-size:11px;color:#a5b6ca}
+.buyer-leg{margin:5px 0;font-size:13px;color:#ceeaff}
+.buyer-leg strong{font-size:17px;letter-spacing:-.025em;color:#edf3fc}
+.buyer-leg span:first-child{width:18px;color:#80dfff;font-weight:600;font-size:12px}
+.buyer-leg span:last-child{margin-left:auto;font-family:var(--font-mono,monospace);font-size:12px}
+.atm-reference:not([hidden]){display:flex;align-items:baseline;flex-wrap:wrap;gap:1px 8px;margin-top:4px}
+.atm-reference .atm-heading{font-size:12px;color:#b2bfd0}
+.atm-reference .atm-quote{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.atm-reference .atm-level{margin-top:0;font-size:11px}
+.atm-reference .atm-quote span+span{font-size:12px}
+@media(max-width:640px){
+  .buyer-leg{gap:2px 4px}
+  .buyer-leg strong{font-size:16px}
+  .buyer-leg span:last-child,.buyer-heading span{font-size:11px}
+  .atm-reference .atm-quote{font-size:14px}
+}
 .atm-heading,.atm-quote{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 7px}
 .atm-heading span,.iv-basis{font-size:11px;letter-spacing:0;color:#a5b6ca}
 .atm-heading span{color:#fbbf24}

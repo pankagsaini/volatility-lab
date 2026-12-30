@@ -286,6 +286,70 @@ for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
   assert.equal(s.optionsAtm.iv,13);
   assert.equal(s.raw,null);
 }
+// Select each side from one chain, even if parity is ambiguous or a
+// monthly future is illiquid. Identical underlying, expiry and receipt.
+function buyerFixture(symbol='NIFTY') {
+  const sample=Object.assign(conflicting(row,20),{symbol,chainSpot:10005,cashSpot:10004,
+    catalogueDay:row.sessionDate,greeksAt:at,listedStrikes:row.chain.map(n=>n.k)});
+  for(const node of sample.chain) {
+    node.uCallDelta=null;node.uPutDelta=null;
+  }
+  Object.assign(sample.chain[4],{uCallDelta:.5599,uPutDelta:-.55});
+  Object.assign(sample.chain[5],{uCallDelta:.501,uPutDelta:-.55});
+  Object.assign(sample.chain[6],{uCallDelta:.55,uPutDelta:-.5053});
+  sample.chain[7].uPutDelta=-.5639;
+  return sample;
+}
+for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
+  const sample=buyerFixture(symbol), saved=JSON.stringify(sample);
+  const v=display(sample,at+500);
+  assert.equal(v.buyer.call.strike,9950);
+  assert.equal(v.buyer.put.strike,10100);
+  assert.equal(v.buyer.put.delta,-.5639);
+  assert.equal(v.referenceAtm.strike,10050);
+  assert(v.referenceAtm.rounded);
+  assert.equal(v.optionsAtm,null);
+  assert.equal(v.forward,null);
+  assert.equal(forwardMark(sample),null);
+  assert.equal(v.raw,16);
+  assert.equal(v.buyer.delayed,false);
+  assert.equal(display(sample,at+60000).buyer.delayed,true);
+  assert.equal(display(sample,at+60000).buyer.put.strike,10100);
+  assert.equal(display(sample,at-1).buyer,null);
+  assert.equal(JSON.stringify(sample),saved);
+  const noFuture=display({...sample,kind:'Monthly'},at+500);
+  assert.equal(noFuture.optionsAtm,null);
+  assert.equal(noFuture.buyer.call.strike,9950);
+  assert.equal(noFuture.buyer.put.strike,10100);
+}
+{
+  const sample=buyerFixture(), check=()=>display(sample,at+1000).buyer;
+  for(const change of [{chainSpot:null},{greeksAt:at-1000},{catalogueDay:'2026-12-17'},
+      {snapshotId:at-1},{atm:null},{catalogueOnly:true},{expiry:'2026-12-17'}])
+    assert.equal(display({...sample,...change},at+1000).buyer,null);
+  sample.chain[4].uCallIv=0;sample.chain[7].uPutIv=0;
+  sample.chain[5].uCallDelta=.50;sample.chain[6].uPutDelta=-.60;
+  assert.equal(check().call.strike,10000);
+  assert.equal(check().put.strike,10050);
+  sample.cashSpot=9999;
+  assert.equal(check().call,null,'Reject an OTM call even if the cash and chain spot straddle it');
+  sample.cashSpot=sample.chainSpot=10000;
+  assert.equal(check().call.strike,10000,'The exact ATM is eligible');
+  sample.chain[5].uPutDelta=null;
+  sample.chain[5].uCallDelta=.49999;sample.chain[6].uPutDelta=-.60001;
+  assert.equal(check().call,null);
+  assert.equal(check().put,null);
+  sample.chain[5].uCallDelta=.54;sample.chain[6].uPutDelta=-.52;
+  sample.chain[5].cKey=null;sample.chain[6].snapshotId=at-1;
+  assert.equal(check().call,null);
+  assert.equal(check().put,null);
+  sample.chain[5].cKey='c5';sample.chain[6].snapshotId=at;
+  sample.listedStrikes=sample.listedStrikes.filter(k=>k!==10050);
+  assert.equal(check().put,null);
+  assert.equal(check().call.strike,10000,'No requirement for the opposite leg');
+  sample.chain[4].uCallIv=15;sample.chain[4].uCallDelta=.56;
+  assert.equal(check().call.strike,10000,'Equal distances prefer the strike nearer spot');
+}
 // Exercise the actual strip with the same verified book before/after close.
 // A previous selection must never leave its forward strike on a stale quote.
 {
@@ -299,12 +363,35 @@ for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
     observedSpread:(iv,h)=>iv==null?null:iv-h,missingAtmIv:()=>'Missing',
     formatLiveNumber:(n,d,u='')=>n==null?'—':n.toFixed(d)+u,formatIv:n=>n==null?'—':n.toFixed(2)+'%'
   });
+  const example=buyerFixture();
+  surface=display(example,at+500);
+  render();
+  assert.equal(el.buyerCall.textContent,'9,950');
+  assert.equal(el.buyerCallDelta.textContent,'+0.5599');
+  assert.equal(el.buyerPut.textContent,'10,100');
+  assert.equal(el.buyerPutDelta.textContent,'−0.5639');
+  assert.equal(el.buyerTime.textContent,'10:00:10 IST');
+  assert.equal(el.optionsQuality.textContent,'Indicative');
+  assert.equal(el.vrpBasis.textContent,'Spot');
+  assert.match(el.kpiForwardSub.title,/range spans two strikes/);
+  surface=display(example,at+60001);
+  render();
+  assert.equal(el.buyerTime.textContent,'Last 10:00:10 IST');
+  assert.equal(el.optionsQuality.textContent,'Last');
+  example.chain[4].uCallDelta=example.chain[5].uCallDelta=.6001;
+  surface=display(example,at+500);
+  render();
+  assert.equal(el.buyerCall.textContent,'No match');
+  assert.equal(el.buyerCallDelta.textContent,'');
+  assert.equal(el.buyerPut.textContent,'10,100');
   surface=asClose(-162,closeMs-1);
   render();
   assert.equal(el.kpiForwardStrike.textContent,'10,050');
   assert.equal(el.kpiForwardIv.textContent,'13.00%');
   assert.equal(el.kpiSpotStrike.textContent,'10,000');
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  assert.equal(el.buyerCall.textContent,'—');
+  assert.equal(el.buyerPutDelta.textContent,'');
   assert.equal(el.vrpBasis.textContent,'Options');
   assert.equal(el.kpiVrpSpread.textContent,'+1.00 pp');
   assert.match(el.kpiForwardSub.textContent,/^Synthetic /);

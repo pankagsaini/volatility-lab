@@ -142,10 +142,10 @@ const server = http.createServer((request,response) => {
       assert((await page.locator('#regimeMainCanvas').boundingBox()).y < 700,'Chart must start in the first phone viewport');
       assert(await page.locator('#snapshotAsOf').isVisible());
       assert(await page.locator('.data-status-bar #kpiSpot').isVisible());
-      for(const id of ['kpiForwardStrike','kpiForwardSub','kpiSpotStrike','kpiAtmIv'])
+      for(const id of ['buyerCall','buyerPut','buyerTime','kpiSpotStrike','kpiAtmIv'])
         assert(await page.locator('#'+id).isVisible(),id+' must be available without expanding more metrics');
       assert.deepEqual(await page.locator('.atm-heading').evaluateAll(nodes=>
-        nodes.map(el=>el.firstChild.textContent.trim())),['Options ATM','Spot ATM']);
+        nodes.map(el=>el.firstChild.textContent.trim())),['Spot ATM','Options ATM']);
       assert(await page.locator('.atm-quote').evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth+1)));
       assert(!/pilot|last recorded/i.test(await page.locator('.data-status-bar').innerText()));
       assert(await page.locator('#regimeCoverage').isHidden());
@@ -181,7 +181,11 @@ const server = http.createServer((request,response) => {
       }),'The spot quote must not intercept the 44px touch target');
       await toggle.click({position:{x:20,y:2}});
       assert(await page.locator('#kpiExpMove').isVisible());
-      assert(await page.locator('#kpiForwardSub').isVisible());
+      assert(await page.locator('#buyerTime').isVisible());
+      assert(await page.locator('.buyer-leg').evaluateAll(nodes=>nodes.length===2 &&
+        nodes.every(el=>el.scrollWidth<=el.clientWidth+1)));
+      assert.equal(await page.locator('#kpiForwardSub').isVisible(),
+        await page.locator('#kpiForwardStrike').textContent()!=='—');
       assert(await page.locator('#kpiSkewDetail').isHidden());
       await page.locator('#kpiSkewSub').click();
       assert(await page.locator('#kpiSkewDetail').isVisible());
