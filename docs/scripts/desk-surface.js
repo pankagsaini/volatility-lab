@@ -102,8 +102,10 @@ const DeskSurface = (() => {
     if (low<=high) return {...basis,value:Math.max(low,Math.min(high,value)),low,high,
       estimated:pairs.length===1};
 
-    // A majority cannot reconcile disjoint executable price ranges.
-    return {reason:'Conflicting parity quotes'};
+    // No common executable price. Only the header may test whether the
+    // entire envelope still identifies a single listed strike.
+    return {reason:'Conflicting parity quotes', envelope:{...basis,estimated:true,value,
+      low:Math.min(...pairs.map(x=>x.low)), high:Math.max(...pairs.map(x=>x.high))}};
   }
 
   // Two missing alternate strikes also produce equal adjacent gaps.
@@ -211,10 +213,10 @@ const DeskSurface = (() => {
     return grid.some((n,i)=>!positive(n.k) || i && n.k===grid[i-1].k || n.expiry!=null && n.expiry!==row.expiry) ? [] : grid;
   }
 
-  function reading(row,spotOnly=false,grid=strikeGrid(row)) {
+  function reading(row,spotOnly=false,grid=strikeGrid(row),price) {
     const invalid={source:'Spot',marks:Array(5).fill(null),forward:null,rr:null,bf:null,strike:null};
     if (row.eod || row.catalogueOnly || !grid.length) return invalid;
-    const a=spotOnly ? {node:grid.find(n=>n.k===row.atm),level:row.spot,source:'Spot',forward:null} : anchor(row,grid);
+    const a=spotOnly ? {node:grid.find(n=>n.k===row.atm),level:row.spot,source:'Spot',forward:null} : anchor(row,grid,price);
     const atm=center(row,a);
     const missing=new Set();
     const pick=(p,target)=>wing(row,grid,a.level,p,target,missing);
@@ -276,14 +278,18 @@ const DeskSurface = (() => {
   function display(row,now=Date.now()) {
     const window=closeWindow(row,now);
     const grid=strikeGrid(row);
-    let view=reading(row,!!window,grid);
+    const price=grid.length ? forward(row,grid) : undefined;
+    let view=reading(row,!!window,grid,price);
     // An intraday forward ages out with its oldest input, even if a refresh
     // fails. A dated close has its own eligibility window.
-    const deadline=!window && view.forward ? Math.min(...signalTimes(row),view.forward.oldest)+60000 : Infinity;
+    const expires=f=>!window && f ? Math.min(...signalTimes(row),f.oldest)+60000 : Infinity;
+    const deadline=expires(view.forward);
+    // The header estimate can expire independently of the live spot badge.
+    const headerDeadline=expires(price?.envelope);
     const expiredCapture=!window && (ms(row.snapshotId)>now || now>=deadline);
     if (expiredCapture) view=reading(row,true,grid);
-    const alternative=window && view.strike ? anchor(row,grid) : null;
-    const forward=window ? alternative?.forward : view.forward;
+    const alternative=window && view.strike ? anchor(row,grid,price) : null;
+    const validated=window ? alternative?.forward : view.forward;
     const other=window ? alternative : {node:grid.find(n=>n.k===row.atm)};
     const alternate=other?.node && other.node.k!==view.strike ? center(row,other) : null;
     const stale=!!window && !window.eligible;
@@ -295,14 +301,28 @@ const DeskSurface = (() => {
     const oiCount=i<0 ? null : grid.slice(Math.max(0,i-20),i+21).reduce((count,n)=>
       count+[n.cOi,n.pOi].filter(x=>Number.isFinite(x)&&x>=0).length,0);
     const gridGap=!!(view.gridGap || alternative?.gridGap);
-    const meta={window,stale,note,raw,oiCount,expiredCapture,validUntil:expiredCapture ? Infinity : deadline,
-      verifiedForward:stale || forward?.estimated ? null : forward ?? null,
-      estimatedForward:!stale && forward?.estimated ? forward : null,
+    // Keep the two header quotes independent of the analytical ATM. In
+    // particular, never pass the envelope median to pricing or live status.
+    const spotNode=!row.eod && !row.catalogueOnly && grid.find(n=>n.k===row.atm);
+    const spotMark=center(row,{node:spotNode});
+    const spotAtm={strike:spotNode?.k,iv:spotMark?.iv??null,flag:!!spotMark?.flag};
+    const option=!stale && !expiredCapture && now<headerDeadline && view.strike && price
+      ? anchor(row,grid,price.envelope || price) : null;
+    const mark=option?.forward ? center(row,option) : null;
+    const optionsAtm=option?.forward ? {strike:option.node.k,iv:mark?.iv??null,flag:!!mark?.flag,
+      level:option.level,source:option.source,estimated:!!option.forward.estimated,
+      pairs:option.forward.pairs,low:option.forward.low,high:option.forward.high,
+      consensus:!!price.envelope} : null;
+    const validUntil=expiredCapture ? Infinity : Math.min(deadline,now<headerDeadline ? headerDeadline : Infinity);
+    const meta={window,stale,note,raw,oiCount,expiredCapture,validUntil,
+      spotAtm,optionsAtm,optionsReason:now>=headerDeadline ? 'Stale capture' : option?.forwardReason,
+      verifiedForward:stale || validated?.estimated ? null : validated ?? null,
+      estimatedForward:!stale && validated?.estimated ? validated : null,
       forwardReason:expiredCapture ? 'Stale capture' : (alternative || view).forwardReason,
       otherStrike:other?.node?.k,
       otherIv:alternate?.iv??null,otherFlag:!!alternate?.flag,centerFlag:!!view.marks[2]?.flag,gridGap,
       aligned:!stale && !expiredCapture && !gridGap && positive(raw) &&
-        aligned(row,grid,forward && window ? other?.node?.k : view.strike,forward,now)};
+        aligned(row,grid,validated && window ? other?.node?.k : view.strike,validated,now)};
     if (stale) return {...view,...meta,marks:Array(5).fill(null),rr:null,bf:null,pcr:null};
     return {...view,...meta,indicative:!!window || view.indicative,
       pcr:view.strike ? spotPcr(grid,row.atm) : null};

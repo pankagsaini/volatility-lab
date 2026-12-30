@@ -142,6 +142,11 @@ const server = http.createServer((request,response) => {
       assert((await page.locator('#regimeMainCanvas').boundingBox()).y < 700,'Chart must start in the first phone viewport');
       assert(await page.locator('#snapshotAsOf').isVisible());
       assert(await page.locator('.data-status-bar #kpiSpot').isVisible());
+      for(const id of ['kpiForwardStrike','kpiForwardSub','kpiSpotStrike','kpiAtmIv'])
+        assert(await page.locator('#'+id).isVisible(),id+' must be available without expanding more metrics');
+      assert.deepEqual(await page.locator('.atm-heading').evaluateAll(nodes=>
+        nodes.map(el=>el.firstChild.textContent.trim())),['Options ATM','Spot ATM']);
+      assert(await page.locator('.atm-quote').evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth+1)));
       assert(!/pilot|last recorded/i.test(await page.locator('.data-status-bar').innerText()));
       assert(await page.locator('#regimeCoverage').isHidden());
       await checkPhoneTable(page.locator('#distributionPanel table'),4);
