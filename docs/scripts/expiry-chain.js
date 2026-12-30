@@ -609,7 +609,7 @@ const PositionStudy = (() => {
         gamma:node['broker'+label+'Gamma'],vega:node['broker'+label+'Vega'],
         theta:node['broker'+label+'Theta'],flag:node[side+'SmileIssue'] || node[side+'Wide']};
     });
-    const base={schema:1,symbol,expiry,lot,at,end,rate,closed:!!close,legs};
+    const base={schema:1,symbol,expiry,lot,at,end,rate,closed:!!close,legs,bookReady:!quoteIssue};
     const missing=reason=>({...base,reason});
     if (!legs.every(l=>pos(l.iv)&&l.iv<=500)) return missing('Missing or invalid broker IV.');
     if (quoteIssue) return missing(quoteIssue);
@@ -850,6 +850,11 @@ const PositionPanel = (() => {
       const change=el('.ps-change');
       change.textContent='';
       if (!(fees>=0 && Number.isFinite(fees))) {box.textContent='Enter total non-negative costs in rupees.';return;}
+      if (host.id==='positionExpiry' && anchor.expiry>='2026-12-07' &&
+          (!expires && at>=anchor.end-1800000 || Date.now()>=anchor.end && !expires)) {
+        box.textContent='Settlement window · choose an earlier exit or a hypothetical settlement level.';
+        return;
+      }
       if (draft.pin) {
         change.textContent='Entry saved locally · waiting for a later matching quote.';
         if (observed && observed.at>anchor.at) {
@@ -871,7 +876,7 @@ const PositionPanel = (() => {
         const loss=P.maxLoss(anchor,fees);
         box.innerHTML='<div class="ps-summary">'+tile('Estimated P&amp;L',money(r.rupees))+
           tile('Max expiry loss',loss===Infinity?'Unlimited':money(loss))+tile('Net points',signed(r.net))+'</div>'+
-          line('Exit forward · '+time(at).slice(0,16),fmt(r.f))+
+          line((expires?'Assumed settlement · ':'Exit forward · ')+time(at).slice(0,16),fmt(r.f))+
           (expires?'':line('Break-even flat IV',roots(r.ivRoots,'%',fmt)))+
           line('Break-even move',roots(r.moves,' pts',signed))+
           '<p>Estimated crossings within ±30% of the entry forward'+(expires?'.':' and 0.01–200% flat IV.')+' Narrow or touching levels can be missed.</p>';
@@ -987,4 +992,370 @@ const PositionPanel = (() => {
       host.textContent='Position analysis unavailable.';
     }
   }};
+})();
+
+// Single-long expiry study. The changing ATM series is never an option mark.
+const ExpiryBuyer = (() => {
+  const P=PositionStudy, minute=60000, year=365*1440*minute;
+  const pos=x=>Number.isFinite(x)&&x>0;
+  const sideName=s=>s==='c'?'CE':'PE';
+  const sign=s=>s==='c'?1:-1;
+  const clock=t=>P.ist(t).slice(11,19);
+  const finite=Number.isFinite;
+  const fmt=(n,d=2)=>finite(n)?n.toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d}):'—';
+  const signed=(n,d=2)=>finite(n)?(n>0?'+':'')+fmt(n,d):'—';
+  const costLabel=fees=>fees===null?'Before fees':'After entered costs';
+  const amount=(n,lot)=>finite(n)?signed(n)+' pts · ₹'+fmt(n*lot):'—';
+  function regular(session) {
+    if (!session?.hours) return false;
+    const {hours,start,end}=session;
+    return !hours.label && hours.breakStart==null && !(hours.windows?.length>1) &&
+      hours.startMins===555 && end-start===375*minute && clock(start)==='09:15:00';
+  }
+  function phase(session,now) {
+    if (!session || !finite(session.start) || !finite(session.end)) return 'unknown';
+    if (now>=session.end) return 'closed';
+    if (now<session.start) return 'waiting';
+    const mins=(now/60000+330)%1440;
+    if (session.hours.windows && !session.hours.windows.some(w=>mins>=w.startMins&&mins<w.endMins) ||
+        mins>=session.hours.breakStart && mins<session.hours.breakEnd) return 'break';
+    if (!regular(session) || P.ist(session.end).slice(0,10)<'2026-12-07') return 'special';
+    return now>=session.end-30*minute?'averaging':'open';
+  }
+
+  // Each observation starts at the same completed minute within a regular session.
+  // Reverse the signed quantiles for puts, including their order.
+  function history(profile,symbol,day,offset,h,side,spot) {
+    if (!profile || profile.symbol!==symbol || !pos(spot) || !['c','p'].includes(side) ||
+        ![5,15,30].includes(h) || !Number.isInteger(offset) || offset<0 || offset+h>375 ||
+        !Number.isInteger(profile.sessions) || profile.sessions<12 || profile.sessions>52 ||
+        ![profile.first,profile.through].every(x=>typeof x==='string' && /^\d{4}-\d\d-\d\d$/.test(x) &&
+          finite(Date.parse(x)) && new Date(x).toISOString().slice(0,10)===x) ||
+        !(profile.first<profile.through && profile.through<day)) return null;
+    const table=profile.ppm?.[h], values=table?.[offset];
+    if (!Array.isArray(table)||table.length!==376-h || !Array.isArray(values)||values.length!==7 ||
+        !values.every((n,i)=>Number.isSafeInteger(n)&&Math.abs(n)<=1000000 &&
+          (i===0 || (i<5 ? n>=values[i-1] : n>=0)))) return null;
+    const [lo,q1,median,q3,hi,rise,fall]=values.map(x=>spot*x/1e6);
+    return {n:profile.sessions,first:profile.first,through:profile.through,
+      numbers:side==='c'?[median,q3,hi,rise,-fall]:[-median,-q1,-lo,fall,-rise]};
+  }
+
+  function candidates(row,session,now) {
+    if (!row || row.expiry!==row.sessionDate || row.expiry!==P.ist(now).slice(0,10) ||
+        !['open','averaging','special'].includes(phase(session,now))) return null;
+    const b=DeskSurface.directional(row,now);
+    if (!b || b.delayed || b.at<session.start || b.at>=session.end) return null;
+    function select(side,pick) {
+      if (!pick) return null;
+      const k=pick.strike, key=row.chain.find(n=>n.k===k)?.[side+'Key'];
+      if (!key || row.chain.filter(n=>n.cKey===key||n.pKey===key).length!==1) return null;
+      return {k,side,key,qty:1,delta:pick.delta};
+    }
+    return {c:select('c',b.call),p:select('p',b.put)};
+  }
+
+  function observe(row,choice,session,now) {
+    if (!choice || !row || row.sessionDate!==row.expiry || row.catalogueDay!==row.expiry ||
+        !['open','averaging','special'].includes(phase(session,now))) return null;
+    try {
+      const s=P.capture(row,[choice],now), leg=s.legs[0];
+      if (s.closed || s.end!==session.end || s.at<session.start || P.ist(s.at).slice(0,10)!==row.expiry ||
+          !s.bookReady || leg.key!==choice.key || now-Math.min(s.at,leg.book)>=minute ||
+          now<leg.book || row.chain.filter(n=>n.k===leg.k).length!==1) return null;
+      const spot=row.chainSpot;
+      const intrinsic=pos(spot)?Math.max(0,sign(leg.side)*(spot-leg.k)):null;
+      return {s,leg,spot,intrinsic,timeValue:intrinsic===null?null:leg.ask-intrinsic};
+    } catch {return null;}
+  }
+  // Condition on the current exit bid, carrying the observed book/model
+  // difference forward, rather than treating a model midpoint as a fill.
+  function plan(mark,entry,session,now,h,size,fees,black) {
+    const {s,leg}=mark;
+    const fail=reason=>({reason});
+    if (!Number.isInteger(h)||h<1||h>375||!pos(size)||size>=s.f ||
+        !finite(fees)||fees<0||!pos(entry)) return fail('Check minutes, move and costs.');
+    const exit=s.at+h*minute;
+    if (phase(session,now)!=='open' || phase(session,exit)!=='open' || s.end!==session.end)
+      return fail('Choose an exit before settlement averaging. No last-spot projection.');
+    if (!P.valid(s) || s.reason || now-s.oldest>=minute || now<s.at)
+      return fail(s.reason||'Waiting for synchronized pricing inputs.');
+    const call=leg.side==='c', dir=sign(leg.side);
+    const price=(f,t,iv)=>black(f,leg.k,(s.end-t)/year,s.rate,iv/100,call).price;
+    const start=price(s.f,s.at,leg.iv);
+    const mid=(leg.bid+leg.ask)/2;
+    if (!pos(start) || Math.abs(start-mid)>Math.max(2*(leg.ask-leg.bid),.1*mid))
+      return fail('Model and book disagree. Use the exit bid.');
+    const target=entry+fees/s.lot;
+    function value(move,shift) {
+      const iv=leg.iv+shift;
+      if (iv<=0 || iv>500 || s.f+move<=0) return null;
+      const model=price(s.f+move,exit,iv);
+      return finite(model)?Math.max(0,leg.bid+model-start)-target:null;
+    }
+    let low=-.30*s.f, high=.30*s.f, required=null;
+    if (dir*value(low,0)<=0 && dir*value(high,0)>=0) {
+      for (let i=0;i<45;i++) {
+        const m=(low+high)/2;
+        if (dir*value(m,0)<0) low=m; else high=m;
+      }
+      required=(low+high)/2;
+    }
+    const rows=[-size,0,size].map(move=>({move,pnl:[-1,0,1].map(v=>value(move,v))}));
+    return {exit,required,flat:rows[1].pnl[1],rows,decay:price(s.f,exit,leg.iv)-start};
+  }
+
+  const metric=(name,v)=>'<div><span>'+name+'</span><strong>'+v+'</strong></div>';
+  const priceText=x=>finite(x)?'₹'+fmt(x):'—';
+  function historyText(hist,side,h,at) {
+    if (!hist) return [5,15,30].includes(h)?'No matching spot history.':'History available for 5, 15 or 30 min.';
+    const labels=['Median','P75','P90','Best · median','Worst · median'];
+    return '<div class="eb-stats eb-five">'+hist.numbers.map((x,i)=>metric(labels[i],signed(x,1))).join('')+
+      '</div><p>'+hist.n+' expiries · '+hist.first+' – '+hist.through+' · '+clock(at).slice(0,5)+
+      ' IST · '+h+' min · '+(side==='c'?'rise':'fall')+' is positive. Best and worst use minute closes.</p>';
+  }
+  function matrix(result,lot,unit) {
+    const rupees=unit==='lot';
+    return '<table><thead><tr><th>Fwd pts</th><th>IV −1 pp</th><th>IV flat</th><th>IV +1 pp</th></tr></thead><tbody>'+
+      result.rows.map(({move,pnl})=>'<tr><th>'+(move?signed(move,1):'Flat')+'</th>'+pnl.map(v=>
+        '<td class="'+(v>0?'eb-up':v<0?'eb-down':'')+'">'+(finite(v)?signed(v*(rupees?lot:1)):'—')+'</td>').join('')+'</tr>').join('')+
+      '</tbody></table>';
+  }
+  function breakdown(pin,mark,black,fees,session) {
+    if (!pin||!mark||mark.s.at<=pin.s.at) return 'Track a contract for two or more verified quotes.';
+    if (phase(session,mark.s.at)!=='open' || mark.s.reason || pin.s.reason)
+      return 'Attribution requires two reliable pre-averaging marks.';
+    try {
+      const out=P.explain(pin.s,mark.s,black,fees??0);
+      const labels={delta:'Delta',gamma:'Gamma',time:'Time',iv:'IV',higher:'Higher order',residual:'Model gap',spread:'Spread',fees:'Costs'};
+      return '<div class="eb-stats eb-four">'+Object.entries(out.result).map(([k,v])=>
+        metric(labels[k],k==='fees'&&fees===null?'—':priceText(v*mark.s.lot))).join('')+'</div>'+
+        '<p>One lot · '+costLabel(fees)+' · '+amount(out.net,mark.s.lot)+
+        '. Repriced in order of forward, time and IV. The model gap reconciles quoted midpoints.</p>';
+    } catch {return 'Waiting for a later matching contract and forward.';}
+  }
+
+  // Retain a single bid per observed minute. An unobserved minute breaks the line.
+  function series(points) {
+    const groups=[];
+    for (const [at,bid] of points) {
+      const prev=groups.at(-1)?.at(-1);
+      if (!prev || Math.floor(at/minute)!==Math.floor(prev[0]/minute)+1) groups.push([]);
+      groups.at(-1).push([at,bid]);
+    }
+    return groups;
+  }
+  function chart(points,entry,target) {
+    if (!points.length) return '';
+    const first=points[0][0], [last,bid]=points.at(-1);
+    const values=[entry,target,...points.map(p=>p[1])];
+    const low=Math.min(...values), high=Math.max(...values);
+    const x=at=>10+580*(at-first)/Math.max(1,last-first);
+    const y=v=>108-94*(v-low)/Math.max(.01,high-low);
+    const line=(v,c)=>'<path stroke="'+c+'" stroke-dasharray="6 5" d="M10 '+y(v)+' H590"/>';
+    const paths=series(points).map(group=>'<polyline fill="none" stroke="#65d6ff" stroke-width="2" points="'+
+      group.map(([t,v])=>x(t)+','+y(v)).join(' ')+'"/>'+group.map(([t,v])=>'<circle cx="'+x(t)+'" cy="'+y(v)+
+        '" r="2.5" fill="#65d6ff"><title>'+clock(t)+' · ₹'+fmt(v)+'</title></circle>').join('')).join('');
+    return '<div class="eb-line"><b>Bid '+priceText(bid)+'</b><span>Entry '+priceText(entry)+
+      '</span><span class="eb-target">Exit needed '+priceText(target)+'</span></div>'+
+      '<svg viewBox="0 0 600 122" role="img" aria-label="Observed exit bids in this session. Missed minutes are blank.">'+
+      line(entry,'#a5b4ca')+line(target,'#f4be68')+paths+'</svg><div class="eb-line"><span>'+clock(first)+
+      '</span><span>'+points.length+' bids · This tab · IST</span><span>'+clock(last)+'</span></div>';
+  }
+  function adjacent(row,pick) {
+    const listed=row.listedStrikes;
+    if (!pick || !Array.isArray(listed)) return null;
+    const grid=[...new Set(listed)].sort((a,b)=>a-b);
+    const i=grid.indexOf(pick.k);
+    if (i<0) return null;
+    const k=grid[i-sign(pick.side)], n=row.chain.find(n=>n.k===k);
+    if (!n || !pos(k) || sign(pick.side)*(row.chainSpot-k)<0 ||
+        (pos(row.cashSpot)&&sign(pick.side)*(row.cashSpot-k)<0)) return null;
+    return {k,key:n[pick.side+'Key'],side:pick.side,qty:1};
+  }
+  function compare(mark) {
+    if (!mark) return '';
+    const {leg:l,intrinsic,timeValue}=mark;
+    return '<tr><th>'+fmt(l.k,0)+' '+sideName(l.side)+'</th><td>'+fmt(l.ask)+'</td><td>'+fmt(intrinsic)+
+      '</td><td>'+fmt(timeValue)+'</td><td>'+fmt(l.delta,3)+'</td><td>'+fmt(l.gamma,5)+'</td></tr>';
+  }
+  function setup(host) {
+    host.innerHTML=`
+      <div class="eb-line"><strong class="eb-clock"></strong><span class="eb-stamp"></span></div>
+      <div class="eb-pair">
+        <button type="button" data-side="c"></button><button type="button" data-side="p"></button>
+      </div>
+      <div class="eb-line eb-tools">
+        <div class="eb-switch" role="group" aria-label="Minutes to exit">
+          <button type="button" data-span="5">5m</button><button type="button" data-span="15">15m</button>
+          <button type="button" data-span="30">30m</button><button type="button" data-span="other">Custom</button>
+        </div>
+        <label hidden>Minutes <input name="minutes" type="number" min="1" max="375" step="1" value="10"></label>
+        <label>Move ± pts <input name="size" type="number" min="0.01" step="any"></label>
+        <label>Costs ₹/lot <input name="costs" type="number" min="0" step="any" placeholder="Total" title="Round-trip charges per lot, excluding spread"></label>
+      </div>
+      <div class="eb-line"><strong class="eb-current"></strong><button type="button" class="eb-track"></button></div>
+      <div class="eb-stats eb-three eb-summary"></div>
+      <p class="eb-note" role="status"></p>
+      <div class="eb-panels">
+        <section><div class="eb-line"><strong>Estimated P&amp;L</strong><select name="unit" aria-label="P&L units"><option value="lot">₹ / lot</option><option value="pts">Points</option></select></div>
+        <div class="eb-matrix"></div></section>
+        <section><strong class="eb-hist-title">Spot history</strong><div class="eb-history"></div></section>
+      </div>
+      <section class="eb-plot" hidden></section>
+      <details><summary>Premium split · Next ITM</summary><div class="eb-compare"></div></details>
+      <details><summary>Greeks &amp; P&amp;L attribution</summary><div class="eb-greeks"></div></details>
+      <details><summary>Pricing assumptions</summary><p>One lot at the observed ask. Tracking saves a reference in this tab, not a fill. Exit at bid. Enter total round-trip costs excluding spread. Scenarios add the Black-76 price change to the bid, holding the initial book difference fixed. Required move uses unchanged IV and a ±30% forward search. Historical spot moves scale to today’s spot. They do not predict the option return.</p></details>`;
+    const el=q=>host.querySelector(q), input=n=>el('[name="'+n+'"]');
+    const set=(q,v)=>{ const e=el(q); if (e.textContent!==v) e.textContent=v; };
+    const html=(q,v)=>{const e=el(q); if(e.lastContent!==v) {e.innerHTML=v;e.lastContent=v;}};
+    const studies=new Map();
+    let row,session,black,symbol,day,state,current,deadline,previousPhase,previousHistory;
+    function stamp(now) {
+      const p=phase(session,now);
+      const remaining=Math.max(0,Math.ceil((session.end-now)/1000));
+      const countdown=[Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60].map(n=>String(n).padStart(2,'0')).join(':');
+      const label={open:countdown+' left · '+clock(session.end).slice(0,5)+' IST',
+        closed:'Closed · Official settlement unverified',averaging:'Settlement averaging · '+countdown+' left',
+        special:'Special clock · '+countdown+' left',waiting:'Awaiting open',break:'Session break',unknown:'Clock unverified'};
+      set('.eb-clock',label[p]);
+      return p;
+    }
+    function render(now=Date.now()) {
+      if (!state || host.hidden) return;
+      const p=previousPhase=stamp(now);
+      const pin=state.pin, b=candidates(row,session,now);
+      el('.eb-pair').hidden=!!pin;
+      const picks={c:b?.c,p:b?.p};
+      const marks={c:observe(row,b?.c,session,now),p:observe(row,b?.p,session,now)};
+      const selected=pin?.choice || picks[state.side];
+      const locked=pin && row?.lotSize===pin.s.lot && session.end===pin.s.end;
+      const m=current=pin?(locked?observe(row,selected,session,now):null):marks[state.side];
+      const observation=m?.s;
+      const validAt=[observation,...Object.values(marks).map(a=>a?.s)].filter(Boolean)
+        .flatMap(s=>[s.at,s.oldest,s.legs[0].book]).filter(finite);
+      if (b) validAt.push(b.at);
+      deadline=Math.min(...validAt)+minute;
+      if (deadline<=now) deadline=Infinity;
+      const previewAt=observation?.at||b?.at;
+      set('.eb-stamp',previewAt?'Upstox · '+clock(previewAt)+' IST':'No fresh expiry quote');
+      for (const side of ['c','p']) {
+        const q='[data-side="'+side+'"]', l=picks[side], a=marks[side];
+        const delta=l?'Δ '+signed(l.delta,3):'Δ 0.50–0.60';
+        html(q,'<span>'+sideName(side)+' · '+delta+'</span><strong>'+(l?fmt(l.k,0):'—')+'</strong><span>'+
+          (a?'Ask '+priceText(a.leg.ask)+' · Bid '+priceText(a.leg.bid):l?'Book unverified':'No eligible strike')+'</span>');
+        el(q).setAttribute('aria-pressed',String(!pin&&state.side===side));
+        el(q).disabled=!!pin;
+      }
+      const btn=el('.eb-track');
+      btn.disabled=!pin&&!m;
+      btn.textContent=pin?'Release contract':'Track contract';
+      const costs=input('costs'), fees=costs.value===''&&!costs.validity.badInput?null:costs.valueAsNumber;
+      const validFee=fees===null || (finite(fees)&&fees>=0&&fees<=1e9);
+      const h=state.span==='other'?input('minutes').valueAsNumber:Number(state.span);
+      const size=input('size').valueAsNumber;
+      input('minutes').parentElement.hidden=state.span!=='other';
+      host.querySelectorAll('[data-span]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.span===state.span)));
+      const entry=pin?.s.legs[0].ask??m?.leg.ask;
+      const lot=pin?.s.lot??m?.s.lot;
+      const target=validFee?entry+(fees??0)/lot:null;
+      const side=state.side;
+      const name=selected?fmt(selected.k,0)+' '+sideName(side):sideName(side);
+      set('.eb-current',(pin?'Tracking ':'Preview · ')+name+(pin?' · '+clock(pin.s.at)+' IST':'')+
+        (m?(pin?' · Bid '+priceText(m.leg.bid):'')+(pos(m.leg.iv)?' · IV '+fmt(m.leg.iv)+'%':' · IV —')+
+          (pin?' · Δ '+signed(m.leg.delta,3):''):''));
+      const profile=previousHistory=window.remainingVolDesk?.history?.(symbol);
+      const t=previewAt||now;
+      const hist=previewAt&&regular(session)&&phase(session,t)==='open'&&p==='open'?
+        history(profile,symbol,day,Math.floor((t-session.start)/minute),h,side,row?.chainSpot):null;
+      set('.eb-hist-title','Spot history · '+(side==='c'?'Call':'Put')+' · pts');
+      html('.eb-history',historyText(hist,side,h,t));
+      const message=!validFee?'Check the round-trip charges.':p==='closed'?'Session over. Final settlement cannot be inferred from spot.':
+        !m?(pin?'Waiting for the same contract.':selected?'Waiting for a verified two-sided book.':
+          b?'No non-OTM '+sideName(side)+' in the delta range.':'Waiting for current expiry quotes.'):'';
+      const result=message?{reason:message}:plan(m,entry,session,now,h,size,fees??0,black);
+      const warning=result.reason||[costLabel(fees),'Exit '+clock(result.exit)+' IST',
+        (m.s.source==='Future'?'Future ':'Synthetic ')+fmt(m.s.f),'Time only '+signed(result.decay)+' pts',
+        m.leg.flag?'Indicative IV':'',m.s.estimated?'Single pair':''].filter(Boolean).join(' · ');
+      set('.eb-note',warning);
+      html('.eb-summary',metric('Fwd break-even',finite(result.required)?signed(result.required)+' pts':'—')+
+        metric('Flat P&L',amount(result.flat,lot))+metric(fees===null?'Exit bid · pre-fees':'Exit bid needed',priceText(target)));
+      html('.eb-matrix',result.reason?'—':matrix(result,lot,input('unit').value));
+      const next=selected && !pin ? observe(row,adjacent(row,selected),session,now) : null;
+      if (next) deadline=Math.min(deadline,next.leg.book+minute);
+      html('.eb-compare',m?'<div class="eb-scroll"><table><thead><tr><th>Strike</th><th>Ask</th><th>Intrinsic</th><th>Time</th><th>Δ</th><th>Γ</th></tr></thead><tbody>'+
+        compare(m)+compare(next)+'</tbody></table></div><p>Spot-based · Time value '+(finite(m.timeValue)?fmt(100*m.timeValue/m.leg.ask,1)+'% of ask':'—')+
+        ' · Premium at risk '+priceText(entry*lot)+
+        ' / lot before charges'+(m.timeValue<0?' · Below spot intrinsic':'')+(next?' · Comparison only':'')+'</p>':'No current book.');
+      html('.eb-greeks',(m?'<p>Broker Δ '+signed(m.leg.delta,3)+' · Γ '+fmt(m.leg.gamma,5)+' · Θ '+signed(m.leg.theta)+' · Vega '+fmt(m.leg.vega)+'</p>':'')+
+        (validFee?breakdown(pin,m,black,fees,session):'Check costs.'));
+      el('.eb-plot').hidden=!pin || !validFee;
+      if (pin) {
+        const points=state.points, last=points.at(-1);
+        if (m && (!last || m.s.at>last[0])) {
+          if (last && Math.floor(last[0]/minute)===Math.floor(m.s.at/minute)) points.pop();
+          points.push([m.s.at,m.leg.bid]);
+        }
+        if (validFee) html('.eb-plot',chart(points,entry,target));
+      }
+    }
+
+    host.addEventListener('click',event=>{
+      const button=event.target.closest('button');
+      if (!state || !button || button.disabled) return;
+      if (button.dataset.span) state.span=button.dataset.span;
+      if (button.dataset.side && !state.pin) state.side=button.dataset.side;
+      if (button===el('.eb-track')) {
+        if (state.pin) state.pin=null;
+        else {
+          const snapshot=current;
+          render();
+          if (!snapshot || !current || current.s.at!==snapshot.s.at || current.leg.key!==snapshot.leg.key) return;
+          const {k,side,key}=current.leg;
+          state.pin={s:current.s,choice:{k,side,key,qty:1}};
+        }
+        state.points=[];
+      }
+      render();
+    });
+    host.addEventListener('input',()=>render());
+    host.addEventListener('change',()=>render());
+    function show(r,period,model,sym,date) {
+      const ok=period?.hours && finite(period.end) && finite(period.start) && period.start<period.end &&
+        P.ist(period.end).slice(0,10)===date;
+      host.hidden=!ok;
+      if (!ok) {state=null;current=null;return;}
+      symbol=sym; day=date; session=period; black=model;
+      row=r?.symbol===symbol && r.expiry===day && r.sessionDate===day?r:null;
+      const key=symbol+'/'+date;
+      if (!studies.has(key)) studies.set(key,{side:'c',span:'15',points:[]});
+      if (state!==studies.get(key)) {
+        if (state) state.settings=['costs','minutes','size','unit'].map(n=>input(n).value);
+        state=studies.get(key);
+        const defaults=['','10','', 'lot'];
+        ['costs','minutes','size','unit'].forEach((n,i)=>input(n).value=(state.settings||defaults)[i]);
+      }
+      if (row && !state.initialized && pos(row.chainSpot)) {
+        input('size').value=String(Math.max(1,Math.round((row.chainSpot||row.spot)*.001)));
+        state.initialized=true;
+      }
+      render();
+    }
+    function tick() {
+      if (!state || host.hidden) return;
+      const now=Date.now();
+      if (stamp(now)!==previousPhase || now>=deadline ||
+          previousHistory!==window.remainingVolDesk?.history?.(symbol)) render(now);
+    }
+    return {show,tick};
+  }
+  let panel;
+  return {history,phase,candidates,observe,plan,series,adjacent,
+    show(host,...args) {
+      if (!host?.querySelector || !host.addEventListener) return;
+      try {panel??=setup(host);panel.show(...args);}
+      catch {panel=null;host.textContent='Expiry analysis unavailable.';}
+    },
+    tick(){panel?.tick();}
+  };
 })();

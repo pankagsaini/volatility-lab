@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-zqzBRB0ATDlmjoDLN4EeEvOkskJEmNAdzH4I6u8lO7c='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-w5NmqZVF/H1neiXOnubzPcvnFhoSxO/4/6zcjfCNTwU='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -47,9 +47,9 @@
 
   <script src="scripts/d1-feed.js?v=desk-20261230"></script>
   <script src="scripts/index-pilot.js?v=refresh-5"></script>
-  <script src="scripts/expiry-chain.js?v=positions-1"></script>
-  <script src="scripts/desk-surface.js?v=buyer-2"></script>
-  <script src="scripts/remaining-volatility.js?v=1"></script>
+  <script src="scripts/expiry-chain.js?v=expiry-buyer-1"></script>
+  <script src="scripts/desk-surface.js?v=buyer-3"></script>
+  <script src="scripts/remaining-volatility.js?v=2"></script>
   <script src="scripts/options-charts.js?v=forecast-2"></script>
   <script src="scripts/eod-desk.js?v=positions-1"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
@@ -277,7 +277,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=distribution-20261230" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=expiry-buyer-1" />
 <style>
     #regimeCoverage:empty,#phoneCoverage:empty,#smileSource:empty{display:none}
     @media(max-width:760px){#regimeCoverage{display:none}#phoneCoverage:not(:empty){display:block}}
@@ -603,9 +603,10 @@
             <div id="priorMark"><span>Prior session ATM IV</span><p id="zerodtePriorCapture"></p></div>
           </div>
 
+          <section id="expiryBuyer" aria-label="Expiry option buyer" hidden></section>
           <section class="rounded-xl border border-[#24344d] bg-[#080d16] p-4 space-y-2">
             <div class="plot-heading">
-              <h3 class="research-heading">ATM IV · 1 min</h3>
+              <h3 class="research-heading">Rolling ATM IV · 1 min</h3>
               <p id="expiryIvCoverage"></p>
             </div>
             <div class="relative" style="height:250px"><canvas id="expiryIvCanvas" role="img" aria-label="One-minute expiry-day ATM implied volatility in percent"></canvas></div>
@@ -2561,6 +2562,10 @@
         const ready = !!hours && !r.eod && !r.catalogueOnly && r.sessionDate === deskSessionDay &&
           capture?.day === deskSessionDay && capture.ms >= start && capture.ms < end && !onBreak(capture.ms) && capture.ms <= Date.now();
         document.getElementById('zerodtePreview').hidden = !r || ready;
+        if (typeof ExpiryBuyer !== 'undefined') {
+          ExpiryBuyer.show(document.getElementById('expiryBuyer'),ready ? r : null,
+            session,black76Greeks,activeSymbol,deskSessionDay);
+        }
         if (typeof PositionPanel !== 'undefined') {
           PositionPanel.show(document.getElementById('positionExpiry'),ready ? r : null,r?.atm,black76Greeks);
         }
@@ -3698,6 +3703,7 @@
         window.addEventListener('pageshow',event => { if (event.persisted) refreshVisibleDesk(); });
         // Expire the badge and the displayed forward without polling a collector.
         setInterval(function() {
+          if (!document.hidden && activeResTab === 'zerodte' && typeof ExpiryBuyer !== 'undefined') ExpiryBuyer.tick();
           if (!document.hidden && Date.now() >= nextForwardRefresh) {
             renderTopKpiStrip();
             if (activeResTab === 'term') renderTab2Term();
