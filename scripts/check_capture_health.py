@@ -269,7 +269,7 @@ def closing_file_cutoff(close, now):
     return close
 
 
-def assess(documents, now, live, published, *, awaiting=None):
+def assess(documents, now, live, published, *, awaiting=None, confirmed=()):
     alerts = []
     if "repository" in documents:
         size_kib = documents["repository"].get("size")
@@ -312,6 +312,7 @@ def assess(documents, now, live, published, *, awaiting=None):
         deadlines = {s: live[ex] for s, ex in exchanges.items()}
         if status is not None and (not write_stamp or write_stamp < max(deadlines.values()) or write_stamp > now + MINUTE):
             alerts.append(f"{group} archive writer has no fresh receipt")
+        latest_evidence, published_evidence = [], []
         latest = documents.get(group + " latest")
         if latest is not None:
             # A mixed-exchange report contains only instruments still capturing if
@@ -324,13 +325,34 @@ def assess(documents, now, live, published, *, awaiting=None):
                     if saved is not None:
                         check_snapshot("secondary last", saved, {sym: lower}, now, alerts, live=True)
                         del cutoffs[sym]
-            check_snapshot(group + " latest", latest, cutoffs, now, alerts, live=True)
+            check_snapshot(group + " latest", latest, cutoffs, now, alerts, live=True, evidence=latest_evidence)
         fallback = PUBLIC[0 if group == "primary" else 1]
         if documents.get(fallback) is not None:
             # These files require a complete group snapshot. On a split-session
             # day only the common session can be represented by one complete file.
             due = min(published[ex] for ex in exchanges.values())
-            check_snapshot(fallback, documents[fallback], {s: due - 30 * MINUTE for s in symbols}, now, alerts)
+            check_snapshot(fallback, documents[fallback], {s: due - 30 * MINUTE for s in symbols}, now, alerts,
+                           evidence=published_evidence)
+            # Pages can publish the sealed Cloudflare close or the Google copy.
+            # Their envelope times differ. Require the independently validated
+            # minute, expiry, strike, leg IDs and missing sides to agree.
+            copied = fallback + " FINNIFTY " + UNTRADED_IV
+            if (group == "secondary" and FIN_NOTICE in alerts and copied in alerts
+                    and len(latest_evidence) == 1 and published_evidence == latest_evidence):
+                if FIN_NOTICE in confirmed:
+                    alerts.remove(copied)
+                # Before the next session there is no same-day static read.
+                # Require a sealed Cloudflare close and a separate Google close
+                # at the exact last session minute. Two Google copies cannot qualify.
+                elif (published["NFO"].date() < now.date() and live["NFO"] + LIVE_GRACE == published["NFO"]
+                      and latest_evidence[0]["slot"] == int(published["NFO"].timestamp()) * 1000
+                      and latest.get("status") == "complete" and latest.get("capture_slot") == "close"
+                      and latest.get("capture_source") in (None, "Google")
+                      and documents[fallback].get("capture_source") == "Cloudflare"
+                      and documents[fallback].get("capture_slot") == "close"):
+                    print("::notice::FINNIFTY untraded ATM leg confirmed by both archived closes. Gap preserved.")
+                    alerts.remove(copied)
+                    alerts.remove(FIN_NOTICE)
         for sym, ex in exchanges.items():
             name = "live_state.json" if group == "primary" else "index-research.json"
             if documents.get(name) is not None:
@@ -468,17 +490,10 @@ def run(*, errors=None, awaiting=None):
         errors.append(f"Public feed validation could not run ({type(exc).__name__})")
         delivery = []
     # A broker capture can finish while the requests are in flight.
-    findings = assess(documents, datetime.now(IST), live, published, awaiting=awaiting)
+    findings = assess(documents, datetime.now(IST), live, published, awaiting=awaiting, confirmed=confirmed)
     if confirmed and FIN_NOTICE in findings:
         print("::notice::FINNIFTY ATM IV unavailable. Both feeds report the same untraded contract. Gap preserved.")
         findings.remove(FIN_NOTICE)
-        # Pages can republish the very same closing observation. Validate it
-        # independently above, then deduplicate only its exact untraded notice.
-        copied = PUBLIC[1] + " FINNIFTY " + UNTRADED_IV
-        if copied in findings:
-            latest, fallback = documents["secondary latest"], documents[PUBLIC[1]]
-            if all(latest[key] == fallback[key] for key in ("retrieved_at", "catalogue", "records")):
-                findings.remove(copied)
     result = sorted(errors + delivery + findings)
     if (not interrupted and not result and not awaiting and os.getenv("RUNNER_TEMP")
             and now.date() == date(2026, 12, 28) and now.hour >= 22):

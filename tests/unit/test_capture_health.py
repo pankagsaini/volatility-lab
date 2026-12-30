@@ -167,7 +167,27 @@ class TestData(unittest.TestCase):
                 copy = json.loads(json.dumps(self.docs["secondary latest"]))
                 with patch.dict(self.docs, {health.PUBLIC[1]: copy}):
                     self.assertEqual(health.run(), [])
-                    other = copy["records"][1]["data"][0]["call_options"]
+                    clock.now.return_value = self.now + timedelta(seconds=12)
+                    copy.update(capture_source="Cloudflare", capture_slot="close",
+                                retrieved_at=(self.now + timedelta(seconds=8)).isoformat())
+                    front = copy["records"][1]
+                    front["retrieved_at"] = (self.now + timedelta(seconds=4)).isoformat()
+                    front["chain_retrieved_at"] = (self.now + timedelta(seconds=3)).isoformat()
+                    with patch.dict(front, chain_retrieved_at=None):
+                        self.assertTrue(any("no usable chain" in msg for msg in health.run()))
+                    self.assertEqual(health.run(), [])
+                    with patch.dict(front["data"][0]["call_options"]["market_data"], volume=1):
+                        self.assertTrue(any("invalid ATM" in msg for msg in health.run()))
+                    other_minute = (self.now - timedelta(minutes=1)).isoformat()
+                    with patch.dict(front, retrieved_at=other_minute, chain_retrieved_at=other_minute):
+                        for row in front["data"]:
+                            for side in ("put_options", "call_options"):
+                                row[side]["market_data"]["quote_timestamp"] = other_minute
+                        self.assertEqual(health.run(), [health.PUBLIC[1] + " FINNIFTY " + health.UNTRADED_IV])
+                        for row in front["data"]:
+                            for side in ("put_options", "call_options"):
+                                row[side]["market_data"]["quote_timestamp"] = self.now.isoformat()
+                    other = front["data"][0]["call_options"]
                     with patch.dict(other, instrument_key="NSE_FO|99"):
                         self.assertEqual(health.run(), [health.PUBLIC[1] + " FINNIFTY " + health.UNTRADED_IV])
                     with patch.dict(copy, retrieved_at=(self.now - timedelta(days=2)).isoformat()):
@@ -184,6 +204,22 @@ class TestData(unittest.TestCase):
                 self.assertTrue(any("Urgent" in msg for msg in failure))
                 probe.return_value = b'[["secondary","untraded"],["primary","unknown"]]'
                 self.assertIn(health.FIN_NOTICE, health.run())
+        # No public static calls overnight. Only the exact dated Cloudflare
+        # close can corroborate the Google close until the next session.
+        overnight = at("2026-12-09", "06:30")
+        live, published = health.targets(overnight, regular)
+        close = published["NFO"]
+        google = json.loads(json.dumps(self.docs["secondary latest"]).replace(self.now.isoformat(), close.isoformat()))
+        google["capture_slot"] = "close"
+        sealed = dict(google, capture_source="Cloudflare")
+        pair = {"secondary latest": google, health.PUBLIC[1]: sealed}
+        self.assertEqual(health.assess(pair, overnight, live, published), [])
+        with patch.dict(sealed, capture_source="Google"):
+            self.assertIn(health.FIN_NOTICE, health.assess(pair, overnight, live, published))
+        with patch.dict(google, status="partial"):
+            self.assertIn(health.FIN_NOTICE, health.assess(pair, overnight, live, published))
+        with patch.dict(live, NFO=live["NFO"] + timedelta(minutes=1)):
+            self.assertIn(health.FIN_NOTICE, health.assess(pair, overnight, live, published))
         with patch.object(health.subprocess, "check_output", return_value=b'[["secondary","IV"]]'):
             confirmed.clear()
             self.assertIn("Urgent", health.delivery_checks(self.docs, self.now, self.live, confirmed)[0])
