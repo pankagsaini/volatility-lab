@@ -371,14 +371,14 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.equal(check().call.strike,10000,'Equal distances prefer the strike nearer spot');
 }
 // Exercise the actual strip with the same verified book before/after close.
-// A previous selection must never leave its forward strike on a stale quote.
+// The header shows actual levels paired with ATM IV and clears stale forward references.
 {
   const html=fs.readFileSync(path.join(__dirname,'../../docs/index.html'),'utf8');
   const program=html.slice(html.indexOf('      function renderTopKpiStrip()'),html.indexOf('      function chartNumber('));
   const el={},getElementById=k=>el[k]??={style:{}};
-  let surface;
+  let surface, activeRow=row;
   const render=vm.runInNewContext(program+';renderTopKpiStrip',{
-    document:{getElementById},currentRow:()=>row,activeSymbol:row.symbol,DeskSurface:{display:()=>surface},
+    document:{getElementById},currentRow:()=>activeRow,activeSymbol:row.symbol,DeskSurface:{display:()=>surface},
     displayedClosingRisk:()=>({h10:10,h30:12}),enrichItemWithBlack76(){},
     observedSpread:(iv,h)=>iv==null?null:iv-h,missingAtmIv:()=>'Missing',
     formatLiveNumber:(n,d,u='')=>n==null?'—':n.toFixed(d)+u,formatIv:n=>n==null?'—':n.toFixed(2)+'%'
@@ -394,7 +394,7 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.match(el.buyerTime.title,/Closest to .Δ. 0\.50/);
   assert.equal(el.optionsQuality.textContent,'Indicative');
   assert.equal(el.vrpBasis.textContent,'Spot');
-  assert.match(el.kpiForwardSub.title,/range spans two strikes/);
+  assert.match(el.kpiForwardPrice.title,/range spans two strikes/);
   surface=display(example,at+60001);
   render();
   assert.equal(el.buyerTime.textContent,'Last 10:00:10 IST');
@@ -407,34 +407,42 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.equal(el.buyerPut.textContent,'10,050');
   surface=asClose(-162,closeMs-1);
   render();
-  assert.equal(el.kpiForwardStrike.textContent,'10,050');
+  assert.equal(el.kpiForwardPrice.textContent,'10,055.00');
   assert.equal(el.kpiForwardIv.textContent,'13.00%');
-  assert.equal(el.kpiSpotStrike.textContent,'10,000');
+  assert.equal(el.kpiSpotPrice.textContent,'10,000.00');
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   assert.equal(el.buyerCall.textContent,'—');
   assert.equal(el.buyerPutDelta.textContent,'');
   assert.equal(el.vrpBasis.textContent,'Options');
   assert.equal(el.kpiVrpSpread.textContent,'+1.00 pp');
-  assert.match(el.kpiForwardSub.textContent,/^Synthetic /);
-  assert.equal(el.kpiIvRankSub.textContent,'Spot 10,000.00');
+  assert.equal(el.kpiForwardLabel.textContent,'Synthetic future');
+  assert.match(el.kpiForwardIv.title,/nearest synthetic future/);
+  assert.match(el.kpiAtmIv.title,/nearest spot/);
+  activeRow={...row,chainSpot:10012.45,spot:10023.78};
+  render();
+  assert.equal(el.kpiSpotPrice.textContent,'10,012.45');
+  assert.equal(el.kpiSpot.textContent,'10,023.78');
+  assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  activeRow=row;
   surface=display(conflicting(row),at+500);
   render();
   assert.equal(el.optionsQuality.textContent,'Indicative');
-  assert.match(el.kpiForwardSub.title,/7 pairs agree on strike only/);
+  assert.match(el.kpiForwardPrice.title,/7 pairs agree on strike only/);
   assert.equal(el.kpiForwardIv.textContent,'13.00%');
   assert.equal(el.vrpBasis.textContent,'Spot');
   assert.equal(el.kpiVrpSpread.textContent,'+4.00 pp');
   surface=display(conflicting(row,20),at+500);
   render();
-  assert.equal(el.kpiForwardStrike.textContent,'—');
+  assert.equal(el.kpiForwardPrice.textContent,'—');
   assert.equal(el.kpiForwardIv.textContent,'');
   assert.equal(el.optionsQuality.textContent,'');
-  assert.match(el.kpiForwardSub.textContent,/Ambiguous/);
+  assert.match(el.kpiForwardPrice.title,/Ambiguous/);
+  assert.equal(el.kpiForwardLabel.textContent,'');
   surface=asClose(0);
   render();
-  assert.equal(el.kpiForwardStrike.textContent,'10,050');
+  assert.equal(el.kpiForwardPrice.textContent,'10,055.00');
   assert.equal(el.kpiForwardIv.textContent,'13.00%');
-  assert.equal(el.kpiSpotStrike.textContent,'10,000');
+  assert.equal(el.kpiSpotPrice.textContent,'10,000.00');
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   assert.equal(el.kpiVrpSpread.textContent,'+4.00 pp');
   assert.equal(el.spotQuality.textContent,'');
@@ -450,8 +458,8 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   render();
   assert.equal(el.kpiForwardIv.textContent,'');
   assert.equal(el.kpiForwardIv.title,'');
-  assert.equal(el.kpiForwardStrike.textContent,'—');
-  assert.match(el.kpiForwardSub.textContent,/Strike gap/);
+  assert.equal(el.kpiForwardPrice.textContent,'—');
+  assert.match(el.kpiForwardPrice.title,/Strike gap/);
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   surface=asClose(-162,closeMs-1,r=>r.chain[5].pWide=true);
   render();
@@ -460,9 +468,15 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   assert.equal(el.kpiForwardIv.textContent,'13.00%');
   surface=display({...monthly,futureBook:{...monthly.futureBook,fBid:9999,fAsk:10001}},at+500);
+  render();
+  assert.equal(el.kpiForwardLabel.textContent,'Future');
+  assert.match(el.kpiForwardPrice.title,/bid\/ask midpoint/);
+  assert.equal(el.kpiForwardPrice.textContent,el.kpiSpotPrice.textContent);
+  surface=display({...monthly,futureBook:{...monthly.futureBook,fBid:10002.2,fAsk:10002.4}},at+500);
   surface={...surface,indicative:true,interpolated:true,pcr:.94,oiCount:82};
   render();
-  assert.equal(el.kpiForwardStrike.textContent,el.kpiSpotStrike.textContent);
+  assert.equal(el.kpiForwardPrice.textContent,'10,002.30');
+  assert.equal(el.kpiForwardLabel.textContent,'Future');
   assert.equal(el.kpiForwardIv.textContent,'16.00%');
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   assert.equal(el.spotQuality.textContent,'');
@@ -473,15 +487,23 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.match(el.kpiSkewSub.textContent,/PCR — .*OI 79\/82/);
   surface=asClose(60001);
   render();
-  assert.equal(el.kpiForwardStrike.textContent,'—');
+  assert.equal(el.kpiForwardPrice.textContent,'—');
   assert.equal(el.kpiForwardIv.textContent,'');
   assert.equal(el.kpiVrpSpread.textContent,'—');
-  assert.match(el.spotQuality.textContent,/Last IV only/);
+  assert.equal(el.spotQuality.textContent,'Last');
+  surface=display(row,at+500);
+  surface={...surface,spotAtm:{...surface.spotAtm,iv:null},optionsAtm:{...surface.optionsAtm,iv:null}};
+  render();
+  assert.equal(el.kpiSpotPrice.textContent,'10,000.00');
+  assert.equal(el.kpiForwardPrice.textContent,'10,055.00');
+  assert.equal(el.kpiAtmIv.textContent,'—');
+  assert.equal(el.kpiForwardIv.textContent,'—');
+  assert.equal(el.spotQuality.textContent,'IV unavailable');
   surface=display({...row,rate:null},at+500);
   render();
-  assert.equal(el.kpiSpotStrike.textContent,'10,000');
-  assert.equal(el.kpiForwardStrike.textContent,'—');
-  assert.equal(el.kpiForwardSub.textContent,'Rate or expiry time missing');
+  assert.equal(el.kpiSpotPrice.textContent,'10,000.00');
+  assert.equal(el.kpiForwardPrice.textContent,'—');
+  assert.equal(el.kpiForwardPrice.title,'Rate or expiry time missing');
   assert.equal(JSON.stringify(row),before);
 }
 const ratio=chain=>display({...row,chain},at+500).pcr;

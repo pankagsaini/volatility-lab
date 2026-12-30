@@ -37,30 +37,33 @@ body:has(#panel-zerodte:not(.hidden), #workspaceOptions.no-research-expiry) .spo
 .kpi-card>.text-lg{font-family:var(--font-sans);font-variant-numeric:tabular-nums;font-size:22px;font-weight:600;line-height:1.35;letter-spacing:-.035em;margin-top:3px;color:#edf3fc}
 .kpi-card>:last-child:not(.text-lg){font-size:12px;margin-top:4px;line-height:1.45;color:#a5b6ca}
 #kpiSkew25,#kpiExpMove{font-size:clamp(16px,1.3vw,20px)}.kpi-card .text-rose-400{color:#f18a9a}.kpi-card .text-emerald-400{color:#78cfb0}
-#kpiForwardStrike{color:#80dfff}
+#kpiForwardPrice{color:#80dfff}
 .buyer-heading,.buyer-leg{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 6px;font-variant-numeric:tabular-nums}
 .buyer-heading span{margin-left:auto;letter-spacing:0;font-size:11px;color:#a5b6ca}
 .buyer-leg{margin:5px 0;font-size:13px;color:#ceeaff}
 .buyer-leg strong{font-size:17px;letter-spacing:-.025em;color:#edf3fc}
 .buyer-leg span:first-child{width:18px;color:#80dfff;font-weight:600;font-size:12px}
 .buyer-leg span:last-child{margin-left:auto;font-family:var(--font-mono,monospace);font-size:12px}
-.atm-reference:not([hidden]){display:flex;align-items:baseline;flex-wrap:wrap;gap:1px 8px;margin-top:4px}
-.atm-reference .atm-heading{font-size:12px;color:#b2bfd0}
-.atm-reference .atm-quote{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
-.atm-reference .atm-level{margin-top:0;font-size:11px}
-.atm-reference .atm-quote span+span{font-size:12px}
+.atm-prices{container-type:inline-size}
+.atm-prices .atm-reference{border-top:1px solid var(--border);padding-top:5px}
+.atm-prices .atm-heading,.atm-quote{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:1px 4px}
+.atm-prices .atm-heading{font-size:12px;font-weight:500;letter-spacing:0;color:#b2bfd0}
+.atm-heading span:last-child,.iv-basis{font-size:11px;letter-spacing:0;color:#a5b6ca}
+.atm-heading span:last-child{color:#fbbf24}
+.atm-quote{font:600 clamp(14px,9.5cqi,20px)/1.4 var(--font-sans);font-variant-numeric:tabular-nums;letter-spacing:-.025em;color:#edf3fc}
+.atm-quote span+span{font-size:clamp(12px,7cqi,15px);letter-spacing:0;color:#ceeaff;white-space:nowrap}
+.atm-quote span+span:not(:empty)::before{content:'IV';margin-right:3px;font-size:10px;color:#a5b6ca}
+@container (max-width:152px){
+  .atm-prices .atm-heading{font-size:11px}
+  .atm-heading span:last-child{font-size:10px}
+  .atm-quote{font-size:13px}
+  .atm-quote span+span{font-size:11px}
+}
 @media(max-width:640px){
   .buyer-leg{gap:2px 4px}
   .buyer-leg strong{font-size:16px}
   .buyer-leg span:last-child,.buyer-heading span{font-size:11px}
-  .atm-reference .atm-quote{font-size:14px}
 }
-.atm-heading,.atm-quote{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 7px}
-.atm-heading span,.iv-basis{font-size:11px;letter-spacing:0;color:#a5b6ca}
-.atm-heading span{color:#fbbf24}
-.atm-quote span+span{font-size:14px;letter-spacing:0;color:#ceeaff}
-.atm-quote span+span:not(:empty){border-left:1px solid #49607b;padding-left:7px}
-.atm-quote span+span:not(:empty)::before{content:'IV';margin-right:3px;font-size:10px;color:#a5b6ca}
 .kpi-card .atm-level{font-size:12px;margin-top:4px;line-height:1.45;color:#a5b6ca}
 #kpiHvAsOf{font-size:11px;letter-spacing:0;color:#a5b6ca}
 #kpiHvAsOf:not(:empty){margin-left:4px}
@@ -203,9 +206,8 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
     font-size: 12px;
     white-space: nowrap;
   }
-  .atm-quote span+span{font-size:12px}
   .kpi-card .atm-level{font-size:11px;margin-top:2px}
-  .atm-heading span{font-size:10px}
+  .atm-heading span:last-child{font-size:10px}
   #optionsKpis:has(.quote-toggle[aria-expanded=false]) .kpi-card:nth-child(n+5),
   .phone-toggle[aria-expanded=false] + #legNotes { display: none; }
 
