@@ -206,7 +206,8 @@ const historyRows = web.REAL_HISTORICAL_1Y.NIFTY;
 assert(!html.includes('Calibrated ATM IV observations'));
 assert(!html.includes('id="surfaceChart"'));
 const auditRow = name => element('regimeRankTableBody').innerHTML.split('<tr').find(row=>row.includes(name));
-assert.match(auditRow('ATM IV'), /22.00%[\s\S]*?>1<\//);
+assert.match(auditRow('ATM IV'), /22\.00%/);
+assert.match(element('regimeSampleDetail').textContent,/ATM IV uses 1 prior closes/);
 {
   const capture = {date:'2026-11-11', expiry:'2026-11-17', atm_iv_pct:14.16,
     chain_at:'2026-11-11T15:39:43+05:30', available_at:'2026-11-11T15:39:45+05:30'};
@@ -234,9 +235,9 @@ addDay('2024-12-31',90,80,70);
 addDay('2025-01-01',10,8,9);
 web.renderTab1Regime();
 assert.equal(element('regimeHistoryDates').textContent,'2025-01-01 – 2026-11-12');
-for (const [metric, mean] of [['ATM IV','15.00%'],['HV10','10.00%'],['HV30','11.50%'],['IV − HV30','3.50 pp']]) {
+for (const [metric, median] of [['ATM IV','15.00%'],['HV10','10.00%'],['HV30','11.50%'],['IV − HV30','3.50 pp']]) {
   const cells = Array.from(auditRow(metric).matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]);
-  assert.deepEqual(cells.slice(2,6),['100%','2',mean,mean],metric+' displays the percentile beside its eligible sample size');
+  assert.deepEqual(cells.slice(2),['100%',median],metric+' displays only the percentile and median after the latest value');
 }
 historyRows.splice(-2); ivHistory.splice(-2); web.renderTab1Regime();
 const dated = d => ({d, dailyIv:15,ivExpiry:'2027-03-02'});
@@ -325,7 +326,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.match(caption.title,/218 prior closes from 2025-12-04 to 2026-12-23 .*55 had 1–7 calendar days/);
   assert.equal(element('regimeSampleDetail').textContent,caption.title);
   assert.match(html,/aria-describedby="regimeSampleDetail"/);
-  assert.match(auditRow('IV − HV30'),/>23%<.*>218</);
+  assert.match(auditRow('IV − HV30'),/>23%</);
   // Overlap takes Upstox once. A missing HV30 affects only the spread.
   const overlap={...eod_observations[0],date:'2025-12-04',expiry:'2025-12-30'};
   const marks=broker.history(sym,{eod_observations:[overlap,...eod_observations]});
@@ -358,7 +359,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.equal(live[1],'17.42%');
   assert.match(element('regimeRiskCapture').textContent,/11:05 IST, 13 Nov/);
   assert.doesNotMatch(element('regimeRankTableBody').innerHTML,/11:05 IST|13 Nov|2026-11-/);
-  assert.deepEqual(live.slice(2,6),['0%','2','21.00%','21.00%']);
+  assert.deepEqual(live.slice(2),['0%','21.00%']);
   assert.match(cells('IV − HV30')[1],/2\.42 pp/);
   assert.equal(riskCells()[2],'2.42 pp');
   assert.equal(cells('HV30')[1],'15.00%');
@@ -367,7 +368,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.equal(web.regimeChart.data.datasets[1].data.at(-1),null);
   web.activeExpiryIdx=1;web.renderTab1Regime();
   assert.match(cells('ATM IV')[1],/25\.00%/);
-  assert.deepEqual(cells('ATM IV').slice(2),['No front rank','—','—','—','—']);
+  assert.deepEqual(cells('ATM IV').slice(2),['No front rank','—']);
   assert.match(cells('IV − HV30')[1],/10\.00 pp/);
   assert.equal(riskCells()[2],'10.00 pp');
   second.brokerAtmIv=24;web.renderTab1Regime();
@@ -378,7 +379,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
   assert.equal(web.regimeChart.data.datasets[0].data.at(-1),22,'Do not join a deferred expiry to front history');
   web.activeMetric='spread';web.renderTab1Regime();
   assert.notEqual(web.regimeChart.data.datasets[0].data.at(-1),9);
-  assert.deepEqual(cells('IV − HV30').slice(2),['No front rank','—','—','—','—']);
+  assert.deepEqual(cells('IV − HV30').slice(2),['No front rank','—']);
   web.activeMetric='levels';web.window._simulatedNowIST=stamp;
   for(const invalid of [{eod:true,eodAtmIv:19},{brokerAtmIv:null},{ivCapturedAt:'2026-11-12T15:40:00+05:30',sessionDate:'2026-11-12'},
       {ivCapturedAt:today+'T11:06:00+05:30'}]){
@@ -387,7 +388,7 @@ assert.equal(web.regimePlotRows([archived],[[archived.d,22,'upstox_close']]).at(
     assert.match(element('regimeRiskCapture').textContent,/Awaiting broker IV/);
     assert.match(cells('IV − HV30')[1],/—/);
     assert.equal(riskCells()[2],'—');
-    assert.deepEqual(cells('ATM IV').slice(2),['No front rank','—','—','—','—']);
+    assert.deepEqual(cells('ATM IV').slice(2),['No front rank','—']);
   }
   // The auto-rolled first selectable contract can differ from the
   // historical front, even though no manual selection was made.
@@ -462,7 +463,7 @@ web.window.VL_PUBLIC_STATE.atm_iv_history = {FINNIFTY:['2026-11-09','2026-11-10'
 web.marketCatalog.FINNIFTY=[{...lastObservation,expiry:'2026-11-24',brokerAtmIv:13}];
 web.activeSymbol='FINNIFTY';web.renderTab1Regime();
 const finCells = Array.from(auditRow('ATM IV').matchAll(/<td[^>]*>(.*?)<\/td>/g), m=>m[1]);
-assert.deepEqual(finCells.slice(2,4),['50%','2'],'FINNIFTY percentile uses strictly prior closing IV observations');
+assert.deepEqual(finCells.slice(2),['50%','13.00%'],'FINNIFTY percentile uses strictly prior closing IV observations');
 web.activeSymbol='NIFTY';web.activeMetric='spread';web.renderTab1Regime();
 assert.deepEqual(Array.from(web.regimeChart.data.datasets[0].data),[6,null,7]);
 assert(web.regimeChart.data.datasets.slice(0,2).every(ds => ds.spanGaps === true));

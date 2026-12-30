@@ -155,10 +155,12 @@ const server = http.createServer((request,response) => {
       assert(await page.locator('#regimeCoverage').isHidden());
       assert.equal(await page.locator('#distributionPanel th:visible').count(),4);
       assert(await page.locator('#distributionPanel table').evaluate(t=>t.scrollWidth<=t.parentElement.clientWidth+1));
-      await page.locator('#distributionDetails summary').click();
-      assert.equal(await page.locator('#distributionPanel th:visible').count(),7);
-      await checkPhoneTable(page.locator('#distributionPanel table'),4);
-      await page.locator('#distributionDetails summary').click();
+      assert.equal(await page.locator('#distributionPanel details, #distributionPanel summary').count(),0);
+      assert.deepEqual(await page.locator('#distributionPanel th').allTextContents(),
+        ['Metric','Latest','Percentile','Median']);
+      assert(await page.locator('#regimeRankTableBody tr').evaluateAll(rows=>
+        rows.length===4 && rows.every(r=>r.cells.length===4)));
+      assert.doesNotMatch(await page.locator('#distributionPanel').innerText(),/Statistics & sources/i);
       assert(await page.locator('#kpiExpMove').isHidden());
       if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-regime-'+width+'.png'),fullPage:true});
       if (width===390) {
