@@ -374,13 +374,13 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
 // The header shows actual levels paired with ATM IV and clears stale forward references.
 {
   const html=fs.readFileSync(path.join(__dirname,'../../docs/index.html'),'utf8');
-  const program=html.slice(html.indexOf('      function renderTopKpiStrip()'),html.indexOf('      function chartNumber('));
+  const program=html.slice(html.indexOf('      function missingAtmIv('),html.indexOf('      function chartNumber('));
   const el={},getElementById=k=>el[k]??={style:{}};
   let surface, activeRow=row;
   const render=vm.runInNewContext(program+';renderTopKpiStrip',{
     document:{getElementById},currentRow:()=>activeRow,activeSymbol:row.symbol,DeskSurface:{display:()=>surface},
     displayedClosingRisk:()=>({h10:10,h30:12}),enrichItemWithBlack76(){},
-    observedSpread:(iv,h)=>iv==null?null:iv-h,missingAtmIv:()=>'Missing',
+    observedSpread:(iv,h)=>iv==null?null:iv-h,
     formatLiveNumber:(n,d,u='')=>n==null?'—':n.toFixed(d)+u,formatIv:n=>n==null?'—':n.toFixed(2)+'%'
   });
   const example=buyerFixture();
@@ -499,6 +499,28 @@ for(const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']){
   assert.equal(el.kpiAtmIv.textContent,'—');
   assert.equal(el.kpiForwardIv.textContent,'—');
   assert.equal(el.spotQuality.textContent,'IV unavailable');
+  assert.equal(el.optionsQuality.textContent,'IV unavailable');
+  activeRow=structuredClone(row);
+  Object.assign(activeRow.chain[5],{uCallIv:0,cNoTradeReported:true});
+  Object.assign(activeRow.chain[6],{uPutIv:0,pNoTradeReported:true});
+  render();
+  assert.equal(el.spotQuality.textContent,'No CE trade');
+  assert.equal(el.optionsQuality.textContent,'No PE trade');
+  assert.equal(el.kpiAtmIv.textContent,'—');
+  assert.equal(el.kpiForwardIv.textContent,'—');
+  assert.match(el.kpiForwardIv.title,/zero IV, last price and volume/);
+  Object.assign(activeRow.chain[5],{uPutIv:0,pNoTradeReported:true});
+  render();
+  assert.equal(el.spotQuality.textContent,'No trades');
+  surface={...surface,expiredCapture:true};
+  render();
+  assert.equal(el.spotQuality.textContent,'Last');
+  activeRow=row;
+  surface=display(row,at+500);
+  render();
+  assert.equal(el.spotQuality.textContent,'');
+  assert.equal(el.optionsQuality.textContent,'');
+  assert.doesNotMatch(el.kpiAtmIv.title,/No trade/);
   surface=display({...row,rate:null},at+500);
   render();
   assert.equal(el.kpiSpotPrice.textContent,'10,000.00');

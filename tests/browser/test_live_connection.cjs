@@ -1058,6 +1058,12 @@ async function main() {
       assert.equal(normalize(payload).chain.find(n=>n.k===29650).cSmileIssue,'No trade');
       Object.assign(old.market_data,{volume:60,bid_price:229,ask_price:231});
       assert.equal(charts.smile(normalize(payload))[3].strike,29650);
+      const untraded=()=>normalize(payload).chain.find(n=>n.k===29650).cNoTradeReported;
+      for(const [ltp,volume,expected] of [[0,0,true],[0,60,false],[230,0,false],[null,0,false],
+        [0,undefined,false],['0',0,false],[0,null,false]]) {
+        Object.assign(old.market_data,{ltp,volume});
+        assert.equal(untraded(),expected);
+      }
     }
     now=oldNow;
   }
