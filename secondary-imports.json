@@ -1853,5 +1853,112 @@
         ]
       }
     }
+  },
+  "2026-12-30": {
+    "coverage": {
+      "FINNIFTY": {
+        "atmBookPairs": 291,
+        "atmTradePairs": 44,
+        "atmTradePairsAt0922": 0,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "14:30"
+        ],
+        "missingNativeRanges": [
+          "14:30"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 390,
+        "nativePoints": 390,
+        "pairedExpiry": "2027-01-25",
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "14:30"
+        ]
+      },
+      "MIDCPNIFTY": {
+        "atmBookPairs": 389,
+        "atmTradePairs": 275,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "14:30"
+        ],
+        "missingNativeRanges": [
+          "14:30"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 390,
+        "nativePoints": 390,
+        "pairedExpiry": "2027-01-25",
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "14:30"
+        ]
+      },
+      "SENSEX": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 304,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "14:30"
+        ],
+        "missingNativeRanges": [
+          "14:30"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 390,
+        "nativePoints": 390,
+        "pairedExpiry": "2026-12-31",
+        "unresolvedMinutes": 1,
+        "unresolvedRanges": [
+          "14:30"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "dafe8ff275291363a83173f7d9b9b384e5473d23d656500586b3c3e7b019cd38",
+    "files": 390,
+    "missing": [],
+    "pendingDailyClose": [],
+    "recoveryProof": {
+      "FINNIFTY": {
+        "grid": "6d6dc18cda80a3244b0d5df6e5412f33c4fe6112c2381e1b6bc52054b03b27dc",
+        "periods": [
+          [
+            "2026-12-30T09:15:00+05:30",
+            "2026-12-30T15:30:00+05:30"
+          ]
+        ]
+      },
+      "MIDCPNIFTY": {
+        "grid": "4d57b5d4546fb5d2b431670736e866121a0f7ab93e549b083bfa4cecb36a05fe",
+        "periods": [
+          [
+            "2026-12-30T09:15:00+05:30",
+            "2026-12-30T15:30:00+05:30"
+          ]
+        ]
+      },
+      "SENSEX": {
+        "grid": "63fceb9d83d5843bcc15801e37e21dfbc267974eae9416fc7f45bab7347de409",
+        "periods": [
+          [
+            "2026-12-30T09:15:00+05:30",
+            "2026-12-30T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
