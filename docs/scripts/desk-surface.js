@@ -296,9 +296,11 @@ const DeskSurface = (() => {
             !positive(n['u'+side+'Iv']) || !Number.isFinite(delta) ||
             sign*delta<.5 || sign*delta>.6 || sign*(spot-n.k)<0 ||
             (positive(row.cashSpot) && sign*(row.cashSpot-n.k)<0)) continue;
-        const distance=Math.abs(sign*delta-.55);
-        if (!best || distance<best.distance-1e-10 ||
-            (Math.abs(distance-best.distance)<1e-10 && Math.abs(n.k-spot)<Math.abs(best.strike-spot)))
+        // All eligible absolute deltas are at least 0.50. Use the raw
+        // distance from that lower bound, before rounding for display.
+        const distance=sign*delta-.50;
+        if (!best || distance<best.distance ||
+            (distance===best.distance && Math.abs(n.k-spot)<Math.abs(best.strike-spot)))
           best={strike:n.k,delta,distance,wide:!!n[prefix+'Wide']};
       }
       return best;
