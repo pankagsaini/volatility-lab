@@ -158,7 +158,7 @@ window.IndexPilot = (() => {
           return r.json();
         };
         const p = typeof D1Feed === 'undefined' ? await backup() :
-          await D1Feed.latest('secondary',lastArchiveStamp || feed.stamp,backup,research,handlers.normalizeLiveSnapshot);
+          await D1Feed.latest('secondary',lastArchiveStamp || feed.stamp,backup,()=>research,handlers.normalizeLiveSnapshot,researchRequest);
         if (p.feed === 'index-pilot' && p.status === 'awaiting_capture' && !feed.stamp) { feed.kind = 'waiting'; return; }
         if (p.feed === 'index-pilot' && p.unchanged === true && p.retrieved_at && p.retrieved_at === (lastArchiveStamp || feed.stamp)) {
           feed.kind = 'unchanged';

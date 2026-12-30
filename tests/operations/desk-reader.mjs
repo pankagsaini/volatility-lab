@@ -66,11 +66,21 @@ for(const [group,names] of Object.entries(reader.groups)){
   let calls=0;
   try{
     Date.now=()=>slot+1000;
-    reader.remember(group,{provider:'Upstox',catalogue:{indices:spec}});
+    // On a fresh tab a fast feed must not discard a catalogue already
+    // in flight, or substitute a second snapshot to recover contract sizes.
+    let delivered;
+    const pending=new Promise(resolve=>setImmediate(()=>{
+      if(group==='primary')reader.remember(group,{provider:'Upstox',catalogue:{indices:spec}});
+      else delivered={indices:spec};
+      resolve();
+    }));
     globalThis.fetch=async url=>{
       calls++;
       return {ok:true,json:async()=>rows.find(r=>url.endsWith('/'+r.symbol))};
     };
+    const first=await reader.latest(group,null,()=>assert.fail('premature fallback'),()=>delivered,null,pending);
+    assert.deepEqual(first,doc);
+    reader.remember(group,{provider:'Upstox',catalogue:{indices:spec}});
     const get=()=>reader.latest(group,null,()=>assert.fail('unexpected fallback'));
     const burst=await Promise.all(Array.from({length:256},get));
     for(const result of burst)assert.deepEqual(result,burst[0]);

@@ -224,6 +224,68 @@ for(const dt of [-327053,-60001,60001]){
   assert.equal(mark.rr,null);assert.equal(mark.bf,null);assert.equal(mark.pcr,null);
 }
 const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>42?1000000:3}));
+// A strike can be unambiguous even without an executable common price.
+// The entire envelope, not just its median or a majority, must agree.
+function conflicting(r,shift=.65) {
+  const copy=structuredClone(r);
+  copy.chain[5].cBid+=shift;
+  copy.chain[5].cAsk+=shift;
+  return copy;
+}
+for (const symbol of ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY']) {
+  const sample=conflicting({...row,symbol});
+  const header=display(sample,at+500);
+  assert.equal(header.optionsAtm.strike,10050);
+  assert.equal(header.optionsAtm.pairs,7);
+  assert.equal(header.optionsAtm.iv,13);
+  assert(header.optionsAtm.consensus && header.optionsAtm.estimated);
+  assert(Math.abs(header.optionsAtm.level-10055)<1e-8);
+  assert.equal(header.spotAtm.strike,10000);
+  assert.equal(header.spotAtm.iv,16);
+  assert.equal(header.raw,16);
+  for(const key of ['verifiedForward','estimatedForward','forward'])assert.equal(header[key],null);
+  assert.equal(forwardMark(sample),null);
+  assert.equal(header.strike,10000);
+  const contract=structuredClone({...monthly,symbol});
+  Object.assign(contract.chain[7],{uCallIv:11,uPutIv:13});
+  const future=display(contract,at+500);
+  assert.equal(future.optionsAtm.source,'Future');
+  assert.equal(future.optionsAtm.strike,10100);
+  assert.equal(future.optionsAtm.iv,12);
+  assert.equal(future.spotAtm.iv,16);
+  assert.equal(display({...sample,kind:'Monthly'},at+500).optionsAtm,null);
+}
+{
+  const ambiguous=display(conflicting(row,20),at+500);
+  assert.equal(ambiguous.optionsAtm,null);
+  assert.equal(ambiguous.optionsReason,'Ambiguous ATM strike');
+  assert.equal(display(conflicting(row,52),at+500).optionsAtm,null);
+  const sample=conflicting(row);
+  sample.chain[3].pQuoteAt=at-5000;
+  assert(display(sample,at+54999).optionsAtm);
+  const expired=display(sample,at+55000);
+  assert.equal(expired.optionsAtm,null);
+  assert.equal(expired.optionsReason,'Stale capture');
+  assert.equal(expired.validUntil,Infinity);
+  assert(expired.aligned,'The indicative price cannot change the independent spot clock');
+  assert.equal(display(sample,at-1).optionsAtm,null);
+  for(const fault of [{rate:null},{ivCapturedAt:at-5001},{catalogueDay:'2026-12-17'},
+    {listedStrikes:[10000,10050,10060,10100]},{atm:null},{eod:true},{catalogueOnly:true}])
+    assert.equal(display({...sample,...fault},at+500).optionsAtm,null);
+  for(const iv of [0,null,NaN]){
+    sample.chain[6].uPutIv=iv;
+    const s=display(sample,at+200);
+    assert.equal(s.optionsAtm.strike,10050);
+    assert.equal(s.optionsAtm.iv,null);
+    assert.equal(s.spotAtm.iv,16);
+  }
+  sample.chain[6].uPutIv=14;
+  sample.chain[5].uCallIv=0;
+  const s=display(sample,at+200);
+  assert.equal(s.spotAtm.iv,null);
+  assert.equal(s.optionsAtm.iv,13);
+  assert.equal(s.raw,null);
+}
 // Exercise the actual strip with the same verified book before/after close.
 // A previous selection must never leave its forward strike on a stale quote.
 {
@@ -240,23 +302,40 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   surface=asClose(-162,closeMs-1);
   render();
   assert.equal(el.kpiForwardStrike.textContent,'10,050');
-  assert.equal(el.atmIvHeading.textContent,'Fwd ATM IV');
-  assert.equal(el.kpiAtmIv.textContent,'13.00%');
-  assert.match(el.kpiForwardSub.textContent,/^Parity /);
-  assert.equal(el.kpiIvRankSub.textContent,'','Do not show a second strike when the forward is available');
+  assert.equal(el.kpiForwardIv.textContent,'13.00%');
+  assert.equal(el.kpiSpotStrike.textContent,'10,000');
+  assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  assert.equal(el.vrpBasis.textContent,'Options');
+  assert.equal(el.kpiVrpSpread.textContent,'+1.00 pp');
+  assert.match(el.kpiForwardSub.textContent,/^Synthetic /);
+  assert.equal(el.kpiIvRankSub.textContent,'Spot 10,000.00');
+  surface=display(conflicting(row),at+500);
+  render();
+  assert.equal(el.optionsQuality.textContent,'Indicative');
+  assert.match(el.kpiForwardSub.title,/7 pairs agree on strike only/);
+  assert.equal(el.kpiForwardIv.textContent,'13.00%');
+  assert.equal(el.vrpBasis.textContent,'Spot');
+  assert.equal(el.kpiVrpSpread.textContent,'+4.00 pp');
+  surface=display(conflicting(row,20),at+500);
+  render();
+  assert.equal(el.kpiForwardStrike.textContent,'—');
+  assert.equal(el.kpiForwardIv.textContent,'');
+  assert.equal(el.optionsQuality.textContent,'');
+  assert.match(el.kpiForwardSub.textContent,/Ambiguous/);
   surface=asClose(0);
   render();
   assert.equal(el.kpiForwardStrike.textContent,'10,050');
   assert.equal(el.kpiForwardIv.textContent,'13.00%');
-  assert.equal(el.atmIvHeading.textContent,'Spot ATM IV');
+  assert.equal(el.kpiSpotStrike.textContent,'10,000');
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   assert.equal(el.kpiVrpSpread.textContent,'+4.00 pp');
-  assert.equal(el.kpiIvRankSub.textContent,'');
+  assert.equal(el.spotQuality.textContent,'');
   assert.equal(el.kpiHvGarch.textContent,'12.00%');
   assert.equal(el.kpiHv10.textContent,'HV10 10.00%');
   surface=asClose(0,closeMs,r=>r.chain[6].cSmileIssue='Outside book');
   render();
-  assert.equal(el.kpiForwardIv.textContent,'○ 13.00%');
+  assert.equal(el.kpiForwardIv.textContent,'13.00%');
+  assert.equal(el.optionsQuality.textContent,'Indicative');
   assert.match(el.kpiForwardIv.title,/Indicative/);
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   surface=asClose(0,closeMs,r=>r.chain.splice(6,1));
@@ -268,13 +347,17 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   assert.equal(el.kpiAtmIv.textContent,'16.00%');
   surface=asClose(-162,closeMs-1,r=>r.chain[5].pWide=true);
   render();
-  assert.equal(el.kpiIvRankSub.textContent,'','A warning about a different spot pair must not label forward IV');
-  assert.equal(el.kpiAtmIv.textContent,'13.00%');
-  surface=asClose(0);
-  surface={...surface,otherStrike:surface.strike,otherIv:surface.raw,indicative:true,interpolated:true,pcr:.94,oiCount:82};
+  assert.equal(el.optionsQuality.textContent,'');
+  assert.equal(el.spotQuality.textContent,'Indicative');
+  assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  assert.equal(el.kpiForwardIv.textContent,'13.00%');
+  surface=display({...monthly,futureBook:{...monthly.futureBook,fBid:9999,fAsk:10001}},at+500);
+  surface={...surface,indicative:true,interpolated:true,pcr:.94,oiCount:82};
   render();
-  assert.equal(el.kpiForwardIv.textContent,'');
-  assert.equal(el.kpiIvRankSub.textContent,'');
+  assert.equal(el.kpiForwardStrike.textContent,el.kpiSpotStrike.textContent);
+  assert.equal(el.kpiForwardIv.textContent,'16.00%');
+  assert.equal(el.kpiAtmIv.textContent,'16.00%');
+  assert.equal(el.spotQuality.textContent,'');
   assert.equal(el.kpiSkewSub.textContent,'PCR 0.94 · Indicative');
   assert.match(el.kpiSkewDetail.textContent,/Interpolated at 25Δ.*±20 strikes/);
   surface={...surface,oiCount:79,pcr:null};
@@ -285,10 +368,10 @@ const openInterest=Array.from({length:45},(_,j)=>({k:8900+j*50,cOi:2,pOi:j<2||j>
   assert.equal(el.kpiForwardStrike.textContent,'—');
   assert.equal(el.kpiForwardIv.textContent,'');
   assert.equal(el.kpiVrpSpread.textContent,'—');
-  assert.match(el.kpiIvRankSub.textContent,/Last IV only/);
+  assert.match(el.spotQuality.textContent,/Last IV only/);
   surface=display({...row,rate:null},at+500);
   render();
-  assert.equal(el.atmIvHeading.textContent,'Spot ATM IV');
+  assert.equal(el.kpiSpotStrike.textContent,'10,000');
   assert.equal(el.kpiForwardStrike.textContent,'—');
   assert.equal(el.kpiForwardSub.textContent,'Rate or expiry time missing');
   assert.equal(JSON.stringify(row),before);

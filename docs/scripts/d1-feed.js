@@ -176,11 +176,25 @@ const D1Feed = (() => {
     }
     return backup;
   }
-  async function latest(group, previous, fallback, research, normalize) {
+  async function latest(group, previous, fallback, research, normalize, pendingListing) {
     try {
       check(origin);
       const rows=await readGroup(group);
-      const spec=listingFor(group,rows[0].day,metadata[group],research);
+      // On a cold load the quote fetch and the catalogue fetch overlap.
+      // Resolve the listing at use time. Give only an already running
+      // catalogue read a short head start when contract metadata is missing.
+      const listing=()=>listingFor(group,rows[0].day,metadata[group],
+        typeof research==='function' ? research() : research);
+      let spec=listing();
+      if(pendingListing && rows.some(r=>r.expiries.some(d=>group==='primary'
+          ? !spec[r.symbol]?.option_lot_sizes?.[d] : !spec[r.symbol]?.contracts?.[d]))){
+        let timer;
+        try{
+          await Promise.race([pendingListing,new Promise(resolve=>{timer=setTimeout(resolve,800);})]);
+        }catch{ /* combine still validates the available catalogue */ }
+        finally{clearTimeout(timer);}
+        spec=listing();
+      }
       const closed=rows.every(r=>r.slot===r.session.end);
       const doc=combine(group,rows,spec,Date.now(),closed);
       check(!(Date.parse(previous)>Date.parse(doc.retrieved_at)));
