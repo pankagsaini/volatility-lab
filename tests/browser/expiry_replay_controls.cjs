@@ -1,0 +1,63 @@
+// A replay must use its own clock even when the live panel owns a tracked contract.
+const assert = require('node:assert/strict');
+module.exports = async function replayChecks(page,url) {
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const date='2026-12-31';
+  await page.clock.setFixedTime(new Date(date+'T09:00:00+05:30'));
+  await page.goto(url);
+  const root=page.locator('#expiryReplay'),buyer=root.locator('#expiryReplayBuyer');
+  const show=symbol=>page.evaluate(({symbol,date})=>{
+    document.querySelector('[data-tab="zerodte"]').click();
+    ExpiryReplay.show(symbol,date,symbol==='SENSEX'?TradingSessions.expirySession(date,symbol):null,
+      black76Greeks,{SENSEX:[{expiry:date}],NIFTY:[{expiry:'2027-01-05'}]});
+  },{symbol,date});
+  await show('SENSEX');
+  await buyer.waitFor({state:'visible',timeout:5000});
+  assert.match(await root.locator('.er-label').innerText(),/SENSEX · 24 Dec 2026/);
+  await page.clock.setFixedTime(new Date(date+'T09:15:00+05:30'));
+  await page.evaluate(()=>ExpiryReplay.tick());
+  assert(await buyer.isHidden());
+  await root.locator('.er-last').click();
+  assert(await buyer.isVisible());
+  assert.equal(await page.evaluate(()=>new Date(Date.now()).toISOString()),'2026-12-31T03:45:00.000Z');
+  await root.locator('.er-current').click();
+  assert(await buyer.isHidden());
+  for(const width of [390,1366]){
+    await page.setViewportSize({width,height:850});
+    for(const symbol of ['BANKNIFTY','FINNIFTY','MIDCPNIFTY','NIFTY']){
+      await show(symbol);
+      assert.match(await root.locator('.er-label').innerText(),new RegExp(symbol+' · 29 Dec 2026'));
+      assert.equal(await root.locator('.er-time option').count(),375);
+      assert.match(await root.locator('.er-next').innerText(),/SENSEX/);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await root.locator('.er-time').selectOption('100');
+    await buyer.locator('[data-side=p]').click();
+    await buyer.locator('.eb-track').click();
+    await root.locator('.er-skip').click();
+    assert.match(await root.locator('.er-result').innerText(),/58.45.*56.40.*−₹133.25/);
+    assert.match(await buyer.locator('.eb-current').innerText(),/25,350 PE/);
+    await buyer.locator('[name=costs]').fill('70');
+    assert.match(await root.locator('.er-result').innerText(),/−₹203.25/);
+    await root.locator('[data-step="-1"]').click();
+    assert(await root.locator('.er-result').isHidden());
+    await root.locator('.er-time').selectOption('345');
+    assert.match(await buyer.locator('.eb-clock').innerText(),/Settlement averaging/);
+    await root.locator('.er-play').click();
+    await page.locator('[data-tab="smile"]').click();
+    assert(await root.isHidden());
+  }
+  const valid=await page.evaluate(async()=>{
+    const packet=(await (await fetch('expiry-replay.json')).json()).NIFTY;
+    const denied=(s,at)=>{try{ExpiryReplay.decode(packet,s,at);return false;}catch{return true;}};
+    const earlier=denied('NIFTY',packet.end-1),swapped=denied('SENSEX',packet.end);
+    packet.rows.splice(25,1);
+    const gap=ExpiryReplay.decode(packet,'NIFTY',packet.end).frames[25]===null;
+    packet.rows.push(packet.rows[0]);
+    return earlier&&swapped&&gap&&denied('NIFTY',packet.end);
+  });
+  assert(valid);
+  assert.deepEqual(errors,[]);
+  console.log('Last expiry replay passed: typed clocks, gaps, five indices, rewind and isolated bid/ask P&L.');
+};

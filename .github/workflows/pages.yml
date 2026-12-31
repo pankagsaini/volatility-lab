@@ -191,6 +191,10 @@ jobs:
         run: python -m scripts.contract_reference --checkpoint "$RUNNER_TEMP/eod-checkpoint/contract-reference.json"
       - name: Keep recent Upstox close smiles for the chart
         run: node scripts/retain_smiles.cjs "$RUNNER_TEMP/eod-checkpoint/smile-history.json"
+      - name: Refresh only completed expiry buyer replays
+        if: env.VL_CAPTURE_SOURCE == 'cloudflare'
+        continue-on-error: true
+        run: python -m scripts.expiry_replay
       - name: Verify the Research-only Pages artifact
         run: |
           test ! -e docs/documentation.html

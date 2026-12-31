@@ -15,6 +15,7 @@ def refresh(folder):
     folder.mkdir(exist_ok=True, parents=True)
     # Never expose the private reports or filenames to the static site.
     entries, load = recovered.read_report(None)
+    inventory = {item["name"]: item for item in entries}
     chosen = {}
     for item in entries:
         found = re.fullmatch(r"(\d{4}-\d\d-\d\d)-report-[0-9a-f]{64}\.json\.gz", item["name"])
@@ -31,6 +32,17 @@ def refresh(folder):
         a.check(report["schema"] == 1 and report["day"] == day and set(report["primaryMarks"]) == set(a.KEYS))
         for s in a.KEYS:
             a.check(report["indices"][s]["verifiedArchive"].startswith(day+"-"+s+"-verified-"))
+        try:
+            from scripts.expiry_replay import retain
+            retain(folder, report, inventory, load)
+        except Exception as exc:
+            print("::warning::Expiry replay will retry", day, type(exc).__name__)
+            # Keep this session available to the current charts but do not
+            # mark it as cached until its linked packet can be verified.
+            retry = folder / (item["name"] + ".pending")
+            retry.write_bytes(a.encode(report["primaryMarks"]))
+            chosen[day] = retry.name
+            continue
         # Only chart observations belong in the public repository's build cache.
         cached.write_bytes(a.encode(report["primaryMarks"]))
         chosen[day] = cached.name
@@ -50,7 +62,8 @@ def history(through):
     for day, name in sorted(json.loads((root/"latest.json").read_bytes()).items()):
         if day > str(through):
             continue
-        a.check(date.fromisoformat(day).isoformat() == day and re.fullmatch(day+r"-report-[0-9a-f]{64}\.json\.gz\.marks", name))
+        a.check(date.fromisoformat(day).isoformat() == day and
+                re.fullmatch(day+r"-report-[0-9a-f]{64}\.json\.gz\.(marks|pending)", name))
         marks = json.loads((root/name).read_bytes())
         a.check(set(marks) == set(a.KEYS))
         yield day, marks

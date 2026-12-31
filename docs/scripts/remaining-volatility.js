@@ -138,7 +138,11 @@ const RemainingVolatility = (() => {
       if (!models) loadModels();
       return movements?.[symbol];
     }
-    return {show,clear,tick,history};
+    function replayHistory(symbol) {
+      if (!models) loadModels();
+      return movements?.[symbol];
+    }
+    return {show,clear,tick,history,replayHistory};
   }
   return {validModel,completedReturns,estimate,createDesk};
 })();

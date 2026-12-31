@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-w5NmqZVF/H1neiXOnubzPcvnFhoSxO/4/6zcjfCNTwU='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eqaQCzS4Bjb27ER7z89L2dWrydQWRVAMsi1ahAN0XHs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -47,9 +47,9 @@
 
   <script src="scripts/d1-feed.js?v=desk-20261230"></script>
   <script src="scripts/index-pilot.js?v=refresh-5"></script>
-  <script src="scripts/expiry-chain.js?v=expiry-buyer-1"></script>
+  <script src="scripts/expiry-chain.js?v=expiry-replay-1"></script>
   <script src="scripts/desk-surface.js?v=buyer-3"></script>
-  <script src="scripts/remaining-volatility.js?v=2"></script>
+  <script src="scripts/remaining-volatility.js?v=3"></script>
   <script src="scripts/options-charts.js?v=forecast-2"></script>
   <script src="scripts/eod-desk.js?v=positions-1"></script>
   <script type="application/json" id="deskPublicState">{"schema":1,"forecasts":{"NIFTY":{"training_through":"2026-11-13","yang_zhang20":15.426111083330577,"expiries":[{"expiry":"2026-11-17","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":2,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":12.6647365},{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.133255},{"expiry":"2026-12-01","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":11,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.4292672},{"expiry":"2026-12-08","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":16,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.5789751},{"expiry":"2026-12-15","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":21,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.6598169},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":13.7469764},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":13.8261326}]},"BANKNIFTY":{"training_through":"2026-11-13","yang_zhang20":16.82721960584734,"expiries":[{"expiry":"2026-11-23","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":6,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":21.4975002},{"expiry":"2026-12-29","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":30,"training_returns":750,"calendar_status":"Sourced annual calendar","simulations":20000,"seed":20261115,"egarch":20.2500629},{"expiry":"2027-01-25","as_of":"2026-11-13T15:40:00+05:30","training_through":"2026-11-13","status":"Ready","model":"EGARCH(1,1,1) Gaussian","sessions":49,"training_returns":750,"calendar_status":"Provisional future holidays","simulations":20000,"seed":20261115,"egarch":19.7433281}]}},"sources":{"nifty_one_year.csv":"97d56bf91570ea46c714b8cbfef07be2d9d06428f19b26780fdec9ac3a4383ed","banknifty_one_year.csv":"f378026daf0c75666b00a93b69f9e56f03afeb642ecadd1756ec91d5689a6b7b"},"forecast_update":{"completed_session":"2026-11-13","generated_at":"2026-11-16T07:44:21.494424+05:30","provider":"Upstox daily candles","status":"complete"}}</script>
@@ -189,7 +189,8 @@
     .no-research-expiry #noResearchExpiry { display:block; }
     #workspaceOptions:has(#panel-zerodte:not(.hidden)) :is(#optionsKpis, #noResearchExpiry),
     body:has(#panel-zerodte:not(.hidden)) #activeExpirySelect { display:none; }
-    #panel-zerodte.waiting > :not(:first-child):not(#zerodtePreview) { display:none; }
+    #panel-zerodte.waiting > :not(.plot-heading,#zerodtePreview,#expiryReplay),
+    #panel-zerodte.replaying > :not(#expiryReplay) { display:none!important; }
     :is(#expiryTable,#smileTable) { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
     :is(#expiryTable,#smileTable) th, :is(#expiryTable,#smileTable) td { text-align:right; padding:6px 8px; border-bottom:1px solid #24344d; }
     :is(#expiryTable,#smileTable) thead th { color:#cbd5e1; }
@@ -277,7 +278,7 @@
       .kpi-card > .text-lg { font-size: 18px; }
     }
   </style>
-  <link rel="stylesheet" href="scripts/desk-presentation.css?v=expiry-buyer-1" />
+  <link rel="stylesheet" href="scripts/desk-presentation.css?v=expiry-replay-1" />
 <style>
     #regimeCoverage:empty,#phoneCoverage:empty,#smileSource:empty{display:none}
     @media(max-width:760px){#regimeCoverage{display:none}#phoneCoverage:not(:empty){display:block}}
@@ -593,6 +594,7 @@
         <!-- Every series is recorded quote data; benchmarks are labelled.   -->
         <!-- =============================================================== -->
         <div id="panel-zerodte" class="hidden space-y-4">
+          <div id="expiryReplay" hidden></div>
           <div class="plot-heading">
             <h2 id="zerodteContractBadge" class="text-sm font-bold text-white">Expiry day</h2>
             <p id="zerodteSubtitle" class="text-xs text-slate-300"></p>
@@ -1075,6 +1077,7 @@
       var activeSymbol = 'NIFTY';
       var activeExpiryIdx = 0;
       var activeResTab = 'regime';
+      var indexChosen = false;
       var lastResearchTab = 'regime';
       var researchTabChoices = new Map();
       var activeMetric = 'levels';
@@ -2559,6 +2562,9 @@
         const {hours,start,end} = session || {};
         const onBreak = t => { const mins=(t/60000+330)%1440; return mins>=hours?.breakStart && mins<hours?.breakEnd; };
         const inSession = start <= Date.now() && Date.now() < end && !onBreak(Date.now());
+        if (typeof ExpiryReplay !== 'undefined') {
+          ExpiryReplay.show(activeSymbol,deskSessionDay,session,black76Greeks,marketCatalog);
+        }
         const ready = !!hours && !r.eod && !r.catalogueOnly && r.sessionDate === deskSessionDay &&
           capture?.day === deskSessionDay && capture.ms >= start && capture.ms < end && !onBreak(capture.ms) && capture.ms <= Date.now();
         document.getElementById('zerodtePreview').hidden = !r || ready;
@@ -2638,6 +2644,10 @@
       document.getElementById('symbolSegmented').addEventListener('click', function(event) {
           const button = event.target.closest('.sym-btn');
           if (!button) return;
+          if (activeResTab==='zerodte' && typeof ExpiryReplay!=='undefined' && ExpiryReplay.visible()) {
+            researchTabChoices.set(button.dataset.sym+'/'+deskSessionDay,'zerodte');
+          }
+          indexChosen = true;
           activeSymbol = button.dataset.sym;
           userSelectedExpiryManually = false;
           syncDeskExpiry();
@@ -2657,6 +2667,7 @@
       });
 
       function selectResearchTab(tab) {
+        if (tab!=='zerodte' && typeof ExpiryReplay!=='undefined') ExpiryReplay.leave();
         activeResTab = tab;
         document.querySelectorAll('.res-tab-btn').forEach(function(b) {
           const current = b.getAttribute('data-tab') === tab;
@@ -2668,6 +2679,12 @@
       document.querySelectorAll('.res-tab-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
           const tab = this.getAttribute('data-tab');
+          // On first entry follow the nearest listed expiry. An explicit
+          // index choice always wins, including on the phone selector.
+          if (tab==='zerodte' && !indexChosen && deskSessionDay && typeof ExpiryReplay!=='undefined') {
+            const next = ExpiryReplay.nextIndex(marketCatalog,deskSessionDay,activeSymbol);
+            if (next) document.querySelector('#symbolSegmented [data-sym="'+next.s+'"]')?.click();
+          }
           researchTabChoices.set(activeSymbol + '/' + deskSessionDay, tab);
           if (tab !== 'zerodte') lastResearchTab = tab;
           selectResearchTab(tab);
@@ -3704,6 +3721,7 @@
         // Expire the badge and the displayed forward without polling a collector.
         setInterval(function() {
           if (!document.hidden && activeResTab === 'zerodte' && typeof ExpiryBuyer !== 'undefined') ExpiryBuyer.tick();
+          if (!document.hidden && activeResTab === 'zerodte' && typeof ExpiryReplay !== 'undefined') ExpiryReplay.tick();
           if (!document.hidden && Date.now() >= nextForwardRefresh) {
             renderTopKpiStrip();
             if (activeResTab === 'term') renderTab2Term();
