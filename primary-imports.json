@@ -1975,5 +1975,75 @@
         ]
       }
     }
+  },
+  "2026-12-31": {
+    "coverage": {
+      "BANKNIFTY": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 390,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:01"
+        ],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391,
+        "nativePoints": 391,
+        "pairedExpiry": "2027-01-25",
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
+      },
+      "NIFTY": {
+        "atmBookPairs": 390,
+        "atmTradePairs": 390,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 390,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "10:01"
+        ],
+        "missingNativeRanges": [],
+        "nativeClose": true,
+        "nativeMinutes": 391,
+        "nativePoints": 391,
+        "pairedExpiry": "2027-01-05",
+        "unresolvedMinutes": 0,
+        "unresolvedRanges": []
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "ad9ac7eb081c9c2d80a6212422a736e5aa845c2e60352c654a7dbfe155c15f3e",
+    "files": 391,
+    "missing": [],
+    "pendingDailyClose": [
+      "BANKNIFTY",
+      "NIFTY"
+    ],
+    "recoveryProof": {
+      "BANKNIFTY": {
+        "grid": "37f9ce5c7497553f2fb1b8cceb7bef01896aeb014dba273e2333adf7e0e5ed45",
+        "periods": [
+          [
+            "2026-12-31T09:15:00+05:30",
+            "2026-12-31T15:30:00+05:30"
+          ]
+        ]
+      },
+      "NIFTY": {
+        "grid": "b463970004aa5592ff2a45794bf505f04e28e7f6e808e9d9fe1ca2a68188917e",
+        "periods": [
+          [
+            "2026-12-31T09:15:00+05:30",
+            "2026-12-31T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
