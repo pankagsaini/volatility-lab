@@ -22,6 +22,16 @@ module.exports = async function replayChecks(page,url) {
       BANKNIFTY:[],FINNIFTY:[],MIDCPNIFTY:[]});
   },date);
   const root=page.locator('#expiryReplay'),buyer=root.locator('#expiryReplayBuyer');
+  async function checkPlayerFields() {
+    const controls = root.locator('.er-card input, .er-card select');
+    const fields = await controls.evaluateAll(nodes => nodes.map(el =>
+      [el.getAttribute('aria-label'), el.name || el.id]));
+    assert.deepEqual(fields, [
+      ['Replay minute IST', 'replayMinute'],
+      ['Go to minute IST', 'replayTime'],
+      ['Minutes per second', 'replaySpeed'],
+    ]);
+  }
   const show=async symbol=>{
     if(await page.locator('#phoneSymbol').isVisible())await page.selectOption('#phoneSymbol',symbol);
     else await page.locator('#symbolSegmented [data-sym="'+symbol+'"]').click();
@@ -31,6 +41,7 @@ module.exports = async function replayChecks(page,url) {
   await page.locator('[data-tab="zerodte"]').click();
   assert.equal(await page.locator('.sym-btn.active').getAttribute('data-sym'),'SENSEX');
   await buyer.waitFor({state:'visible',timeout:5000});
+  await checkPlayerFields();
   assert.match(await root.locator('.er-label').innerText(),/SENSEX · 24 Dec 2026/);
   await page.clock.setFixedTime(new Date(date+'T09:15:00+05:30'));
   await page.evaluate(()=>ExpiryReplay.tick());
@@ -44,6 +55,7 @@ module.exports = async function replayChecks(page,url) {
     await page.setViewportSize({width,height:850});
     for(const symbol of ['BANKNIFTY','FINNIFTY','MIDCPNIFTY','NIFTY']){
       await show(symbol);
+      await checkPlayerFields();
       assert.match(await root.locator('.er-label').innerText(),new RegExp(symbol+' · 29 Dec 2026'));
       assert.equal(await root.locator('.er-time option').count(),375);
       assert.match(await root.locator('.er-next').innerText(),/SENSEX/);

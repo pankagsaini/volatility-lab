@@ -820,13 +820,14 @@ const PositionPanel = (() => {
       if (signature===layout) return;
       layout=signature;
       const disabled=locked?' disabled':'';
-      const menu=(field,name,i,items,value)=>'<select aria-label="'+name+' '+(i+1)+'" data-field="'+field+'"'+disabled+'>'+
+      const fieldAttrs=(field,i)=>' name="leg'+(i+1)+'-'+field+'" data-field="'+field+'"';
+      const menu=(field,name,i,items,value)=>'<select aria-label="'+name+' '+(i+1)+'"'+fieldAttrs(field,i)+disabled+'>'+
         items.map(([x,l])=>'<option value="'+x+'"'+(x===value?' selected':'')+'>'+l+'</option>').join('')+'</select>';
       el('.ps-legs').innerHTML=draft.legs.map((l,i)=>
         '<div data-leg="'+i+'">'+menu('direction','Action',i,[[1,'Buy'],[-1,'Sell']],Math.sign(l.qty))+
         menu('k','Strike',i,(strikes.includes(l.k)?strikes:[l.k,...strikes]).map(x=>[x,fmt(x,0)]),l.k)+
         menu('side','Option',i,[['c','Call'],['p','Put']],l.side)+
-        '<input data-field="qty" type="number" min="1" max="100" step="1" aria-label="Lots '+(i+1)+'" value="'+Math.abs(l.qty)+'"'+disabled+'>'+
+        '<input'+fieldAttrs('qty',i)+' type="number" min="1" max="100" step="1" aria-label="Lots '+(i+1)+'" value="'+Math.abs(l.qty)+'"'+disabled+'>'+
         '<button type="button" aria-label="Remove leg '+(i+1)+'" data-act="remove"'+(locked||draft.legs.length===1?' disabled':'')+'>×</button>'+
         '<small></small></div>').join('');
       act('add').disabled=locked || draft.legs.length>=6;
@@ -1521,11 +1522,11 @@ const ExpiryReplay = (() => {
       '<span class="er-count"></span></div><div class="er-line er-marks"></div>'+
       '<div class="er-trends"><div><span>Spot</span><svg role="img" aria-label="Recorded spot" viewBox="0 0 400 58" preserveAspectRatio="none"></svg></div>'+
       '<div><span>Rolling ATM IV</span><svg role="img" aria-label="Paired ATM IV" viewBox="0 0 400 58" preserveAspectRatio="none"></svg></div></div>'+
-      '<input type="range" min="0" max="'+end+'" value="0" aria-label="Replay minute IST">'+
+      '<input type="range" name="replayMinute" min="0" max="'+end+'" value="0" aria-label="Replay minute IST">'+
       '<div class="er-line"><div class="er-tools"><button class="er-play">▶ Play</button>'+
-      '<select class="er-time" aria-label="Go to minute IST"></select><button data-step="-1">−1m</button>'+
+      '<select class="er-time" name="replayTime" aria-label="Go to minute IST"></select><button data-step="-1">−1m</button>'+
       '<button data-step="1">+1m</button><button class="er-skip">+15m</button>'+
-      '<select class="er-speed" aria-label="Minutes per second"><option value="1000">1×</option>'+
+      '<select class="er-speed" name="replaySpeed" aria-label="Minutes per second"><option value="1000">1×</option>'+
       '<option value="250">4×</option><option value="100">10×</option></select></div>'+
       '<span class="er-help">Track a contract, then step forward. Rewinding clears tracking.</span></div>'+
       '<div class="er-result" hidden></div></div><div id="expiryReplayBuyer" hidden></div>';
