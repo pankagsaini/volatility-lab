@@ -958,6 +958,13 @@ const server = http.createServer((request,response) => {
         if (i===0) {
           await host.locator('[data-act=add]').click();
           assert.equal(await host.locator('[data-leg]').count(),3);
+          // Each dynamically added leg needs distinct form names as well as spoken labels.
+          const fields = await host.locator('.ps-legs input, .ps-legs select').evaluateAll(nodes =>
+            nodes.map(el => [el.name || el.id, el.getAttribute('aria-label')]));
+          assert.deepEqual(fields, [1,2,3].flatMap(n => [
+            ['leg'+n+'-direction', 'Action '+n], ['leg'+n+'-k', 'Strike '+n],
+            ['leg'+n+'-side', 'Option '+n], ['leg'+n+'-qty', 'Lots '+n],
+          ]));
           await host.locator('[data-act=pair]').click();
           await host.locator('[name=mode]').selectOption('flat');
           await host.locator('[name=iv]').fill('13');
