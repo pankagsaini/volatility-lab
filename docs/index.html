@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-eqaQCzS4Bjb27ER7z89L2dWrydQWRVAMsi1ahAN0XHs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-H87EoZ1m0/5IsVXBFOBRIOd6r/X33ZLb94m6E4AMqh4='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.upstox.com/v3/historical-candle/intraday/ https://vl-desk-static.pankajsaini2148.workers.dev https://script.google.com https://script.googleusercontent.com https://raw.githubusercontent.com/pankagsaini/volatility-lab/; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Volatility Lab | Indian Index Options</title>
   <meta name="description" content="Indian index option volatility by expiry." />
@@ -2621,8 +2621,12 @@
       const phoneSymbol = document.getElementById('phoneSymbol');
       function syncPhoneSelectors() {
         const buttons = document.querySelectorAll('#symbolSegmented .sym-btn');
-        if (phoneSymbol.options.length !== buttons.length) {
-          phoneSymbol.replaceChildren(...Array.from(buttons, b => new Option(b.dataset.sym, b.dataset.sym)));
+        // Feeds can add the same indices in different orders. Show only those available.
+        const available = new Set(Array.from(buttons, b => b.dataset.sym));
+        const symbols = Object.keys(ExpiryChain.keys).filter(sym => available.has(sym));
+        if (phoneSymbol.options.length !== symbols.length ||
+            symbols.some((sym, i) => phoneSymbol.options[i].value !== sym)) {
+          phoneSymbol.replaceChildren(...symbols.map(sym => new Option(sym, sym)));
         }
         phoneSymbol.value = activeSymbol;
         for (const option of document.getElementById('activeExpirySelect').options) {

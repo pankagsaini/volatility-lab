@@ -32,6 +32,19 @@ module.exports = async function replayChecks(page,url) {
       assert.match(await root.locator('.er-next').innerText(),/SENSEX/);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
+    // A recorded PE can fail the delta filter even though the CE has a verified book.
+    await show('MIDCPNIFTY');
+    await root.locator('.er-time').selectOption('15');
+    await buyer.locator('[data-side=p]').click();
+    assert.equal(await buyer.locator('.eb-stamp').innerText(),'No eligible strike');
+    assert(await buyer.locator('.eb-track').isDisabled());
+    await buyer.locator('[data-side=c]').click();
+    assert.match(await buyer.locator('.eb-stamp').innerText(),/Upstox · 09:30:35 IST/);
+    await buyer.locator('.eb-track').click();
+    await root.locator('.er-skip').click();
+    assert.match(await root.locator('.er-result').innerText(),/61\.60.*94\.75.*3,978\.00/);
+    assert.match(await buyer.locator('.eb-summary').textContent(),/Break-even bid.*₹61\.60/);
+    await show('NIFTY');
     await root.locator('.er-time').selectOption('100');
     await buyer.locator('[data-side=p]').click();
     await buyer.locator('.eb-track').click();

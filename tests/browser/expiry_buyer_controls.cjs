@@ -29,13 +29,45 @@ module.exports=async function buyerScreens(page,url,screenshot) {
       await show(sample(sym));
       await page.waitForFunction(()=>document.querySelector('.eb-history')?.textContent.includes('expiries'),null,{timeout:5000});
       const control=q=>panel.locator(q);
+      // A fresh chain may have only one eligible side. Never change the user's side.
+      for(const side of ['c','p']){
+        const other=side==='c'?'p':'c', label=side==='c'?'Call':'Put';
+        const one=sample(sym);
+        for(const leg of one.chain)leg['u'+label+'Delta']=side==='c'?.49:-.49;
+        await show(one);
+        await control('[data-side='+side+']').click();
+        assert.equal(await control('.eb-stamp').innerText(),'No eligible strike');
+        assert(await control('.eb-track').isDisabled());
+        assert.match(await control('[data-side='+other+']').innerText(),/Ask ₹/);
+        await control('[data-side='+other+']').click();
+        assert.match(await control('.eb-stamp').innerText(),/Upstox · 13:30:00 IST/);
+        assert(await control('.eb-track').isEnabled());
+      }
+      const broken=sample(sym);
+      broken.chain[2].cAsk=0;
+      await show(broken);
       await control('[data-side=c]').click();
+      assert.equal(await control('.eb-stamp').innerText(),'Book unverified');
+      assert(await control('.eb-track').isDisabled());
+      await show(sample(sym));
+      await control('[data-side=c]').click();
+      assert.match(await control('.eb-summary').innerText(),/Break-even bid/);
+      // The 60-second expiry must still invalidate an otherwise eligible quote.
+      await page.clock.setFixedTime(new Date(sample(sym).greeksAt+60000));
+      await page.evaluate(()=>ExpiryBuyer.tick());
+      assert.equal(await control('.eb-stamp').innerText(),'No fresh expiry quote');
+      assert(await control('.eb-track').isDisabled());
+      await show(sample(sym));
       assert.match(await control('.eb-current').innerText(),/25,000 CE/);
       assert.match(await control('.eb-note').innerText(),/Before fees/);
       assert.equal(await control('.eb-matrix td').count(),9);
       await control('[data-side=p]').click();
       assert.match(await control('.eb-current').innerText(),/25,000 PE/);
+      const threshold=control('.eb-summary > div:last-child strong');
+      const before=Number((await threshold.innerText()).replace('₹',''));
       await control('[name=costs]').fill('50');
+      assert.match(await control('.eb-summary').innerText(),/Break-even bid/);
+      assert.equal(await threshold.innerText(),'₹'+(before+1).toFixed(2));
       await control('[name=unit]').selectOption('pts');
       assert.match(await control('.eb-note').innerText(),/After entered costs/);
       await control('[data-span=other]').click();
@@ -59,6 +91,7 @@ module.exports=async function buyerScreens(page,url,screenshot) {
       changed.chain[2].pKey+='other';
       await show(changed);
       assert.match(await control('.eb-note').innerText(),/same contract/);
+      assert.equal(await control('.eb-stamp').innerText(),'No fresh expiry quote');
       assert.equal(await control('.eb-matrix td').count(),0);
       await control('.eb-track').click();
       assert(await control('.eb-pair').isVisible());

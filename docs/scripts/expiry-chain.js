@@ -1052,7 +1052,7 @@ const ExpiryBuyer = (() => {
       if (!key || row.chain.filter(n=>n.cKey===key||n.pKey===key).length!==1) return null;
       return {k,side,key,qty:1,delta:pick.delta};
     }
-    return {c:select('c',b.call),p:select('p',b.put)};
+    return {c:select('c',b.call),p:select('p',b.put),at:b.at};
   }
 
   function observe(row,choice,session,now) {
@@ -1157,7 +1157,7 @@ const ExpiryBuyer = (() => {
       group.map(([t,v])=>x(t)+','+y(v)).join(' ')+'"/>'+group.map(([t,v])=>'<circle cx="'+x(t)+'" cy="'+y(v)+
         '" r="2.5" fill="#65d6ff"><title>'+clock(t)+' · ₹'+fmt(v)+'</title></circle>').join('')).join('');
     return '<div class="eb-line"><b>Bid '+priceText(bid)+'</b><span>Entry '+priceText(entry)+
-      '</span><span class="eb-target">Exit needed '+priceText(target)+'</span></div>'+
+      '</span><span class="eb-target">Break-even bid '+priceText(target)+'</span></div>'+
       '<svg viewBox="0 0 600 122" role="img" aria-label="Observed exit bids in this session. Missed minutes are blank.">'+
       line(entry,'#a5b4ca')+line(target,'#f4be68')+paths+'</svg><div class="eb-line"><span>'+clock(first)+
       '</span><span>'+points.length+' bids · This tab · IST</span><span>'+clock(last)+'</span></div>';
@@ -1237,8 +1237,10 @@ const ExpiryBuyer = (() => {
       if (b) validAt.push(b.at);
       deadline=Math.min(...validAt)+minute;
       if (deadline<=now) deadline=Infinity;
-      const previewAt=observation?.at||b?.at;
-      set('.eb-stamp',previewAt?'Upstox · '+clock(previewAt)+' IST':'No fresh expiry quote');
+      // A fresh chain can have no matching strike. Only a verified book supplies a quote time.
+      const previewAt=observation?.at;
+      const missing=pin||!b?'No fresh expiry quote':selected?'Book unverified':'No eligible strike';
+      set('.eb-stamp',previewAt?'Upstox · '+clock(previewAt)+' IST':missing);
       for (const side of ['c','p']) {
         const q='[data-side="'+side+'"]', l=picks[side], a=marks[side];
         const delta=l?'Δ '+signed(l.delta,3):'Δ 0.50–0.60';
@@ -1279,7 +1281,7 @@ const ExpiryBuyer = (() => {
         m.leg.flag?'Indicative IV':'',m.s.estimated?'Single pair':''].filter(Boolean).join(' · ');
       set('.eb-note',warning);
       html('.eb-summary',metric('Fwd break-even',finite(result.required)?signed(result.required)+' pts':'—')+
-        metric('Flat P&L',amount(result.flat,lot))+metric(fees===null?'Exit bid · pre-fees':'Exit bid needed',priceText(target)));
+        metric('Flat P&L',amount(result.flat,lot))+metric('Break-even bid',priceText(target)));
       html('.eb-matrix',result.reason?'—':matrix(result,lot,input('unit').value));
       const next=selected && !pin ? observe(row,adjacent(row,selected),session,now) : null;
       if (next) deadline=Math.min(deadline,next.leg.book+minute);
