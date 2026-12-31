@@ -2,6 +2,11 @@
   "name": "vl-retention-tests",
   "private": true,
   "version": "1.0.0",
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.4"
+    }
+  },
   "devDependencies": {
     "miniflare": "5.20261210.1",
     "esbuild": "0.25.12"

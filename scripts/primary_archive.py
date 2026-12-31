@@ -365,6 +365,7 @@ def build(sym, day, periods, until, native, db, archive, root):
     gaps = defaultdict(set)
     group = "primary" if sym in a.GROUPS["primary"] else "secondary"
     basis_files = []
+    buyer_files = []
     offset = 0
     for file in manifest["files"]:
         times = slots[offset:offset+file["stats"]["expected"]]
@@ -528,6 +529,12 @@ def build(sym, day, periods, until, native, db, archive, root):
                 dest = folder / f"{t}.json.gz"
                 dest.write_bytes(gzip.compress(a.encode(small), compresslevel=1))
                 basis_files.append(str(dest))
+                # Never combine Google and D1 clocks for the buyer. An IV-only
+                # retry also cannot replace the original chain's Greeks.
+                selected = choices.get(day, {})
+                if (choices.get("reference") == "D1" and selected.get("chain") == "D1"
+                        and selected.get("book") == "D1"):
+                    buyer_files.append(dest)
             marks = desk["marks"]
             if a.as_time(t).strftime("%H%M") == "1515":
                 marks["surface"] = capture_surface(doc, sym)
@@ -543,6 +550,16 @@ def build(sym, day, periods, until, native, db, archive, root):
         out = subprocess.run(["node", str(a.ROOT/"scripts/expiry_iv_captures.cjs"), day, group],
                              input=json.dumps(payload), text=True, stdout=subprocess.PIPE, check=True)
         desk["basis"] = [r["basis"][sym] for r in json.loads(out.stdout).values() if sym in r["basis"]]
+        if buyer_files and payload["directory"] and payload["directory"]["day"] == day:
+            try:
+                from scripts import expiry_replay
+                grid = sorted({k for s, exp, k, _ in payload["directory"]["ids"].values() if s == sym and exp == day})
+                future = next((k for k, kind, d, _ in catalogue if kind == "FUT" and d == day), None)
+                desk["buyer"] = expiry_replay.build(buyer_files, sym, day, slots[0], cutoff,
+                                                    native.spec.get(day), future, grid)
+            except Exception as exc:
+                # The existing evidence, exports and recovery must always finish.
+                print("::warning::Expiry replay withheld", sym, day, type(exc).__name__)
     counts["frontAvailable"] = len(slots)-len(absent["missingFrontIV"])
     for k in ("googleMissingChains", "recoveredChains", "recoveredFrontPairs", "ivOnlyRecords",
               "recoveredQuoteGroups", "recoveredReferences", "rejectedBackupRecords", "completeSnapshotMinutes",

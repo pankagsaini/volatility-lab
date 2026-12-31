@@ -978,6 +978,10 @@ const server = http.createServer((request,response) => {
     try {
       await require('./expiry_buyer_controls.cjs')(buyerPage,'http://127.0.0.1:'+server.address().port);
     } finally {await buyerPage.close();}
+    const replayPage=await offlinePage(browser,{...devices['iPhone 14']});
+    try {
+      await require('./expiry_replay_controls.cjs')(replayPage,'http://127.0.0.1:'+server.address().port);
+    } finally {await replayPage.close();}
 
     console.log('DOM passed: four research tabs, 10 expiries, real Chart.js reuse, captured smile points, expiry-day curves and mobile layouts, zero missing IDs or JS errors.');
   } finally { await browser.close(); server.close(); }

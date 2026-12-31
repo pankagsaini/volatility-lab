@@ -1179,7 +1179,7 @@ const ExpiryBuyer = (() => {
     return '<tr><th>'+fmt(l.k,0)+' '+sideName(l.side)+'</th><td>'+fmt(l.ask)+'</td><td>'+fmt(intrinsic)+
       '</td><td>'+fmt(timeValue)+'</td><td>'+fmt(l.delta,3)+'</td><td>'+fmt(l.gamma,5)+'</td></tr>';
   }
-  function setup(host) {
+  function setup(host,nowAt=()=>Date.now(),profileFor=s=>window.remainingVolDesk?.history?.(s)) {
     host.innerHTML=`
       <div class="eb-line"><strong class="eb-clock"></strong><span class="eb-stamp"></span></div>
       <div class="eb-pair">
@@ -1221,7 +1221,7 @@ const ExpiryBuyer = (() => {
       set('.eb-clock',label[p]);
       return p;
     }
-    function render(now=Date.now()) {
+    function render(now=nowAt()) {
       if (!state || host.hidden) return;
       const p=previousPhase=stamp(now);
       const pin=state.pin, b=candidates(row,session,now);
@@ -1264,7 +1264,7 @@ const ExpiryBuyer = (() => {
       set('.eb-current',(pin?'Tracking ':'Preview · ')+name+(pin?' · '+clock(pin.s.at)+' IST':'')+
         (m?(pin?' · Bid '+priceText(m.leg.bid):'')+(pos(m.leg.iv)?' · IV '+fmt(m.leg.iv)+'%':' · IV —')+
           (pin?' · Δ '+signed(m.leg.delta,3):''):''));
-      const profile=previousHistory=window.remainingVolDesk?.history?.(symbol);
+      const profile=previousHistory=profileFor(symbol);
       const t=previewAt||now;
       const hist=previewAt&&regular(session)&&phase(session,t)==='open'&&p==='open'?
         history(profile,symbol,day,Math.floor((t-session.start)/minute),h,side,row?.chainSpot):null;
@@ -1343,14 +1343,14 @@ const ExpiryBuyer = (() => {
     }
     function tick() {
       if (!state || host.hidden) return;
-      const now=Date.now();
+      const now=nowAt();
       if (stamp(now)!==previousPhase || now>=deadline ||
-          previousHistory!==window.remainingVolDesk?.history?.(symbol)) render(now);
+          previousHistory!==profileFor(symbol)) render(now);
     }
-    return {show,tick};
+    return {show,tick,tracking:()=>state?.pin,mark:()=>current,render};
   }
   let panel;
-  return {history,phase,candidates,observe,plan,series,adjacent,
+  return {history,phase,candidates,observe,plan,series,adjacent,setup,
     show(host,...args) {
       if (!host?.querySelector || !host.addEventListener) return;
       try {panel??=setup(host);panel.show(...args);}
@@ -1358,4 +1358,262 @@ const ExpiryBuyer = (() => {
     },
     tick(){panel?.tick();}
   };
+})();
+
+// Recorded minutes use an isolated buyer instance, clock and tracked contract.
+// They never become a live row or enter the quote/IV caches.
+const ExpiryReplay = (() => {
+  const minute=60000, ist=PositionStudy.ist;
+  const valid=n=>Number.isFinite(n)&&n>0;
+  const time=t=>ist(t).slice(11,19);
+  const fmt=(x,n=2)=>Number.isFinite(x)?x.toLocaleString('en-IN',{minimumFractionDigits:n,maximumFractionDigits:n}):'—';
+  const date=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  const check=ok=>{if(!ok)throw Error('Invalid expiry replay');};
+  function decode(packet,symbol,now) {
+    const {day,start,end,future,lot,grid,rates,rows}=packet;
+    check(packet.symbol===symbol && /^\d{4}-\d\d-\d\d$/.test(day) && end<=now);
+    const session=TradingSessions.expirySession(day,symbol);
+    const id=s=>typeof s==='string' && (symbol==='SENSEX'?/^BSE_FO\|\d+$/:/^NSE_FO\|\d+$/).test(s);
+    check(session && session.start===start && session.end===end && end>start && end-start<=720*minute &&
+      (id(future)||future===null&&['NIFTY','SENSEX'].includes(symbol)) && Number.isSafeInteger(lot)&&lot>0);
+    check(grid.length>=3 && grid.every((k,i)=>valid(k)&&(!i||k>grid[i-1])) && rates.every(([t,r])=>
+      Number.isSafeInteger(t)&&t<end&&valid(r)&&r<.3));
+    const frames=Array((end-start)/minute).fill(null),ids=new Map(),legs=new Map();
+    let pairs=0;
+    check(rows.length>0 && rows.length<=frames.length);
+    for (const [t,at,receipt,spot,cash,cashAt,atm,ce,pe,fq,options] of rows) {
+      const i=(t-start)/minute;
+      check(Number.isInteger(i)&&frames[i]===null&&t<=at&&at<=receipt&&receipt<t+minute&&
+        valid(spot)&&valid(cash)&&cashAt<=receipt&&receipt-cashAt<minute&&grid.includes(atm));
+      const byStrike=new Map([[atm,{k:atm}]]);
+      for(const [k,sign,key,iv,delta,gamma,theta,vega,flag,bid,ask,bq,aq,book] of options) {
+        const name=sign===1?'Call':'Put',p=sign===1?'c':'p',identity=sign+'/'+k;
+        check(grid.includes(k)&&[1,-1].includes(sign)&&id(key)&&key!==future&&
+          (!ids.has(key)||ids.get(key)===identity)&&(!legs.has(identity)||legs.get(identity)===key));
+        ids.set(key,identity);legs.set(identity,key);
+        const n=byStrike.get(k)||{k};
+        check(!n[p+'Key']&&(iv===null||valid(iv))&&(book===null||book<=receipt&&receipt-book<minute));
+        n[p+'Key']=key;n['u'+name+'Iv']=iv;n['u'+name+'Delta']=delta;
+        n['broker'+name+'Theta']=theta;n['broker'+name+'Gamma']=gamma;n['broker'+name+'Vega']=vega;
+        n[p+'SmileIssue']=!!flag;
+        if(book!==null) {
+          n[p+'QuoteAt']=book;n[p+'BookSource']='Upstox /v2/market-quote/quotes';
+          n[p+'Bid']=bid;n[p+'Ask']=ask;n[p+'BidQty']=bq;n[p+'AskQty']=aq;
+        }
+        byStrike.set(k,n);
+      }
+      const center=byStrike.get(atm);
+      check((center.uCallIv??null)===ce && (center.uPutIv??null)===pe);
+      if(valid(ce)&&valid(pe))pairs++;
+      const futureBook=fq&&future?{expiry:day,key:future,lotSize:lot,fBid:fq[0],fAsk:fq[1],
+        fBidQty:fq[2],fAskQty:fq[3],fQuoteAt:fq[4]}:null;
+      const rate=rates.filter(([stamp])=>stamp<=at&&at-stamp<=7*86400000).sort((a,b)=>b[0]-a[0])[0]?.[1];
+      frames[i]={symbol,sessionDate:day,catalogueDay:day,expiry:day,kind:future?'Monthly':'Weekly',lotSize:lot,
+        rate,spot:cash,spotQuoteAt:cashAt,cashSpot:cash,chainSpot:spot,atm,greeksAt:at,ivCapturedAt:at,
+        snapshotId:receipt,pricingReceiptAt:receipt,futureBook,listedStrikes:grid,chain:[...byStrike.values()],
+        brokerAtmIv:valid(ce)&&valid(pe)?(ce+pe)/2:null};
+    }
+    return {frames,session,day,symbol,pairs,lot};
+  }
+
+  let active, data, request, retryAt=0, loadedAt=0;
+  function nextIndex(catalog,day,symbol) {
+    const listed=Object.entries(catalog).flatMap(([s,list])=>list.filter(r=>r.expiry>=day)
+      .map(r=>({s,date:r.expiry}))).sort((a,b)=>a.date.localeCompare(b.date)||Number(b.s==='NIFTY')-Number(a.s==='NIFTY'));
+    const first=listed[0];
+    return first && !listed.some(r=>r.date===first.date&&r.s===symbol)?first:null;
+  }
+  function visible(){return !!active?.opened;}
+  function leave(){active?.dispose();active=null;}
+  function show(symbol,day,session,black,catalog) {
+    const root=document.getElementById('expiryReplay');
+    if(!root?.querySelector||!root.parentElement||!day)return;
+    const key=[symbol,day,session?.start,session?.end].join('/');
+    if(active?.key!==key) {
+      leave();
+      active=mount(root,key,symbol,session,black);
+    }
+    active.update(catalog,day);
+    load();
+  }
+  function load() {
+    const now=Date.now();
+    if(request||now<retryAt||data&&now-loadedAt<15*minute)return;
+    retryAt=now+minute;
+    request=fetch('expiry-replay.json',{cache:'no-cache',signal:AbortSignal.timeout(15000)})
+      .then(async response=>{
+        if(!response.ok)throw Error('Replay unavailable');
+        const pack=await response.json();
+        check(pack&&typeof pack==='object');
+        data=pack;loadedAt=Date.now();
+      }).catch(()=>{}).finally(()=>{request=null;active?.refresh();});
+  }
+  function mount(root,key,symbol,current,black) {
+    const parent=root.parentElement;
+    root.hidden=false;
+    root.innerHTML='<div class="er-line"><div class="er-switch"><button class="er-current"></button>'+
+      '<button class="er-last">Last expiry</button></div><button class="er-next" hidden></button></div>'+
+      '<p class="er-status" role="status">Loading last expiry…</p><div class="er-body" hidden></div>';
+    const q=s=>root.querySelector(s),live=q('.er-current'),last=q('.er-last'),note=q('.er-status'),
+      next=q('.er-next'),body=q('.er-body');
+    let study,player,choice=null,wasOpen=false;
+    function openNow(){return current && Date.now()>=current.start && Date.now()<current.end;}
+    function toggle() {
+      const trading=!!openNow();
+      if(trading&&!wasOpen)choice=null;
+      wasOpen=trading;
+      const open=!!study && (choice??!trading);
+      parent.classList.toggle('replaying',open);
+      body.hidden=!open;
+      live.hidden=!current;
+      live.textContent=trading?'Current expiry':current&&Date.now()<current.start?'Upcoming · '+date(ist(current.start).slice(0,10)).slice(0,6):'Closing snapshot';
+      live.setAttribute('aria-pressed',String(!open));
+      last.setAttribute('aria-pressed',String(open));
+      if(!open)player?.stop();
+    }
+    function refresh(){
+      if(!data?.[symbol]) {
+        if(!study)note.textContent='Last expiry unavailable. Select Last expiry to retry.';
+        return;
+      }
+      try {
+        const packet=data[symbol];
+        if(!study||packet.day>study.day||packet.day===study.day&&packet.rows.length>study.count) {
+          const decoded=decode(packet,symbol,Date.now());
+          player?.stop();
+          player=createPlayer(body,decoded,black);
+          study={day:decoded.day,count:packet.rows.length};
+          last.textContent='Replay · '+date(study.day).slice(0,6);
+          note.hidden=true;
+        }
+      } catch {
+        if(!study)note.textContent='No verified replay for this index.';
+      }
+      toggle();
+    }
+    function update(catalog,day){
+      const soon=nextIndex(catalog,day,symbol);
+      next.hidden=!soon;
+      if(!next.hidden) {
+        next.textContent='Next · '+soon.s+' · '+date(soon.date)+' →';
+        next.onclick=()=> {
+          const target=[...document.querySelectorAll('#symbolSegmented [data-sym]')].find(b=>b.dataset.sym===soon.s);
+          if(target){target.click();document.querySelector('[data-tab="zerodte"]').click();}
+        };
+      }
+      if(data)refresh();
+      else toggle();
+    }
+    live.onclick=()=>{choice=false;toggle();};
+    last.onclick=()=>{choice=true;toggle();if(!study){retryAt=0;load();}};
+    return {key,update,refresh,get opened(){return !body.hidden;},
+      tick(){if(wasOpen!==!!openNow())toggle();if(!body.hidden)player?.tick();load();},
+      dispose(){player?.stop();parent.classList.remove('replaying');root.hidden=true;root.replaceChildren();}};
+  }
+
+  function createPlayer(body,study,black) {
+    const {frames,session,day,symbol,lot}=study;
+    const start=session.start,end=frames.length-1;
+    const slot=i=>time(start+i*minute).slice(0,5);
+    body.innerHTML='<div class="er-card"><div class="er-line"><strong class="er-label"></strong>'+
+      '<span class="er-count"></span></div><div class="er-line er-marks"></div>'+
+      '<div class="er-trends"><div><span>Spot</span><svg role="img" aria-label="Recorded spot" viewBox="0 0 400 58" preserveAspectRatio="none"></svg></div>'+
+      '<div><span>Rolling ATM IV</span><svg role="img" aria-label="Paired ATM IV" viewBox="0 0 400 58" preserveAspectRatio="none"></svg></div></div>'+
+      '<input type="range" min="0" max="'+end+'" value="0" aria-label="Replay minute IST">'+
+      '<div class="er-line"><div class="er-tools"><button class="er-play">▶ Play</button>'+
+      '<select class="er-time" aria-label="Go to minute IST"></select><button data-step="-1">−1m</button>'+
+      '<button data-step="1">+1m</button><button class="er-skip">+15m</button>'+
+      '<select class="er-speed" aria-label="Minutes per second"><option value="1000">1×</option>'+
+      '<option value="250">4×</option><option value="100">10×</option></select></div>'+
+      '<span class="er-help">Track a contract, then step forward. Rewinding clears tracking.</span></div>'+
+      '<div class="er-result" hidden></div></div><div id="expiryReplayBuyer" hidden></div>';
+    const q=s=>body.querySelector(s),host=q('#expiryReplayBuyer'),select=q('.er-time'),slider=q('input[type=range]'),
+      skip=q('.er-skip'),result=q('.er-result'),speed=q('.er-speed'),play=q('.er-play');
+    let i=0,clock=start,timer;
+    const buyer=ExpiryBuyer.setup(host,()=>clock,s=>window.remainingVolDesk?.replayHistory?.(s));
+    q('.er-label').textContent='Recorded · '+symbol+' · '+date(day);
+    q('.er-count').textContent=frames.filter(Boolean).length+'/'+frames.length+' min · '+study.pairs+' ATM pairs · '+lot+' units';
+    select.innerHTML=frames.map((_,j)=>'<option value="'+j+'">'+slot(j)+'</option>').join('');
+    const horizon=()=>{
+      const v=q('[data-span][aria-pressed=true]')?.dataset.span;
+      return v==='other'?q('[name=minutes]').valueAsNumber:Number(v);
+    };
+    function pnl(){
+      const pin=buyer.tracking(),m=buyer.mark(),h=horizon();
+      const valid=Number.isInteger(h)&&h>0&&h<=375;
+      skip.textContent=valid?'+'+h+'m':'Jump';skip.disabled=!valid||i+h>end;
+      q('.er-help').hidden=!!pin;result.hidden=!pin;
+      if(!pin)return;
+      const costs=q('[name=costs]'),gross=costs.value==='',fee=gross?0:costs.valueAsNumber;
+      const entry=pin.s.legs[0].ask;
+      const amount=m?(m.leg.bid-entry)*lot-fee:NaN;
+      const ok=Number.isFinite(amount)&&fee>=0&&fee<=1e9&&!costs.validity.badInput;
+      result.dataset.sign=ok&&Math.abs(amount)>.004?(amount>0?'up':'down'):'';
+      result.textContent='Ask ₹'+fmt(entry)+' → '+(m?'Bid ₹'+fmt(m.leg.bid):'No matching bid')+
+        ' · '+(ok?((amount<-.004?'−':amount>.004?'+':'')+'₹'+fmt(Math.abs(amount))+
+        (gross?' before fees':' after entered costs')):'P&L unavailable')+' · 1 lot · quotes only';
+    }
+    function render(j){
+      i=j;const frame=frames[i];
+      clock=frame?.snapshotId??start+i*minute;
+      buyer.show(frame,session,black,symbol,day);
+    }
+    // A missing quote breaks the line. Scale from observed values only.
+    function trend(svg,field,colour,suffix){
+      const values=frames.slice(0,i+1).map(r=>r?.[field]).filter(valid);
+      if(!values.length){
+        svg.previousElementSibling.textContent=suffix?'ATM IV · —':'Spot · —';
+        svg.replaceChildren();return;
+      }
+      const min=Math.min(...values),max=Math.max(...values);
+      let path='',points='',join=false;
+      for(let j=0;j<=i;j++){
+        const v=frames[j]?.[field];
+        if(!valid(v)){join=false;continue;}
+        const x=(3+394*j/Math.max(1,i)).toFixed(1),y=(min===max?29:53-48*(v-min)/(max-min)).toFixed(1);
+        path+=(join?'L':'M')+x+' '+y;
+        if(!join||j===i)points+='<circle cx="'+x+'" cy="'+y+'" r="2"/>';
+        join=true;
+      }
+      svg.innerHTML='<path d="'+path+'" stroke="'+colour+'" fill="none" stroke-width="1.6" vector-effect="non-scaling-stroke"/><g fill="'+colour+'">'+points+'</g>';
+      svg.previousElementSibling.textContent=(suffix?'ATM IV':'Spot')+' · '+fmt(min)+suffix+' – '+fmt(max)+suffix;
+    }
+    function paint(){
+      const r=frames[i];
+      select.value=slider.value=String(i);slider.setAttribute('aria-valuetext',slot(i)+' IST');
+      q('[data-step="-1"]').disabled=!i;q('[data-step="1"]').disabled=i===end;
+      q('.er-marks').textContent=r?time(r.greeksAt)+' IST · Spot '+fmt(r.chainSpot)+' · ATM '+fmt(r.atm,0)+
+        ' · IV '+(valid(r.brokerAtmIv)?fmt(r.brokerAtmIv)+'%':'—'):slot(i)+' IST · Missing capture';
+      const charts=body.querySelectorAll('.er-trends svg');
+      q('.er-trends').hidden=i===0;
+      trend(charts[0],'chainSpot','#7fd8ff','');
+      trend(charts[1],'brokerAtmIv','#b7a5ff','%');
+      pnl();
+    }
+    function stop(){clearInterval(timer);timer=null;play.textContent='▶ Play';}
+    function go(j){
+      if(j<i&&buyer.tracking())q('.eb-track').click();
+      if(j>i&&buyer.tracking())while(i<j)render(i+1);
+      else render(j);
+      paint();if(i===end)stop();
+    }
+    function run(){
+      stop();if(i===end)go(0);
+      play.textContent='Ⅱ Pause';
+      timer=setInterval(()=>{if(document.hidden||body.hidden||i===end)stop();else go(i+1);},Number(speed.value));
+    }
+    play.onclick=()=>timer?stop():run();
+    speed.onchange=()=>{if(timer)run();};
+    select.onchange=()=>{stop();go(+select.value);};
+    slider.oninput=()=>{stop();go(+slider.value);};
+    body.querySelectorAll('[data-step]').forEach(b=>{b.onclick=()=>{stop();go(i+Number(b.dataset.step));};});
+    skip.onclick=()=>{stop();go(i+horizon());};
+    render(0);
+    if(!buyer.mark()&&ExpiryBuyer.candidates(frames[0],session,clock)?.p)q('[data-side=p]').click();
+    host.addEventListener('click',e=>{if(e.target.closest('.eb-track'))stop();pnl();});
+    host.addEventListener('input',pnl);
+    paint();
+    return {stop,tick:buyer.tick};
+  }
+  return {decode,show,leave,visible,nextIndex,tick:()=>active?.tick()};
 })();
