@@ -5,14 +5,31 @@ module.exports = async function replayChecks(page,url) {
   page.on('pageerror',e=>errors.push(e.message));
   const date='2026-12-31';
   await page.clock.setFixedTime(new Date(date+'T09:00:00+05:30'));
+  // Let the real selector own the index. Forcing the replay controller alone
+  // left the dashboard on NIFTY when a delayed listing refreshed the page.
+  await page.route('**/*',route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    if(req.resourceType()==='fetch'&&!['/index-research.json','/expiry-replay.json'].includes(path))
+      return route.abort();
+    return route.fallback();
+  });
   await page.goto(url);
+  await page.waitForFunction(()=>document.querySelectorAll('#phoneSymbol option').length===5);
+  await page.evaluate(date=>{
+    // Only the dated listings are fixtures. Prices come from the bundled replay.
+    const listing=expiry=>({expiry,catalogueOnly:true,chain:[],intraday:[]});
+    Object.assign(window.marketCatalog,{SENSEX:[listing(date)],NIFTY:[listing('2027-01-05')],
+      BANKNIFTY:[],FINNIFTY:[],MIDCPNIFTY:[]});
+  },date);
   const root=page.locator('#expiryReplay'),buyer=root.locator('#expiryReplayBuyer');
-  const show=symbol=>page.evaluate(({symbol,date})=>{
-    document.querySelector('[data-tab="zerodte"]').click();
-    ExpiryReplay.show(symbol,date,symbol==='SENSEX'?TradingSessions.expirySession(date,symbol):null,
-      black76Greeks,{SENSEX:[{expiry:date}],NIFTY:[{expiry:'2027-01-05'}]});
-  },{symbol,date});
-  await show('SENSEX');
+  const show=async symbol=>{
+    if(await page.locator('#phoneSymbol').isVisible())await page.selectOption('#phoneSymbol',symbol);
+    else await page.locator('#symbolSegmented [data-sym="'+symbol+'"]').click();
+    await page.locator('[data-tab="zerodte"]').click();
+    assert.equal(await page.locator('.sym-btn.active').getAttribute('data-sym'),symbol);
+  };
+  await page.locator('[data-tab="zerodte"]').click();
+  assert.equal(await page.locator('.sym-btn.active').getAttribute('data-sym'),'SENSEX');
   await buyer.waitFor({state:'visible',timeout:5000});
   assert.match(await root.locator('.er-label').innerText(),/SENSEX · 24 Dec 2026/);
   await page.clock.setFixedTime(new Date(date+'T09:15:00+05:30'));
@@ -32,6 +49,19 @@ module.exports = async function replayChecks(page,url) {
       assert.match(await root.locator('.er-next').innerText(),/SENSEX/);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
+    // A recorded PE can fail the delta filter even though the CE has a verified book.
+    await show('MIDCPNIFTY');
+    await root.locator('.er-time').selectOption('15');
+    await buyer.locator('[data-side=p]').click();
+    assert.equal(await buyer.locator('.eb-stamp').innerText(),'No eligible strike');
+    assert(await buyer.locator('.eb-track').isDisabled());
+    await buyer.locator('[data-side=c]').click();
+    assert.match(await buyer.locator('.eb-stamp').innerText(),/Upstox · 09:30:35 IST/);
+    await buyer.locator('.eb-track').click();
+    await root.locator('.er-skip').click();
+    assert.match(await root.locator('.er-result').innerText(),/61\.60.*94\.75.*3,978\.00/);
+    assert.match(await buyer.locator('.eb-summary').textContent(),/Break-even bid.*₹61\.60/);
+    await show('NIFTY');
     await root.locator('.er-time').selectOption('100');
     await buyer.locator('[data-side=p]').click();
     await buyer.locator('.eb-track').click();

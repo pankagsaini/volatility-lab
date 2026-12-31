@@ -833,7 +833,19 @@ const server = http.createServer((request,response) => {
         await pilotPage.locator('[data-tab="smile"]').tap();
         assert(await pilotPage.locator('#panel-smile').isVisible());
         if (viewport.width === 390) {
-          assert.equal(await pilotPage.locator('#phoneSymbol option').count(),5);
+          // Closing research and the live feed can deliver the same indices in different orders.
+          const phoneOrder=['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','MIDCPNIFTY'];
+          const phoneValues=()=>pilotPage.locator('#phoneSymbol option').evaluateAll(os=>os.map(o=>o.value));
+          assert.deepEqual(await phoneValues(),phoneOrder);
+          await pilotPage.evaluate(()=>{
+            const list=document.querySelector('#symbolSegmented');
+            list.append(list.querySelector('[data-sym="SENSEX"]'));
+            const picker=document.querySelector('#phoneSymbol');
+            picker.append(picker.options[2]);
+            list.querySelector('[data-sym="NIFTY"]').click();
+          });
+          assert.deepEqual(await phoneValues(),phoneOrder);
+          assert.equal(await pilotPage.locator('#phoneSymbol').inputValue(),'NIFTY');
           for (const symbol of ['BANKNIFTY','FINNIFTY','SENSEX','MIDCPNIFTY','NIFTY']) {
             await pilotPage.selectOption('#phoneSymbol',symbol);
             assert.equal(await pilotPage.locator('.sym-btn.active').getAttribute('data-sym'),symbol);
