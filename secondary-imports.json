@@ -2016,14 +2016,10 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "24ba8a250cfa9ae1886419873340f01035af0c66923c0b610ebcb3866520cf2d",
+    "digest": "5982beac44298ead0e06dbff55f858f4b5887c516d8f5de5060c695c589630e1",
     "files": 391,
     "missing": [],
-    "pendingDailyClose": [
-      "FINNIFTY",
-      "MIDCPNIFTY",
-      "SENSEX"
-    ],
+    "pendingDailyClose": [],
     "recoveryProof": {
       "FINNIFTY": {
         "grid": "ce019b8abb6e274ec93078dc68246222f4fd8b9710c4e6a2775d16f7c8c90a3c",

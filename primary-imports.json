@@ -2018,13 +2018,10 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "ad9ac7eb081c9c2d80a6212422a736e5aa845c2e60352c654a7dbfe155c15f3e",
+    "digest": "6e3a79cc4475199830e96761d6af6f3e5089eeb07c99b98acd035cb0f7a60a0a",
     "files": 391,
     "missing": [],
-    "pendingDailyClose": [
-      "BANKNIFTY",
-      "NIFTY"
-    ],
+    "pendingDailyClose": [],
     "recoveryProof": {
       "BANKNIFTY": {
         "grid": "37f9ce5c7497553f2fb1b8cceb7bef01896aeb014dba273e2333adf7e0e5ed45",
