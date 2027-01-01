@@ -2042,5 +2042,89 @@
         ]
       }
     }
+  },
+  "2027-01-01": {
+    "coverage": {
+      "BANKNIFTY": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 391,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "09:38",
+          "11:10"
+        ],
+        "missingNativeRanges": [
+          "09:38",
+          "11:10"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389,
+        "nativePoints": 391,
+        "pairedExpiry": "2027-01-25",
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "09:38",
+          "11:10"
+        ]
+      },
+      "NIFTY": {
+        "atmBookPairs": 391,
+        "atmTradePairs": 391,
+        "atmTradePairsAt0922": 1,
+        "bookAtClose": true,
+        "bookMinutes": 389,
+        "candleOnlyMinutes": 0,
+        "expectedMinutes": 391,
+        "missingBookRanges": [
+          "09:38",
+          "11:10"
+        ],
+        "missingNativeRanges": [
+          "09:38",
+          "11:10"
+        ],
+        "nativeClose": true,
+        "nativeMinutes": 389,
+        "nativePoints": 391,
+        "pairedExpiry": "2027-01-05",
+        "unresolvedMinutes": 2,
+        "unresolvedRanges": [
+          "09:38",
+          "11:10"
+        ]
+      }
+    },
+    "coverageVersion": 2,
+    "digest": "8f428621159de99c4d89743d726232e78d3ff4d49507b0fa5b487249376db818",
+    "files": 391,
+    "missing": [],
+    "pendingDailyClose": [
+      "BANKNIFTY",
+      "NIFTY"
+    ],
+    "recoveryProof": {
+      "BANKNIFTY": {
+        "grid": "f051c557c612bbbe4ca8aa17a85e05ad3865d074faedacd7fe1eff5a399069ad",
+        "periods": [
+          [
+            "2027-01-01T09:15:00+05:30",
+            "2027-01-01T15:30:00+05:30"
+          ]
+        ]
+      },
+      "NIFTY": {
+        "grid": "c3aef482f0362dc03029358b764bd4467de3b6f8e1c20de8bd7126e4f90f7de5",
+        "periods": [
+          [
+            "2027-01-01T09:15:00+05:30",
+            "2027-01-01T15:30:00+05:30"
+          ]
+        ]
+      }
+    }
   }
 }
