@@ -2105,14 +2105,10 @@
       }
     },
     "coverageVersion": 2,
-    "digest": "033464a2c8fc1b8e9591b4c0f1a2f2dbf80f8645dbae721327cb4fd9ee17368e",
+    "digest": "5b0066448b9d361047babcace809c94b71b53d95433fac0a52be4db1a9380e92",
     "files": 391,
     "missing": [],
-    "pendingDailyClose": [
-      "FINNIFTY",
-      "MIDCPNIFTY",
-      "SENSEX"
-    ],
+    "pendingDailyClose": [],
     "recoveryProof": {
       "FINNIFTY": {
         "grid": "ce019b8abb6e274ec93078dc68246222f4fd8b9710c4e6a2775d16f7c8c90a3c",
