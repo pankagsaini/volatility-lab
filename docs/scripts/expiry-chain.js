@@ -179,6 +179,11 @@ const ExpiryChain = (() => {
     let order = 'strike', ascending = true;
     const width = el(prefix+'Width'), table = el(prefix+'Table');
     const body = table.tBodies[0];
+    // A collapsed table has no height. Center ATM once the user opens it.
+    const panel = el(prefix+'ChainPanel');
+    panel?.addEventListener?.('toggle', () => {
+      if (panel.open && current) focusAtm(current);
+    });
     function redrawRows() {
       if (current) render(current);
     }

@@ -344,11 +344,16 @@ const server = http.createServer((request,response) => {
     await page.locator('#expiryComparisonBody button').nth(1).click();
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
-    assert.equal(await page.locator('#panel-smile details[open]').count(),1);
+    assert.equal(await page.locator('#panel-smile details[open]').count(),0);
     assert.equal(await page.locator('#panel-smile details').count(),2);
     assert(await page.locator('#skewNote').isHidden());
     await page.locator('#smileMethod summary').click();
     assert(await page.locator('#skewNote').isVisible());
+    assert.equal(await page.locator('#smileChainPanel').evaluate(el=>el.open),false);
+    assert(await page.locator('#smileTable').isHidden());
+    await page.locator('#smileChainPanel summary').click();
+    assert(await page.locator('#smileTable').isVisible());
+    await page.evaluate(()=>window.renderTab3Smile());
     assert(await page.locator('#smileChainPanel[open]').isVisible());
     await page.locator('#smileMethod summary').click();
     await page.locator('[data-tab="term"]').click();
@@ -472,6 +477,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#smileTable thead tr:nth-child(2) th.put:visible').count(),6);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390));
     await page.locator('#smileChainPanel summary').click();
+    await page.evaluate(()=>window.renderTab3Smile());
     assert(await page.locator('#smileTable').isHidden());
     await page.locator('#smileChainPanel summary').click();
     assert(await page.locator('#smileTable').isVisible());
@@ -543,6 +549,7 @@ const server = http.createServer((request,response) => {
         for (const tab of ['term','smile','regime']) {
           await daily.locator('[data-tab="'+tab+'"]').click();
           if (tab === 'smile') {
+            assert(await daily.locator('#smileTable').isHidden());
             assert.equal(await daily.locator('#smileMainTableBody tr').count(),0);
             assert.equal(await daily.evaluate(()=>Chart.getChart('smileMainCanvas').data.datasets[0].data.filter(Number.isFinite).length),0);
           }
