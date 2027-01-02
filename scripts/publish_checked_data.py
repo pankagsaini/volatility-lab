@@ -6,14 +6,13 @@ import gzip
 import hashlib
 import io
 import json
-import math
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-BRANCH = {"archive": "backtest-session-data", "expiry": "expiry-iv-data"}
+BRANCH = {"archive": "backtest-session-data"}
 GROUPS = {"primary": {"NIFTY", "BANKNIFTY"}, "secondary": {"FINNIFTY", "MIDCPNIFTY", "SENSEX"}}
 IST = timezone(timedelta(hours=5, minutes=30))
 # GitHub job output limit is 1 MiB in UTF-16. Keep each environment variable below 128 KiB.
@@ -43,56 +42,6 @@ def sha(value):
 
 def integer(value):
     return type(value) is int and value >= 0
-
-
-def series_numbers(obj):
-    if isinstance(obj, dict):
-        check(obj.keys() <= {"start", "end", "windows", "breakStart", "breakEnd", "startMins", "endMins"})
-        for value in obj.values():
-            series_numbers(value)
-    elif isinstance(obj, list):
-        for value in obj:
-            series_numbers(value)
-    else:
-        check(obj is None or (type(obj) in (float, int) and math.isfinite(obj))
-              or obj in ("parity", "mid", "trade"))
-
-
-def validate_expiry(data, group, day):
-    check(set(data) == {"schema", "day", "windows", "series", "basis", "rates", "settlements"})
-    check(data["schema"] == 1 and data["day"] == day)
-    for key in ("series", "windows", "basis", "settlements"):
-        check(isinstance(data[key], dict) and data[key].keys() <= GROUPS[group])
-    for window in data["windows"].values():
-        check(isinstance(window, dict) and 0 < window["start"] < window["end"])
-        series_numbers(window)
-    for name in ("series", "basis"):
-        for symbol, rows in data[name].items():
-            check(isinstance(rows, list) and len(rows) <= 1440)
-            series_numbers(rows)
-            if name == "basis":
-                for row in rows:
-                    check(len(row) in (6, 7) and row[3] in ("mid", "trade", "parity"))
-                    check(len(row) == (7 if row[3] == "parity" else 6))
-                    check(integer(row[0]) and integer(row[1]) and row[2] > 0)
-            if name == "series":
-                last = -1
-                for stamp, strike, iv in rows:
-                    check(integer(stamp) and stamp // 60000 > last and strike > 0 and (iv is None or iv > 0))
-                    check(datetime.fromtimestamp(stamp / 1000, IST).date().isoformat() == day)
-                    last = stamp // 60000
-    check(isinstance(data["rates"], list))
-    for row in data["rates"]:
-        check(set(row) == {"source", "checked_at", "sha256", "yield_percent", "model_rate"})
-        check(sha(row["sha256"]) and row["source"].startswith("https://www.rbi.org.in/"))
-        check(datetime.fromisoformat(row["checked_at"]).tzinfo)
-        check(all(math.isfinite(row[k]) for k in ("yield_percent", "model_rate")))
-    for sym, row in data["settlements"].items():
-        check(set(row) == {"symbol", "expiry", "source", "sha256", "price", "field", "observed_at"})
-        check(row["field"] == "SttlmPric")
-        check(row["symbol"] == sym and row["expiry"] == day and sha(row["sha256"]))
-        check(re.fullmatch(r"https://[\w.-]+\.(?:nseindia|bseindia)\.com/[\w./%-]+", row["source"]))
-        check(math.isfinite(row["price"]) and row["price"] > 0 and datetime.fromisoformat(row["observed_at"]).tzinfo)
 
 
 def validate_archive(data, group):
@@ -140,14 +89,11 @@ def validate_archive(data, group):
 
 def validate(kind, day, files):
     check(date.fromisoformat(day).isoformat() == day)
-    names = {g + "-imports.json" if kind == "archive" else f"{day}-{g}.json": g for g in GROUPS}
-    check(kind in BRANCH and files.keys() <= names.keys() and (kind != "archive" or len(files) == 2))
+    names = {g + "-imports.json": g for g in GROUPS}
+    check(kind in BRANCH and files.keys() == names.keys())
     for key, raw in files.items():
         data = json.loads(raw, object_pairs_hook=unique)
-        if kind == "archive":
-            validate_archive(data, names[key])
-        else:
-            validate_expiry(data, names[key], day)
+        validate_archive(data, names[key])
 
 
 def encode(kind, day, base, files):
@@ -185,13 +131,10 @@ def head(kind):
 def pack(kind, folder):
     check(not folder.is_symlink())
     day = os.environ.get("IV_DAY") or datetime.now(IST).date().isoformat()
-    if kind == "archive":
-        check(git("-C", str(folder), "branch", "--show-current") == BRANCH[kind])
-        base = git("-C", str(folder), "rev-parse", "HEAD")
-        paths = [folder / (g + "-imports.json") for g in GROUPS]
-    else:
-        base = head(kind)
-        paths = sorted(folder.glob("*.json"))
+    check(kind in BRANCH)
+    check(git("-C", str(folder), "branch", "--show-current") == BRANCH[kind])
+    base = git("-C", str(folder), "rev-parse", "HEAD")
+    paths = [folder / (g + "-imports.json") for g in GROUPS]
     check(all(f.is_file() and not f.is_symlink() for f in paths))
     signature, parts = encode(kind, day, base, {p.name: p.read_text(encoding="utf-8") for p in paths})
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -214,9 +157,8 @@ def publish(kind, signature, parts):
     check(git("rev-parse", "FETCH_HEAD") == base)
     git("read-tree", base)
     for name, raw in files.items():
-        if kind == "archive":
-            old = json.loads(git("show", base + ":" + name))
-            check(old.keys() <= json.loads(raw).keys())
+        old = json.loads(git("show", base + ":" + name))
+        check(old.keys() <= json.loads(raw).keys())
         obj = git("hash-object", "-w", "--stdin", data=raw.encode())
         git("update-index", "--add", "--cacheinfo", "100644", obj, name)
     tree = git("write-tree")

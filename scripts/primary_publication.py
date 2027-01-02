@@ -13,9 +13,12 @@ def refresh(folder):
     if not enabled(START):
         return
     folder.mkdir(exist_ok=True, parents=True)
+    # Only chart marks belong in this disposable Pages cache. Drop old
+    # buyer extracts on restore so subsequent builds cannot recache them.
+    for symbol in a.KEYS:
+        (folder / (symbol + ".replay")).unlink(missing_ok=True)
     # Never expose the private reports or filenames to the static site.
     entries, load = recovered.read_report(None)
-    inventory = {item["name"]: item for item in entries}
     chosen = {}
     for item in entries:
         found = re.fullmatch(r"(\d{4}-\d\d-\d\d)-report-[0-9a-f]{64}\.json\.gz", item["name"])
@@ -32,17 +35,6 @@ def refresh(folder):
         a.check(report["schema"] == 1 and report["day"] == day and set(report["primaryMarks"]) == set(a.KEYS))
         for s in a.KEYS:
             a.check(report["indices"][s]["verifiedArchive"].startswith(day+"-"+s+"-verified-"))
-        try:
-            from scripts.expiry_replay import retain
-            retain(folder, report, inventory, load)
-        except Exception as exc:
-            print("::warning::Expiry replay will retry", day, type(exc).__name__)
-            # Keep this session available to the current charts but do not
-            # mark it as cached until its linked packet can be verified.
-            retry = folder / (item["name"] + ".pending")
-            retry.write_bytes(a.encode(report["primaryMarks"]))
-            chosen[day] = retry.name
-            continue
         # Only chart observations belong in the public repository's build cache.
         cached.write_bytes(a.encode(report["primaryMarks"]))
         chosen[day] = cached.name
@@ -108,30 +100,6 @@ def secondary(bundle, through):
                 entry = marks.setdefault(day+"_"+slot, dict(stamp=stamp, rows={}, eod={}))
                 entry.setdefault(field, {})[s] = row
                 entry["stamp"] = max(entry.get("stamp") or "", stamp)
-
-
-def expiry(group, day, recovery):
-    if not recovery or not enabled(day) or recovery[0].get("source") != "cloudflare":
-        return None
-    report, load = recovery
-    a.check(report["day"] == day and report["through"] is None)
-    windows, series, basis = {}, {}, {}
-    for s in a.GROUPS[group]:
-        row = report["indices"][s]
-        doc = load(row["primaryPack"], day+"-"+s+"-desk")
-        a.check(doc["day"] == day and doc["schema"] == 1 and doc["symbol"] == s
-                and doc["archive"] == row["verifiedArchive"])
-        if "window" not in doc:
-            continue
-        w = windows[s] = doc["window"]
-        seen = set()
-        for t, strike, iv in doc["series"]:
-            a.check(w["start"] <= t < w["end"] and a.as_time(t).date().isoformat() == day
-                    and t//a.MIN not in seen and a.positive(strike) and (iv is None or a.positive(iv)))
-            seen.add(t//a.MIN)
-        series[s] = doc["series"]
-        basis[s] = doc["basis"]
-    return windows, series, basis
 
 
 if __name__ == "__main__":

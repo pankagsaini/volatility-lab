@@ -11,13 +11,13 @@ CUSTOM = "https://volatilitylab.in/"
 # the custom DNS record, verification pages or unrelated Drive helper pages.
 FILES = frozenset("""
 index.html daily-candle-history.json eod-chains.json eod-iv-history.json
-exchange-calendar.json expiry-volatility-models.json expiry-replay.json index-pilot-history.json
+exchange-calendar.json index-pilot-history.json
 index-research.json latest-snapshot.json live_state.json pricing-inputs.json
 secondary-latest-snapshot.json smile-history.json apple-touch-icon.png
 favicon-192.png favicon-48.png favicon-96.png icon-512.png og-image.png
 favicon.ico favicon.svg scripts/d1-feed.js scripts/desk-surface.js
 scripts/eod-desk.js scripts/expiry-chain.js scripts/index-pilot.js
-scripts/options-charts.js scripts/remaining-volatility.js scripts/snapshot-metrics.js
+scripts/options-charts.js scripts/snapshot-metrics.js
 scripts/trading-sessions.js scripts/desk-presentation.css vendor/chart.umd.js
 vendor/dashboard.css vendor/jetbrains-mono.woff2 vendor/licenses.txt
 vendor/plus-jakarta-sans.woff2

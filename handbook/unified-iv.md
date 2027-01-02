@@ -52,6 +52,6 @@ Run `python scripts/dhan_chart_history.py ARCHIVE_DIR SOURCE_INVENTORY.json char
 
 ### Expiry handoff on the dashboard
 
-The research selector, KPIs, smile, and term comparisons cover listed weekly and monthly dates in the current, next, and far contract months. The current expiry stays selectable until its expiry cutoff. The 0DTE tab also tracks that contract. The selector can show an exchange closing chain while a live capture is pending. Broker observations beyond the verified exchange calendar remain available, with calendar-dependent forecasts and valuations withheld.
+The research selector, KPIs, smile, and term comparisons cover listed weekly and monthly dates in the current, next, and far contract months. The research views roll to the next eligible expiry after the session before expiry closes. The selector can show an exchange closing chain while a live capture is pending. Broker observations beyond the verified exchange calendar remain available, with calendar-dependent forecasts and valuations withheld.
 
 During trading, changing the selected expiry updates IV and spreads in both tables. Until that expiry has a broker IV for the session, the tables show the capture as pending. Daily HV and historical comparisons retain their own observation dates.

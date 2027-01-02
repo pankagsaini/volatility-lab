@@ -16,7 +16,7 @@ const element = id => {
   return elements.get(id);
 };
 const web = vm.createContext({console, window:{innerWidth:390,_simulatedNowIST:'2026-12-05T12:00:00+05:30'}, document:{getElementById:element},
-  expiryCaptures:new Map(),deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeRange:'1M', activeMetric:'levels',
+  deskSessionDay:'2026-11-12', activeSymbol:'NIFTY', activeExpiryIdx:0, activeRange:'1M', activeMetric:'levels',
   B76_RISK_FREE_RATE:.066, B76_INV_SQRT_2PI:1/Math.sqrt(2*Math.PI),
   pricingInputs:null, regimeChart:null, termChart:null});
 const optionsAsset = fs.readFileSync(path.join(__dirname, '../../docs/scripts/options-charts.js'), 'utf8');
@@ -29,7 +29,7 @@ for (const name of ['escapeHtml','chartNumber','observedIv','observedSpread','ob
   'forwardInterval','termNote','termForwardMark','black76Price','black76Greeks','black76IvDec','normCdf','normPdf','currentRow','snapshotRow','chartOpts',
   'formatIv','deskIv','missingAtmIv','displayedClosingRisk','tableVolatilityReading','renderVolatilityDistribution','renderRealizedVolatility','shortDeskDate','renderCloseComparison','regimePlotRows','regimeLookback','recordedDistributionRows','renderTab1Regime','renderTab2Term','renderTab3Smile',
   'liveNumber','liveTimestamp','istDayAndMinute','getMarketSessionState','nextTradingDay','expiryClock','researchSessionDay','selectableExpiry','researchExpiries',
-  'syncDeskExpiry','comparisonDay','displayExpiryDays','populateExpiryDropdown','deskExpirySession','expiryDeskRow','renderTab6ZeroDteDesk','fmtIstClockMin']) {
+  'syncDeskExpiry','comparisonDay','displayExpiryDays','populateExpiryDropdown','fmtIstClockMin']) {
   const start = html.indexOf('      function '+name+'(');
   assert(start>=0, name);
   vm.runInContext(html.slice(start, html.indexOf('\n      }',start)+8),web);
@@ -590,31 +590,6 @@ assert.equal(web.regimeChart.data.datasets[0].data.at(-1),14);
 assert.match(auditRow('ATM IV'),/14.00%/);
 assert.match(auditRow('IV − HV30'),/—/);
 rolledRow.ivCapturedAt = '2026-11-13T15:15:00+05:30';
-// The 8 December contract is active after Monday's close and before Tuesday's first quote.
-const decFront = {expiry:'2026-12-08',sessionDate:'2026-12-07',ivCapturedAt:'2026-12-07T15:45:20+05:30',brokerAtmIv:13.7};
-web.activeSymbol='NIFTY';
-web.marketCatalog={NIFTY:[decFront]};
-for (const now of ['2026-12-07T16:00','2026-12-08T00:30','2026-12-08T09:14','2026-12-08T09:17']) {
-  web.Date = class extends Date {static now(){return Date.parse(now+':00+05:30')}};
-  web.deskSessionDay=web.researchSessionDay();
-  web.renderTab6ZeroDteDesk();
-  assert.equal(element('zerodtePreview').hidden,false);
-  assert.equal(element('zerodteContractBadge').textContent,'NIFTY · 2026-12-08');
-  assert.equal(element('zerodteSubtitle').textContent,'Awaiting quotes');
-  assert.match(element('zerodteSessionHours').textContent,/09:15–15:30 IST/);
-  assert.match(element('zerodtePriorCapture').textContent,/13.70% · 7 Dec · 15:45 IST/);
-}
-decFront.sessionDate='2026-12-08';
-decFront.ivCapturedAt='2026-12-08T08:30:00+05:30';
-web.renderTab6ZeroDteDesk();
-assert.equal(element('zerodtePreview').hidden,false);
-assert.equal(element('zerodtePriorCapture').textContent,'');
-web.activeSymbol='BANKNIFTY';
-web.marketCatalog.BANKNIFTY=[];
-web.renderTab6ZeroDteDesk();
-assert.match(element('zerodteContractBadge').textContent,/No listed expiry/);
-web.activeSymbol='NIFTY';
-
 // The shipped history may contain IV only with provenance; pre-capture years stay empty.
 const charts = vm.runInContext('OptionsCharts',web);
 const comparisonState = {forecast_update:{generated_at:'2026-11-11T15:42:00+05:30'},
@@ -796,7 +771,7 @@ for(const rows of Object.values(embedded)) for(const row of rows) {
   if(row.iv!==null) {assert.equal(web.observedIv(row),row.iv);assert(row.archiveFile);}
   if(row.d<'2026-10-20') assert.equal(row.iv,null);
 }
-console.log('Frontend regressions passed: missing data, sourced IV, statistics, forward variance, expiry-day curves and capture times.');
+console.log('Frontend regressions passed: missing data, sourced IV, statistics, forward variance, expiry clocks and capture times.');
 
 require('./test_backtest_replay.cjs');
 require('./test_desk_refresh.cjs');

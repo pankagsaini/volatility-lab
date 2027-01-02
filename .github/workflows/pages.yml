@@ -191,10 +191,6 @@ jobs:
         run: python -m scripts.contract_reference --checkpoint "$RUNNER_TEMP/eod-checkpoint/contract-reference.json"
       - name: Keep recent Upstox close smiles for the chart
         run: node scripts/retain_smiles.cjs "$RUNNER_TEMP/eod-checkpoint/smile-history.json"
-      - name: Refresh only completed expiry buyer replays
-        if: env.VL_CAPTURE_SOURCE == 'cloudflare'
-        continue-on-error: true
-        run: python -m scripts.expiry_replay
       - name: Verify the Research-only Pages artifact
         run: |
           test ! -e docs/documentation.html
@@ -210,7 +206,7 @@ jobs:
           node ../scripts/dashboard-assets.cjs --seal
           echo "dashboard_script=$(grep -oE 'sha256-[A-Za-z0-9+/]{43}=' index.html | head -1)" >> "$GITHUB_OUTPUT"
           test -s index-pilot-history.json
-          for f in expiry-volatility-models.json exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json; do test -s "$f"; done
+          for f in exchange-calendar.json live_state.json latest-snapshot.json secondary-latest-snapshot.json daily-candle-history.json pricing-inputs.json index-research.json eod-iv-history.json eod-chains.json; do test -s "$f"; done
           # Check every regular file served by Pages. robots.txt is checked
           # semantically below because the CDN may add directives to it.
           sha256sum index.html *.json CNAME *.png favicon.ico favicon.svg sitemap.xml \

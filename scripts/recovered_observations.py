@@ -107,24 +107,3 @@ def observations(day, symbol, recovery):
             sides = [row["call_iv"], row["put_iv"]]
         if valid:
             yield expiry, at, identity, sum(sides) / 2
-
-
-def merge_expiry(day, symbol, window, points, identities, recovery):
-    start, end = window["start"], window["end"]
-    opened = audit.as_time(start)
-    if opened.hour == 9 and opened.minute == 15:
-        end = min(end, audit.minute(opened.replace(hour=15, minute=30)))
-    additions = {}
-    for expiry, at, identity, iv in observations(day, symbol, recovery):
-        if expiry != day or not start <= at < end:
-            continue
-        m = at // audit.MIN
-        native = points.get(m)
-        if native is not None:
-            if native[2] is not None or native[1] != identity[0] or list(identity) != identities.get((symbol, m)):
-                continue
-        if m not in additions or at > additions[m][0]:
-            additions[m] = [at, identity[0], iv]
-    points.update(additions)
-    print(day, symbol, "verified supplemental ATM pairs", len(additions), flush=True)
-    return len(additions)

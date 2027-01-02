@@ -46,7 +46,6 @@ for (const name of ['normPdf', 'normCdf', 'computeBlack76ParityForward', 'black7
 }
 web.publishedLots=null;
 web.acceptedChainTimes=new Map();
-web.expiryCaptures=new Map();
 web.AbortSignal=AbortSignal;
 vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnapshot()'),
   html.indexOf('      function syncLiveCloudSnapshot(')),web);
@@ -59,8 +58,7 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
     setLiveCaptureIntegrity(message){elements.integrity=message;}});
   for (const file of ['trading-sessions.js','desk-surface.js'])
     vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts',file),'utf8'),clock);
-  Object.assign(clock,{expiryCaptures:new Map(),expiryDeadline:undefined,expiryTimer:null,setTimeout(){},clearTimeout(){}});
-  for (const name of ['deskExpirySession','expiryDeskRow','syncExpiryCutoff','updateMarketClock']) vm.runInContext(browserFunction(name),clock);
+  for (const name of ['updateMarketClock']) vm.runInContext(browserFunction(name),clock);
   const synced={ivCapturedAt:stamp,greeksAt:stamp,spotQuoteAt:stamp,snapshotId:stamp,sessionDate:'2026-11-13',
     atmEvidence:true,spot:25000,atm:25000,expiry:'2026-11-17',
     chain:[{k:25000,cKey:'call',pKey:'put',uCallIv:20,uPutIv:21,cQuoteAt:stamp,pQuoteAt:stamp}]};
@@ -105,15 +103,6 @@ vm.runInContext(html.slice(html.indexOf('      async function loadPublishedSnaps
     clock.updateMarketClock(new Date(now));
     assert.match(elements.marketClockText.textContent,/quotes not live/);
   }
-  Object.assign(clock,{activeResTab:'zerodte',deskSessionDay:'2026-11-13',
-    marketCatalog:{NIFTY:[{expiry:'2026-11-17'}]}});
-  clock.updateMarketClock();
-  assert.match(elements.marketClockText.textContent,/No listed 0DTE/);
-  assert.equal(elements.integrity,'');
-  clock.marketCatalog.NIFTY.push({expiry:clock.deskSessionDay});
-  clock.updateMarketClock();
-  assert.match(elements.integrity,/Awaiting option capture/);
-  assert.match(elements.marketClockText.textContent,/quotes not live/);
 }
 vm.runInContext(fs.readFileSync(path.join(root,'docs/scripts/eod-desk.js'),'utf8'),web);
 web.eod = vm.runInContext('createEodDesk({clock:expiryClock})',web);
@@ -755,12 +744,7 @@ async function main() {
         expiryRec.data.forEach(row=>{row.expiry=moved.day;});
         if (minute === 1) expiryRec.straddle_anchor_strike = 25000;
         delete moved.catalogue;
-        const earlier = [now-60000,25000,18.5];
-        if (minute === 1) moved.expiry_iv_history={day:moved.day,series:{NIFTY:[
-          earlier,[now+86400000,25000,99],[now-86400000,25000,99],[now,25000,-1]
-        ],BANKNIFTY:[[now,60000,88]]}};
         if (minute === 1) {
-          const at=Date.parse(stamp), desk=vm.runInContext('ExpiryChain',web);
           for (const fault of ['hole','key','duplicate','otherStrike','wrongExchange']) {
             const copy=clone(moved);
             const record=copy.records.find(r=>r.label===expiryRec.label);
@@ -771,32 +755,12 @@ async function main() {
             if (fault==='duplicate') center.put_options.instrument_key=center.call_options.instrument_key;
             if (fault==='otherStrike') center.call_options.instrument_key=record.data.find(r=>r!==center).call_options.instrument_key;
             if (fault==='wrongExchange') center.call_options.instrument_key='BSE_FO|123';
-            const badTuple=[at,25050,17];
-            copy.expiry_iv_history.series.NIFTY=[earlier,badTuple];
             const row=web.normalizeLiveSnapshot(copy).catalog.NIFTY[0];
-            if (fault==='hole') assert.equal(row.expiryChain,null);
-            else assert.equal(row.expiryChain.iv,null);
-            assert.equal(row.expiryIvMinutes.at(-1)[2],null);
-            const merged=desk.minuteSeries([badTuple,...row.expiryIvMinutes],at-120000,at+60000,at);
-            assert.deepEqual(Array.from(merged,p=>p.y),[18.5,null,null]);
-            const previousRows=web.marketCatalog.NIFTY;
-            web.marketCatalog.NIFTY=[row];
-            const later=clone(moved);
-            later.retrieved_at=new Date(at+60000).toISOString();
-            later.expiry_iv_history=copy.expiry_iv_history;
-            for(const rec of later.records) rec.retrieved_at=rec.chain_retrieved_at=later.retrieved_at;
-            const replay=web.normalizeLiveSnapshot(later).catalog.NIFTY[0];
-            assert.equal(replay.expiryIvMinutes.find(p=>p[0]===at)[2],null,'Cached tuple cannot restore a rejected minute');
-            web.marketCatalog.NIFTY=previousRows;
-            const valid=[at+1000,25000,18];
-            const next=desk.sessionMinutes(copy.day,at+1000,row.expiryIvMinutes,[badTuple,valid]);
-            assert.deepEqual(clone(next.at(-1)),valid);
+            assert(!row.atmEvidence,'Reject an invalid ATM pair: '+fault);
           }
         }
         web.marketCatalog = web.normalizeLiveSnapshot(moved).catalog;
         const r = web.marketCatalog.NIFTY[0];
-        assert.deepEqual(clone(r.expiryIvMinutes[0]),earlier);
-        assert(!r.expiryIvMinutes.some(p=>p[2]===88 || p[2]===99 || p[2]===-1));
         assert.equal(r.atm,spot); assert.equal(r.straddleStrike,25000);
         const mark = r.intraday.at(-1);
         assert.equal(mark.atm,25000);

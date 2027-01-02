@@ -31,7 +31,7 @@ const D1Feed = (() => {
   }
   function combine(group,rows,listing,now,allowClosed=false) {
     const names=groups[group], first=rows[0], {day,slot}=first;
-    const records=[],indices={},exchanges={},quotes={},series={};
+    const records=[],indices={},exchanges={},quotes={};
     const inside = ms=>Number.isFinite(ms) && ms>=slot && ms<slot+60000 && ms<=now;
     check(rows.length===names.length && Number.isSafeInteger(slot) && slot%60000===0 &&
       day===iso(slot+19800000).slice(0,10));
@@ -105,7 +105,6 @@ const D1Feed = (() => {
         }else records.push(rec);
         captured=Math.max(captured,received);
       }
-      if(row.series?.length && expires[0]===day)series[s]=row.series;
     }
     captured=Math.max(captured,quoteAt);
     check(allowClosed ? slot===end : now-captured<=120000);
@@ -114,7 +113,7 @@ const D1Feed = (() => {
     const mins=w=>({startMins:(w.start-midnight)/60000,endMins:(w.end-midnight)/60000});
     const report={schema:1,provider:'Upstox',mode:'snapshot',day,status:'complete',capture_source:'Cloudflare',
       catalogue:{day,indices},records,retrieved_at:iso(captured),capture_integrity:{age_seconds:(now-captured)/1000},
-      exchange_session:{day,start,end,exchanges},expiry_iv_history:{day,series},
+      exchange_session:{day,start,end,exchanges},
       capture_slot:slot===end?'close':'minute'};
     if(group==='secondary')report.feed='index-pilot';
     else {

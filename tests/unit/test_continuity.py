@@ -17,10 +17,12 @@ def test_disabled_and_out_of_scope(monkeypatch):
     monkeypatch.setattr(ops.watch, "api", Mock(side_effect=[
         {"state": "disabled_manually"}, {"state": "disabled_inactivity"}, {"state": "active"}]))
     assert not ops.enabled(ops.PAGES)
-    assert ops.enabled(ops.IV)
-    command.assert_called_once_with(ops.IV, "enable")
+    assert ops.enabled(ops.SNAPSHOTS)
+    command.assert_called_once_with(ops.SNAPSHOTS, "enable")
     with pytest.raises(ValueError):
         ops.enabled("dhan-options-backfill.yml")
+    with pytest.raises(ValueError):
+        ops.enabled("expiry-iv.yml")
 
 
 def test_runs_and_cooldowns():

@@ -49,7 +49,6 @@ const OptionsCharts = (() => {
     const name = String(label || '');
     if (/EGARCH/i.test(name)) return 'EGARCH';
     if (/^(Captured |ATM IV)/.test(name)) return 'IV';
-    if (/^Expiring front/.test(name)) return 'IV (0DTE)';
     if (/^VRP\((10|30)\)/.test(name)) return name.split(' · ')[0];
     if (/^VRP Spread/.test(name)) return 'IV − HV30';
     if (/^Spread:/.test(name)) return 'IV − HV10';

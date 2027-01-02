@@ -13,7 +13,6 @@ Choose an index and an expiry. Check the capture time in IST before interpreting
 | **Volatility** | How does at-the-money implied volatility (IV) compare with historical volatility and its own recent range? |
 | **Term structure** | How does IV compare with forecast volatility at each expiry? |
 | **Smile** | How does IV differ between comparable puts and calls? How unusual is the current skew? |
-| **Expiry day (0DTE)** | How has IV moved on the day the contract expires? What do nearby strikes show? |
 
 ## Where the numbers come from
 

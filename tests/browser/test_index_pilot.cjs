@@ -589,7 +589,6 @@ console.log('Pilot passed: five market-session slots, all three indices, private
 
 // Simulate simultaneous monthly expiries and open the desk after the UTC hour changes.
 {
-  const desk=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../docs/scripts/expiry-chain.js'),'utf8')+';ExpiryChain');
   staleCash=false; staleOptionTrades=false; lockedBooks=false; failedSymbol=null;
   monthlyTest=true;
   const opening=Date.parse(expiry+'T11:29:03+05:30');
@@ -609,12 +608,9 @@ console.log('Pilot passed: five market-session slots, all three indices, private
   assert.equal(fresh.expiry_iv_history.day,expiry);
   for (const sym of Object.keys(keys)) {
     const rec=fresh.records.find(r=>r.label===sym+'|'+expiry);
-    const snap=desk.capture(rec,sym,expiry,fresh.retrieved_at);
-    const minutes=desk.sessionMinutes(expiry,now,fresh.expiry_iv_history.series[sym],[[snap.at,snap.atm,snap.iv]]);
-    const start=opening-3000;
-    const chart=desk.minuteSeries(minutes,start,start+240000,now);
-    assert.deepEqual(Array.from(chart,p=>p.y),sym==='FINNIFTY'?[17,null,null,17]:[15,15,null,15],sym);
-    assert.equal(chart[0].k,sym==='MIDCPNIFTY'?200:100);
+    const points = fresh.expiry_iv_history.series[sym];
+    assert.deepEqual(Array.from(points,p=>p[2]),sym==='FINNIFTY'?[17,17]:[15,15,15],sym);
+    assert.equal(points[0][1],sym==='MIDCPNIFTY'?200:100);
     assert.deepEqual(Object.keys(context.doGet({parameter:{action:'last',symbol:sym}}).expiry_iv_history.series),[sym]);
     rec.data[0].put_options.option_greeks.iv=0;
   }
