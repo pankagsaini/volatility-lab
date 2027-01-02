@@ -47,31 +47,6 @@ export async function closing(env,symbol,day,end){
   return closeQuality(resp.ok?await resp.json():null,symbol,day,dates,end);
 }
 
-export function modelReview(models,day){
-  return symbols.filter(s=>{
-    const m=models?.indices?.[s],age=(Date.parse(day)-Date.parse(m?.through))/86400000;
-    return !(age>=0&&age<=90&&m.variance?.length===375&&m.variance.every(v=>Number.isFinite(v)&&v>0));
-  });
-}
-
-export async function verifyClose(db,day,hours,now,read){
-  // Keep historical broker comparisons intact. A missing retired broker
-  // close must never trigger repeated model downloads.
-  const key='model-check/'+day;
-  const end=s=>hours[s==='SENSEX'?'BFO':'NFO']?.at(-1)?.[1];
-  if(!symbols.every(s=>end(s)+10*minute<=now))return [];
-  const saved=read?read(key):await get(db,key);
-  if(saved&&(!saved.bad.length||now-saved.at<30*minute))return saved.bad;
-  const bad=[];
-  try{
-    const r=await fetch('https://raw.githubusercontent.com/pankagsaini/volatility-lab/public-site/expiry-volatility-models.json',{signal:AbortSignal.timeout(8000)});
-    if(!r.ok)throw Error();
-    bad.push(...modelReview(await r.json(),day).map(s=>'0DTE profile '+s));
-  }catch{bad.push('model review unavailable');}
-  await put(db,key,{at:now,bad});
-  return bad;
-}
-
 export async function opening(db,day,hours,now,runner){
   // Check publisher connectivity separately from live quotes. No pre-open
   // prices are required. Confirm advancing ticks two minutes after open.

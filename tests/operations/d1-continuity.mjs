@@ -192,7 +192,7 @@ assert.equal(calls,9);
 assert.deepEqual(await checkPublication(db,day,hours,final+15*minute,{async publication(){return true;}}),[]);
 console.log('Publication dates checked independently of the deployment job.');
 
-import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-continuity/health.mjs';
+import {opening,streamTest,closeQuality} from '../../operations/d1-continuity/health.mjs';
 {
   const cache=new Map();
   const db={prepare:()=>({bind:(key,data)=>({first:()=>cache.has(key)?{data:cache.get(key)}:null,run:()=>cache.set(key,data)})})};
@@ -229,10 +229,6 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
     assert.deepEqual(closeQuality(close,symbol,day,[...dates,'2027-01-05'],end).missing,['2027-01-05']);
     assert.equal(closeQuality(close,symbol,day,dates,end+minute).ok,false);
   }
-  const model={through:day,variance:Array(375).fill(1)};
-  const profiles={indices:Object.fromEntries(symbols.map(s=>[s,model]))};
-  assert.deepEqual(modelReview(profiles,day),[]);
-  assert.deepEqual(modelReview(profiles,'2027-04-01'),symbols);
   const quality={expected:12,received:12,fresh:10,usable:6};
   let checked=[start],later=dates[1];
   const probe={prepare:sql=>({bind:()=>({first:()=>({data:JSON.stringify(dates)}),run:()=>true,
@@ -256,7 +252,7 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   assert.equal(empty.ok,false);
   assert.deepEqual(empty.missing,[]);
   assert.deepEqual(empty.empty,checked);
-  console.log('Startup failure, retry, stale replay, single missed trigger, close omissions and profile expiry passed.');
+  console.log('Startup failure, retry, stale replay, single missed trigger, and close omissions passed.');
 }
 
 // Exercise the actual permission and receipt gates with no network.
@@ -308,7 +304,7 @@ import {opening,streamTest,closeQuality,modelReview} from '../../operations/d1-c
   }
   assert.deepEqual(events.map(x=>x[0]),[false,false,true,true,false,false]);
   assert.equal(events[2][1],'NIFTY capture');
-  for(const msg of ['archive pending','check live.volatilitylab.in','Nubra startup NIFTY | archive pending','Nubra unknown','status unavailable','0DTE profile NIFTY']){
+  for(const msg of ['archive pending','check live.volatilitylab.in','Nubra startup NIFTY | archive pending','Nubra unknown','status unavailable']){
     assert.deepEqual(captureStatus({findings:[msg]}).findings,[msg]);
   }
 }

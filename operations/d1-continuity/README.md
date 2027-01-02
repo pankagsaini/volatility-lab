@@ -4,7 +4,7 @@ The existing `vl-iv-standby` Worker reads Upstox directly. The two Google collec
 
 ## What is recorded
 
-- A session uses the dated NFO or BFO clock in D1. A normal 09:15â€“15:45 data window contains 391 slots including the final minute. The 0DTE test ends before 15:30 and covers 375 minutes. Never join the two counts.
+- A session uses the dated NFO or BFO clock in D1. A normal 09:15â€“15:45 data window contains 391 slots including the final minute.
 - Once a block is two minutes old, the Worker copies its IV rows, original compressed chains, option books and reference quotes to Drive. New blocks contain at most two slots. The first deployment also wrote four-slot blocks. The reader accepts either size. Each VL1 file starts with a newline-terminated JSON header, followed by the original gzip members at the recorded offsets.
 - Names include SHA-256. The receipt must match the size, checksum, account ownership and private sharing state. Only then can the D1 cursor advance. After the last block the Worker checks coverage in order and writes a separate manifest for each index. The manifest records the scheduled minutes so a missing block fails verification.
 - A sealed manifest means the export is complete. Check `stats.missing` for gaps. Each entry contains IST HHMM and three flags for missing front IV, missing listed chains and missing book groups. `front` counts valid paired front ATM IV. `full` also requires every expected chain and book group. A present book can have stale quotes or insufficient size. Check its original timestamps, expected, received, fresh and usable counts before pricing or replay.
