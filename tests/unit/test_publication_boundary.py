@@ -1,4 +1,4 @@
-"""Run both publication workflows against a local bare Git repository with no credentials."""
+"""Run the archive publication workflow against a local bare Git repository with no credentials."""
 
 import json
 from pathlib import Path
@@ -9,7 +9,6 @@ import pytest
 from scripts import publish_checked_data as writer
 
 DAY = "2026-12-17"
-T = 1797479135735
 CLOSE = {"exchangeClosed": True, "missing": [], "files": 0}
 BASE = "a" * 40
 ROOT = Path(__file__).parents[2]
@@ -18,14 +17,10 @@ ROOT = Path(__file__).parents[2]
 def sample(mode):
     if mode == "archive":
         return {g+"-imports.json": json.dumps({"2026-12-13": CLOSE}) for g in writer.GROUPS}
-    return {f"{DAY}-secondary.json": json.dumps(dict(
-        schema=1, day=DAY, series={"SENSEX": [[T, 83000, None], [T+60000, 83000, 13.0]]},
-        windows={"SENSEX": {"start": T-1, "end": T+120000}},
-        basis={"SENSEX": [[T, T, 83000, "parity", T, 83111, 4], [T, T, 83000, "mid", None, None],
-                          [T, T, 83000, "trade", T, 83111]]}, settlements={}, rates=[]))}
+    raise ValueError("Unknown data publisher")
 
 
-@pytest.mark.parametrize("mode,other", [("expiry", "archive"), ("archive", "expiry")])
+@pytest.mark.parametrize("mode,other", [("archive", "expiry")])
 def test_handoff_fails_closed(mode, other):
     data = sample(mode)
     signature, parts = writer.encode(mode, DAY, BASE, data)
@@ -43,7 +38,7 @@ def test_handoff_fails_closed(mode, other):
         writer.encode(mode, DAY, BASE, {**data, name: '{"private":"unexpected"}'})
 
 
-@pytest.mark.parametrize("mode", ["archive", "expiry"])
+@pytest.mark.parametrize("mode", ["archive"])
 def test_local_push_only_designated_paths(mode, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GH_TOKEN", raising=False)
@@ -67,7 +62,7 @@ def test_local_push_only_designated_paths(mode, tmp_path, monkeypatch):
     if mode == "archive":
         for name in files:
             Path(name).write_text("{}")
-    git("add", "--", "untouched", *([] if mode == "expiry" else list(files)))
+    git("add", "--", "untouched", *list(files))
     git("commit", "-qm", "seed")
     ref = "refs/heads/" + writer.BRANCH[mode]
     git("push", "-q", "origin", "HEAD:" + ref, "HEAD:refs/heads/master")
@@ -101,9 +96,23 @@ def test_local_push_only_designated_paths(mode, tmp_path, monkeypatch):
 
 
 def test_writer_separation():
-    for f in ("expiry-iv", "session-archive"):
+    for f in ("session-archive",):
         generate, publish = (ROOT / ".github/workflows" / (f + ".yml")).read_text().split("\n  publish:\n")
         assert "contents: read" in generate and "contents: write" not in generate
         assert "contents: write" in publish and "secrets." not in publish
         assert "github.ref == 'refs/heads/master'" in publish
         assert "persist-credentials: false" in publish and "pip install" not in publish
+
+
+def test_only_current_dashboard_files_and_publishers():
+    from scripts.independent_pages import FILES
+
+    assert {"smile-history.json", "scripts/expiry-chain.js", "eod-chains.json"} <= FILES
+    for retired in ("expiry-replay.json", "expiry-volatility-models.json", "scripts/remaining-volatility.js"):
+        assert retired not in FILES
+        assert not (ROOT / "docs" / retired).exists()
+    assert not (ROOT / ".github/workflows/expiry-iv.yml").exists()
+    assert writer.BRANCH == {"archive": "backtest-session-data"}
+    for script in ("expiry-chain.js", "d1-feed.js"):
+        source = (ROOT / "docs/scripts" / script).read_text(encoding="utf8")
+        assert "expiry-iv-data" not in source and "expiry-replay.json" not in source

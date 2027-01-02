@@ -53,7 +53,7 @@ const server = http.createServer((request,response) => {
     // Block only the static script under test. No external traffic even on retry.
     for (const [file,critical] of [['expiry-chain.js',true],['trading-sessions.js',true],
       ['eod-desk.js',true],['snapshot-metrics.js',true],['desk-surface.js',true],
-      ['remaining-volatility.js',true],['index-pilot.js',false],['options-charts.js',false],
+      ['index-pilot.js',false],['options-charts.js',false],
       ['chart.umd.js',false],['d1-feed.js',false]]) {
       const tab=await offlinePage(browser,{...devices['iPhone 14']});
       const faults=[];
@@ -267,13 +267,16 @@ const server = http.createServer((request,response) => {
         await page.locator('[data-sym="'+symbol+'"]').click();
         assert.equal(await page.locator('[data-range].active').textContent(),'1M');
         assert.equal(await page.locator('#activeExpirySelect option').count(),symbol==='NIFTY'?7:3);
-        for (const tab of ['regime','term','smile','zerodte']) {
+        for (const tab of ['regime','term','smile']) {
           await page.locator('[data-tab="'+tab+'"]').click();
         }
       }
     }
-    assert.deepEqual(await page.locator('[data-tab]').evaluateAll(es=>es.map(e=>e.dataset.tab)),['regime','term','smile','zerodte']);
-    assert.equal(await page.locator('#panel-trades,#panel-straddle').count(),0);
+    assert.deepEqual(await page.locator('[data-tab]').evaluateAll(es=>es.map(e=>e.dataset.tab)),['regime','term','smile']);
+    assert.equal(await page.locator('#panel-trades,#panel-straddle,#panel-zerodte,#expiryReplay,#positionSmile,#positionExpiry').count(),0);
+    assert.equal(await page.locator('#smileTable thead tr').count(),2);
+    assert.equal(await page.evaluate(()=>['PositionPanel','PositionStudy','ExpiryBuyer','ExpiryReplay','RemainingVolatility']
+      .some(name=>typeof window[name] !== 'undefined')),false);
     await page.locator('#workspaceOptions').waitFor({state:'visible'});
     const front = page.locator('#activeExpirySelect');
     await page.clock.setFixedTime(new Date('2026-11-16T15:39:59+05:30'));
@@ -284,100 +287,12 @@ const server = http.createServer((request,response) => {
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     assert.equal(await front.inputValue(),'1');
     assert.equal(await front.locator('option[value="0"]').count(),0);
-    assert.match(await page.locator('[data-tab="zerodte"]').innerText(),/17 Nov/);
-    assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
-    assert(await page.locator('#kpiSpotPrice').isHidden(),'Do not attach the general spot to the 0DTE clock');
-    assert(await page.locator('#zerodtePreview').isVisible());
-    assert.match(await page.locator('#zerodteSessionHours').innerText(),/09:15–15:40 IST/);
     await page.locator('[data-tab="term"]').click();
     await page.locator('[data-sym="NIFTY"]').click();
     assert.equal(await page.locator('[data-tab].active').getAttribute('data-tab'),'term');
     assert.equal(await page.locator('#termMainTableBody').count(),0);
     assert.equal(await page.locator('#forwardBandHeading,#optionMovePanel,#expiryBasisPanel,#smileForwardQuality').count(),0);
     assert(!(await page.locator('#expiryComparisonBody').textContent()).includes('2026-11-17'));
-    await page.locator('[data-tab="zerodte"]').click();
-    assert.equal(await page.locator('#zerodteContractBadge').innerText(),'NIFTY · 2026-11-17');
-    assert.equal(await page.locator('#zerodteSubtitle').innerText(),'Awaiting quotes');
-    assert(await page.locator('#expiryIvCanvas').isHidden());
-    await page.route('https://raw.githubusercontent.com/**/2026-11-17-primary.json', route=>route.fulfill({
-      json:{schema:1,day:'2026-11-17',series:{NIFTY:[[Date.parse('2026-11-17T09:15:05+05:30'),25000,17]]}}
-    }));
-    const originalCaptureTime = await page.evaluate(()=>window.marketCatalog.NIFTY[0].ivCapturedAt);
-    await page.clock.setFixedTime(new Date('2026-11-17T09:16:00+05:30'));
-    await page.evaluate(()=>{
-      window.marketCatalog.NIFTY[0].sessionDate = '2026-11-17';
-      const r=window.marketCatalog.NIFTY[0];
-      r.ivCapturedAt='2026-11-17T09:16:00+05:30';
-      r.expiryChain={at:Date.parse(r.ivCapturedAt),spot:25057,atm:25050,iv:20,
-        rows:Array.from({length:21},(_,i)=>({k:24550+50*i,call:[19,98,i === 7 ? null : 100000+i*10000,-4,.55,.001],put:[21,90,0,-5,-.45,.001]}))};
-      window.renderTab6ZeroDteDesk();
-    });
-    assert(await page.locator('#zerodtePreview').isHidden());
-    assert(await page.locator('#expiryIvCanvas').isVisible());
-    assert(await page.locator('#optionsKpis').isHidden());
-    await page.waitForFunction(()=>document.querySelector('#expiryIvCoverage').textContent.includes('2 recorded minutes'));
-    assert.deepEqual(await page.evaluate(()=>Chart.getChart('expiryIvCanvas').data.datasets[0].data.map(p=>p.y)),[17,20]);
-    assert.equal(await page.locator('#expiryWidth').inputValue(),'5');
-    assert.equal(await page.locator('#expiryChainRows tr').count(),11);
-    await page.locator('#expiryWidth').selectOption('10');
-    assert.equal(await page.locator('#expiryChainRows tr').count(),21);
-    const originalSize=page.viewportSize();
-    for (const width of [390,originalSize.width]) {
-      await page.setViewportSize({width,height:originalSize.height});
-      await page.waitForFunction(()=>Chart.getChart('expiryIvCanvas').width <= innerWidth);
-      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      assert(await page.locator('#remainingVolTitle').isVisible());
-      assert.match(await page.locator('#remainingVolTitle').innerText(),/Estimated/);
-      if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'active-0dte-'+width+'.png'),fullPage:true});
-    }
-    assert.match(await page.locator('#expiryChainRows .atm-row th').innerText(),/25,050 ATM/);
-    assert.equal(await page.locator('#expiryTable thead th.call[scope=col]').count(),6);
-    assert.equal(await page.locator('#expiryTable thead th.put[scope=col]').count(),6);
-    const panel = page.locator('#expiryChainPanel'), atmOI = page.locator('#expiryChainRows .atm-row .call').nth(2);
-    assert.equal(await atmOI.textContent(),'200k');
-    assert.equal(await atmOI.getAttribute('title'),'2,00,000');
-    const rows = page.locator('#expiryChainRows tr');
-    assert.equal(await rows.first().locator('.call').nth(2).textContent(),'100k');
-    await page.locator('#expiryWidth').selectOption('3');
-    assert.equal(await rows.count(),7);
-    if (await page.locator('#expiryColumns').isVisible()) await page.locator('#expiryColumns').check();
-    const oiSort = panel.getByRole('button',{name:'Sort calls by open interest'});
-    await oiSort.click();
-    assert.match(await rows.first().locator('th').innerText(),/25,200/);
-    assert.equal(await oiSort.locator('..').getAttribute('aria-sort'),'descending');
-    assert.equal(await rows.last().locator('.call').nth(2).textContent(),'—');
-    await oiSort.click();
-    assert.match(await rows.first().locator('th').innerText(),/24,950/);
-    assert.equal(await rows.last().locator('.call').nth(2).textContent(),'—');
-    await panel.locator('summary').focus();
-    await page.keyboard.press('Enter');
-    assert(await page.locator('#expiryTable').isHidden());
-    assert(await page.locator('#expiryChainTime').isVisible());
-    await page.evaluate(()=>{
-      const r=window.marketCatalog.NIFTY[0];
-      r.expiryChain={...r.expiryChain,rows:r.expiryChain.rows.map(row =>
-        row.k===r.expiryChain.atm ? {...row,call:[19,98,1500,-4,.55,.001]} : row)};
-      window.renderTab6ZeroDteDesk();
-    });
-    assert(await page.locator('#expiryTable').isHidden());
-    await page.keyboard.press('Enter');
-    assert.equal(await rows.count(),7);
-    assert.match(await rows.first().locator('th').innerText(),/25,050 ATM/);
-    assert.equal(await atmOI.textContent(),'1.5k');
-    assert.equal(await atmOI.getAttribute('title'),'1,500');
-    await page.clock.setFixedTime(new Date('2026-11-17T09:19:00+05:30'));
-    await page.evaluate(()=>window.expiryIvDesk.tick());
-    assert.match(await page.locator('#expiryChainTime').innerText(),/Last recorded capture/);
-    await page.setViewportSize({width:390,height:844});
-    await page.locator('#expiryPuts').check();
-    assert.equal(await page.locator('#expiryTable th[aria-sort="ascending"] button').textContent(),'Strike');
-    assert.equal(await rows.first().locator('.put').nth(2).textContent(),'0');
-    assert(await page.locator('#expiryChainRows tr:first-child .call').first().isHidden());
-    assert(await page.locator('#expiryChainRows tr:first-child .put').first().isVisible());
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390));
-    await page.setViewportSize({width:1440,height:1000});
-    assert.equal(await page.locator('#zerodteContractBadge').innerText(),'NIFTY · 2026-11-17');
-    await page.evaluate(stamp=>{window.marketCatalog.NIFTY[0].ivCapturedAt=stamp;window.marketCatalog.NIFTY[0].sessionDate=stamp.slice(0,10);},originalCaptureTime);
     await page.clock.setFixedTime(baselineTime);
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     await page.locator('[data-sym="NIFTY"]').click();
@@ -430,7 +345,7 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.locator('#activeExpirySelect').inputValue(),'1');
     assert(await page.locator('#panel-smile').isVisible());
     assert.equal(await page.locator('#panel-smile details[open]').count(),1);
-    assert.equal(await page.locator('#panel-smile details').count(),3);
+    assert.equal(await page.locator('#panel-smile details').count(),2);
     assert(await page.locator('#skewNote').isHidden());
     await page.locator('#smileMethod summary').click();
     assert(await page.locator('#skewNote').isVisible());
@@ -468,8 +383,7 @@ const server = http.createServer((request,response) => {
         return {chart:box('smileMainCanvas'),table:box('skewSummary'),scrollWidth:document.documentElement.scrollWidth};
       });
       assert.equal(scrollWidth,width);
-      const position=await page.locator('#positionSmile').boundingBox();
-      assert(position.y>=chart.y+chart.height-1 && position.y+position.height<=table.y+1);
+      assert(table.y>=chart.y+chart.height-1,'Skew summary follows the Smile chart');
       assert.equal(await page.locator('#smileWidth').inputValue(),'5');
       if(width<=760) {
         assert(await page.locator('#smileTable').evaluate(t=>t.scrollWidth<=t.parentElement.clientWidth+1));
@@ -500,8 +414,6 @@ const server = http.createServer((request,response) => {
         c.options.plugins.tooltip.callbacks.label({dataset:d,parsed:{y:12.34}})==='EGARCH: 12.34%');
     }));
     assert(!await page.locator('#regimeHorizonTableBody').textContent().then(t=>t.includes('Yang–Zhang')));
-    assert.equal(await page.locator('[data-tab="zerodte"]').evaluate(e=>getComputedStyle(e).color),
-      await page.locator('[data-tab="regime"]').evaluate(e=>getComputedStyle(e).color));
     assert.equal(await page.locator('#smileRangeSelect').count(),0);
     const smileRowsOnDesk=page.locator('#smileMainTableBody tr');
     assert.equal(await page.locator('#smileWidth').inputValue(),'20');
@@ -523,7 +435,6 @@ const server = http.createServer((request,response) => {
     await page.locator('#smileWidth').selectOption('5');
     assert.equal(await smileRowsOnDesk.count(),11);
     assert.equal(await smileRowsOnDesk.first().locator('th').textContent(),'25,250');
-    assert.equal(await page.locator('#expiryWidth').inputValue(),'3','0DTE keeps its own range');
     await page.evaluate(()=>{
       const {row,atm,chain}=window.originalSmile;
       Object.assign(row,{atm,chain}); delete window.originalSmile;
@@ -545,9 +456,6 @@ const server = http.createServer((request,response) => {
     assert.equal(await page.evaluate(()=>Chart.getChart('termMainCanvas').data.datasets[0].data.length),7,
       'Compact date labels must keep every expiry in the curve');
     if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-term.png'),fullPage:true});
-    await page.locator('[data-tab="zerodte"]').click();
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth <= 390),'0DTE desk must not overflow on mobile');
-    if (process.env.FRONTEND_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.FRONTEND_SCREENSHOT_DIR,'mobile-0dte.png'),fullPage:true});
     await page.locator('[data-tab="term"]').click();
     assert(await page.locator('#expiryComparisonBody').isVisible());
     assert(await page.locator('#expiryComparisonTable').evaluate(table =>
@@ -609,7 +517,7 @@ const server = http.createServer((request,response) => {
       assert.equal(await cold.locator('#kpiHv10').textContent(),'HV10 21.00%');
       assert.equal(await cold.locator('[data-range].active').textContent(),'10D');
     } finally { await cold.close(); }
-    // Each additional desk can open all four tabs before its first broker capture.
+    // Each additional desk can open all three tabs before its first broker capture.
     const daily = await offlinePage(browser);
     try {
       const ref = JSON.parse(fs.readFileSync(path.join(root,'docs/index-research.json'),'utf8'));
@@ -632,7 +540,7 @@ const server = http.createServer((request,response) => {
         await daily.locator('[data-sym="'+symbol+'"]').click();
         assert.equal(await daily.locator('#kpiAtmIv').textContent(),'—');
         assert.match(await daily.locator('#kpiHvAsOf').textContent(),new RegExp(entry.forecast.training_through));
-        for (const tab of ['term','smile','zerodte','regime']) {
+        for (const tab of ['term','smile','regime']) {
           await daily.locator('[data-tab="'+tab+'"]').click();
           if (tab === 'smile') {
             assert.equal(await daily.locator('#smileMainTableBody tr').count(),0);
@@ -658,7 +566,7 @@ const server = http.createServer((request,response) => {
             }
           }
         }
-        assert.equal(await daily.locator('.res-tab-btn').count(),4);
+        assert.equal(await daily.locator('.res-tab-btn').count(),3);
       }
       const changed=structuredClone(ref);
       changed.published_at=new Date(Date.parse(ref.published_at)+500).toISOString();
@@ -703,7 +611,6 @@ const server = http.createServer((request,response) => {
         if (expiring) {
           await select('SENSEX');
           await view('SENSEX','regime');
-          assert.match(await nav.locator('#expiryActivity').innerText(),/24 Dec/);
           assert.match(await nav.locator('#activeExpirySelect option:checked').textContent(),/2026-12-29/);
           await select('NIFTY');
           const positions = () => nav.locator('#symbolSegmented button').evaluateAll(buttons =>
@@ -728,22 +635,18 @@ const server = http.createServer((request,response) => {
             await select('NIFTY');
           }
           await select('SENSEX');
-          await nav.locator('[data-tab="zerodte"]').click();
-          await view('SENSEX','zerodte');
-          assert.equal(await nav.locator('#zerodteContractBadge').innerText(),'SENSEX · '+day);
           await nav.evaluate(()=>window.IndexPilot.refresh(true));
           assert.equal(await nav.evaluate(()=>window.IndexPilot.feed.kind),'unchanged');
           assert(await nav.evaluate(()=>window.IndexPilot.statusFor('SENSEX').verified));
-          await view('SENSEX','zerodte');
+          await view('SENSEX','regime');
           await select('NIFTY');
           await view('NIFTY','regime');
           await select('SENSEX');
-          await view('SENSEX','zerodte');
+          await view('SENSEX','regime');
           await nav.reload();
           await ready();
           await select('SENSEX');
           await view('SENSEX','regime');
-          await nav.locator('[data-tab="zerodte"]').click();
           await nav.locator('[data-tab="regime"]').click();
           await select('NIFTY');
           await select('SENSEX');
@@ -753,7 +656,6 @@ const server = http.createServer((request,response) => {
           await nav.setViewportSize({width:390,height:844});
           await nav.selectOption('#phoneSymbol','SENSEX');
           await view('SENSEX','regime');
-          assert.equal(await nav.locator('#expiryActivity').textContent(),'');
           await nav.selectOption('#phoneSymbol','NIFTY');
           await view('NIFTY','smile');
           await nav.selectOption('#phoneSymbol','SENSEX');
@@ -826,7 +728,7 @@ const server = http.createServer((request,response) => {
       const option=pilotPage.locator('#activeExpirySelect option').filter({hasText:expiry});
       await pilotPage.locator('#activeExpirySelect').selectOption(await option.getAttribute('value'));
       assert.match(await pilotPage.locator('#snapshotAsOf').textContent(),/^(Live|Snapshot) · .*09:16/);
-      assert.equal(await pilotPage.locator('.res-tab-btn').count(),4);
+      assert.equal(await pilotPage.locator('.res-tab-btn').count(),3);
       assert.equal(await pilotPage.locator('.sym-btn').count(),5);
       for (const viewport of [{width:390,height:844}, {width:844,height:390}]) {
         await pilotPage.setViewportSize(viewport);
@@ -907,15 +809,10 @@ const server = http.createServer((request,response) => {
           ? route.fulfill({json:snapshot}) : route.abort());
         await tab.goto('http://127.0.0.1:'+server.address().port);
         async function assertFriday() {
-          await tab.waitForFunction(() => /20 Nov 2026.*14:16/.test(document.getElementById('snapshotAsOf').textContent));
-          assert(await tab.locator('#noResearchExpiry').isHidden());
-          // The only captured contract belongs to Monday's 0DTE view, including offline reloads.
-          assert(await tab.locator('#activeExpirySelect').isHidden());
+          await tab.waitForFunction(() => window.marketCatalog?.NIFTY?.some(r=>r.expiry==='2026-11-23'));
+          assert(await tab.locator('#noResearchExpiry').isVisible());
+          assert(await tab.locator('#activeExpirySelect').isDisabled());
           assert.equal(await tab.locator('#activeExpirySelect option').filter({hasText:'2026-11-23'}).count(),0);
-          assert.match(await tab.locator('#zerodteContractBadge').innerText(), /2026-11-23/);
-          assert.match(await tab.locator('[data-tab="zerodte"]').innerText(),/23 Nov/);
-          assert.equal(await tab.locator('[data-tab].active').getAttribute('data-tab'),'zerodte');
-          assert(await tab.locator('#zerodtePreview').isVisible());
         }
         await assertFriday();
         available = false;
@@ -924,84 +821,6 @@ const server = http.createServer((request,response) => {
         assert.deepEqual(errors,[]);
       } finally { await client.close(); }
     }
-    // Exercise real controls against deterministic snapshots with all network
-    // calls confined to this fixture server. The second capture moves the ATM.
-    const {fixture,indices}=require('./test_positions.cjs');
-    const positionPage=await offlinePage(browser,{...devices['iPhone 14']});
-    try {
-      const page=positionPage;
-      const errors=[];
-      page.on('pageerror',e=>errors.push(e.message));
-      const url='http://127.0.0.1:'+server.address().port;
-      const show=async (row,open=false)=>{
-        await page.clock.setFixedTime(new Date(row.snapshotId+500));
-        await page.evaluate(({row,open})=>{
-          let host=document.getElementById('positionTest');
-          if (!host) {
-            host=document.createElement('section');
-            host.className='position-study';host.id='positionTest';
-            document.body.prepend(host);
-          }
-          PositionPanel.show(host,row,row.atm,window.black76Greeks);
-          if (open) host.querySelector('.ps-toggle').click();
-        },{row,open});
-      };
-      const host=page.locator('#positionTest');
-      await page.clock.setFixedTime(new Date(fixture('NIFTY').snapshotId+500));
-      await page.goto(url);
-      assert.equal(await page.locator('#positionSmile,#positionExpiry').count(),2);
-      for(const [i,symbol] of indices.entries()){
-        await show(fixture(symbol),i===0);
-        assert.match(await host.locator('.ps-name').innerText(),new RegExp('^'+symbol+' '));
-        assert.match(await host.locator('.ps-stats').innerText(),/23\.50/);
-        assert.equal(await host.locator('[name=when]').inputValue(),String(Date.parse('2026-12-28T09:15:00+05:30')));
-        if (i===0) {
-          await host.locator('[data-act=add]').click();
-          assert.equal(await host.locator('[data-leg]').count(),3);
-          // Each dynamically added leg needs distinct form names as well as spoken labels.
-          const fields = await host.locator('.ps-legs input, .ps-legs select').evaluateAll(nodes =>
-            nodes.map(el => [el.name || el.id, el.getAttribute('aria-label')]));
-          assert.deepEqual(fields, [1,2,3].flatMap(n => [
-            ['leg'+n+'-direction', 'Action '+n], ['leg'+n+'-k', 'Strike '+n],
-            ['leg'+n+'-side', 'Option '+n], ['leg'+n+'-qty', 'Lots '+n],
-          ]));
-          await host.locator('[data-act=pair]').click();
-          await host.locator('[name=mode]').selectOption('flat');
-          await host.locator('[name=iv]').fill('13');
-          await host.locator('[name=fees]').fill('50');
-          assert.match(await host.locator('.ps-outcome').innerText(),/14,077/);
-          await host.locator('[name=fees]').fill('0');
-        }
-        await host.locator('[data-act=pin]').click({timeout:3000});
-        assert(await host.locator('[data-field=k]').first().isDisabled());
-      }
-      await page.reload();
-      for(const [i,symbol] of indices.entries()){
-        const row=fixture(symbol,true);
-        await show(row,i===0);
-        assert.equal(await host.locator('[data-field=k]').first().inputValue(),'25300');
-        assert.match(await host.locator('.ps-change').innerText(),/4,520\.75/);
-        assert.equal(await host.locator('.ps-bar').count(),8);
-        assert(await host.evaluate(h=>h.scrollWidth<=h.clientWidth+1));
-        row.chain[1].pKey+='changed';
-        await show(row);
-        assert.equal(await host.locator('.ps-bar').count(),0);
-        assert.match(await host.locator('.ps-warning').innerText(),/changed/);
-        await host.locator('[data-act=clear]').click();
-        assert(await host.locator('[data-field=k]').first().isEnabled());
-      }
-      assert.deepEqual(errors,[]);
-    } finally {await positionPage.close();}
-
-    const buyerPage=await offlinePage(browser,{...devices['iPhone 14']});
-    try {
-      await require('./expiry_buyer_controls.cjs')(buyerPage,'http://127.0.0.1:'+server.address().port);
-    } finally {await buyerPage.close();}
-    const replayPage=await offlinePage(browser,{...devices['iPhone 14']});
-    try {
-      await require('./expiry_replay_controls.cjs')(replayPage,'http://127.0.0.1:'+server.address().port);
-    } finally {await replayPage.close();}
-
-    console.log('DOM passed: four research tabs, 10 expiries, real Chart.js reuse, captured smile points, expiry-day curves and mobile layouts, zero missing IDs or JS errors.');
+    console.log('DOM passed: three research tabs, 10 expiries, real Chart.js reuse, captured smile points, expiry rolls and mobile layouts, zero missing IDs or JS errors.');
   } finally { await browser.close(); server.close(); }
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

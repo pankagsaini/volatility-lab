@@ -1,5 +1,5 @@
 // Replay the shipped page with a controlled clock, storage and transport.
-// Keep the real normalization, source selection, badge and 0DTE desks.
+// Keep the real normalization, source selection, badge and research tabs.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const read=file=>fs.readFileSync(path.join(__dirname,'../../docs',file),'utf8');
 const html=read('index.html');
@@ -17,15 +17,12 @@ function d1(report) {
 }
 async function boot(feed,storage=new Map()) {
   const nodes={},events={},ticks={},alarms=new Map(),requests=[];
-  const models=JSON.parse(read('expiry-volatility-models.json'));
-  // Exercise the profile UI independently of later monthly calibrations.
-  for (const model of Object.values(models.indices)) model.through='2026-12-21';
   const el=id=>nodes[id]??={textContent:'',value:'10',options:[],dataset:{},style:{},classList:{contains:()=>false,toggle(){}},
     addEventListener(name,f){events[id+name]=f;},setAttribute(){},appendChild(){},replaceChildren(){},
     tHead:{addEventListener(){}},tBodies:[{replaceChildren(){}}],
     set innerHTML(value){this.options=Array.from(value.matchAll(/<option/g),()=>({removeAttribute(){}}));}};
   el('deskPublicState').textContent=html.match(/id="deskPublicState">(.*?)<\/script>/s)[1];
-  const tabs=['regime','term','smile','zerodte'].map(tab=>
+  const tabs=['regime','term','smile'].map(tab=>
     Object.assign(el(tab),{dataset:{tab},getAttribute:key=>key==='data-tab'?tab:null,
       active:tab==='regime',classList:{toggle(key,on){if(key==='active') el(tab).active=on;}}}));
   const document={getElementById:el,querySelector:el,querySelectorAll:s=>s==='.res-tab-btn'?tabs:[],hidden:false,createElement:el,
@@ -38,7 +35,7 @@ async function boot(feed,storage=new Map()) {
     fetch:async url=>{
       requests.push(url);
       const value=url.includes('/v1/')?feed.d1?.[url.split('/').at(-1)]:url.includes('?_cb=')?feed.primary:
-        url.includes('?since=')?feed.secondary:url==='expiry-volatility-models.json'?models:feed[url];
+        url.includes('?since=')?feed.secondary:feed[url];
       return {ok:!!value,json:async()=>structuredClone(value),text:async()=>JSON.stringify(value)};
     }});
   if(feed.noChart) delete ctx.Chart;
@@ -257,96 +254,21 @@ async function check() {
     test.change(key==='secondary'?'NIFTY':'SENSEX');
     assert.equal(test.text('refreshStatus'),'');
   }
-  // The 0DTE listing can arrive after the index switch, before any tab click.
+  // A late expiring listing must preserve research tab choices.
   const delayed={primary:report(),secondary:report(true)};
   const navigation=await boot(delayed);
   navigation.selectTab('smile');
   navigation.change('SENSEX');
   assert.equal(navigation.activeTab(),'regime');
-  assert.equal(navigation.text('expiryActivity'),'');
   now+=60000;
   delayed.secondary=report(true,'SENSEX');
   await navigation.ctx.IndexPilot.refresh(true);
-  assert.match(navigation.text('expiryActivity'),/24 Dec/);
   assert.equal(navigation.activeTab(),'regime');
   navigation.change('NIFTY');
   assert.equal(navigation.activeTab(),'smile');
   navigation.change('SENSEX');
   assert.equal(navigation.activeTab(),'regime');
-  // EOD listings can reintroduce an expired contract without a chain after the feed rolls.
-  now=ist('15:29:40','2026-12-24');
-  const listed={secondary:report(true,'SENSEX'),'eod-chains.json':{schema:1,indices:{SENSEX:{
-    day:'2026-12-23',as_of:'2026-12-23T15:45:00+05:30',spot:25000,contracts:{'2026-12-24':{}}
-  }}}};
-  const expired=await boot(listed);
-  expired.change('SENSEX');
-  expired.selectTab('zerodte');
-  assert.equal(expired.badge(),live);
-  now+=52000;
-  listed.secondary=report(true);
-  await expired.ctx.IndexPilot.refresh(true);
-  assert(expired.current('SENSEX').catalogueOnly);
-  assert.equal(expired.badge(),'Contract expired');
-  assert.match(expired.text('expiryChainTime'),/15:29:38 IST .*Last recorded capture/);
-  assert.match(expired.text('expiryIvCoverage'),/1 recorded minute/);
-  assert.equal(expired.text('remainingVolValue'),'0.00%');
-  expired.change('FINNIFTY');
-  assert.equal(expired.badge(),live);
-  expired.change('SENSEX');
-  assert.match(expired.text('snapshotAsOf'),/Snapshot .*15:29:38 IST/);
-  now=ist('15:45:01','2026-12-24');
-  expired.ticks[15000]();
-  assert.notEqual(expired.badge(),'Contract expired');
-  assert.equal(expired.activeTab(),'regime','A new session clears the manual 0DTE choice');
-  for (const [sym,day,end,trigger] of [
-    ['NIFTY','2026-12-22','15:30:00','alarm'],['SENSEX','2026-12-24','15:30:00','wake'],
-    ['SENSEX','2026-12-24','12:30:00','late'],['NIFTY','2026-12-22','15:30:00','stale']
-  ]) {
-    const cutoff=ist(end,day);
-    now=cutoff-(trigger==='stale'?90000:20000);
-    const pilot=sym==='SENSEX';
-    const data={primary:report(false,sym),secondary:report(true,sym)};
-    const desk=await boot(data);
-    if(pilot) { desk.change(sym); desk.selectTab('zerodte'); await wait(); }
-    assert.equal(desk.badge(),live,sym+' '+trigger);
-    assert(parseFloat(desk.text('remainingVolValue'))>0);
-    if (trigger==='late') {
-      // A revised exchange window must reach the chart and timer together.
-      now+=1000;
-      data.secondary=report(true,sym,end);
-      await desk.ctx.IndexPilot.refresh(true);
-      assert.equal(desk.badge(),live);
-      assert.equal(desk.text('remainingVolValue'),'—');
-    }
-    if (trigger==='stale') {
-      now=cutoff-10000;
-      desk.ticks[1000]();
-      assert.notEqual(desk.badge(),live);
-    }
-    const requests=desk.requests.length;
-    now=cutoff+(trigger==='late'?14000:0);
-    if(trigger==='alarm') {
-      const alarm=[...desk.alarms].find(([,at])=>at===cutoff);
-      assert(alarm);alarm[0]();
-    } else if(trigger==='wake') desk.events.visibilitychange();
-    else desk.ticks[1000]();
-    assert.equal(desk.badge(),'Contract expired',trigger);
-    assert.match(desk.text('expiryChainTime'),/Last recorded capture/);
-    if (trigger!=='late') assert.equal(desk.text('remainingVolValue'),'0.00%');
-    else assert.equal(desk.text('remainingVolValue'),'—');
-    if (trigger!=='wake') assert.equal(desk.requests.length,requests,'No extra polling at expiry');
-    if (trigger==='alarm') {
-      data.primary=report(false,sym);
-      assert.equal(await desk.refresh(),true);
-      assert.equal(desk.badge(),'Contract expired','A delayed pre-cutoff report remains expired');
-      now+=2000;
-      data.primary=report(false,sym);
-      assert.equal(await desk.refresh(),true);
-      assert.equal(desk.current(sym).expiry,'2026-12-29');
-      assert.equal(desk.badge(),live,'A later contract remains eligible');
-    }
-  }
-  console.log('Quote ordering, reload, two feeds, clock skew, missing legs, expiry cutoff and wake passed.');
+  console.log('Quote ordering, reload, two feeds, clock skew, missing legs and index navigation passed.');
 }
 module.exports=check;
 if (require.main===module) check().catch(error=>{console.error(error);process.exitCode=1;});

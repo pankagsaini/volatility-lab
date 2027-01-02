@@ -53,7 +53,6 @@ The private minute job uses the same dated segment hours as capture. A partial s
 
 * The monitor reads the dated catalogue and archive cursor together during inspection. The writer still reads the cursor independently and verifies its lease. A failed grouped clock read alerts and retries the individual clock lookup.
 * `desk/YYYY-MM-DD` flags a secondary runtime within five minutes of the reported rolling limit. Check trigger history and archive freshness before restarting. Never add a second trigger.
-* `model-check/YYYY-MM-DD` records the remaining-volatility model check separately from historical broker close comparisons. Failed model checks retry after 30 minutes. Review calibration after 90 days.
 * Healthchecks receives status only. For an outage check the latest continuity status, both collector schedules, the main website and the D1 receipts. Confirm recovery with actual timestamps and matching hashes.
 
 ### Backlog and recovery boundaries

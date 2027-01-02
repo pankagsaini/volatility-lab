@@ -1,12 +1,10 @@
 """Build one private verified session index per underlying, reusing immutable originals."""
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-import gzip
 from hashlib import sha256
 import json
 import os
 import re
-import subprocess
 import time
 
 import requests
@@ -355,17 +353,13 @@ def build(sym, day, periods, until, native, db, archive, root):
     catalogue = json.loads(raw[0]["data"]) if raw else []
     evidence = dict(schema=1, day=day, symbol=sym, primary=receipt, expiries=dates, cutoff=cutoff,
                     contracts=catalogue, originals={}, minutes=[])
-    desk = dict(schema=1, day=day, symbol=sym, marks={}, series=[], basis=[])
-    if day in dates:
-        desk["window"] = dict(start=slots[0], end=slots[-1])
+    desk = dict(schema=1, day=day, symbol=sym, marks={})
     absent = defaultdict(set)
     counts = defaultdict(int)
     second = defaultdict(lambda: defaultdict(int))
     coverage = defaultdict(lambda: {"states": defaultdict(int), "pairSources": defaultdict(int)})
     gaps = defaultdict(set)
     group = "primary" if sym in a.GROUPS["primary"] else "secondary"
-    basis_files = []
-    buyer_files = []
     offset = 0
     for file in manifest["files"]:
         times = slots[offset:offset+file["stats"]["expected"]]
@@ -512,8 +506,6 @@ def build(sym, day, periods, until, native, db, archive, root):
                         absent["missingFrontIV"].add(t)
                     else:
                         counts["recoveredFrontPairs"] += int(not orig or not orig[1])
-                    if point and exp == day:
-                        desk["series"].append(point)
             evidence["minutes"].append([t, choices])
             if all(t not in absent[k] for k in ("missingFrontIV", "incompleteChains",
                                                  "missingReferenceMinutes", "missingOptionBookMinutes")):
@@ -521,20 +513,6 @@ def build(sym, day, periods, until, native, db, archive, root):
             if not records:
                 continue
             doc = sample(sym, day, periods, t, active, futures, records, reference)
-            if day in active and reference:
-                listing = doc["catalogue"]["indices"][sym]
-                if native.spec.get(day):
-                    listing["option_lot_sizes"] = {day: native.spec[day]}
-                small = dict(doc, records=[r for r in doc["records"] if r["label"] in ("quotes", sym+"|"+day)])
-                dest = folder / f"{t}.json.gz"
-                dest.write_bytes(gzip.compress(a.encode(small), compresslevel=1))
-                basis_files.append(str(dest))
-                # Never combine Google and D1 clocks for the buyer. An IV-only
-                # retry also cannot replace the original chain's Greeks.
-                selected = choices.get(day, {})
-                if (choices.get("reference") == "D1" and selected.get("chain") == "D1"
-                        and selected.get("book") == "D1"):
-                    buyer_files.append(dest)
             marks = desk["marks"]
             if a.as_time(t).strftime("%H%M") == "1515":
                 marks["surface"] = capture_surface(doc, sym)
@@ -545,21 +523,6 @@ def build(sym, day, periods, until, native, db, archive, root):
                 if group == "primary":
                     marks["latest"] = captured_iv(doc, sym, day+"-"+sym+"-verified")
     a.check(offset == len(slots))
-    if basis_files:
-        payload = {"files": basis_files, "directory": a.contract_reference.current.get()}
-        out = subprocess.run(["node", str(a.ROOT/"scripts/expiry_iv_captures.cjs"), day, group],
-                             input=json.dumps(payload), text=True, stdout=subprocess.PIPE, check=True)
-        desk["basis"] = [r["basis"][sym] for r in json.loads(out.stdout).values() if sym in r["basis"]]
-        if buyer_files and payload["directory"] and payload["directory"]["day"] == day:
-            try:
-                from scripts import expiry_replay
-                grid = sorted({k for s, exp, k, _ in payload["directory"]["ids"].values() if s == sym and exp == day})
-                future = next((k for k, kind, d, _ in catalogue if kind == "FUT" and d == day), None)
-                desk["buyer"] = expiry_replay.build(buyer_files, sym, day, slots[0], cutoff,
-                                                    native.spec.get(day), future, grid)
-            except Exception as exc:
-                # The existing evidence, exports and recovery must always finish.
-                print("::warning::Expiry replay withheld", sym, day, type(exc).__name__)
     counts["frontAvailable"] = len(slots)-len(absent["missingFrontIV"])
     for k in ("googleMissingChains", "recoveredChains", "recoveredFrontPairs", "ivOnlyRecords",
               "recoveredQuoteGroups", "recoveredReferences", "rejectedBackupRecords", "completeSnapshotMinutes",
@@ -591,6 +554,6 @@ def build(sym, day, periods, until, native, db, archive, root):
     desk["archive"] = stats["verifiedArchive"]
     stats["primaryPack"] = archive.store(day+"-"+sym+"-desk", desk)
     a.write_summary(f'{sym} · {counts["cloudChains"]} D1 chains · {counts["googleFallbackChains"]} Google fallback · '
-                    f'{len(desk["series"])} expiry minutes · {len(desk["basis"])} basis · marks '+
+                    "marks " +
                     ", ".join(k for k, v in desk["marks"].items() if v))
     return stats, desk["marks"]

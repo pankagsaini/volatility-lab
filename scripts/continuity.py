@@ -14,11 +14,10 @@ from scripts.credential_status import status as recovery_status
 from scripts.check_capture_health import GROUPS, IST, MINUTE, PUBLIC, fetch, sessions, targets
 
 PAGES = "pages.yml"
-IV = "expiry-iv.yml"
 SNAPSHOTS = "snapshot-recovery.yml"
-ACTIVE = (PAGES, IV, watch.ARCHIVE, watch.RECOVERY, SNAPSHOTS)
+ACTIVE = (PAGES, watch.ARCHIVE, watch.RECOVERY, SNAPSHOTS)
 HOUR = 60 * MINUTE
-MAX_AGE = {PAGES: HOUR, IV: 30 * MINUTE, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR, SNAPSHOTS: 2 * HOUR}
+MAX_AGE = {PAGES: HOUR, watch.ARCHIVE: 3 * HOUR, watch.RECOVERY: HOUR, SNAPSHOTS: 2 * HOUR}
 SCHEDULER = "volatility-lab-scheduler[bot]"
 DOMAIN = "volatilitylab.in"
 # Verified lower bound from NIXI. Avoid polling the registry on every run for most of the year.
@@ -547,11 +546,6 @@ def main(*, report_only=False):
                    for r in builds):
             alerts.append("No successful website publication in 24 hours.")
 
-    def market():
-        windows = sessions(now.date())
-        if any(start <= now <= end + HOUR for group in windows.values() for start, end in group):
-            start(IV, now - 14 * MINUTE, 10 * MINUTE)
-
     def eod_recovery():
         day = now.date() - timedelta(days=int(now.hour < 8))
         first = snapshot_cutoff(now, sessions(day))
@@ -619,7 +613,6 @@ def main(*, report_only=False):
             alerts.extend(scheduler_alerts(now, history["workflow_runs"]))
 
     start(PAGES, page_cutoff(now), 40 * MINUTE)
-    guard("Expiry schedule", market)
     guard("Post-close archive and publication", verify)
     guard("EOD option snapshots", eod_recovery)
     guard("Older candle recovery", archive_backlog)

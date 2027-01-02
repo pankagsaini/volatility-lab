@@ -18,18 +18,13 @@ def backup(s, e=DAY, full=False):
 
 @pytest.mark.parametrize("symbol", list(r.KEYS))
 @pytest.mark.parametrize("full", [False, True])
-def test_missing_pair(symbol, full):
-    window = dict(start=T, end=T+60000)
-    points = {}
-    data = backup(symbol, full=full)
-    assert ro.merge_expiry(DAY, symbol, window, points, {}, data) == 1
-    assert points == {T//60000: [T+504, 100, 14]}
-    assert ro.merge_expiry(DAY, symbol, window, points, {}, data) == 0
-    assert ro.merge_expiry(DAY, symbol, window, {}, {}, backup(symbol, NEXT, full)) == 0
-    points = {T//60000: [T+40, 100, None]}
-    assert ro.merge_expiry(DAY, symbol, window, points, {}, data) == 0
-    ident = [100] + [chain(symbol, DAY)[0][k]["instrument_key"] for k in r.SIDES]
-    assert ro.merge_expiry(DAY, symbol, window, points, {(symbol,T//60000): ident}, data) == 1
+def test_recovery_keeps_expiry_and_identity(symbol, full):
+    for expiry in (DAY, NEXT):
+        data = backup(symbol, expiry, full)
+        row, = ro.observations(DAY, symbol, data)
+        assert row[0] == expiry and row[1] == T + 504 and row[3] == 14
+        expected = [100] + [chain(symbol, expiry)[0][k]["instrument_key"] for k in r.SIDES]
+        assert list(row[2]) == expected
 
 
 def test_wrong_hash_timestamp_and_atm():
