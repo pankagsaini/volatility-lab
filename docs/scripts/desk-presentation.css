@@ -394,7 +394,7 @@ td,th{padding-top:13px!important;padding-bottom:13px!important}td{font-weight:40
 #skewSummary tbody th { font-family:var(--font-sans) }
 #skewSummary tbody td { font-variant-numeric:tabular-nums }
 
-/* The same option-chain controls on Smile and Expiry day. */
+/* Smile option chain. */
 #smileChainPanel > summary {
   display:flex;
   align-items:center;
