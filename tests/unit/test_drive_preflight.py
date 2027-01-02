@@ -137,21 +137,27 @@ def test_never_guess_a_grant_or_mix_modes():
 
 def test_every_archive_credential_job_checks_protected_origin_and_no_new_scheduler():
     folder = Path(__file__).resolve().parents[2] / ".github/workflows"
-    count = 0
+    readers = set()
     for path in folder.glob("*.yml"):
         source = path.read_text(encoding="utf-8")
         if "\njobs:\n" not in source:
             continue
-        for job in re.split(r"^  [a-zA-Z0-9_-]+:\s*$", source.split("\njobs:\n",1)[1], flags=re.M):
+        jobs = re.split(r"^  ([a-zA-Z0-9_-]+):\s*$", source.split("\njobs:\n", 1)[1], flags=re.M)
+        for name, job in zip(jobs[1::2], jobs[2::2]):
             if not re.search(r"secrets\.(DHAN_DRIVE_|VL_ARCHIVE_|PAPER_DRIVE_READER_JSON)", job):
                 continue
-            count += 1
+            readers.add((path.stem, name))
             start = job.split("steps:", 1)[0]
             assert "github.ref_protected" in start and "github.ref == 'refs/heads/master'" in start, path
             assert "github.repository == 'pankagsaini/volatility-lab'" in start, path
             if "secrets.DHAN_DRIVE_REFRESH_TOKEN" in job:
                 assert "vars.VL_DRIVE_MODE == 'legacy'" in job, path
-    assert count >= 9
+    assert readers == {
+        ("dhan-options-backfill", "download"), ("drive-preflight", "verify"),
+        ("pages", "build"), ("recover-archive-candles", "recover"),
+        ("secondary-atm-iv", "download"), ("session-archive", "update"),
+        ("skew-minute", "summarize"), ("snapshot-recovery", "recover"),
+    }
     probe_job = (folder/"drive-preflight.yml").read_text()
     assert "on:\n  workflow_dispatch:" in probe_job and "schedule:" not in probe_job
     assert ": write" not in probe_job and "github.triggering_actor == github.repository_owner" in probe_job

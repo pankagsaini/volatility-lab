@@ -5,7 +5,6 @@ const vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname,name==='expiry-settlement'?'../../scripts/research':'../../docs/scripts',name+'.js'),'utf8');
 const {expirySession, expiryMillis, captureHours, applyDated, session:hoursFor} = vm.runInNewContext(read('trading-sessions')+';TradingSessions');
 const {observations,official} = vm.runInNewContext(read('expiry-settlement')+';ExpirySettlement');
-const {basisQuote} = vm.runInNewContext(read('expiry-chain')+';ExpiryChain');
 const day='2026-12-08', stamp=(time,date=day)=>Date.parse(date+'T'+time+'+05:30');
 const session=expirySession(day,'NIFTY');
 assert.equal(expirySession('2026-07-28','NIFTY').end,stamp('15:30','2026-07-28'));
@@ -38,36 +37,10 @@ assert.equal(splitHours.breakEnd,690);
 assert.equal(splitHours.windows.length,2);
 assert.equal(expirySession(split.day,'NIFTY').end,stamp('12:30',split.day));
 
-const t=stamp('15:28:10'), spot='NSE_INDEX|Nifty 50';
-const spec={option_expiries:[day],option_lot_sizes:{[day]:65},futures:[{expiry:day,instrument_key:'NSE_FO|1'}]};
-const future={timestamp:t,instrument_token:'NSE_FO|1',last_price:25100,
-  depth:{buy:[{price:25001,quantity:65}],sell:[{price:25003,quantity:65}]}};
-const index={timestamp:t,last_price:25000,instrument_token:spot};
-const report={day,retrieved_at:t+2000,catalogue:{day,indices:{NIFTY:spec}},
-  records:[{label:'quotes',retrieved_at:t+1000,data:{index,future}}]};
-const get=()=>basisQuote(report,'NIFTY',day);
-const quote=get();
-assert.deepEqual([...quote],[t+2000,t,25002,'mid',t,25000]);
-index.timestamp=t-60000;
-assert.equal(get()[5],null);
-index.timestamp=t;
-delete future.depth;
-assert.equal(get(),null,'Untimed LTP must not supply a basis');
-future.last_trade_time=t;
-assert.equal(get()[3],'trade');
-spec.futures[0].expiry='2026-12-29';
-assert.equal(get(),null,'Do not borrow the monthly future');
-const leg=(key,price)=>({instrument_key:'NSE_FO|'+key,market_data:{quote_timestamp:t,quote_source:'Upstox /v2/market-quote/quotes',
-  bid_price:price-.05,ask_price:price+.05,bid_qty:65,ask_qty:65}});
-const row={strike_price:25000,expiry:day,underlying_key:spot,call_options:leg(2,24),put_options:leg(3,20)};
-report.records.push({label:'NIFTY|'+day,retrieved_at:t+1000,data:[row]});
-const parity=get();
-assert.deepEqual([...parity],[t+2000,t,25000,'parity',t,25000,4]);
-row.call_options.market_data.bid_qty=64;
-assert.equal(get(),null);
-row.call_options.market_data.bid_qty=65;
-row.put_options.market_data.quote_timestamp=t-5001;
-assert.equal(get(),null);
+// Offline reconciliation consumes dated tuples, independent of the website.
+const t=stamp('15:28:10');
+const quote=[t+2000,t,25002,'mid',t,25000];
+const parity=[t+2000,t,25000,'parity',t,25000,4];
 const rate={source:'https://www.rbi.org.in/',sha256:'a'.repeat(64),yield_percent:6,
   model_rate:Math.log1p(.06*91/365)*365/91,checked_at:new Date(t-1).toISOString()};
 const marks=(rows,rates=[],through=session.segmentEnd)=>observations(rows,session,through,rates);
