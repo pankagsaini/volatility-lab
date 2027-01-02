@@ -6,7 +6,6 @@ import {archive,part,prefix,writeIndex} from './transfer.mjs';
 import {DriveFailure,TemporaryDriveError,temporaryDriveStatus} from './drive.mjs';
 import {captureStatus,heartbeat,inspect,checkDesk,siteAvailable,sessionDue} from './monitor.mjs';
 
-import {verifyClose} from './health.mjs';
 
 import {readback,readMedia} from './readback.mjs';
 
@@ -91,7 +90,7 @@ export default {
     const keys=['hours/'+day,'partial-hours/'+day,'continuity/backlog'];
     if(evening){
       if(targetDay!==day)keys.push('hours/'+targetDay);
-      keys.push('model-check/'+targetDay,'publication/'+targetDay);
+      keys.push('publication/'+targetDay);
     }
     let active=[],window,read;
     try {
@@ -177,7 +176,6 @@ export default {
       try{
         const hours=targetDay===day?window:read?read('hours/'+targetDay):await get(env.NIFTY,'hours/'+targetDay);
         if(hours && targetDay>=env.START_DAY){
-          findings.push(...await verifyClose(env.NIFTY,targetDay,hours,now,read));
           const bad=await checkPublication(env.NIFTY,targetDay,hours,now,runner,read);
           if(bad.length)findings.push('publication behind '+bad.join(','));
         }

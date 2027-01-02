@@ -155,14 +155,13 @@ const sample={};
   }
   assert(eveningCalls<=640);
   assert.equal(retired,0);
-  assert.equal(models,1);
+  assert.equal(models,0);
   assert.deepEqual((await get(env.NIFTY,'close-check/'+day)).bad,['Nubra close NIFTY']);
-  // Keep the model failure retry and the separate publication cache.
-  await put(env.NIFTY,'model-check/'+day,{at:due+239*minute,bad:['model review unavailable']});
-  assert.match((await tick(due+268*minute)).pulse,/model review unavailable/);
-  assert.equal(models,1);
+  // A stale cache entry must not affect the active publication checks.
+  await put(env.NIFTY,'model-check/'+day,{at:due+239*minute,bad:['obsolete check']});
+  assert.equal((await tick(due+268*minute)).pulse,'OK');
   assert.equal((await tick(due+269*minute)).pulse,'OK');
-  assert.equal(models,2);
+  assert.equal(models,0);
   reset();await seed();
   const prepare=env.NIFTY.prepare;
   let injected=false;
